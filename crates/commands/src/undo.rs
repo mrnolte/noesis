@@ -92,6 +92,8 @@ pub(crate) struct SavedBase {
     pub(crate) version: Arc<Document>,
     pub(crate) text: Option<SavedText>,
     pub(crate) file: FileState,
+    /// Which reading or writing it is of ([`Saved::origin`](crate::writer::Saved)); `None` for one just read.
+    pub(crate) origin: Option<Revision>,
 }
 
 /// The base of a document a step brings back. A merge makes the file on disk the base; undone, the document does not
@@ -102,8 +104,8 @@ pub(crate) struct BaseStep {
     pub(crate) doc: DocId,
     /// The base to bring back.
     pub(crate) base: SavedBase,
-    /// If set, it comes back only while the base is still the one that began at this revision: a document saved or
-    /// read since the merge was undone keeps that base when the merge is redone.
+    /// If set, it comes back only while the base is of this reading or writing, also one that other steps brought
+    /// back meanwhile: a document saved or read since the merge was undone keeps that base when the merge is redone.
     pub(crate) unless_newer: Option<Revision>,
 }
 
@@ -144,8 +146,9 @@ impl Entry {
             .commands
             .iter()
             .flat_map(Command::written_documents)
-            // A step may change a text and leave the model as it was.
+            // A step may change a text and leave the model as it was, and a merge only the base.
             .chain(restore.text.iter().map(|step| step.doc))
+            .chain(restore.base.iter().map(|step| step.doc))
             .collect();
         Entry {
             inverse,

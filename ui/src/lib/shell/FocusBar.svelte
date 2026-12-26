@@ -26,16 +26,14 @@
     {#if tab && tab.target.type !== "file"}<ViewToggle {ws} {tab} />{/if}
     {#if entries.length > 0}
       <Popup {entries} label={t("focus-actions")}>
-        {#snippet button({ open, toggle })}
+        {#snippet button({ open, trigger })}
           <button
             type="button"
             class="ib sm"
             class:on={open}
             title={t("focus-actions")}
             aria-label={t("focus-actions")}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onclick={toggle}>{@html icons.dotsVertical}</button
+            {...trigger}>{@html icons.dotsVertical}</button
           >
         {/snippet}
       </Popup>

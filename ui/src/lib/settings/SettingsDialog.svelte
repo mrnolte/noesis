@@ -280,13 +280,6 @@
     overscroll-behavior: none;
     padding: 14px 22px 20px;
   }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-  }
   h2 {
     display: flex;
     flex-wrap: wrap;

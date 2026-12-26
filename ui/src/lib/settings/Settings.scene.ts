@@ -8,7 +8,6 @@ import { CATALOG, PAGES, SCHEMA } from "../../test/settings";
 import type { SettingEntryDto, SettingLayer, SettingsStateDto, SettingValueDto, SuppressionDto } from "../api/bindings";
 import { foreign, msg } from "../i18n/i18n.svelte";
 import { type Look, LOOKS, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
-import { knownGap } from "../../test/known";
 import { Workspace } from "../shell/workspace.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
 
@@ -366,6 +365,6 @@ test("the_switch_of_an_option_does_not_cover_its_choices_in_a_small_dialog", asy
   await dialogOn(look, "formatting", stateOf({}, {}, null), PAGES, [], async () => {
     const content = document.querySelector<HTMLElement>("[role=dialog] .content")!;
     await settled();
-    await knownGap("wider than its room", () => expect(content.scrollWidth - content.clientWidth, "wider than its room").toBe(0));
+    expect(content.scrollWidth - content.clientWidth, "wider than its room").toBe(0);
   });
 });

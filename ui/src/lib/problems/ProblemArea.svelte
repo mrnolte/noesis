@@ -15,6 +15,9 @@
   import { icons } from "../icons";
   import LearnMore from "../LearnMore.svelte";
   import Tokens from "../row/Tokens.svelte";
+  import type { MenuEntry } from "../shell/menu";
+  import Note from "../shell/Note.svelte";
+  import Popup from "../shell/Popup.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
   import { relatedLabel, relatedPlaces } from "./place";
   import { openLocation } from "./navigate";
@@ -44,7 +47,6 @@
 
   let diagnostics: Diagnostic[] = $state([]);
   let all = $state(false);
-  let menu = $state(false);
   /** The chosen fix by its name: it stays chosen when the fixes before it change. Once it is gone none is, so that Enter
    *  never applies the one that took its place. */
   let chosen: string | null = $state(null);
@@ -134,7 +136,8 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (!pinned) return;
+    // What the open menu took is its own.
+    if (!pinned || event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -157,6 +160,24 @@
   }
 
   const first = $derived(diagnostics[0]);
+
+  const suppressing = $derived.by<MenuEntry[]>(() => {
+    if (!first) return [];
+    const entry = (label: string, run: () => void): MenuEntry => ({
+      kind: "item",
+      label,
+      run: () => {
+        onclose?.();
+        run();
+      },
+    });
+    return [
+      ...(first.suppressible ? [entry(t("action-suppress-here"), () => void suppress(ws, first, "Here"))] : []),
+      entry(t("action-suppress-in-file"), () => void suppress(ws, first, "File")),
+      entry(t("action-disable-this-rule", { rule: first.rule }), () => void switchRuleOff(ws, first)),
+      entry(t("action-edit-rule"), () => ws.editRule(first.rule)),
+    ];
+  });
 </script>
 
 {#if diagnostics.length > 0}
@@ -190,7 +211,7 @@
                   <div class="pv">
                     {#each side.removed as tokens, i (i)}<div class="l rm"><span>−</span><Tokens {tokens} /></div>{/each}
                     {#each side.added as tokens, i (i)}<div class="l ad"><span>+</span><Tokens {tokens} /></div>{/each}
-                    {#each side.warnings as warning, i (i)}<div class="warned"><Message text={warning} /></div>{/each}
+                    {#each side.warnings as warning, i (i)}<Note kind="warn"><Message text={warning} /></Note>{/each}
                   </div>
                 {/if}
               </li>
@@ -209,19 +230,11 @@
     <div class="pf">
       <!-- Suppressions and rules live in the project settings; a single file has none. -->
       {#if hasProjectSettings(ws)}
-        <span class="sup">
-          <button type="button" class="sbtn" aria-expanded={menu} onclick={() => (menu = !menu)}>{t("problems-suppress")}</button>
-          {#if menu && first}
-            <div class="smenu" role="menu">
-              {#if first.suppressible}
-                <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "Here"); }}>{t("action-suppress-here")}</button>
-              {/if}
-              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "File"); }}>{t("action-suppress-in-file")}</button>
-              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void switchRuleOff(ws, first); }}>{t("action-disable-this-rule", { rule: first.rule })}</button>
-              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); ws.editRule(first.rule); }}>{t("action-edit-rule")}</button>
-            </div>
-          {/if}
-        </span>
+        <Popup entries={suppressing} label={t("problems-suppress")}>
+          {#snippet button({ trigger })}
+            <button type="button" class="sbtn" {...trigger}>{t("problems-suppress")}</button>
+          {/snippet}
+        </Popup>
       {/if}
       <span class="keys">{position
           ? t("problems-at", { at: position.n, count: position.of, key: actionKey(nextProblem) })
@@ -349,8 +362,7 @@
     color: var(--diff-added);
     font-weight: 600;
   }
-  .warned {
-    color: var(--warning-text);
+  .pv :global(.note) {
     font-family: var(--font-ui);
   }
   .more {
@@ -372,9 +384,6 @@
     font-size: var(--size-small);
     color: var(--text-faint);
   }
-  .sup {
-    position: relative;
-  }
   .sbtn {
     padding: 0 4px;
     border: 0;
@@ -383,34 +392,6 @@
     color: var(--link);
     font: inherit;
     cursor: pointer;
-  }
-  .smenu {
-    position: absolute;
-    left: 0;
-    bottom: 100%;
-    z-index: 1;
-    display: flex;
-    flex-direction: column;
-    min-width: 180px;
-    padding: 4px;
-    border: 1px solid var(--border-popup);
-    border-radius: var(--radius-popup);
-    background: var(--bg-popup);
-    box-shadow: var(--shadow-menu);
-  }
-  .smenu button {
-    padding: 3px 8px;
-    border: 0;
-    border-radius: var(--radius-control);
-    background: none;
-    color: var(--text);
-    font: inherit;
-    text-align: left;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .smenu button:hover {
-    background: var(--hover-tint);
   }
   .x {
     position: absolute;

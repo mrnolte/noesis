@@ -61,7 +61,7 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
       "lib/settings/ListEditor.svelte": [":is(input, select, button):not(:disabled)"],
       "lib/settings/SettingRow.svelte": ["{}-says {}-about"],
       "lib/shell/EditorArea.svelte": ["translate({}px, {}px)"],
-      "lib/shell/modal.ts": ["button, [href], input:not([type='hidden']), select, textarea, [tabindex]:not([tabindex='-1'])"],
+      "lib/shell/tabbable.ts": ["button, [href], input:not([type='hidden']), select, textarea, [tabindex]:not([tabindex='-1'])"],
       "lib/source/SourceEditor.svelte": ['<span class="od"></span>', "ont {} ref cm-tag"],
       "lib/source/theme.ts": ["{}px 0 28px"],
       "lib/view/tables.svelte.ts": ["minmax({}px, {}fr)"],

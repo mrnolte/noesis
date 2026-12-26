@@ -202,8 +202,10 @@
   .set {
     padding: 7px 0;
   }
+  /* In a narrow dialog what sets the layer goes below the control. */
   .line {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: 10px;
     min-height: 26px;
@@ -226,9 +228,12 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    flex: 1;
+    flex: 1 1 160px;
     min-width: 0;
     padding-top: 3px;
+  }
+  .radios .check {
+    flex: none;
   }
   .check input {
     flex: none;
@@ -238,14 +243,14 @@
     accent-color: var(--accent);
   }
   .radios {
-    flex: 1;
+    flex: 1 1 160px;
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
   .field {
-    flex: 1;
+    flex: 1 1 160px;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -262,7 +267,7 @@
     border-color: var(--error);
   }
   select.in {
-    flex: 1;
+    flex: 1 1 160px;
     max-width: 320px;
   }
   .unit {

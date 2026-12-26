@@ -8,7 +8,8 @@
   import { bones, top, type Shape } from "./skeleton";
   import { t } from "../i18n/i18n.svelte";
 
-  let { shape, delay = 300 }: { shape: Shape; delay?: number } = $props();
+  /** `quiet`: what waits is said elsewhere already. */
+  let { shape, delay = 300, quiet = false }: { shape: Shape; delay?: number; quiet?: boolean } = $props();
 
   const still = motion() === 0;
   let waited = $state(false);
@@ -18,19 +19,25 @@
     const timer = setTimeout(() => (waited = true), delay);
     return () => clearTimeout(timer);
   });
+  // Said once the region is there: only what comes into it is read out.
+  let said = $state(false);
+  $effect(() => {
+    if (shown) said = true;
+  });
 </script>
 
 <div
   class="skeleton"
   class:shown
   class:late={delay > 0}
-  aria-busy="true"
-  role="img"
-  aria-label={t("loading")}
+  role={quiet ? undefined : "status"}
+  aria-label={quiet ? undefined : t("loading")}
+  aria-hidden={quiet}
   style:padding-top="{top(shape)}px"
 >
+  <span class="sr">{#if said}{t("loading")}{/if}</span>
   {#each bones(shape) as bone, i (i)}
-    <div class="b {bone.type}" style:height="{bone.height}px" data-bone={bone.type}>
+    <div class="b {bone.type}" aria-hidden="true" style:height="{bone.height}px" data-bone={bone.type}>
       <span class="bone" class:still style:width="{bone.width}%"></span>
     </div>
   {/each}

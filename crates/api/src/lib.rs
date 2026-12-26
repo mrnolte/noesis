@@ -83,6 +83,7 @@ pub use message::{Arg, Language, Message, Segment, foreign};
 pub use model::{AxiomId, DocId, Format, MissingDeclarations, ReadBack};
 pub use names::{default_project_name, project_display_name};
 pub use project::{CloseOptions, DocumentInfo, DocumentRecord, OpenOptions, Origin, Project};
+pub use refusal::system_error;
 pub use reload::{ReloadOptions, ReloadReport};
 /// The absolute, normalized form of a path, as the core names project folders.
 pub use resolver::absolute as absolute_path;

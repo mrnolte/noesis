@@ -15,9 +15,9 @@
 </script>
 
 <Popup {entries} label={t("filter-options")} width={300}>
-  {#snippet button({ open, toggle })}
+  {#snippet button({ open, trigger })}
     <span class="pill fchip" class:on={open} role="status">
-      <button type="button" class="fmain" {title} aria-label={t("filter-change", { what: label })} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
+      <button type="button" class="fmain" {title} aria-label={t("filter-change", { what: label })} {...trigger}>
         <span class="fi" aria-hidden="true">{@html icons.funnel}</span><span class="fl">{label}</span>{#if detail}<span class="fd">{detail}</span>{/if}
       </button>
       {#if onclear}<button type="button" class="fx" aria-label={t("show-everything")} title={t("show-everything")} onclick={onclear}>{@html icons.x}</button>{/if}

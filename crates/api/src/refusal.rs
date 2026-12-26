@@ -1,5 +1,6 @@
-//! What the errors of the crates below say to the user: one message for each of their variants. What the system, a
-//! parser or a writer says stays in its own words.
+//! What the errors of the crates below say to the user: one message for each of their variants. What a parser or a
+//! writer says stays in its own words, and what the system says where it is none of its usual reasons
+//! ([`system_error`]).
 
 use std::fmt::Display;
 use std::io;
@@ -51,8 +52,34 @@ fn id(shown: impl Display) -> Arg {
     Arg::text(shown.to_string())
 }
 
+/// Why the system refused something, in the language of the app: its own words are in the language of the system.
+pub fn system_error(err: &io::Error) -> Message {
+    use io::ErrorKind as K;
+    if cfg!(windows) {
+        match err.raw_os_error() {
+            // Another program has the file open, or a part of it locked.
+            Some(32 | 33) => return msg!("system-in-use"),
+            // No such drive, network path or share; the kind would say that the file does not exist.
+            Some(15 | 53 | 67) => return msg!("system-unreachable"),
+            _ => {}
+        }
+    }
+    match err.kind() {
+        K::NotFound => msg!("system-not-found"),
+        K::PermissionDenied => msg!("system-denied"),
+        K::StorageFull => msg!("system-full"),
+        K::ReadOnlyFilesystem => msg!("system-read-only"),
+        K::NotADirectory => msg!("system-no-folder"),
+        _ => foreign(err.to_string()),
+    }
+}
+
 pub(crate) fn io(path: &Utf8Path, err: &io::Error) -> Message {
-    msg!("error-io", file = file(path), why = same(id(err)))
+    msg!(
+        "error-io",
+        file = file(path),
+        why = message(system_error(err))
+    )
 }
 
 pub(crate) fn open(err: &OpenError) -> Message {
@@ -61,7 +88,7 @@ pub(crate) fn open(err: &OpenError) -> Message {
             msg!(
                 "error-open",
                 file = file(path.clone()),
-                why = same(id(source))
+                why = message(system_error(source))
             )
         }
         OpenError::NoCacheFolder => msg!("error-no-cache-folder"),
@@ -250,7 +277,11 @@ pub(crate) fn save(err: &SaveError) -> Message {
         }
         SaveError::ExternallyDeleted { path } => msg!("save-deleted", file = file(path.clone())),
         SaveError::Io { path, source } => {
-            msg!("save-io", file = file(path.clone()), why = same(id(source)))
+            msg!(
+                "save-io",
+                file = file(path.clone()),
+                why = message(system_error(source))
+            )
         }
     }
 }
@@ -842,6 +873,39 @@ mod tests {
             let shown = refused(err);
             assert!(shown.contains(words), "{shown}");
         }
+    }
+
+    #[test]
+    fn a_project_that_is_gone_says_so_in_the_language_of_the_app() {
+        let open = |source: io::Error| {
+            super::open(&OpenError::Io {
+                path: "/p/gone".into(),
+                source,
+            })
+        };
+        // As the system reports it, with words of its own.
+        let gone = open(io::Error::from_raw_os_error(2));
+        assert_eq!(gone.english(), "Cannot open /p/gone: it does not exist");
+        assert_eq!(
+            german(&gone),
+            "/p/gone lässt sich nicht öffnen: das gibt es nicht"
+        );
+        #[cfg(windows)]
+        for (code, why) in [
+            (3, "it does not exist"),
+            (15, "the drive or network folder cannot be reached"),
+            (32, "another program is using it"),
+            (53, "the drive or network folder cannot be reached"),
+            (67, "the drive or network folder cannot be reached"),
+        ] {
+            assert_eq!(
+                open(io::Error::from_raw_os_error(code)).english(),
+                format!("Cannot open /p/gone: {why}")
+            );
+        }
+        // What has no words here keeps those of the system.
+        let other = open(io::Error::other("the drive hums"));
+        assert_eq!(other.english(), "Cannot open /p/gone: the drive hums");
     }
 
     #[test]

@@ -369,7 +369,7 @@
   <div class="ttools">
     {#if hiddenCount > 0}
       <Popup entries={overflow} label={t("tabs-hidden")}>
-        {#snippet button({ open, toggle })}
+        {#snippet button({ open, trigger })}
           <button
             type="button"
             class="ib sm"
@@ -377,9 +377,7 @@
             data-menu-button="hidden-tabs"
             title={t("tabs-hidden")}
             aria-label={t("tabs-hidden")}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onclick={toggle}>{@html icons.caretDown}</button
+            {...trigger}>{@html icons.caretDown}</button
           >
         {/snippet}
       </Popup>
@@ -389,16 +387,14 @@
         <ViewToggle {ws} tab={active} />
       {/if}
       <Popup entries={actions} label={t("tabs-actions")} width={300}>
-        {#snippet button({ open, toggle })}
+        {#snippet button({ open, trigger })}
           <button
             type="button"
             class="ib sm"
             class:on={open}
             title={t("tabs-actions")}
             aria-label={t("tabs-actions")}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onclick={toggle}>{@html icons.dotsVertical}</button
+            {...trigger}>{@html icons.dotsVertical}</button
           >
         {/snippet}
       </Popup>

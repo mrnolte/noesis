@@ -762,6 +762,49 @@ fn unreadable_entry_is_reported() {
         added[0].skipped[0].reason,
         api::files::SkipReason::Unreadable
     );
+    let detail = added[0].skipped[0].detail.as_ref().map(|d| d.english());
+    assert_eq!(detail.as_deref(), Some("it does not exist"));
+}
+
+/// The words of the system would be in its language, not in that of the app.
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_holds_is_said_to_be_in_use() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let hold = |path: &camino::Utf8Path| {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).share_mode(0);
+        options.open(path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    folder.write("pack/one.txt", "old");
+    let outside = common::folder();
+    outside.write("pack/one.txt", "one");
+    outside.write("two.txt", "two");
+
+    let target = hold(&folder.path.join("pack/one.txt"));
+    let added = core
+        .add_files(
+            &[source(&outside.path.join("pack"), CopyPolicy::Replace)],
+            "",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(target);
+    let [skipped] = &added[0].skipped[..] else {
+        panic!("{added:?}")
+    };
+    assert_eq!(skipped.reason, api::files::SkipReason::Unreadable);
+    let detail = skipped.detail.as_ref().map(|d| d.english());
+    assert_eq!(detail.as_deref(), Some("another program is using it"));
+
+    let two = outside.path.join("two.txt");
+    let _held = hold(&two);
+    let refused = core.add_files(&[source(&two, CopyPolicy::KeepBoth)], "");
+    let refused = refused.err().unwrap_or_else(|| panic!("copied"));
+    assert!(
+        refused.to_string().contains("another program is using it"),
+        "{refused}"
+    );
 }
 
 #[test]

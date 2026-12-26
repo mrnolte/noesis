@@ -198,8 +198,8 @@
       </div>
     </div>
     <Popup entries={menu} label={t("tool-options", { name: title })} width={300}>
-      {#snippet button({ open, toggle })}
-        <button type="button" class="ib sm" data-menu-button={id} aria-label={t("tool-options", { name: title })} title={t("button-options")} aria-expanded={open} onclick={toggle}
+      {#snippet button({ trigger })}
+        <button type="button" class="ib sm" data-menu-button={id} aria-label={t("tool-options", { name: title })} title={t("button-options")} {...trigger}
           >{@html icons.dotsVertical}</button
         >
       {/snippet}

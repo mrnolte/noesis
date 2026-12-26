@@ -10,6 +10,7 @@
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
   import Note from "./Note.svelte";
+  import Notes from "./Notes.svelte";
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
   import { around, GAP, t, worded } from "../i18n/i18n.svelte";
@@ -123,10 +124,12 @@
     {/if}
     {#if preview}
       <div class="sum">{summary}</div>
-      {#if checked.renewed}<Note kind="warn" small>{t("dialog-move-changed")}</Note>{/if}
-      {#each preview.checks as check, i (i)}
-        <Note kind={check.blocker ? "error" : "warn"} small>{worded(check.message)}</Note>
-      {/each}
+      <Notes>
+        {#if checked.renewed}<Note kind="warn" small>{t("dialog-move-changed")}</Note>{/if}
+        {#each preview.checks as check, i (i)}
+          <Note kind={check.blocker ? "error" : "warn"} small>{worded(check.message)}</Note>
+        {/each}
+      </Notes>
       {#if preview.axioms.length > 0}
         <button type="button" class="more" aria-expanded={details} onclick={() => (details = !details)}>{details ? t("move-hide-axioms") : t("move-show-axioms")}</button>
         {#if details}

@@ -13,10 +13,16 @@
   }
 
   /** Where a menu stands: at the pointer `point`, or (from the keyboard, `null`) below the start of `focused`. */
-  export function menuAt(point: { x: number; y: number } | null, focused: Element | null): { left: number; top: number; keyboard: boolean } {
+  export function menuAt(point: { x: number; y: number } | null, focused: Element | null): Pick<OpenMenu, "left" | "top" | "keyboard"> {
     if (point) return { left: point.x, top: point.y, keyboard: false };
     const rect = focused?.getBoundingClientRect();
     return { left: (rect?.left ?? 0) + 16, top: rect?.bottom ?? 0, keyboard: true };
+  }
+
+  /** Where the menu of the button stands that `press` pressed: at the pointer, or at the button if a key did it, which
+   *  counts no clicks. */
+  export function menuOf(press: MouseEvent): Pick<OpenMenu, "left" | "top" | "keyboard"> {
+    return menuAt(press.detail === 0 ? null : { x: press.clientX, y: press.clientY }, press.currentTarget as Element);
   }
 </script>
 
@@ -24,15 +30,16 @@
   import { onMount, untrack } from "svelte";
   import { language } from "../i18n/i18n.svelte";
   import MenuList from "./MenuList.svelte";
+  import { rememberFocus } from "./tabbable";
 
   let { menu, onclose, minWidth = 200 }: { menu: OpenMenu; onclose: () => void; minWidth?: number } = $props();
 
-  // Where the focus goes back to; read before the first entry takes it.
-  const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  // Read before the first entry takes the focus.
+  const giveBack = rememberFocus();
 
   function close() {
     onclose();
-    if (back?.isConnected) back.focus({ preventScroll: true });
+    giveBack();
   }
 
   // The entries were worded when the menu opened and would stay in that language, so another language closes it.

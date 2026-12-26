@@ -13,7 +13,6 @@ import StatusBar from "./lib/shell/StatusBar.svelte";
 import { Workspace } from "./lib/shell/workspace.svelte";
 import Skeleton from "./lib/view/Skeleton.svelte";
 import { cleanUp, mountTest, until } from "./test/helpers";
-import { knownGap } from "./test/known";
 
 const stops: (() => void)[] = [];
 afterEach(() => cleanUp({ afterUnmount: () => stops.splice(0).forEach((stop) => stop()) }));
@@ -66,7 +65,7 @@ test.each(DIALOGS)("what_a_dialog_refuses_is_told_while_typing: %s", async (_, d
   name.value = "Machine";
   name.dispatchEvent(new Event("input", { bubbles: true }));
   await until(() => showing(REFUSED) !== undefined, 10);
-  await knownGap("told: the refusal", () => expect(told(showing(REFUSED)!), "told: the refusal").toBe(true));
+  expect(told(showing(REFUSED)!), "told: the refusal").toBe(true);
 });
 
 test("an_error_and_the_keys_of_a_field_are_told", async () => {
@@ -78,12 +77,12 @@ test("an_error_and_the_keys_of_a_field_are_told", async () => {
   const field = document.querySelector<HTMLElement>("[contenteditable]")!;
   const hint = document.querySelector(".edhint")!;
   expect(hint.textContent?.trim()).not.toBe("");
-  await knownGap("told: the keys", () => expect(told(hint), "told: the keys").toBe(true));
+  expect(told(hint), "told: the keys").toBe(true);
   field.textContent = "new";
   field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   await until(() => showing(REFUSED) !== undefined);
   expect(field.getAttribute("aria-invalid")).toBe("true");
-  await knownGap("told: the error", () => expect(told(showing(REFUSED)!), "told: the error").toBe(true));
+  expect(told(showing(REFUSED)!), "told: the error").toBe(true);
 });
 
 test("a_task_that_begins_is_told", async () => {
@@ -95,12 +94,13 @@ test("a_task_that_begins_is_told", async () => {
   ws.tasks = [task];
   flushSync();
   expect(showing("Load go.owl")).toBeDefined();
-  await knownGap("told: the task", () => expect(told(showing("Load go.owl")!), "told: the task").toBe(true));
+  expect(told(showing("Load go.owl")!), "told: the task").toBe(true);
 });
 
 test("that_a_view_loads_is_told", async () => {
   mountTest(Skeleton, { target: document.body, props: { shape: "entity", delay: 0 } });
   const loading = document.querySelector('[aria-label="Loading"]')!;
   expect(loading).not.toBeNull();
-  await knownGap("told: loading", () => expect(told(loading), "told: loading").toBe(true));
+  expect(told(loading), "told: loading").toBe(true);
+  await until(() => loading.textContent?.trim() === "Loading");
 });

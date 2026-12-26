@@ -360,6 +360,94 @@ fn the_base_of_a_merge_goes_and_comes_back_with_its_step() {
     }
 }
 
+/// Undone and redone together, each merge has the file it took as its base again: nobody asks about it once more.
+#[test]
+fn the_bases_of_two_merges_come_back_with_their_steps() {
+    let (mut writer, a, _, _) = writer();
+    apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc: a,
+            component: declare_class("X"),
+        }],
+    );
+    let base = version(&writer, a).file().clone();
+    let first = file("Declaration(Class(:C))\n");
+    let second = file("Declaration(Class(:C))\nDeclaration(Class(:E))\n");
+    let files = [first.file.clone(), second.file.clone()];
+    merge(&mut writer, a, first);
+    merge(&mut writer, a, second);
+    let saved = |writer: &Writer| {
+        let saved = writer.saved_version(a).unwrap_or_else(|| panic!("no base"));
+        saved.version().file().clone()
+    };
+    for round in 0..2 {
+        for expected in [&files[0], &base] {
+            writer.undo().unwrap_or_else(|r| panic!("{r}"));
+            assert_eq!(&saved(&writer), expected, "undone, round {round}");
+        }
+        for expected in &files {
+            writer.redo().unwrap_or_else(|r| panic!("{r}"));
+            assert_eq!(&saved(&writer), expected, "redone, round {round}");
+            assert_eq!(version(&writer, a).file(), expected, "round {round}");
+        }
+    }
+    // Saved since the merges were undone: that file stays the base.
+    for _ in 0..2 {
+        writer.undo().unwrap_or_else(|r| panic!("{r}"));
+    }
+    let (snapshot, sources) = writer.snapshots().latest_with_sources();
+    let options = commands::save::SaveOptions {
+        allow_rewrite: true,
+        ..Default::default()
+    };
+    let job = commands::save::prepare(&snapshot, &sources, a, &options, &[])
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("nothing to save"));
+    let written = FileState::of(&job.bytes);
+    assert_eq!(
+        writer.mark_saved(&job, written.clone()),
+        SaveRecord::Recorded
+    );
+    for _ in 0..2 {
+        writer.redo().unwrap_or_else(|r| panic!("{r}"));
+        assert_eq!(version(&writer, a).file(), &written);
+    }
+}
+
+/// A merge that changes nothing in the document changes its base all the same: that is a step of its own.
+#[test]
+fn the_base_of_a_merge_that_changes_nothing_goes_and_comes_back_with_a_step() {
+    let (mut writer, a, _, _) = writer();
+    let component = declare_class("X");
+    apply(
+        &mut writer,
+        vec![Command::AddComponent { doc: a, component }],
+    );
+    let base = version(&writer, a).file().clone();
+    let same = "Declaration(Class(:C))\nDeclaration(Class(:X))\n";
+    // First the file gets what the document has; then a merge of a file that says it once more.
+    merge(&mut writer, a, file(same));
+    let first = version(&writer, a).file().clone();
+    let steps = writer.undo_state().undo_len;
+    let content = comps(&writer, a);
+    let again = file(&format!("{same}Declaration(Class(:X))\n"));
+    let theirs = again.file.clone();
+    merge(&mut writer, a, again);
+    assert_eq!(comps(&writer, a), content);
+    assert_eq!(writer.undo_state().undo_len, steps + 1);
+    for _ in 0..2 {
+        writer.undo().unwrap_or_else(|r| panic!("{r}"));
+        assert_eq!(version(&writer, a).file(), &first);
+        writer.redo().unwrap_or_else(|r| panic!("{r}"));
+        assert_eq!(version(&writer, a).file(), &theirs);
+        assert_eq!(comps(&writer, a), content);
+    }
+    assert_ne!(first, base);
+    // Another program's change to the file takes the step along like any other of the document.
+    assert_eq!(writer.forget_undo(&BTreeSet::from([a])), steps + 1);
+}
+
 #[test]
 fn merge_on_a_changed_base_is_stale() {
     let (mut writer, a, _, _) = writer();
@@ -863,6 +951,69 @@ fn a_merge_names_a_comment_an_own_change_had_taken_out_already() {
             &writer,
             &compared_text(&writer, doc, format, &text("old", sample.d)),
         );
+        apply_plan(&mut writer, &plan);
+        let merged = text_of(&writer, doc);
+        assert!(has(&writer, doc, &label_of("A", "new")), "{format}");
+        if merged.contains(&comment) {
+            assert!(plan.lost().is_empty(), "{format}: {:?}", plan.lost());
+        } else {
+            assert_eq!(plan.lost(), [comment], "{format}\n{merged}");
+            dropped += 1;
+        }
+    }
+    assert!(dropped > 0, "no format drops the comment");
+}
+
+/// The same words elsewhere in the text do not stand for the comment that goes.
+#[test]
+fn a_merge_names_one_of_two_equal_comments_that_goes_with_an_own_change() {
+    let mut dropped = 0;
+    for sample in &SAMPLES {
+        let format = sample.format;
+        let line = sample.comment("check with Graz");
+        let comment = line.trim().to_owned();
+        let text = |label: &str, more: &str| {
+            sample.file(&[
+                &sample.labelled("A", label, "check with Graz"),
+                &line,
+                sample.b,
+                more,
+            ])
+        };
+        for theirs in [text("old", sample.d), text("other", "")] {
+            let mut writer = Writer::new();
+            let doc = read_document(&mut writer, format, &text("old", ""));
+            relabel(&mut writer, doc, "A", "old", "new");
+            let plan = plan(&writer, &compared_text(&writer, doc, format, &theirs));
+            apply_plan(&mut writer, &plan);
+            let merged = text_of(&writer, doc);
+            if merged.matches(&comment).count() == 2 {
+                assert!(plan.lost().is_empty(), "{format}: {:?}", plan.lost());
+            } else {
+                assert_eq!(plan.lost(), [&*comment], "{format}\n{merged}");
+                dropped += 1;
+            }
+        }
+    }
+    assert!(dropped > 0, "no format drops the comment");
+}
+
+/// Removed and added again with another value, an axiom is changed as well as one replaced in place.
+#[test]
+fn a_merge_names_a_comment_of_an_axiom_removed_and_added_again() {
+    let mut dropped = 0;
+    for sample in &SAMPLES {
+        let format = sample.format;
+        let comment = sample.comment("check with Graz").trim().to_owned();
+        let labelled = sample.labelled("A", "old", "check with Graz");
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, &sample.file(&[&labelled]));
+        let id = key_of(&writer.snapshot(), doc, &label_of("A", "old"));
+        apply(&mut writer, vec![Command::RemoveComponent { id }]);
+        let component = label_of("A", "new");
+        apply(&mut writer, vec![Command::AddComponent { doc, component }]);
+        let theirs = sample.file(&[&labelled, sample.d]);
+        let plan = plan(&writer, &compared_text(&writer, doc, format, &theirs));
         apply_plan(&mut writer, &plan);
         let merged = text_of(&writer, doc);
         assert!(has(&writer, doc, &label_of("A", "new")), "{format}");

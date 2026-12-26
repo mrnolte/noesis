@@ -153,7 +153,7 @@ describe("problems tool", () => {
     // The editor is split: a text of a.ttl on the right; both are in the foreground.
     ws.openToTheRight({ type: "file", path: "a.ttl" }, "a.ttl", "File");
     await tick();
-    const button = document.querySelector<HTMLButtonElement>('button[aria-label="Automatically Filter by the Foreground Tabs"]');
+    const button = document.querySelector<HTMLButtonElement>('button[aria-label="Filter by the Foreground Tabs"]');
     expect(button?.getAttribute("aria-pressed")).toBe("false");
     button?.click();
     await until(() => document.querySelectorAll(".grp").length === 2);
@@ -174,7 +174,7 @@ describe("problems tool", () => {
     ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
     ws.openToTheRight({ type: "entity", iri: "http://e/Asset" }, "Asset", "Class");
     await tick();
-    document.querySelector<HTMLButtonElement>('button[aria-label="Automatically Filter by the Foreground Tabs"]')?.click();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Filter by the Foreground Tabs"]')?.click();
     await until(() => document.querySelectorAll(".grp").length === 2);
     await until(() => document.querySelectorAll(".pr > .msg").length === 4);
     const keys = [...document.querySelectorAll<HTMLElement>(".item")].map((n) => n.dataset.key);

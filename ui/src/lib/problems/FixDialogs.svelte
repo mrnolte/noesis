@@ -8,6 +8,7 @@
   import { call, messageOf } from "../api/core";
   import { t, worded } from "../i18n/i18n.svelte";
   import Dialog from "../shell/Dialog.svelte";
+  import Note from "../shell/Note.svelte";
   import { DialogAction, type QuickfixRequest } from "../shell/dialogs.svelte";
   import { openDialogWords } from "../shell/opendialog";
   import Tokens from "../row/Tokens.svelte";
@@ -79,7 +80,7 @@
       {#if preview.removed.length === 0 && preview.added.length === 0 && preview.other.length === 0}
         <div class="note">{t("fix-no-axioms")}</div>
       {/if}
-      {#each preview.warnings as warning, i (i)}<div class="warned">{worded(warning)}</div>{/each}
+      {#each preview.warnings as warning, i (i)}<Note kind="warn"><span>{worded(warning)}</span></Note>{/each}
       {#if preview.files.length > 0}
         <div class="files">
           {#each preview.files as file (file)}
@@ -152,9 +153,6 @@
   }
   .note {
     color: var(--text-muted);
-  }
-  .warned {
-    color: var(--warning-text);
   }
   .files {
     display: flex;

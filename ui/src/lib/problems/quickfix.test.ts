@@ -149,8 +149,8 @@ describe("quick fixes", () => {
     const w = ws!;
     mountTest(ViewHost, { target: document.body, props: { ws: w, children: createRawSnippet(() => ({ render: () => "<main></main>" })) } });
     const running = runFix(w, diagnostic({ title: title("Create Inverse"), kind: { type: "Change", components: 0 } }), 0);
-    await until(() => document.querySelector(".warned") !== null);
-    expect(document.querySelector(".warned")?.textContent).toBe("isPartOf exists already");
+    await until(() => document.querySelector(".note.warn") !== null);
+    expect(document.querySelector(".note.warn")?.textContent?.trim()).toBe("isPartOf exists already");
     w.dialog.find("quickfixPreview")?.value.resolve(null);
     expect(await running).toBe(false);
   });

@@ -129,7 +129,7 @@ test("the_popup_of_a_problem_gives_the_focus_back_to_the_text", async () => {
   await until(b, () => b.execute((popup) => document.activeElement?.matches(popup) ?? false, POPUP), "the focus in the popup");
   await shortcut(b, [Key.Escape]);
   await b.$(POPUP).waitForExist({ timeout: 10_000, reverse: true });
-  await knownGap("the caret in the text again", () => until(b, () => inText(b), "the caret in the text again", 3_000));
+  await until(b, () => inText(b), "the caret in the text again", 3_000);
 });
 
 test("the_source_of_a_read_only_ontology_says_why_and_takes_no_key", async () => {

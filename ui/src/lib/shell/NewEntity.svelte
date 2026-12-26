@@ -16,10 +16,11 @@
   import Tokens from "../row/Tokens.svelte";
   import { badgeLetter, KIND_ORDER, kindLabel } from "../kinds";
   import { newEntityTitle } from "../tools/menus";
-  import { checkedInput } from "./checked.svelte";
+  import { checkedInput, onceChecked } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
   import Note from "./Note.svelte";
+  import Notes from "./Notes.svelte";
   import PickPopup from "./PickPopup.svelte";
   import type { NewEntityContext, Workspace } from "./workspace.svelte";
   import { around, GAP, oneOf, t, worded } from "../i18n/i18n.svelte";
@@ -28,6 +29,7 @@
 
   // svelte-ignore state_referenced_locally
   let kind = $state<EntityKindDto>(context.kind);
+  const id = $props.id();
   let name = $state("");
   /** The IRI the user wrote; `null` while it follows the name. */
   let edited = $state<string | null>(null);
@@ -120,9 +122,12 @@
     });
   }
 
+  // Also a warning stops it: nobody has read it yet.
+  const createOnceChecked = onceChecked(checked, () => ready && warnings.length === 0, () => void create());
+
 </script>
 
-<Dialog onsubmit={create} busy={action.busy} submitReady={ready} {title} {onclose}>
+<Dialog onsubmit={create} busy={action.busy} submitReady={ready} onearly={createOnceChecked} {title} {onclose}>
   {#snippet head()}
     {#if context.type === "below"}
       {@const [before, between, after] = around("kind-new-below-badged", { kind: oneOf(kind), badge: GAP, name: GAP })}
@@ -148,7 +153,7 @@
     {/if}
     <label class="field">
       <span class="lab">{t("new-name")}</span>
-      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" placeholder={t("new-name-hint")} aria-label={t("new-name")} />
+      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" placeholder={t("new-name-hint")} aria-label={t("new-name")} aria-describedby="{id}-notes" />
     </label>
     <div class="field">
       <span class="lab">{t("iri")}</span>
@@ -172,13 +177,15 @@
         class="pick"
         aria-expanded={choosing}
         aria-haspopup="listbox"
+        id="{id}-pick"
         aria-label={t("ontology-target")}
+        aria-labelledby="{id}-pick {id}-chosen"
         bind:this={pickAnchor}
         title={t("new-choose")}
         disabled={ontologies.length === 0}
         onclick={() => (choosing = !choosing)}
-        >{#if target !== null && target !== undefined}<span class="od {ws.tagClass(target)}"></span><span class="ont strong">{docName(target)}</span>
-          {#if target === ws.current}<span class="muted">{t("new-current")}</span>{/if}{:else}<span class="muted">{t(ws.current === null ? "new-no-current" : "new-choose")}</span>{/if}<span class="car"
+        ><span class="chosen" id="{id}-chosen">{#if target !== null && target !== undefined}<span class="od {ws.tagClass(target)}"></span><span class="ont strong">{docName(target)}</span>
+          {#if target === ws.current}<span class="muted">{t("new-current")}</span>{/if}{:else}<span class="muted">{t(ws.current === null ? "new-no-current" : "new-choose")}</span>{/if}</span><span class="car"
           >{@html icons.caretDown}</span
         ></button
       >
@@ -216,9 +223,11 @@
         {/if}
       </div>
     {/if}
-    {#if checked.renewed}<Note kind="warn" small>{t("dialog-make-changed")}</Note>{/if}
-    {#each shownBlockers as check, i (i)}<Note kind="error" small>{worded(check.message)}</Note>{/each}
-    {#each warnings as check, i (i)}<Note kind="warn" small>{worded(check.message)}</Note>{/each}
+    <Notes id="{id}-notes">
+      {#if checked.renewed}<Note kind="warn" small>{t("dialog-make-changed")}</Note>{/if}
+      {#each shownBlockers as check, i (i)}<Note kind="error" small>{worded(check.message)}</Note>{/each}
+      {#each warnings as check, i (i)}<Note kind="warn" small>{worded(check.message)}</Note>{/each}
+    </Notes>
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
@@ -346,6 +355,9 @@
     color: inherit;
     font: inherit;
     cursor: pointer;
+  }
+  .chosen {
+    display: contents;
   }
   .pick:hover:not(:disabled) {
     background: var(--hover-tint);

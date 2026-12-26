@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AddSource, ExternalDrop, PathInfo, SkippedEntry } from "../api/bindings";
 import { dragging } from "../drag/drag.svelte";
 import { shownAt } from "../fixtures";
-import { worded } from "../i18n/i18n.svelte";
+import { msg, worded } from "../i18n/i18n.svelte";
 import { Workspace } from "./workspace.svelte";
 import { editorItems, FileDrops, folderUnder } from "./filedrops.svelte";
 import type { TabDrop } from "./tabdrop";
@@ -268,7 +268,7 @@ describe("files from the Explorer", () => {
     const core = new Core();
     core.skipped.set("/far/pack", [
       { path: "/far/pack/loop", reason: "FolderLink", detail: null },
-      { path: "/far/pack/broken.txt", reason: "Unreadable", detail: "No such file" },
+      { path: "/far/pack/broken.txt", reason: "Unreadable", detail: msg("system-not-found") },
     ]);
     const { ws, drops, setElement } = setup(core);
     document.body.innerHTML = `

@@ -20,6 +20,7 @@
     title,
     onsubmit,
     submitReady = true,
+    onearly,
     busy = false,
     compact = false,
     wide = false,
@@ -31,6 +32,8 @@
     title: string;
     onsubmit?: () => void;
     submitReady?: boolean;
+    /** Enter while it is not ready. */
+    onearly?: () => void;
     busy?: boolean;
     compact?: boolean;
     /** Large, of one size whatever it shows; its content lays out the space itself. */
@@ -66,7 +69,9 @@
       !event.target.closest("button, textarea, select, a[href], [contenteditable]:not([contenteditable=false]), [role=listbox], [role=combobox]")
     ) {
       event.preventDefault();
-      if (!event.repeat && submitReady && !busy) onsubmit();
+      if (event.repeat || busy) return;
+      if (submitReady) onsubmit();
+      else onearly?.();
       return;
     }
     if (event.key === "Escape") {

@@ -357,24 +357,34 @@ impl External {
             .as_ref()
             .filter(|_| merged.is_some())
             .map_or_else(Vec::new, |base| {
-                let gone = without(&without(&theirs, &merged_comments), &own);
+                // Also one the own text has: the same words may stand there for another comment.
+                let gone = without(&theirs, &merged_comments);
                 if gone.is_empty() {
                     return gone;
                 }
                 let base = syntax::comments(mine.format(), &base.to_contiguous());
                 without(&gone, &without(&gone, &base))
             });
-        // An own change of an axiom wrote it anew and dropped the comment: the axiom has the key it had. A comment that
-        // went with its axiom, or from an axiom that is as it was, was given up.
+        // An own change of an axiom wrote it anew and dropped the comment: the axiom has the key it had, or another one
+        // was added in its place. A comment that went with its axiom, or from an axiom that is as it was, was given up.
         if let (false, Some(text)) = (both.is_empty(), &self.text) {
-            let rewritten = self
-                .base
-                .version
-                .store()
+            let base = self.base.version.store();
+            let own_places: HashSet<Place> = store
+                .by_kind(ComponentKind::OntologyAnnotation)
+                .chain(store.by_kind(ComponentKind::AnnotationAssertion))
+                .filter_map(|key| store.get(key))
+                .filter(|comp| base.find(comp).is_none())
+                .filter_map(place)
+                .collect();
+            let rewritten = base
                 .iter_shared()
-                .filter(|(key, old)| {
-                    let now = store.get_shared(*key);
-                    now.is_some_and(|now| !Arc::ptr_eq(now, old) && now != *old)
+                .filter(|(key, old)| match store.get_shared(*key) {
+                    Some(now) => !Arc::ptr_eq(now, old) && now != *old,
+                    None => {
+                        let mut same = store.logically_equal(&old.component);
+                        same.any(|key| store.get(key).is_some_and(|now| base.find(now).is_none()))
+                            || place(old).is_some_and(|place| own_places.contains(&place))
+                    }
                 });
             let blocks: BTreeSet<usize> = rewritten
                 .flat_map(|(key, _)| text.spans(key))

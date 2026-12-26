@@ -787,7 +787,12 @@ export class Workspace {
       const now = new Map(this.project?.documents.map((info) => [info.id, info.path.path]));
       const moved = event.documents_moved.filter((doc) => now.get(doc) !== paths.get(doc));
       // One that left the project meanwhile has no name any more, and nothing of it was applied.
-      const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])].filter((doc) => now.has(doc));
+      // One that came from the web Noesis fetched itself, for an import that is new; where another went at the same time,
+      // it may stand in for a file that is gone, which is a change from outside.
+      const alone = event.documents_removed.length === 0;
+      const web = this.project?.documents.filter((info) => alone && info.origin.type === "Web" && event.documents_added.includes(info.id));
+      const fetched = new Set(web?.map((info) => info.id));
+      const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])].filter((doc) => now.has(doc) && !fetched.has(doc));
       if (docs.length === 0 && event.undo_forgotten.length === 0) return;
       // Taken over silently (no unsaved changes) and the undo steps that went: said in the status bar.
       const named = (docs: number[]) => {

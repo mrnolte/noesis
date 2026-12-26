@@ -728,6 +728,83 @@ fn an_undone_merge_leaves_the_file_to_be_decided_about_again() {
     }
 }
 
+/// Whether „B SubClassOf A“ is in `doc`, and under which id.
+fn b_sub_a(core: &Core, doc: DocId) -> Option<model::AxiomId> {
+    let snapshot = core.snapshots().latest();
+    let document = snapshot.document(doc).unwrap_or_else(|| panic!("no {doc}"));
+    let mut ids = document
+        .store()
+        .iter()
+        .filter(|(_, comp)| format!("{comp:?}").contains("SubClassOf"))
+        .map(|(key, _)| model::AxiomId { doc, key });
+    ids.next()
+}
+
+/// Both sides removed the same axiom, so the merge changes nothing in the document. The own removal undone, the axiom
+/// is still one the file lost to another program: saving asks before it writes it back.
+#[test]
+fn a_merge_that_changes_nothing_can_be_undone_and_the_file_is_asked_about_again() {
+    let folder = project(&[("a.ttl", A_TTL)]);
+    let core = core();
+    let a = doc(&open(&core, &folder), "a.ttl");
+    let read_anew = || {
+        let other = Core::new().unwrap_or_else(|e| panic!("{e}"));
+        let a = doc(&open(&other, &folder), "a.ttl");
+        b_sub_a(&other, a).is_some()
+    };
+    // Another own change, so that the document has something to save all along.
+    change(&core, a);
+    let id = b_sub_a(&core, a).unwrap_or_else(|| panic!("no axiom"));
+    core.execute(TransactionDto {
+        label: api::foreign("Delete"),
+        commands: vec![CommandDto::RemoveComponent { id: id.into() }],
+        expected: latest(&core),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mine = text(&core, a);
+    let theirs: String = mine
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("@prefix ex:"))
+        .collect();
+    assert_ne!(mine, theirs);
+    let path = folder.write("a.ttl", &theirs);
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let merge = || {
+        let report = core
+            .merge_external(&[a], &[])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(report.merged.len(), 1, "{report:?}");
+        assert!(core.externally_changed().is_empty());
+    };
+    merge();
+    assert_eq!(text(&core, a), mine);
+
+    // Redone, nothing is to be decided; undone again, it is.
+    for _ in 0..2 {
+        core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(core.externally_changed(), vec![a]);
+        core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert!(b_sub_a(&core, a).is_some());
+        let refused = save(&core, &[a]);
+        assert_eq!(codes(&refused), [(a, SaveErrorCode::ExternallyChanged)]);
+        assert_eq!(folder.read("a.ttl"), theirs);
+        assert!(!read_anew());
+        core.redo().unwrap_or_else(|e| panic!("{e}"));
+        core.redo().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(text(&core, a), mine);
+        assert!(core.externally_changed().is_empty());
+    }
+
+    // Merged instead of overwritten, the removal of the other program counts.
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    merge();
+    assert!(b_sub_a(&core, a).is_none());
+    assert!(save(&core, &[a]).failed.is_empty());
+    assert!(!read_anew());
+}
+
 #[test]
 fn a_merge_into_a_format_written_anew_names_the_comments_of_the_file() {
     let owx = |class: &str, comment: &str| {
@@ -1891,14 +1968,14 @@ fn merge_says_why_a_file_did_not_read() {
             other => panic!("{other:?}"),
         }
     };
-    let gone = std::io::Error::from(std::io::ErrorKind::NotFound).to_string();
+    let gone = "it does not exist";
     let message = merge();
-    assert!(!message.contains(&gone), "{message}");
+    assert!(!message.contains(gone), "{message}");
     assert!(message.contains("cannot be read"), "{message}");
     assert_eq!(core.externally_changed(), vec![c]);
     assert!(dirty(&core, c));
     // A file that is gone is one.
     fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
     let message = merge();
-    assert!(message.contains(&gone), "{message}");
+    assert!(message.contains(gone), "{message}");
 }

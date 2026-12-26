@@ -156,11 +156,11 @@ describe("language tool window", () => {
     flushSync();
     expect(ws.languageUi.side).toBe("Closure");
     // Filtering by the foreground tabs is a filter like the others: a chip with what it leaves.
-    q('[aria-label="Automatically Filter by the Foreground Tabs"]')?.click();
+    q('[aria-label="Filter by the Foreground Tabs"]')?.click();
     await until(() => qa(".fchip .fl").some((e) => e.textContent === "Foreground Tabs"));
     // A toggle, and it looks pressed.
-    expect(q('[aria-label="Automatically Filter by the Foreground Tabs"]')?.classList.contains("on")).toBe(true);
-    expect(q('[aria-label="Automatically Filter by the Foreground Tabs"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(q('[aria-label="Filter by the Foreground Tabs"]')?.classList.contains("on")).toBe(true);
+    expect(q('[aria-label="Filter by the Foreground Tabs"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(asked.at(-1)?.filter).toMatchObject({ views: [] });
     expect(qa(".fchip").find((e) => e.textContent?.includes("Foreground Tabs"))?.textContent).toContain("0 of 1");
     expect(q(".hint")).toBeNull();

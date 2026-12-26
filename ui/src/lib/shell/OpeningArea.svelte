@@ -33,7 +33,7 @@
         {/each}
       </div>
     {/if}
-    <Skeleton shape="entity" delay={0} />
+    <Skeleton shape="entity" delay={0} quiet />
     <div class="card" role="status">
       <p>{t("opening-dots", { name })}</p>
       <div class="bar"><ProgressBar value={progress} label={t("opening", { name })} /></div>

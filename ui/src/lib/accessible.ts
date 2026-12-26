@@ -43,8 +43,6 @@ export const KNOWN: readonly Known[] = [
   { rule: "aria-required-parent", element: ".lang > [role]", scenes: /^project-window-/, why: "the cells of the same tables" },
   { rule: "aria-required-children", element: ".tstrip[role=tablist]", scenes: VIEWS, why: "the buttons that close and unpin a tab stand between the tabs" },
   { rule: "aria-required-children", element: ".menu-pop[role=menu]", scenes: /^menu-/, why: "the button that forgets a project stands between the entries" },
-  { rule: "label-content-name-mismatch", element: ".pick", scenes: /^(new-entity-|dialog-new-entity$)/, why: "its name hides which ontology is chosen" },
-  { rule: "label-content-name-mismatch", element: ".fb[role=button]", scenes: /^(editor|project)-window-/, why: "its name hides what the field holds" },
   { rule: "label-content-name-mismatch", element: "[data-tool-button]", scenes: /^project-window-/, why: "no mistake: the letter is a picture, which screen readers skip" },
   { rule: "target-size", element: ".ib.sm:not(.keep)", scenes: /^(editor-window|project-window|property-characteristics|tool-language|settings-(annotations|files|namespaces|rendering|sources|unchecked))-/, counts: { "editor-window": 4, "property-characteristics": 4, "project-window": 4, "settings-annotations": 2, "settings-files": 2, "settings-namespaces": 5, "settings-rendering": 26, "settings-sources": 11, "settings-unchecked": 2, "tool-language": 2, "tool-language-profile": 2 }, why: "smaller than 24 px, side by side" },
   { rule: "target-size", element: ".ib.sm.keep, .chip.link, .pill.tag", scenes: /^project-window-/, counts: { "project-window": 4 }, why: "smaller than 24 px, close to others" },
@@ -54,12 +52,6 @@ export const KNOWN: readonly Known[] = [
   { rule: "target-size", element: ".file", scenes: /^fix-preview-/, counts: { "fix-preview": 2, "fix-preview-warned": 2 }, why: "smaller than 24 px, one below the other" },
   { rule: "target-size", element: ".fix", scenes: /^problem-area-(dark|light)/, counts: { "problem-area": 4 }, why: "smaller than 24 px, one below the other" },
   { rule: "target-size", element: ".act", scenes: /^settings-elsewhere-.*-de$/, counts: { "settings-elsewhere": 1 }, why: "smaller than 24 px, close to others, where German wraps the line" },
-  { rule: "aria-required-children", element: ".list[role=list]", scenes: /^dialog-shortcuts$/, why: "the headings stand between the entries" },
-  { rule: "scrollable-region-focusable", element: ".list[role=list]", scenes: /^dialog-shortcuts$/, why: "only some browsers let the keys scroll it" },
-  { rule: BUTTON_RULES.long, element: ".ib.keep", scenes: /^(editor-window|project-window|property-characteristics)-(dark|light)$/, why: "says what unpinning does, in English" },
-  { rule: BUTTON_RULES.long, element: ".ib[aria-pressed]:not(.keep)", scenes: /^(tool-problems|project-window|tool-language)-/, why: "the filter by the tabs, and which axioms count" },
-  { rule: BUTTON_RULES.long, element: ".mx, .forget", scenes: /^(menu|welcome-window)-(dark|light)-de$/, why: "six words in German only" },
-  { rule: BUTTON_RULES.tooltip, element: ".fb[role=button]", scenes: /^project-window-/, why: "an empty field shows only its frame" },
 ];
 
 const OPTIONS: RunOptions = {

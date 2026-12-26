@@ -34,15 +34,15 @@
 <header class="top" class:mac data-tauri-drag-region>
   <span class="logo"><Logo /></span>
   <Popup entries={main} label={t("menu-main")} width={190}>
-    {#snippet button({ open, toggle })}
-      <button type="button" class="ib" class:on={open} data-menu-button="main" aria-label={t("menu-main")} title={t("menu-main")} aria-expanded={open} onclick={toggle}
+    {#snippet button({ open, trigger })}
+      <button type="button" class="ib" class:on={open} data-menu-button="main" aria-label={t("menu-main")} title={t("menu-main")} {...trigger}
         >{@html icons.list}</button
       >
     {/snippet}
   </Popup>
   <Popup entries={switcher} label={t("title-projects")}>
-    {#snippet button({ open, toggle })}
-      <button type="button" class="wid" title={t("title-switch-project")} aria-expanded={open} onclick={toggle}>
+    {#snippet button({ trigger })}
+      <button type="button" class="wid" title={t("title-switch-project")} {...trigger}>
         <Avatar {name} />{name}<span class="car">{@html icons.caretDown}</span>
       </button>
     {/snippet}
