@@ -51,6 +51,20 @@ test("an_exception_holds_for_its_scene_and_must_have_a_hit", async () => {
   expect(await unreadable("made-up", exceptions)).toEqual(["no text in .page needs the exception: covered"]);
 });
 
+test("a_text_a_scrolling_list_cuts_off_needs_no_exception", async () => {
+  const list = (height: number, over = "") =>
+    `${JUDGED}<div style="background: #fff; color: #000; font-size: 16px; line-height: 30px">
+      <div style="overflow: auto; height: ${height}px"><div>One</div><div>Two</div><div>Three</div>${over}</div></div>`;
+  // Whether the edge meets a row or lies between two depends on the font.
+  for (const height of [60, 75]) {
+    app.innerHTML = list(height);
+    expect(await unreadable("made-up"), `${height} px`).toEqual([]);
+  }
+  // A text beyond its own ground, whole in the list, is still told.
+  app.innerHTML = list(150, `<div style="width: 90px; white-space: nowrap; background: #eee">Beyond its ground</div>`);
+  expect(await unreadable("made-up")).toEqual([expect.stringContaining("“Beyond its ground”: cannot be judged (elmPartiallyObscured)")]);
+});
+
 test("a_scene_without_a_text_that_was_judged_fails", async () => {
   app.innerHTML = `<div style="width: 20px; height: 20px; background: #888"></div>`;
   expect(await unreadable("made-up")).toEqual(["no text was judged"]);

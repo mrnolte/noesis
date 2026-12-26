@@ -1,6 +1,6 @@
 // Whether the text of a scene can be read: each against the ground it is drawn on, as the browser lays them out, at any
 // size. Not looked at: hover and selected text (the lists of `ci/contrast.test.mjs`), what is disabled, and text that is
-// scrolled out of view.
+// scrolled out of view, whole or in part.
 
 import axe, { type RunOptions } from "axe-core";
 import { GAPS } from "./theme/contrast-gaps";
@@ -19,7 +19,6 @@ export interface Unjudged {
 const UNJUDGED: readonly Unjudged[] = [
   { scene: "settings-target-popup-", within: ".dlg", reason: "bgOverlap", why: "behind the layer that closes the popup; `settings-targets` shows it uncovered" },
   { scene: "settings-target-popup-", within: ".dlg input", reason: "emptyValue", why: "the search field behind the same layer" },
-  { scene: "settings-small-", within: ".side", reason: "elmPartiallyObscured", why: "a page cut off at the edge of the list" },
 ];
 
 /** What the names of the scenes without any text start with. */
@@ -59,6 +58,7 @@ export async function unreadable(scene: string, unjudged: readonly Unjudged[] = 
       const exception = judged ? undefined : here.find(({ within, reason }) => reason === found.messageKey && element.closest(within));
       if (exception) hit.add(exception);
       if (exception || known.has(getComputedStyle(element).color)) continue;
+      if (!judged && found.messageKey === "elmPartiallyObscured" && atEdge(element)) continue;
       const what = judged ? `${found.fgColor} on ${found.bgColor} has ${found.contrastRatio}:1` : `cannot be judged (${found.messageKey})`;
       problems.push(`${node.target.flat().join(" ")} “${(element.textContent ?? "").trim().slice(0, 40)}”: ${what}`);
     }
@@ -69,6 +69,19 @@ export async function unreadable(scene: string, unjudged: readonly Unjudged[] = 
   if (!some && without === undefined) problems.push("no text was judged");
   if (some && without !== undefined) problems.push(`text was judged, so the scene needs no exception: ${without}`);
   return problems;
+}
+
+/** Whether a list that scrolls cuts `element` off at its edge. Which row that is, if any, depends on the measures of the
+ *  font, so on the system: no exception of a scene could name it. */
+function atEdge(element: Element): boolean {
+  const box = element.getBoundingClientRect();
+  for (let list = element.parentElement; list !== null; list = list.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(list);
+    const edge = list.getBoundingClientRect();
+    if (/auto|scroll/.test(overflowY) && (box.top < edge.top || box.bottom > edge.bottom)) return true;
+    if (/auto|scroll/.test(overflowX) && (box.left < edge.left || box.right > edge.right)) return true;
+  }
+  return false;
 }
 
 /** Takes away what axe holds for an image behind the text but covers none of it: drawings over the text, such as the
