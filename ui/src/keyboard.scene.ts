@@ -231,9 +231,10 @@ test("a_button_of_a_view_that_opens_a_menu_says_so", async () => {
   });
 });
 
-/** The names of the buttons of the view that Enter does not press: something else takes the key. The titles of sections
- *  and groups fold by the key itself. `first` is tried before the others: a row can be drawn anew while they are. */
-async function deafButtons(first?: string): Promise<string[]> {
+/** The names of the buttons of the view that Enter does not press: something else takes the key; `skipped` are those
+ *  that were there at the start and not when their turn came. The titles of sections and groups fold by the key itself.
+ *  From the last one up: a button whose key folds its group takes the rows below it along. */
+async function deafButtons(): Promise<{ deaf: string[]; skipped: string[] }> {
   const pressed = new Set<EventTarget>();
   // Only whether the press arrives counts, not what it does.
   const listen = (event: MouseEvent) => {
@@ -247,15 +248,19 @@ async function deafButtons(first?: string): Promise<string[]> {
     [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.tabIndex >= 0 && button.checkVisibility());
   window.addEventListener("click", listen, true);
   const deaf = new Set<string>();
+  const skipped: string[] = [];
   try {
-    const names = new Set([...(first ? [first] : []), ...buttons().map(nameOf)]);
+    const names = new Set(buttons().map(nameOf).reverse());
     expect(names.size, "buttons").toBeGreaterThan(3);
     for (const name of names) {
       // The focus scrolls, and rows out of sight are not drawn.
       document.querySelector(".editor .viewport")!.scrollTop = 0;
       await settled();
       const button = buttons().find((button) => nameOf(button) === name);
-      if (!button) continue;
+      if (!button) {
+        skipped.push(name);
+        continue;
+      }
       button.focus();
       await userEvent.keyboard("{Enter}");
       if (!pressed.has(button)) deaf.add(name);
@@ -265,12 +270,13 @@ async function deafButtons(first?: string): Promise<string[]> {
   } finally {
     window.removeEventListener("click", listen, true);
   }
-  return [...deaf].sort();
+  return { deaf: [...deaf].sort(), skipped: skipped.sort() };
 }
 
 test("enter_presses_the_button_that_has_the_focus", async () => {
   await inEditorWindow(async () => {
-    const deaf = await deafButtons();
+    const { deaf, skipped } = await deafButtons();
+    expect(skipped, "skipped").toEqual([]);
     // Of a group, and the ontology of a row.
     expect(deaf).toEqual(expect.arrayContaining([t("view-declare"), "mfg"]));
     await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
@@ -278,7 +284,8 @@ test("enter_presses_the_button_that_has_the_focus", async () => {
   await inProjectWindow(async () => {
     await until(() => document.querySelector('.editor [aria-label="Delete Prefix"]') !== null, "the rows of the prefixes");
     await settled();
-    const deaf = await deafButtons("Delete Prefix");
+    const { deaf, skipped } = await deafButtons();
+    expect(skipped, "skipped").toEqual([]);
     // Of a section and a group; of a line and a row, which begin to be edited instead.
     expect(deaf).toEqual(expect.arrayContaining(["Add Prefixes", "Copy Ontology IRI", "Pin Ontology IRI", "Delete Prefix"]));
     await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));

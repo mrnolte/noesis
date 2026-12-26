@@ -1,10 +1,12 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
-import { cleanUp, mountTest, projectShell, uiSettingsOf } from "../../test/helpers";
+import { cleanUp, mountTest, pressAt, projectShell, uiSettingsOf, windowKeys } from "../../test/helpers";
+import { knownGap } from "../../test/known";
 import type { RecentProject } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { uiSettings } from "../settings.svelte";
+import FieldBox from "../row/FieldBox.svelte";
 import type { MenuEntry } from "../shell/menu";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "../tools/layout.svelte";
@@ -528,21 +530,33 @@ describe("keys of the window", () => {
     expect(own.toggleTool).toHaveBeenCalledWith("entities");
   });
 
-  it("text_fields_keep_undo_but_save_runs", () => {
-    const calls: [string, unknown][] = [];
-    const { ws, own } = setup(calls);
-    ws.undoState = { revision: 1, undo: foreign("Edit"), redo: null, undo_len: 1, redo_len: 0 };
-    const saved = vi.spyOn(ws.saving, "saveAll").mockResolvedValue(true as never);
-    const input = document.body.appendChild(document.createElement("input"));
-    const press = (init: KeyboardEventInit) => {
-      const event = key({ bubbles: true, ...init });
-      input.dispatchEvent(event);
-      return dispatch(event, "app", () => windowContext(ws, own), APP_ACTIONS);
-    };
-    expect(press({ key: "z", code: "KeyZ", ctrlKey: true })).toBe(false);
-    expect(calls.map(([cmd]) => cmd)).not.toContain("undo");
-    expect(press({ key: "s", code: "KeyS", ctrlKey: true })).toBe(true);
-    expect(saved).toHaveBeenCalledOnce();
+  describe("undo and save in a text field", () => {
+    /** Ctrl+Z and Ctrl+S at `at()`, in a window that hears its keys as the app does: what they did. */
+    async function undoAndSave(at: () => HTMLElement) {
+      const calls: [string, unknown][] = [];
+      const { ws, own } = setup(calls);
+      ws.undoState = { revision: 1, undo: foreign("Edit"), redo: null, undo_len: 1, redo_len: 0 };
+      const saved = vi.spyOn(ws.saving, "saveAll").mockResolvedValue(true as never);
+      windowKeys(ws, own);
+      const field = at();
+      pressAt(field, { key: "z", code: "KeyZ", ctrlKey: true });
+      expect(calls.map(([cmd]) => cmd)).not.toContain("undo");
+      pressAt(field, { key: "s", code: "KeyS", ctrlKey: true });
+      return saved;
+    }
+
+    it("a_filter_or_search_keeps_undo_but_save_runs", async () => {
+      expect(await undoAndSave(() => document.body.appendChild(document.createElement("input")))).toHaveBeenCalledOnce();
+    });
+
+    it("a_field_of_a_view_keeps_undo_but_save_runs", async () => {
+      const saved = await undoAndSave(() => {
+        mountTest(FieldBox, { target: document.body, props: { editing: true, text: "Machine", editable: true, label: "Label", oncommit: async () => null } });
+        flushSync();
+        return document.querySelector<HTMLElement>('[contenteditable="plaintext-only"]')!;
+      });
+      await knownGap("saved with Ctrl+S", () => expect(saved, "saved with Ctrl+S").toHaveBeenCalledOnce());
+    });
   });
 
   it("window_keys_work_in_text_fields_and_the_source_editor", () => {

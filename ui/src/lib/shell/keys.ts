@@ -13,8 +13,8 @@ export function tabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");
 }
 
-/** Whether `event` asks for the context menu of what has the focus. Whoever answers prevents the default: some systems
- *  send `contextmenu` for these keys as well, others never. */
+/** Whether `event` asks for the context menu of what has the focus. Whoever answers prevents the default, as a system may
+ *  send `contextmenu` for these keys as well. */
 export function menuKey(event: Pick<KeyboardEvent, "key" | "shiftKey">): boolean {
   return (event.key === "F10" && event.shiftKey) || event.key === "ContextMenu";
 }
