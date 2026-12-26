@@ -734,8 +734,10 @@ fn a_deleted_file_checks_again_only_if_the_project_needed_it() {
   <uri name="http://example.org/c" uri="c.dat"/>
 </catalog>
 "#;
-    let importing =
-        A_TTL.replace("a owl:Ontology", "a owl:Ontology ; owl:imports <http://example.org/b>");
+    let importing = A_TTL.replace(
+        "a owl:Ontology",
+        "a owl:Ontology ; owl:imports <http://example.org/b>",
+    );
     assert_ne!(importing, A_TTL);
     let (_dir, root) = folder(&[
         ("a.ttl", &importing),
@@ -768,7 +770,10 @@ fn a_deleted_file_checks_again_only_if_the_project_needed_it() {
     assert_eq!(builds(), before);
 
     fs::remove_file(root.join("old.md")).unwrap_or_else(|e| panic!("{e}"));
-    assert!(!rechecked(&root, &events), "checked again for a deleted note");
+    assert!(
+        !rechecked(&root, &events),
+        "checked again for a deleted note"
+    );
     let saved = root.join("notes.md~");
     fs::write(&saved, "notes, saved").unwrap_or_else(|e| panic!("{e}"));
     fs::rename(&saved, root.join("notes.md")).unwrap_or_else(|e| panic!("{e}"));
@@ -777,7 +782,10 @@ fn a_deleted_file_checks_again_only_if_the_project_needed_it() {
     let saved = root.join("a.ttl~");
     fs::write(&saved, &importing).unwrap_or_else(|e| panic!("{e}"));
     fs::rename(&saved, root.join("a.ttl")).unwrap_or_else(|e| panic!("{e}"));
-    assert!(!rechecked(&root, &events), "checked again for the same text");
+    assert!(
+        !rechecked(&root, &events),
+        "checked again for the same text"
+    );
     assert_eq!(builds(), before);
 
     // The catalog names a file that is gone: a problem, though no document changed.
