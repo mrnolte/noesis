@@ -232,8 +232,8 @@ test("a_button_of_a_view_that_opens_a_menu_says_so", async () => {
 });
 
 /** The names of the buttons of the view that Enter does not press: something else takes the key. The titles of sections
- *  and groups fold by the key itself. */
-async function deafButtons(): Promise<string[]> {
+ *  and groups fold by the key itself. `first` is tried before the others: a row can be drawn anew while they are. */
+async function deafButtons(first?: string): Promise<string[]> {
   const pressed = new Set<EventTarget>();
   // Only whether the press arrives counts, not what it does.
   const listen = (event: MouseEvent) => {
@@ -242,17 +242,25 @@ async function deafButtons(): Promise<string[]> {
     event.preventDefault();
     event.stopImmediatePropagation();
   };
+  const nameOf = (button: HTMLElement) => (button.getAttribute("aria-label") ?? button.textContent ?? "").replace(/\s+/g, " ").trim();
+  const buttons = () =>
+    [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.tabIndex >= 0 && button.checkVisibility());
   window.addEventListener("click", listen, true);
   const deaf = new Set<string>();
   try {
-    const buttons = [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.tabIndex >= 0 && button.checkVisibility());
-    expect(buttons.length, "buttons").toBeGreaterThan(3);
-    for (const button of buttons) {
-      if (!button.isConnected) continue;
+    const names = new Set([...(first ? [first] : []), ...buttons().map(nameOf)]);
+    expect(names.size, "buttons").toBeGreaterThan(3);
+    for (const name of names) {
+      // The focus scrolls, and rows out of sight are not drawn.
+      document.querySelector(".editor .viewport")!.scrollTop = 0;
+      await settled();
+      const button = buttons().find((button) => nameOf(button) === name);
+      if (!button) continue;
       button.focus();
       await userEvent.keyboard("{Enter}");
-      if (!pressed.has(button)) deaf.add((button.getAttribute("aria-label") ?? button.textContent ?? "").replace(/\s+/g, " ").trim());
+      if (!pressed.has(button)) deaf.add(name);
       await userEvent.keyboard("{Escape}");
+      await settled();
     }
   } finally {
     window.removeEventListener("click", listen, true);
@@ -268,7 +276,9 @@ test("enter_presses_the_button_that_has_the_focus", async () => {
     await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
   });
   await inProjectWindow(async () => {
-    const deaf = await deafButtons();
+    await until(() => document.querySelector('.editor [aria-label="Delete Prefix"]') !== null, "the rows of the prefixes");
+    await settled();
+    const deaf = await deafButtons("Delete Prefix");
     // Of a section and a group; of a line and a row, which begin to be edited instead.
     expect(deaf).toEqual(expect.arrayContaining(["Add Prefixes", "Copy Ontology IRI", "Pin Ontology IRI", "Delete Prefix"]));
     await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
