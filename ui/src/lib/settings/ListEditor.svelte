@@ -209,6 +209,7 @@
   .acts {
     flex: none;
     display: flex;
+    gap: 2px;
     padding-top: 2px;
   }
   .bad {

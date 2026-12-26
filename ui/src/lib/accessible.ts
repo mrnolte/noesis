@@ -43,13 +43,10 @@ export const KNOWN: readonly Known[] = [
   { rule: "aria-required-parent", element: ".lang > [role]", scenes: /^project-window-/, why: "the cells of the same tables" },
   { rule: "aria-required-children", element: ".tstrip[role=tablist]", scenes: VIEWS, why: "the buttons that close and unpin a tab stand between the tabs" },
   { rule: "label-content-name-mismatch", element: "[data-tool-button]", scenes: /^project-window-/, why: "no mistake: the letter is a picture, which screen readers skip" },
-  { rule: "target-size", element: ".ib.sm:not(.keep)", scenes: /^(editor-window|project-window|property-characteristics|tool-language|settings-(annotations|files|namespaces|rendering|sources|unchecked))-/, counts: { "editor-window": 4, "property-characteristics": 4, "project-window": 4, "settings-annotations": 2, "settings-files": 2, "settings-namespaces": 5, "settings-rendering": 26, "settings-sources": 11, "settings-unchecked": 2, "tool-language": 2, "tool-language-profile": 2 }, why: "smaller than 24 px, side by side" },
   { rule: "target-size", element: ".ib.sm.keep, .chip.link, .pill.tag", scenes: /^project-window-/, counts: { "project-window": 4 }, why: "smaller than 24 px, close to others" },
   { rule: "target-size", element: ".tchev", scenes: /^(project|tool)-window-/, counts: { "project-window": 7, "tool-window-classes": 3, "tool-window-project": 3 }, why: "smaller than 24 px, beside the row, which opens it too" },
   { rule: "target-size", element: ".ont, .rm", scenes: /^editor-window-/, counts: { "editor-window": 3 }, why: "smaller than 24 px, side by side" },
   { rule: "target-size", element: ".fx", scenes: LANGUAGE, counts: { "tool-language": 1, "tool-language-profile": 1 }, why: "smaller than 24 px, close to others" },
-  { rule: "target-size", element: ".file", scenes: /^fix-preview-/, counts: { "fix-preview": 2, "fix-preview-warned": 2 }, why: "smaller than 24 px, one below the other" },
-  { rule: "target-size", element: ".fix", scenes: /^problem-area-(dark|light)/, counts: { "problem-area": 4 }, why: "smaller than 24 px, one below the other" },
   { rule: "target-size", element: ".act", scenes: /^settings-elsewhere-.*-de$/, counts: { "settings-elsewhere": 1 }, why: "smaller than 24 px, close to others, where German wraps the line" },
 ];
 

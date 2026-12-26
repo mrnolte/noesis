@@ -59,6 +59,6 @@
   .part {
     display: inline-flex;
     align-items: center;
-    gap: 1px;
+    gap: 2px;
   }
 </style>
