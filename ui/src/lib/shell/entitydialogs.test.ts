@@ -376,13 +376,73 @@ describe("New Entity", () => {
     input(name, "drill press");
     expect(create()?.disabled).toBe(true);
     create()?.click();
-    document.querySelector(".ne")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(made).toEqual([]);
     await until10(() => create()?.disabled === false);
     create()?.click();
     await until10(() => closed());
     expect(made[0]).toMatchObject({ name: "drill press" });
+  });
+});
+
+describe("Enter before the preview of a new entity", () => {
+  const nameField = () => document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+  const enter = () => {
+    nameField().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    flushSync();
+  };
+  const type = (text: string) => {
+    nameField().value = text;
+    nameField().dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+  };
+  /** The dialog over a core that takes every name but says `check` of it, if anything. */
+  function mountOver(check: NewEntityPreview["checks"][number] | null) {
+    const seen = { asked: 0, made: [] as string[], closed: false };
+    mockIPC((cmd, args) => {
+      const { request } = (args ?? {}) as { request: NewEntityDto };
+      if (cmd === "preview_new_entity") {
+        seen.asked++;
+        return { revision: 4, doc: 1, generated: "", generated_shown: "", iri: "http://e/a", axioms: [], created: null, checks: check ? [check] : [], key: "k" };
+      }
+      if (cmd === "new_entity") {
+        seen.made.push(request.name);
+        return { applied: { revision: 5, label: foreign("New Class"), effect: true, created: [], renamed: [] }, iri: "http://e/a" };
+      }
+      return null;
+    });
+    component = mountTest(NewEntity, { target: document.body, props: { ws: workspace(), context: { type: "kind", kind: "Class" }, onclose: () => (seen.closed = true) } });
+    flushSync();
+    return seen;
+  }
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 250));
+
+  it("enter_creates_once_the_preview_is_there", async () => {
+    const seen = mountOver(null);
+    type("drill");
+    enter();
+    expect(seen.made).toEqual([]);
+    await until10(() => seen.closed);
+    expect(seen.made).toEqual(["drill"]);
+  });
+
+  it("another_name_drops_the_enter_before", async () => {
+    const seen = mountOver(null);
+    type("drill");
+    enter();
+    type("drill press");
+    await settled();
+    expect(seen.asked).toBeGreaterThan(0);
+    expect(seen.made).toEqual([]);
+  });
+
+  it.each([true, false])("what_the_preview_objects_to_drops_the_enter_before (blocker: %s)", async (blocker) => {
+    const seen = mountOver({ code: "Punning", blocker, message: foreign("This name is taken") });
+    type("drill");
+    enter();
+    await until10(() => document.querySelector(".ne")?.textContent?.includes("This name is taken") === true);
+    await settled();
+    expect(seen.made).toEqual([]);
   });
 });
 
@@ -744,6 +804,35 @@ describe("files of the Project tool window", () => {
     await until10(() => document.querySelector(".note")?.textContent?.trim() === "mods/taken.md exists already");
     expect(create()?.disabled).toBe(true);
     expect(made).toEqual([]);
+  });
+
+  it("enter_makes_the_file_once_the_preview_is_there", async () => {
+    const made: string[] = [];
+    mockIPC((cmd, args) => {
+      const { request } = (args ?? {}) as { request: { name: string } };
+      if (cmd === "preview_new_file") {
+        const taken = request.name === "taken.md";
+        return { path: `mods/${request.name}`, suggested_iri: null, checks: taken ? [{ code: "Exists", blocker: true, message: foreign("It exists") }] : [], key: request.name };
+      }
+      if (cmd === "new_file") made.push(request.name);
+      return null;
+    });
+    const NewFile = (await import("./NewFile.svelte")).default;
+    component = mountTest(NewFile, { target: document.body, props: { ws: workspace(), kind: "Text", folder: "mods", onclose: () => {} } });
+    flushSync();
+    const name = document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    const enter = () => {
+      name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      flushSync();
+    };
+    input(name, "taken.md");
+    enter();
+    await until10(() => document.querySelector(".note") !== null);
+    expect(made).toEqual([]);
+    input(name, "notes.md");
+    enter();
+    await until10(() => made.length > 0);
+    expect(made).toEqual(["notes.md"]);
   });
 
   it("new_folder_closes_without_error", async () => {

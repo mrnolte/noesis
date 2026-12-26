@@ -633,7 +633,7 @@ describe("tool windows", () => {
     // A binary file does not open; the status bar says why.
     row("logo.png")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await until(() => ws.notice !== null);
-    expect(noticeText(ws)).toBe("Cannot Open: Binary File");
+    expect(noticeText(ws)).toBe("Cannot Open logo.png: Binary File");
     expect(ws.tabs.some((t) => t.key === "file:logo.png")).toBe(false);
   });
 });

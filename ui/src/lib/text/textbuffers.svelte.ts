@@ -4,18 +4,21 @@
 
 import { commands, type FileVersionDto, type Message, type UnsavedText } from "../api/bindings";
 import { call, CoreError } from "../api/core";
-import { isAbsolute, parentOf } from "../paths";
+import { fileName, isAbsolute, parentOf } from "../paths";
 import { Requests, type Ticket } from "../async/requests";
 import { uiSettings } from "../settings.svelte";
 import { msg } from "../i18n/i18n.svelte";
 
 /** What the status bar says when a file does not open as text, by the core's error code. */
-const CANNOT_OPEN: Record<string, Message> = {
-  NotUtf8: msg("text-not-utf8"),
-  Binary: msg("text-binary"),
-  TooLarge: msg("text-too-large"),
-  NotFound: msg("text-not-found"),
-};
+const CANNOT_OPEN = {
+  NotUtf8: "text-not-utf8",
+  Binary: "text-binary",
+  TooLarge: "text-too-large",
+  NotFound: "text-not-found",
+} as const;
+
+/** How long after a file did not open another try says nothing, in ms: the clicks of a double click each try it. */
+const SAME_TRY = 1000;
 
 /** How often `saveAll` saves again what was typed while it saved. */
 const ROUNDS = 8;
@@ -107,6 +110,8 @@ export class TextBuffers {
   private buffers: Record<string, TextBuffer> = $state({});
   private host: TextHost;
   private stopIdle: (() => void) | null = null;
+  /** The file that did not open last, and when. */
+  private refused: { path: string; at: number } | null = null;
 
   constructor(host: TextHost) {
     this.host = host;
@@ -149,7 +154,12 @@ export class TextBuffers {
       if (this.buffers[path]) return true;
       if (!quiet) {
         const code = err instanceof CoreError ? err.error.code : "";
-        if (code in CANNOT_OPEN) this.host.notify({ kind: "warning", text: CANNOT_OPEN[code] });
+        const now = performance.now();
+        const again = this.refused?.path === path && now - this.refused.at < SAME_TRY;
+        this.refused = { path, at: now };
+        if (again) return false;
+        const why = CANNOT_OPEN[code as keyof typeof CANNOT_OPEN];
+        if (why) this.host.notify({ kind: "warning", text: msg(why, { file: fileName(path) }) });
         else this.host.report(err);
       }
       return false;

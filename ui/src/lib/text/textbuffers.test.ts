@@ -7,8 +7,8 @@ import SaveDialogs from "../shell/SaveDialogs.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { folderOf, TextBuffers } from "./textbuffers.svelte";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
-import { foreign } from "../i18n/i18n.svelte";
-import { knownGap } from "../../test/known";
+import type { Message } from "../api/bindings";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 // jsdom has no Web Animations; Svelte asks an element for its running ones when it goes.
 if (typeof Element.prototype.getAnimations !== "function") Element.prototype.getAnimations = () => [];
@@ -106,9 +106,12 @@ describe("text tab", () => {
       if (cmd === "read_file") throw { code: "NotUtf8", message: foreign("x"), rejection: null, field: null, unsaved: null };
       return null;
     });
-    await new TextBuffers(host).open("docs/latin.md");
-    expect(told).toHaveLength(1);
-    await knownGap("the notice names the file", () => expect(JSON.stringify(told).includes("latin.md"), "the notice names the file").toBe(true));
+    const texts = new TextBuffers(host);
+    // The clicks of a double click.
+    for (let click = 0; click < 3; click++) expect(await texts.open("docs/latin.md")).toBe(false);
+    expect(told.map((notice) => worded((notice as { text: Message }).text))).toEqual(["Cannot Open latin.md: Not UTF-8 Text"]);
+    await texts.open("docs/other.md");
+    expect(told).toHaveLength(2);
   });
 
   it("back_from_a_missing_file_in_the_focus_mode_the_text_takes_edits", async () => {

@@ -28,7 +28,7 @@ test("a_double_click_on_a_problem_pins_its_fixes_at_the_place", async () => {
   const b = app.browser;
   await switchTo(b, "main");
   await openFromProject(b, "mfg.ttl");
-  const foreground = await toolButton(b, "Problems", "Automatically Filter by the Foreground Tabs");
+  const foreground = await toolButton(b, "Problems", "Filter by the Foreground Tabs");
   await foreground.click();
   await (await byText(b, PROBLEM, NO_LANGUAGE)).doubleClick();
   await byText(b, ".pinned", NO_LANGUAGE);
@@ -40,7 +40,7 @@ test("flow_quickfix", async () => {
   await switchTo(b, "main");
   await openFromProject(b, "mfg.ttl");
   // The Problems tool window follows the foreground tab (W): the ten problems of the header of mfg.ttl.
-  await (await toolButton(b, "Problems", "Automatically Filter by the Foreground Tabs")).click();
+  await (await toolButton(b, "Problems", "Filter by the Foreground Tabs")).click();
   await byText(b, PROBLEM, NO_LANGUAGE);
 
   // F2 walks the counted problems of the view: the comment without a language tag; its popup offers „Tag as @en“,
@@ -59,7 +59,7 @@ test("flow_quickfix", async () => {
 
   // „Create Inverse …“ adds several axioms: the preview shows first, Apply runs it. The missing inverse is a
   // problem of an entity, not of the ontology header in the foreground: all problems again, narrowed by the filter.
-  await (await toolButton(b, "Problems", "Automatically Filter by the Foreground Tabs")).click();
+  await (await toolButton(b, "Problems", "Filter by the Foreground Tabs")).click();
   await contextMenu(b, await problemRow(b, "controls", NO_INVERSE));
   await chooseIn(b, "problem.fixes", "Create Inverse");
   const dialog = b.$('[role="dialog"]');

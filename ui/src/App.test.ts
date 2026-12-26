@@ -255,6 +255,6 @@ describe("App", () => {
     expect(document.querySelector(".skeleton.late")).toBeNull();
     expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
     open?.({ revision: 4, root: "/p/acme", documents: [], current: null, name: "acme", has_settings: true });
-    await until(() => document.querySelector('[role="status"]') === null);
+    await until(() => !document.body.textContent!.includes("Opening acme…"));
   });
 });

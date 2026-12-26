@@ -61,6 +61,7 @@
   let start = $state("");
   let error: FieldError | null = $state(null);
   const ctx = tab();
+  const id = $props.id();
   /** One editing of the field, from its opening until its last answer, which can come after it closed. */
   interface Session {
     of: FieldText;
@@ -88,6 +89,13 @@
   const textOf = (node: HTMLElement): string => node.textContent ?? "";
   // The text the core had when editing started; a newer one means the row changed elsewhere.
   const changedElsewhere = $derived(editing && !awaited && (text !== start || elsewhere));
+
+  /** What keeps the text from being taken as it is, or happened to it. */
+  const trouble = $derived.by(() => {
+    if (error) return worded(error.message);
+    if (outside) return t("field-changed-disk");
+    return changedElsewhere ? t("field-changed") : null;
+  });
 
   // The binding can tell of the same state again.
   const open = $derived(editing);
@@ -393,6 +401,7 @@
       aria-label={label}
       aria-multiline={multiline || markdown}
       aria-invalid={error !== null}
+      aria-describedby="{id}-hint"
       data-placeholder={placeholder}
       {onkeydown}
       {onblur}
@@ -401,27 +410,23 @@
     {#if display && !markdown}
       <span bind:this={ghost} class="fb ghost" class:mono aria-hidden="true">{@render display()}</span>
     {/if}
-    <span class="ovl edhint" class:bad={error !== null || changedElsewhere || outside}>
-      {#if error}
-        {worded(error.message)}
-      {:else if outside}
-        {t("field-changed-disk")}
-      {:else if changedElsewhere}
-        {t("field-changed")}
-      {:else}
-        {markdown || multiline ? t("field-hint-lines") : t("field-hint")}
-      {/if}
+    <span class="ovl edhint" class:bad={trouble !== null} id="{id}-hint">
+      {#if trouble !== null}<span role="alert">{trouble}</span>{:else}{markdown || multiline ? t("field-hint-lines") : t("field-hint")}{/if}
     </span>
   {:else}
+    <!-- Named by its own label and what it holds; without a word to show it says on hover what it is. -->
     <span
       class="fb"
+      id={editable ? id : undefined}
       class:hov={editable}
       class:mono
       class:empty={text === "" && placeholder !== ""}
       onclick={begin}
       role={editable ? "button" : undefined}
       aria-label={editable ? t("field-edit", { what: label }) : undefined}
-      >{#if display}{@render display()}{:else if text === ""}{placeholder}{:else}{text}{/if}</span
+      aria-labelledby={editable ? `${id} ${id}-text` : undefined}
+      title={editable && !/[\p{L}\p{N}]/u.test(text + placeholder) ? t("field-edit", { what: label }) : undefined}
+      ><span id={editable ? `${id}-text` : undefined}>{#if display}{@render display()}{:else if text === ""}{placeholder}{:else}{text}{/if}</span></span
     >
   {/if}
   {#if tools}<span class="ftools">{@render tools()}</span>{/if}

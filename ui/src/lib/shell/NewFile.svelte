@@ -6,15 +6,17 @@
   import { onMount } from "svelte";
   import { commands, type Message, type NamedNewFileFormat, type NewFileDto, type NewFileFormat, type NewFileKind } from "../api/bindings";
   import { call, previewChanged } from "../api/core";
-  import { checkedInput } from "./checked.svelte";
+  import { checkedInput, onceChecked } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
   import Note from "./Note.svelte";
+  import Notes from "./Notes.svelte";
   import type { Workspace } from "./workspace.svelte";
   import { msg, t, worded } from "../i18n/i18n.svelte";
 
   let { ws, kind, folder, onclose }: { ws: Workspace; kind: NewFileKind; folder: string; onclose: () => void } = $props();
 
+  const id = $props.id();
   const TITLES: Record<NewFileKind, Message> = { Ontology: msg("new-ontology"), Folder: msg("new-folder"), Text: msg("new-text-file"), Catalog: msg("new-catalog") };
   let formats = $state<NamedNewFileFormat[]>([]);
 
@@ -104,13 +106,15 @@
     });
   }
 
+  // Also a warning stops it: nobody has read it yet.
+  const createOnceChecked = onceChecked(checked, () => ready && checked.current?.checks.length === 0, () => void create());
 </script>
 
-<Dialog onsubmit={create} busy={action.busy} submitReady={ready} title={worded(TITLES[kind])} {onclose}>
+<Dialog onsubmit={create} busy={action.busy} submitReady={ready} onearly={createOnceChecked} title={worded(TITLES[kind])} {onclose}>
   <div class="nf">
     <label class="field">
       <span class="lab">{t("new-name")}</span>
-      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" aria-label={t("new-name")} placeholder={kind === "Folder" ? t("new-folder-hint") : t("new-file-hint")} />
+      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" aria-label={t("new-name")} aria-describedby="{id}-notes" placeholder={kind === "Folder" ? t("new-folder-hint") : t("new-file-hint")} />
     </label>
     {#if kind === "Ontology"}
       <div class="field">
@@ -136,8 +140,10 @@
     <div class="path">
       {t("new-creates")} <span class="mono">{preview?.path ?? "…"}</span>
     </div>
-    {#if checked.renewed}<Note kind="warn" small>{t("dialog-make-changed")}</Note>{/if}
-    {#each blockers as check, i (i)}<Note kind="error" small>{worded(check.message)}</Note>{/each}
+    <Notes id="{id}-notes">
+      {#if checked.renewed}<Note kind="warn" small>{t("dialog-make-changed")}</Note>{/if}
+      {#each blockers as check, i (i)}<Note kind="error" small>{worded(check.message)}</Note>{/each}
+    </Notes>
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>

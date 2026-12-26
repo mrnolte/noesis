@@ -12,6 +12,7 @@
 
   let { onclose }: { onclose: () => void } = $props();
 
+  const id = $props.id();
   let filter = $state("");
   let input: HTMLInputElement | undefined = $state();
   const groups = $derived(shortcutList(ALL_ACTIONS, app.info.platform, filter));
@@ -21,15 +22,19 @@
 
 <Dialog title={t("action-shortcuts")} {onclose}>
   <input class="in" bind:this={input} bind:value={filter} spellcheck="false" placeholder={t("shortcuts-filter")} aria-label={t("filter-list")} />
-  <div class="list" role="list" aria-label={t("action-shortcuts")} use:overlayScroll>
-    {#each groups as { group, rows } (group)}
-      <h3>{group}</h3>
-      {#each rows as row (row.id)}
-        <div class="row" role="listitem">
-          <span class="name">{row.name}</span>
-          <span class="keys">{#each row.keys as key, i (key)}{#if i > 0}<span class="or">{t("shortcuts-or")}</span>{/if}<kbd>{key}</kbd>{/each}</span>
-        </div>
-      {/each}
+  <!-- Takes the focus, so that the arrow keys scroll it. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="list" role="group" aria-label={t("action-shortcuts")} tabindex="0" use:overlayScroll>
+    {#each groups as { group, rows }, at (group)}
+      <h3 id="{id}-{at}">{group}</h3>
+      <div role="list" aria-labelledby="{id}-{at}">
+        {#each rows as row (row.id)}
+          <div class="row" role="listitem">
+            <span class="name">{row.name}</span>
+            <span class="keys">{#each row.keys as key, i (key)}{#if i > 0}<span class="or">{t("shortcuts-or")}</span>{/if}<kbd>{key}</kbd>{/each}</span>
+          </div>
+        {/each}
+      </div>
     {:else}
       <p class="none">{t("shortcuts-none")}</p>
     {/each}

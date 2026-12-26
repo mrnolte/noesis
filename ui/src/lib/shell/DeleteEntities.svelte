@@ -9,6 +9,7 @@
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
   import Note from "./Note.svelte";
+  import Notes from "./Notes.svelte";
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
   import { t, worded } from "../i18n/i18n.svelte";
@@ -80,9 +81,11 @@
           {/each}
         </ul>
       {/if}
-      {#if renewed}<Note kind="warn">{t("dialog-delete-changed")}</Note>{/if}
-      {#each preview.checks as check, i (i)}<Note kind={check.blocker ? "error" : "warn"}>{worded(check.message)}</Note>{/each}
     {/if}
+    <Notes>
+      {#if renewed}<Note kind="warn">{t("dialog-delete-changed")}</Note>{/if}
+      {#each preview?.checks ?? [] as check, i (i)}<Note kind={check.blocker ? "error" : "warn"}>{worded(check.message)}</Note>{/each}
+    </Notes>
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>

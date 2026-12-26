@@ -258,7 +258,7 @@
           <OpeningArea {ws} {name} oncancel={() => void opening.cancel()} />
         {/snippet}
         {#snippet tool(id)}
-          <ToolWindow {id} title={worded(toolTitle(id))} {layout}><Skeleton shape="tree" delay={0} /></ToolWindow>
+          <ToolWindow {id} title={worded(toolTitle(id))} {layout}><Skeleton shape="tree" delay={0} quiet /></ToolWindow>
         {/snippet}
       </ToolArea>
     {:else if ws.project === null}
