@@ -99,6 +99,62 @@ describe("App", () => {
     await until(() => (document.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "").includes("Big"));
   });
 
+  it("showing_the_problems_window_focuses_it", async () => {
+    // More problems than the list of a pill shows: its last line opens the Problems window.
+    const problems = Array.from({ length: 51 }, (_, i) => ({ id: `d${i}`, rule: "r", severity: "Warning", anchor: { type: "Document", doc: 3 }, counted: true }));
+    mockIPC(
+      (cmd, args) => {
+        switch (cmd) {
+          case "startup":
+            return { path: "/p", data_view_bench: false };
+          case "open_project":
+            return {
+              revision: 4,
+              root: "/p",
+              documents: [{ id: 3, path: shownAt("/p/ontologies/mfg.ttl"), origin: { type: "Project" } }],
+              current: 3,
+            };
+          case "view_ontology":
+            return mfgView(4);
+          case "undo_state":
+            return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+          case "entity_kinds":
+            return { revision: 4, kinds: [{ kind: "Class", count: 0 }] };
+          case "project_files":
+            return { revision: 4, folder: "", entries: [] };
+          case "view_problems":
+            return { revision: 4, partial: false, problems };
+          case "problem_summary":
+            return { revision: 4, stand: 1, partial: false, groups: [], failed: null };
+          case "diagnostics_by_id":
+            return (args as { ids: string[] }).ids.map((id) => ({
+              id,
+              rule: "r",
+              severity: "Warning",
+              locations: [],
+              message: foreign(id),
+              detail: null,
+              related: [],
+              fixes: [],
+              suppressible: true,
+            }));
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    mountTest(App, { target: document.body });
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    document.querySelector(".pp .wrap")?.dispatchEvent(new Event("pointerenter"));
+    await until(() => document.querySelector(".pp .more") !== null);
+    const inProblems = () => document.activeElement?.closest("[data-tool]")?.getAttribute("data-tool") === "problems";
+    expect(inProblems()).toBe(false);
+    document.querySelector<HTMLButtonElement>(".pp .more")?.click();
+    await until(inProblems);
+  });
+
   it("status bar shows the format the core read", async () => {
     mockIPC(
       (cmd) => {

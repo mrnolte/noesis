@@ -2,7 +2,7 @@
 <script lang="ts">
   import { focusedElement } from "../focus.svelte";
   import type { Snippet } from "svelte";
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { icons } from "../icons";
   import { followPress, startDrag } from "../drag/drag.svelte";
   import { applyToolDrop, toolTarget, type WorkGeometry } from "./drop";
@@ -82,34 +82,21 @@
   );
 
   /** Alt+n: shows `id` and gives it the focus; a shown one without the focus gets it, else it hides (IntelliJ). */
-  export async function toggle(id: ToolId) {
+  export function toggle(id: ToolId) {
     const state = layout.tools[id];
     const element = document.querySelector<HTMLElement>(`[data-tool="${id}"]`);
     if (state.visible && element && !element.contains(document.activeElement)) {
-      focus(id);
+      layout.focus(id);
       return;
     }
-    layout.toggle(id);
-    if (layout.tools[id].visible) {
-      await tick();
-      focus(id);
-    }
+    press(id);
   }
 
   /** The stripe button: hides a shown tool window, shows a hidden one with the focus (IntelliJ). Pressing it leaves
    *  the focus where it is, so that an unpinned tool window does not hide on losing it and show again. */
-  async function press(id: ToolId) {
-    layout.toggle(id);
-    if (layout.tools[id].visible) {
-      await tick();
-      focus(id);
-    }
-  }
-
-  /** Gives the tool window `id` the focus: what it names (its tree, its list), or the window itself. */
-  export function focus(id: ToolId) {
-    const element = document.querySelector<HTMLElement>(`[data-tool="${id}"]`);
-    (layout.focusTargets.get(id)?.() ?? element)?.focus();
+  function press(id: ToolId) {
+    if (layout.tools[id].visible) layout.hide(id);
+    else void layout.open(id);
   }
 
   /** The areas a dragged tool window can land in, measured now. */

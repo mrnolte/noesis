@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { commands, events, type Message, type RecentProject, type Theme, type ViewRef } from "./lib/api/bindings";
   import { call, messageOf } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
@@ -129,12 +129,20 @@
   const menus = $derived(mainMenu(context));
   const switcher = $derived(entries(PROJECT_SWITCHER, context));
 
+  /** Whether the tool window `id` shows in a window of its own. */
+  const windowed = (id: ToolId) => layout.tools[id].visible && layout.tools[id].mode === "window";
+
   /** Alt+n, the menu: a tool window in a window of its own comes to the front; any other shows, gets the focus
    *  or hides (ToolArea). */
   function toggleTool(id: ToolId) {
-    const placed = layout.tools[id];
-    if (placed.visible && placed.mode === "window") void toolWindows.show(id);
-    else void area?.toggle(id);
+    if (windowed(id)) void toolWindows.show(id);
+    else area?.toggle(id);
+  }
+
+  /** Something in the editors leads to the tool window `id`: it shows with the focus. */
+  function openTool(id: ToolId) {
+    if (windowed(id)) void toolWindows.show(id);
+    else void layout.open(id);
   }
 
   function toolTitle(id: ToolId): Message {
@@ -180,18 +188,7 @@
 
   onMount(() => {
     const listening = ws.listen().catch((err) => ws.report(err));
-    ws.problemsTool = () => layout.show("problems");
-    ws.languageTool = () => {
-      layout.show("language");
-      // Focused, so the keys work in it at once.
-      // Without scrolling: the window clips, and a focus that scrolls would move its content under its head.
-      void tick().then(() =>
-        (
-          layout.focusTargets.get("language")?.() ??
-          document.querySelector<HTMLElement>('[data-tool="language"] [role="tab"][aria-selected="true"]')
-        )?.focus({ preventScroll: true }),
-      );
-    };
+    ws.openTool = openTool;
     const toolOpen = events.toolOpenEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
       const { target, title, kind } = targetOf(payload);
       if (target.type === "file") void ws.openFile(target.path);

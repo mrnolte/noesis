@@ -525,6 +525,23 @@ describe("Move Axioms", () => {
     expect(expected).toEqual([4, 5]);
   });
 
+  it("moving_a_row_with_a_single_target_asks_first", async () => {
+    const asked: string[] = [];
+    mockIPC((cmd) => {
+      asked.push(cmd);
+      return cmd === "preview_move" ? { revision: 4, moved: [{ doc: 1, key: 7 }], removed: [], unchanged: [], axioms: [], imports: [], checks: [] } : null;
+    });
+    const w = workspace();
+    const row = [{ doc: 1, key: 7 }];
+    // `mfg-de` is the only place it can go to.
+    w.requestMove(row);
+    expect(w.dialog.current).toMatchObject({ type: "moveAxioms", value: { ids: row } });
+    component = mountTest(MoveAxioms, { target: document.body, props: { ws: w, ids: row, onclose: () => {} } });
+    await until10(() => document.querySelector(".sum")?.textContent === "1 Axiom Moved");
+    expect(document.querySelectorAll(".target .ont").length).toBe(1);
+    expect(asked).not.toContain("move_axioms");
+  });
+
   it("move_dialog_targets_imports_and_summary", async () => {
     const moved: unknown[] = [];
     mockIPC((cmd, args) => {

@@ -34,6 +34,7 @@ import { openLocation } from "../problems/navigate";
 import { type Given, msg, sameMessage, t, worded } from "../i18n/i18n.svelte";
 import { runFix } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
+import type { ToolId } from "../tools/layout.svelte";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
 import { uiSettings } from "../settings.svelte";
@@ -918,20 +919,19 @@ export class Workspace {
     this.session.languageDoc = doc;
     this.#language = shown;
   }
-  /** Shows and focuses the Language tool window; set by the window around the editors. */
-  languageTool: (() => void) | null = null;
+  /** Shows a tool window with the focus in it; set by the window around the editors. */
+  openTool: ((id: ToolId) => void) | null = null;
   /** Explains the language of `doc` (`side`) in the Language window: a profile (`EL`)
    *  in its tab, a construct (`C`) or `null` in the tab of the name. */
   explainLanguage(doc: number, side: "Ontology" | "Closure", focus: string | null) {
     const profile = focus !== null && ["DL", "EL", "QL", "RL"].includes(focus);
     this.languageUi = { ...this.languageUi, doc, side, tab: profile ? focus : "name", focus: profile ? null : focus };
-    this.languageTool?.();
+    this.openTool?.("language");
   }
 
-  /** Shows the Problems tool window; set by the window around the editors. */
-  problemsTool: (() => void) | null = null;
+  /** Leads to the Problems tool window. */
   showProblems() {
-    this.problemsTool?.();
+    this.openTool?.("problems");
   }
 
   /** Walks to the next (or previous) problem of the active editor tab, a view or a source text. */

@@ -774,6 +774,20 @@ describe("what takes the focus of a tool window", () => {
     expect(tool?.querySelector("input")).toBeNull();
   });
 
+  it("find_opens_the_filter_of_a_tool_window_without_rows", async () => {
+    mockIPC((cmd) => (cmd === "entity_kinds" ? { revision: 1, kinds: [] } : cmd === "entity_children" ? { revision: 1, total: 0, offset: 0, nodes: [] } : null));
+    mockWindows("main");
+    const layout = new ToolLayout();
+    const { ws } = mountEntities(layout);
+    windowKeys(ws);
+    const tool = document.querySelector<HTMLElement>('[data-tool="entities"]');
+    expect(document.querySelector('[data-tool="entities"] [role="treeitem"]')).toBeNull();
+    layout.focus("entities");
+    expect(tool?.contains(document.activeElement)).toBe(true);
+    pressAt(document.activeElement, { key: "f", code: "KeyF", ctrlKey: true });
+    await until(() => tool?.querySelector("input") === document.activeElement);
+  });
+
   it("a_window_with_a_filter_must_name_what_takes_the_focus", () => {
     const layout = new ToolLayout();
     const children = createRawSnippet(() => ({ render: () => "<div></div>" }));

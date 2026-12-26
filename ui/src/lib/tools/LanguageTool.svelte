@@ -401,8 +401,9 @@
   const narrowed = $derived(details?.filtered === true);
   const targetText = $derived(targetsText(details?.targets ?? []));
 
-  /** The list, which takes the focus of the window. */
+  /** The list, which takes the focus of the window; while there is none, its chosen tab does. */
   let listRoot: HTMLElement | undefined = $state();
+  let strip: HTMLElement | undefined = $state();
 </script>
 
 <ToolWindow
@@ -411,7 +412,7 @@
   {layout}
   menuTop={scopeEntries}
   filterable
-  focus={() => listRoot}
+  focus={() => listRoot ?? strip?.querySelector<HTMLElement>('[aria-selected="true"]')}
   found={search === "" || !details ? "" : t("language-found", { count: counted })}
   onfilter={(text) => {
     if (searchTimer !== null) clearTimeout(searchTimer);
@@ -421,7 +422,7 @@
   {#snippet bar()}
     {#if doc !== null}
       <!-- svelte-ignore a11y_interactive_supports_focus -->
-      <div class="strip" role="tablist" aria-label={t("language-of", { name })} onkeydown={tabKey}>
+      <div bind:this={strip} class="strip" role="tablist" aria-label={t("language-of", { name })} onkeydown={tabKey}>
         {#each tabs as entry (entry.id)}
           {@const on = entry.id === shownTab}
           <!-- Never „first“: the title stands left of the tabs, the first one curves into the line as the others. -->

@@ -1,5 +1,6 @@
 // Tool visibility, slot order and geometry. Components render this state; persistence stores it.
 
+import { tick } from "svelte";
 import type { EntityKindDto, Message } from "../api/bindings";
 import { keyText } from "../actions/action";
 import { app } from "../actions/platform.svelte";
@@ -196,6 +197,20 @@ export class ToolLayout {
       }
     }
     this.tools = next;
+  }
+
+  /** Gives the tool window `id` the focus: what it names (its tree, its list), or the window itself. Without
+   *  scrolling: the window clips, and a focus that scrolls would move its content under its head. */
+  focus(id: ToolId) {
+    const target = this.focusTargets.get(id)?.() ?? document.querySelector<HTMLElement>(`[data-tool="${id}"]`);
+    target?.focus({ preventScroll: true });
+  }
+
+  /** Shows `id` with the focus in it, so that its keys work at once. */
+  async open(id: ToolId) {
+    this.show(id);
+    await tick();
+    this.focus(id);
   }
 
   hide(id: ToolId) {
