@@ -29,6 +29,17 @@ use crate::{
     ExternalRejection, Rejection, Touch, Transaction, UndoState, Unsaved, Violation, ViolationKind,
 };
 
+/// A document as last read or written. One without source text is clean when its content equals this version again.
+#[derive(Clone, Debug)]
+pub(crate) struct Saved {
+    version: Arc<Document>,
+    /// The first revision with this base ([`merge::Base`]).
+    since: Revision,
+    /// The revision at which this reading or writing became the base first; it stays when undo or redo bring the base
+    /// back, which gives it a new `since`.
+    pub(crate) origin: Revision,
+}
+
 /// Owns the only [`Workspace`] and applies transactions to it one after the other.
 ///
 /// It runs on the writer thread, which `api` starts. Readers on other threads take snapshots from
@@ -42,9 +53,8 @@ pub struct Writer {
     published: Snapshots,
     undo: UndoStack,
     sources: Sources,
-    /// Each document as last read or written: a document without source text is clean when its content equals
-    /// this version again; with the first revision it was the last one at ([`merge::Base`]).
-    saved: BTreeMap<DocId, (Arc<Document>, Revision)>,
+    /// Each document as last read or written.
+    saved: BTreeMap<DocId, Saved>,
     /// Each source text as last read or written: a document with a source text is clean when it has this one again.
     saved_texts: BTreeMap<DocId, SavedText>,
     /// The documents whose source text is still being mapped: commands on them are refused.
@@ -457,7 +467,12 @@ impl Writer {
     /// if its content is the one before's.
     fn set_saved(&mut self, doc: DocId, version: Arc<Document>) {
         let since = self.ws.revision();
-        self.saved.insert(doc, (version, since));
+        let saved = Saved {
+            version,
+            since,
+            origin: since,
+        };
+        self.saved.insert(doc, saved);
     }
 
     /// Forgets what the writer keeps beside the model for the removed document `doc`.
@@ -612,7 +627,7 @@ impl Writer {
         if self
             .saved
             .get(&doc)
-            .is_some_and(|(_, since)| *since > job.revision)
+            .is_some_and(|saved| saved.since > job.revision)
         {
             tracing::debug!(%doc, "the file was read again since it was written; the save is not recorded");
             return SaveRecord::Superseded;
@@ -648,10 +663,10 @@ impl Writer {
 
     /// The version of `doc` as last read or written: the base of a merge.
     pub fn saved_version(&self, doc: DocId) -> Option<merge::Base> {
-        let (version, since) = self.saved.get(&doc)?;
+        let saved = self.saved.get(&doc)?;
         Some(merge::Base {
-            version: Arc::clone(version),
-            since: *since,
+            version: Arc::clone(&saved.version),
+            since: saved.since,
             text: self.saved_texts.get(&doc).map(|saved| saved.text.clone()),
         })
     }
@@ -662,7 +677,7 @@ impl Writer {
         external: &merge::External,
     ) -> Result<(), merge::MergeRejection> {
         match self.saved.get(&external.doc) {
-            Some((_, since)) if *since == external.base.since => Ok(()),
+            Some(saved) if saved.since == external.base.since => Ok(()),
             _ => Err(merge::MergeRejection::Stale(external.doc)),
         }
     }
@@ -731,6 +746,7 @@ impl Writer {
             version: Arc::clone(theirs),
             text: plan.external.text.as_deref().map(SavedText::of),
             file: theirs.file().clone(),
+            origin: None,
         };
         self.change_base(doc, base, &mut applied);
         let conflicts = plan.conflicts;
@@ -744,11 +760,12 @@ impl Writer {
 
     /// What `doc` was last read or written as.
     fn saved_base(&self, doc: DocId) -> Option<SavedBase> {
-        let (version, _) = self.saved.get(&doc)?;
+        let saved = self.saved.get(&doc)?;
         Some(SavedBase {
-            version: Arc::clone(version),
+            version: Arc::clone(&saved.version),
             text: self.saved_texts.get(&doc).cloned(),
             file: self.ws.snapshot().document(doc)?.file().clone(),
+            origin: Some(saved.origin),
         })
     }
 
@@ -774,6 +791,9 @@ impl Writer {
         let snapshot = change.commit();
         applied.revision = snapshot.revision();
         self.set_saved(doc, base.version);
+        if let (Some(saved), Some(origin)) = (self.saved.get_mut(&doc), base.origin) {
+            saved.origin = origin;
+        }
         self.publish(
             snapshot,
             ChangeSet {
@@ -793,15 +813,14 @@ impl Writer {
     ) -> Option<BaseStep> {
         let doc = step.doc;
         let before = self.saved_base(doc)?;
-        let since = |writer: &Writer| writer.saved.get(&doc).map(|(_, since)| *since);
-        if step.unless_newer.is_none() || step.unless_newer == since(self) {
+        if step.unless_newer.is_none() || step.unless_newer == before.origin {
             self.change_base(doc, step.base.clone(), applied);
         }
         Some(BaseStep {
             doc,
             base: before,
             unless_newer: match side {
-                Side::Undo => since(self),
+                Side::Undo => self.saved.get(&doc).map(|saved| saved.origin),
                 Side::Redo => None,
             },
         })
@@ -1609,7 +1628,7 @@ fn update_dirty(
     docs: &BTreeSet<DocId>,
     texts: &BTreeMap<DocId, Fingerprint>,
     sources: &Sources,
-    saved: &BTreeMap<DocId, (Arc<Document>, Revision)>,
+    saved: &BTreeMap<DocId, Saved>,
     saved_texts: &BTreeMap<DocId, SavedText>,
 ) {
     for &doc in docs {
@@ -1626,7 +1645,7 @@ fn update_dirty(
                 .is_none_or(|saved| saved.fingerprint != text),
             None => saved
                 .get(&doc)
-                .is_none_or(|(version, _)| !document.same_content(version)),
+                .is_none_or(|saved| !document.same_content(&saved.version)),
         };
         if document.edited() != dirty
             && let Some(document) = change.document_mut(doc)
