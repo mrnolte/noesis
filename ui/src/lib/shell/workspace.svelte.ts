@@ -49,7 +49,7 @@ export type NewEntityContext =
   | { type: "kind"; kind: EntityKindDto }
   | { type: "below"; kind: EntityKindDto; parent: string; name: string };
 import { holdPage } from "./modal";
-import type { ToolOpenEvent } from "../api/bindings";
+import type { ToolOpen } from "../api/bindings";
 import { toolTargetOf, transferOf } from "./transfer";
 import type { MenuEntry } from "./menu";
 import { applyTabDrop, type TabDrop } from "./tabdrop";
@@ -508,7 +508,7 @@ export class Workspace {
     return this.session.sources;
   }
   /** In a tool window in its own window: tabs open in the project window instead. */
-  redirect: ((destination: ToolOpenEvent) => void) | null = null;
+  redirect: ((destination: ToolOpen) => void) | null = null;
   /** Set by a measurement to learn when patches are painted. */
   onPatched: ((timing: PatchTiming) => void) | null = null;
   /** Listeners to one kind of event; a view gives the tab it is of (`Listeners`). */

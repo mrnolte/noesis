@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
@@ -53,6 +54,47 @@ describe("App", () => {
     expect(calls).toContain("open_project");
     await until(() => (document.querySelector(".status")?.textContent ?? "").includes("mfg"));
     expect(document.querySelector('[role="tab"]')?.textContent).toContain("mfg");
+  });
+
+  it("a_detached_tool_of_another_project_opens_nothing", async () => {
+    mockIPC(
+      (cmd) => {
+        switch (cmd) {
+          case "startup":
+            return { path: "/p", data_view_bench: false };
+          case "open_project":
+            return {
+              revision: 4,
+              root: "/p",
+              documents: [{ id: 3, path: shownAt("/p/ontologies/mfg.ttl"), origin: { type: "Project" } }],
+              current: 3,
+            };
+          case "view_ontology":
+            return mfgView(4);
+          case "undo_state":
+            return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+          case "entity_kinds":
+            return { revision: 4, kinds: [{ kind: "Class", count: 0 }] };
+          case "project_files":
+            return { revision: 4, folder: "", entries: [] };
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    mountTest(App, { target: document.body });
+    const tabs = () => [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent ?? "");
+    await until(() => tabs().length === 1);
+    const entity = (name: string) => ({ type: "Entity", iri: `http://example.org/${name}`, name, kind: "Class" });
+    // The project window changed its project after the click in the tool window.
+    await emit("tool-open-event", { project: "/other", target: { type: "Tab", target: entity("Pump"), line: null } });
+    await emit("tool-select-event", { project: "/other", target: entity("Motor") });
+    await emit("tool-open-event", { project: "/p", target: { type: "Tab", target: entity("Valve"), line: null } });
+    await until(() => tabs().length > 1);
+    expect(tabs().filter((tab) => /Pump|Motor/.test(tab))).toEqual([]);
+    expect(tabs().some((tab) => tab.includes("Valve"))).toBe(true);
   });
 
   it("the_benchmark_from_the_command_line_waits_for_the_open_project", async () => {

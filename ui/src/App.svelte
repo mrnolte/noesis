@@ -189,15 +189,18 @@
   onMount(() => {
     const listening = ws.listen().catch((err) => ws.report(err));
     ws.openTool = openTool;
-    const toolOpen = events.toolOpenEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
-      if (payload.type === "Problem") return ws.revealProblem(payload.reveal);
-      const { target, title, kind } = targetOf(payload.target);
-      if (target.type === "file") void ws.openFile(target.path, payload.line);
+    // What a tool window in its own window sends is about the project it showed then.
+    const toolOpen = events.toolOpenEvent(getCurrentWebviewWindow()).listen(({ payload: { project, target: open } }) => {
+      if (project !== ws.project?.root) return;
+      if (open.type === "Problem") return ws.revealProblem(open.reveal);
+      const { target, title, kind } = targetOf(open.target);
+      if (target.type === "file") void ws.openFile(target.path, open.line);
       else ws.openTab(target, title, kind);
     });
     // A selection in a tool window in its own window: the preview tab shows it.
     const toolSelect = events.toolSelectEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
-      const { target, title, kind } = targetOf(payload);
+      if (payload.project !== ws.project?.root) return;
+      const { target, title, kind } = targetOf(payload.target);
       if (target.type === "file") void ws.selectFile(target.path);
       else ws.select(target, title, kind);
     });
