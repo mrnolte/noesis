@@ -460,6 +460,13 @@ describe("one register for every place", () => {
     expect(dispatch(key({ key: "Tab", code: "Tab", ctrlKey: true }), "app", ctx, APP_ACTIONS)).toBe(true);
   });
 
+  it.each(["Tab", "Unidentified"])("ctrl_shift_tab_goes_to_the_previous_tab: as %s", (name) => {
+    const { ws, own } = setup();
+    ws.openTab({ type: "file", path: "notes.md" });
+    expect(dispatch(key({ key: name, code: "Tab", ctrlKey: true, shiftKey: true }), "app", () => windowContext(ws, own), APP_ACTIONS)).toBe(true);
+    expect(ws.active).toBe("doc:1");
+  });
+
   it("focus_mode_has_its_shortcut", () => {
     const { ws, own } = setup();
     expect(item(menu(ws, own, "View"), "Focus Mode").shortcut).toBe("Ctrl+Shift+F11");

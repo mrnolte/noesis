@@ -4,7 +4,7 @@
 
 import type { AppInfo, Message } from "../api/bindings";
 import { msg, t, worded } from "../i18n/i18n.svelte";
-import { composing, shortcutLetter } from "../shell/keys";
+import { composing, shortcutLetter, tabKey } from "../shell/keys";
 import type { MenuEntry } from "../shell/menu";
 import { app } from "./platform.svelte";
 
@@ -136,7 +136,7 @@ export function eventKey(event: KeyboardEvent, platform: Platform = app.info.pla
   if (place?.[2] !== undefined) key = place[2];
   else if (mod && event.altKey) key = place?.[1];
   else if (place || /^[a-z]$/i.test(event.key)) key = shortcutLetter(event)?.toUpperCase();
-  else key = event.key;
+  else key = tabKey(event) ? "Tab" : event.key;
   if (!key) return null;
   // Ctrl+Tab is Ctrl on every system.
   const ctrl = event.ctrlKey && (mac || key === "Tab");

@@ -15,8 +15,8 @@ function dialog(footer: string, content = "<p>Text</p>") {
   return mountTest(Dialog, { target: document.body, props: { title: "Delete", onclose: () => {}, children: html(content), footer: html(footer) } });
 }
 
-const tab = (target: Element, shiftKey = false) => {
-  const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+const tab = (target: Element, shiftKey = false, key = "Tab") => {
+  const event = new KeyboardEvent("keydown", { key, code: "Tab", shiftKey, bubbles: true, cancelable: true });
   target.dispatchEvent(event);
   return event;
 };
@@ -46,6 +46,15 @@ describe("dialog focus", () => {
   it("an_enabled_primary_takes_the_focus", () => {
     dialog('<span><button type="button" class="btn">Cancel</button><button type="button" class="btn pri">Delete</button></span>', "<input aria-label='Name'>");
     flushSync();
+    expect(document.activeElement?.textContent).toBe("Delete");
+  });
+
+  it("shift_tab_that_the_system_calls_unidentified_stays_in_the_dialog", () => {
+    dialog('<span><button type="button" class="btn">Cancel</button><button type="button" class="btn pri">Delete</button></span>');
+    flushSync();
+    const close = document.querySelector<HTMLButtonElement>('.dlg [aria-label="Close"]')!;
+    close.focus();
+    expect(tab(close, true, "Unidentified").defaultPrevented).toBe(true);
     expect(document.activeElement?.textContent).toBe("Delete");
   });
 

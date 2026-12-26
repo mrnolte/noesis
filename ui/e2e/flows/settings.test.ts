@@ -191,6 +191,15 @@ test("tab_goes_through_the_dialog_and_space_uses_its_controls", async () => {
   };
   const checked = () => b.execute((selector) => document.querySelector<HTMLInputElement>(selector)?.checked, `${option("write.read_back")} input`);
   await until(b, async () => (await focused(b)) === "Search Settings", "the focus in the search");
+  // Backwards past the first control it goes on at the last one, never behind the dialog.
+  const last = await b.execute(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button:not(:disabled)')].at(-1)!.innerText.trim());
+  let back = 0;
+  do {
+    await shortcut(b, [Key.Shift, Key.Tab]);
+    expect(await b.execute(() => document.querySelector('[role="dialog"]')!.contains(document.activeElement)), "the focus in the dialog").toBe(true);
+  } while ((await focused(b)) !== last && ++back < 10);
+  expect(await focused(b)).toBe(last);
+  await b.$('[role="dialog"] input').click();
   await shortcut(b, [Key.Tab]);
   await goes([Key.End], "inspections");
   await goes([Key.Up], "imports");

@@ -25,6 +25,14 @@ test("flow_tabs", async () => {
   await leaveFocusMode(b);
   await until(b, async () => (await tabTitles(b)).length === 2, "two tabs");
 
+  // T: Ctrl+Shift+Tab goes to the tab before, Ctrl+Tab to the next one.
+  const active = async () => (await textOf(await b.$('[role="tab"][aria-selected="true"]').getElement())).trim();
+  const entity = await active();
+  await shortcut(b, [Key.Ctrl, Key.Shift, Key.Tab]);
+  await until(b, async () => (await active()) !== entity, "the tab before", 5_000);
+  await shortcut(b, [Key.Ctrl, Key.Tab]);
+  await until(b, async () => (await active()) === entity, "the next tab", 5_000);
+
   // ⋮: Split Right makes a second group.
   await (await byLabel(b, "Tab Actions")).click();
   await choose(b, "tab.splitRight");

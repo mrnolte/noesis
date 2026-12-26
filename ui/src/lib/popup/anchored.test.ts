@@ -67,12 +67,12 @@ describe("anchored popup", () => {
     expect(document.activeElement?.hasAttribute("data-autofocus")).toBe(true);
   });
 
-  it("tab_goes_round_in_it", async () => {
+  it.each(["Tab", "Unidentified"])("tab_goes_round_in_it: Shift+Tab as %s", async (backwards) => {
     // In a dialog, the next element behind it would take the focus, and Escape then close the dialog.
     open();
     await tick();
     const [field, one] = [document.querySelector<HTMLElement>(".field")!, document.querySelector<HTMLElement>(".one")!];
-    const tab = (target: Element, shiftKey = false) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
+    const tab = (target: Element, shiftKey = false) => target.dispatchEvent(new KeyboardEvent("keydown", { key: shiftKey ? backwards : "Tab", code: "Tab", shiftKey, bubbles: true, cancelable: true }));
     one.focus();
     tab(one);
     expect(document.activeElement).toBe(field);
