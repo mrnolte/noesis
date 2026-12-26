@@ -623,15 +623,8 @@ impl Task for Copying {
         let mut plan = self.plan;
         // Before anything is written: cancelled now, the project stays as it was.
         plan.collect(&mut || ctx.checkpoint())?;
-        let failed = |path: &Utf8Path, err: &dyn std::fmt::Display| {
-            TaskError::Failed(
-                msg!(
-                    "error-io",
-                    file = file(path.to_owned()),
-                    why = text(err.to_string())
-                )
-                .into(),
-            )
+        let failed = |path: &Utf8Path, err: &std::io::Error| {
+            TaskError::Failed(crate::refusal::io(path, err).into())
         };
         let mut added = plan.added;
         let skip = |added: &mut Vec<AddedFile>,
@@ -643,7 +636,7 @@ impl Task for Copying {
             added[file.source].skipped.push(crate::files::SkippedEntry {
                 path: file.from.to_string(),
                 reason,
-                detail: Some(file.to.to_string()),
+                detail: Some(crate::message::foreign(file.to.to_string())),
             });
         };
         // A folder behind a link in the project is not made: what it holds would land where the link leads.
@@ -673,7 +666,7 @@ impl Task for Copying {
                         skip(&mut added, file, crate::files::SkipReason::TargetChanged);
                         0
                     }
-                    Err(err) => return Err(failed(&file.to, &err)),
+                    Err(err) => return Err(TaskError::Failed(crate::refusal::save(&err).into())),
                 }
             } else {
                 match crate::files::copy_new(&file.from, &file.to) {

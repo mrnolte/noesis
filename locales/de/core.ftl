@@ -845,6 +845,7 @@ error-read-only = { $file } ist schreibgeschützt
 error-io = { $file }: { $why }
 system-not-found = das gibt es nicht
 system-denied = der Zugriff ist verweigert
+system-unreachable = das Laufwerk oder der Netzordner ist nicht erreichbar
 system-in-use = ein anderes Programm verwendet das gerade
 system-full = es ist kein Platz mehr frei
 system-read-only = das Laufwerk ist schreibgeschützt

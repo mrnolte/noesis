@@ -3793,8 +3793,8 @@ export type SkippedEntry = {
 	path: string,
 	/**  Why. */
 	reason: SkipReason,
-	/**  What the file system said, if it said something. */
-	detail: string | null,
+	/**  More about it: why it cannot be read, or where it should have gone. */
+	detail: Message | null,
 };
 
 /**  Highlighting, folding and broken regions of a part of a source text. */

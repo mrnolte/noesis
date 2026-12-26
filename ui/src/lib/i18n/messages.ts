@@ -1731,6 +1731,7 @@ export interface Messages {
   "system-no-folder": never;
   "system-not-found": never;
   "system-read-only": never;
+  "system-unreachable": never;
   "tab-close": "title";
   "tab-deleted": never;
   "tab-gone": "name";

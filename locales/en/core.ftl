@@ -844,6 +844,7 @@ error-read-only = { $file } is read-only
 error-io = { $file }: { $why }
 system-not-found = it does not exist
 system-denied = access is denied
+system-unreachable = the drive or network folder cannot be reached
 system-in-use = another program is using it
 system-full = there is no space left
 system-read-only = the drive is read-only

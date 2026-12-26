@@ -19,7 +19,9 @@ use tasks::TaskError;
 
 use crate::dto::{DocIdDto, RevisionDto};
 use crate::error::ApiError;
+use crate::message::{Message, foreign};
 use crate::project::{Origin, ProjectState};
+use crate::refusal::system_error;
 
 /// What an entry of the file tree is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
@@ -217,8 +219,8 @@ pub struct SkippedEntry {
     pub path: String,
     /// Why.
     pub reason: SkipReason,
-    /// What the file system said, if it said something.
-    pub detail: Option<String>,
+    /// More about it: why it cannot be read, or where it should have gone.
+    pub detail: Option<Message>,
 }
 
 /// Why an entry was not copied.
@@ -917,7 +919,7 @@ impl AddPlan {
                     index,
                     &from,
                     SkipReason::LinkedTarget,
-                    Some(dir.to_string()),
+                    Some(foreign(dir.to_string())),
                 );
                 continue;
             }
@@ -957,7 +959,12 @@ impl AddPlan {
                     match replaced_version(&to, source.confirmed.as_ref())? {
                         Ok(version) => Some(version),
                         Err(found) => {
-                            plan.skip(index, &from, SkipReason::TargetChanged, Some(found));
+                            plan.skip(
+                                index,
+                                &from,
+                                SkipReason::TargetChanged,
+                                Some(foreign(found)),
+                            );
                             continue;
                         }
                     }
@@ -1032,7 +1039,7 @@ impl AddPlan {
     }
 
     /// Reports `path` of the source `index` as not copied.
-    fn skip(&mut self, index: usize, path: &Utf8Path, reason: SkipReason, detail: Option<String>) {
+    fn skip(&mut self, index: usize, path: &Utf8Path, reason: SkipReason, detail: Option<Message>) {
         tracing::debug!(%path, ?reason, "not copied");
         self.added[index].skipped.push(SkippedEntry {
             path: path.to_string(),
@@ -1057,7 +1064,12 @@ impl AddPlan {
         let read = match from.read_dir_utf8() {
             Ok(read) => read,
             Err(err) => {
-                self.skip(index, from, SkipReason::Unreadable, Some(err.to_string()));
+                self.skip(
+                    index,
+                    from,
+                    SkipReason::Unreadable,
+                    Some(system_error(&err)),
+                );
                 return Ok(());
             }
         };
@@ -1065,7 +1077,12 @@ impl AddPlan {
         for entry in read {
             match entry {
                 Ok(entry) => entries.push(entry),
-                Err(err) => self.skip(index, from, SkipReason::Unreadable, Some(err.to_string())),
+                Err(err) => self.skip(
+                    index,
+                    from,
+                    SkipReason::Unreadable,
+                    Some(system_error(&err)),
+                ),
             }
         }
         entries.sort_by(|a, b| a.file_name().cmp(b.file_name()));
@@ -1075,14 +1092,24 @@ impl AddPlan {
             let link = match entry.file_type() {
                 Ok(kind) => kind.is_symlink(),
                 Err(err) => {
-                    self.skip(index, path, SkipReason::Unreadable, Some(err.to_string()));
+                    self.skip(
+                        index,
+                        path,
+                        SkipReason::Unreadable,
+                        Some(system_error(&err)),
+                    );
                     continue;
                 }
             };
             let meta = match fs::metadata(path) {
                 Ok(meta) => meta,
                 Err(err) => {
-                    self.skip(index, path, SkipReason::Unreadable, Some(err.to_string()));
+                    self.skip(
+                        index,
+                        path,
+                        SkipReason::Unreadable,
+                        Some(system_error(&err)),
+                    );
                     continue;
                 }
             };
@@ -1104,7 +1131,12 @@ impl AddPlan {
                     match commands::save::FileVersion::read(&target) {
                         Ok(version) => Some(version),
                         Err(err) => {
-                            self.skip(index, path, SkipReason::Unreadable, Some(err.to_string()));
+                            self.skip(
+                                index,
+                                path,
+                                SkipReason::Unreadable,
+                                Some(system_error(&err)),
+                            );
                             continue;
                         }
                     }
