@@ -36,6 +36,21 @@ test("the_website_is_built_without_telemetry", () => {
   for (const file of ["Justfile", ".github/workflows/ci.yml"]) assert.doesNotMatch(read(file), /\bastro (build|preview|dev)\b/, file);
 });
 
+test("ci_builds_the_website_once_and_takes_the_browser_from_the_cache", () => {
+  const recipe = (name) => new RegExp(`^${name}:(.*)\\n((?: {4}.*\\n)*)`, "m").exec(read("Justfile"));
+  const builds = (name) => {
+    const [, needs, body] = recipe(name) ?? assert.fail(name);
+    return body.split("pnpm -C site build").length - 1 + needs.trim().split(/\s+/).filter(Boolean).reduce((sum, need) => sum + builds(need), 0);
+  };
+  assert.equal(builds("site-accessibility"), 1);
+  const job = read(".github/workflows/ci.yml").split(/^  site:\n/m)[1];
+  const steps = [...job.matchAll(/\bjust ([\w-]+)/g)].map(([, name]) => name);
+  assert.ok(steps.includes("site-check"));
+  assert.equal(steps.reduce((sum, name) => sum + builds(name), 0), 1);
+  assert.match(job, /site-accessib/);
+  assert.match(job, /actions\/cache\/restore@v\d+\n(?:.*\n){1,4}? +key: playwright-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('ui\/pnpm-lock\.yaml'\) \}\}[^]*playwright install/);
+});
+
 test("the_website_has_the_icon_of_the_app", () => {
   assert.equal(read("site/public/favicon.svg"), read("app/icons/Noesis.svg"));
 });

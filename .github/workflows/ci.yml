@@ -184,13 +184,20 @@ jobs:
         with:
           node-version: 24.22.0
           cache: pnpm
-          cache-dependency-path: site/pnpm-lock.yaml
+          cache-dependency-path: |
+            site/pnpm-lock.yaml
+            ui/pnpm-lock.yaml
       - uses: taiki-e/install-action@v2
         with:
           tool: just
       - run: pnpm -C site install --frozen-lockfile
       - run: just site-check
+      # The browser the job of the UI keeps.
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
       - name: Browser
         run: pnpm -C ui install --frozen-lockfile && pnpm -C ui exec playwright install --with-deps chromium
       - name: Accessibility
-        run: just site-accessibility
+        run: just site-accessibility-built
