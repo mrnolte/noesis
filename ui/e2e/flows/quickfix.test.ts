@@ -1,16 +1,17 @@
-// Flow „Problem per Quickfix beheben“: F2 pins the problem popup
-// and applies a fix; a fix with a preview from the Problems tool window; each problem leaves the Problems tool window.
+// Navigate from Problems and apply fixes with and without a preview.
 
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { openFromProject, toolButton, treeRow } from "../support/project";
 import { byText, chooseIn, contextMenu, dialogButton, Key, shortcut, switchTo, textOf, until } from "../support/ui";
 
 let app: App;
-beforeAll(async () => {
+beforeEach(async () => {
   app = await startApp({ project: "acme-mfg" });
 });
-afterAll(async () => {
+afterEach(async () => {
   await app?.close();
 });
 
@@ -22,6 +23,17 @@ const NO_INVERSE = "controls has no inverse";
 const problemRow = (b: WebdriverIO.Browser, filter: string, text: string) => treeRow(b, "Problems", filter, text);
 const gone = (b: WebdriverIO.Browser, text: string) =>
   until(b, async () => !(await b.$$(PROBLEM).map((row) => textOf(row))).some((shown) => shown.includes(text)), `"${text}" is gone from Problems`);
+
+test("a_double_click_on_a_problem_pins_its_fixes_at_the_place", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await openFromProject(b, "mfg.ttl");
+  const foreground = await toolButton(b, "Problems", "Automatically Filter by the Foreground Tabs");
+  await foreground.click();
+  await (await byText(b, PROBLEM, NO_LANGUAGE)).doubleClick();
+  await byText(b, ".pinned", NO_LANGUAGE);
+  await byText(b, "button.fix", "Tag as @en");
+});
 
 test("flow_quickfix", async () => {
   const b = app.browser;
@@ -55,4 +67,19 @@ test("flow_quickfix", async () => {
   await (await dialogButton(b, "Apply")).click();
   await until(b, async () => !(await dialog.isExisting()), "preview closed");
   await gone(b, NO_INVERSE);
+});
+
+test("a_double_click_on_a_broken_statement_selects_it_in_the_source", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  const broken = ":Broken rdf:type rdf:type rdf:type ; .";
+  appendFileSync(join(app.project!, "ontologies/mfg-de.ttl"), `\n${broken}\n`);
+  await (await problemRow(b, "Syntax error", "Syntax error")).doubleClick();
+  await byText(b, ".pinned", "Syntax error");
+  await shortcut(b, [Key.Escape]);
+  await b.execute(() => document.querySelector<HTMLElement>(".cm-content")?.focus());
+  await until(b, () => b.execute(() => {
+    const marked = document.querySelector(".cm-broken");
+    return !!marked?.textContent && document.getSelection()?.toString() === marked.textContent;
+  }), "the marked token selected in the editor", 3000);
 });

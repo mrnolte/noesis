@@ -146,3 +146,10 @@ export function textOf(length: number): Text {
 export function noticeText(ws: { notice: { text: Message } | null } | null): string {
   return ws?.notice ? worded(ws.notice.text, "en") : "";
 }
+
+/** CodeMirror measures the selection when scrolling. jsdom has no layout. */
+export function stubRangeLayout() {
+  const empty = { length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] };
+  Range.prototype.getClientRects ??= () => empty as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+}

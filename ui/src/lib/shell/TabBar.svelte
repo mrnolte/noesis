@@ -386,7 +386,7 @@
     {/if}
     {#if active}
       {#if active.target.type !== "file"}
-        <ViewToggle tab={active} />
+        <ViewToggle {ws} tab={active} />
       {/if}
       <Popup entries={actions} label={t("tabs-actions")} width={300}>
         {#snippet button({ open, toggle })}

@@ -146,7 +146,7 @@ export const nextProblem = defineAction<{ ws: Workspace }>({
   keys: ["F2"],
   scope: "app",
   inText: "skip",
-  enabled: (c) => (c.ws.active !== null && c.ws.steppers.has(c.ws.active) ? true : NO_VIEW),
+  enabled: (c) => (c.ws.problemStepper ? true : NO_VIEW),
   run: (c) => c.ws.stepProblem(true),
 });
 
@@ -157,7 +157,7 @@ export const previousProblem = defineAction<{ ws: Workspace }>({
   keys: ["Shift+F2"],
   scope: "app",
   inText: "skip",
-  enabled: (c) => (c.ws.active !== null && c.ws.steppers.has(c.ws.active) ? true : NO_VIEW),
+  enabled: (c) => (c.ws.problemStepper ? true : NO_VIEW),
   run: (c) => c.ws.stepProblem(false),
 });
 

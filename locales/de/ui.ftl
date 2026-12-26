@@ -299,6 +299,8 @@ status-saved-here = Neue Axiome und Annotationen werden hier gespeichert
 status-editable = Bearbeitbar
 status-imported = Importiert · Schreibgeschützt
 status-tasks = Aufgaben
+status-under-minute = weniger als eine Minute verbleibend
+status-minutes-left = noch etwa { $minutes } Min.
 status-running = Laufende Aufgaben
 status-cancel = Abbrechen: { $task }
 status-go-online = Online gehen
@@ -904,6 +906,7 @@ tab-gone = { $name } (auf der Platte gelöscht)
 ## Probleme und Sprache
 
 problem-place-prefix = Präfix { $name }
+place-related = Siehe auch: { $place }
 place-also = auch bei { $place }
 place-also-in = auch bei { $place } in { $file }
 problems-severity = { $severity ->

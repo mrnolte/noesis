@@ -82,15 +82,18 @@ export class ProblemNav {
   /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. */
   readonly show = async (problem: ViewProblem, position: { n: number; of: number } | null) => {
     const s = this.s;
+    const key = s.view && locateInView(s.view, problem.anchor)?.key;
+    if (!key) return;
     const index = await this.reveal(problem.anchor);
-    if (index < 0 || !s.list) return;
+    if (index < 0 || !s.list || s.items[index]?.key !== key) return;
     await s.focusAt(index);
+    if (!s.list || s.items[index]?.key !== key) return;
     const element = s.list.element();
     if (element) s.list.scrollTo(Math.max(0, s.list.offset(index) - element.clientHeight / 3));
     await tick();
-    const cell = s.list.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(s.items[index].key)}"]`);
+    const cell = s.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`);
     const marked = [...(cell?.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
-    const at = marked.find((m) => m.dataset.problems?.split(" ").includes(problem.id)) ?? marked[0];
+    const at = marked.find((m) => m.dataset.problems?.split(" ").includes(problem.id));
     if (at) this.popups.pin(at, null, position);
   };
 
@@ -98,7 +101,8 @@ export class ProblemNav {
   readonly revealPending = () => {
     const s = this.s;
     const wanted = s.ws.pendingReveal;
-    if (!wanted || !s.view || s.shown !== s.current.key) return;
+    // A place in the source text is the source editor's to show.
+    if (!wanted || wanted.text || wanted.tab !== s.current.id || !s.view || s.shown !== s.current.key) return;
     const target = s.target;
     const mine =
       wanted.view.type === "Entity" ? target.type === "entity" && target.iri === wanted.view.iri : target.type === "ontology" && target.doc === wanted.view.doc;
@@ -122,6 +126,7 @@ export class ProblemNav {
     const all = s.problems.all;
     const counted = s.problems.counted;
     if (counted.length === 0) return;
+    s.ws.dropPlaces();
     const at = s.indexOf(s.current.focus);
     // `from`: an index into `all`; the row in focus decides, else the top of the view.
     let from: number | null = null;
@@ -167,6 +172,6 @@ export class ProblemNav {
   /** Alt+Enter: the problems of the item in focus with their fixes, pinned. */
   readonly showFixesHere = () => showFixesAt(this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));
 
-  /** Alt+Shift+Enter: the first fix of the problems of the item in focus. */
-  readonly applyFirstFixHere = () => void applyFirstFixAt(this.s.ws, this.marksHere());
+  /** Alt+Shift+Enter: apply a single fix or show the choices for the focused item. */
+  readonly applyFirstFixHere = () => void applyFirstFixAt(this.s.ws, this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));
 }

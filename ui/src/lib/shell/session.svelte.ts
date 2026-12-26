@@ -10,7 +10,7 @@ import { Requests } from "../async/requests";
 import { clearAnswers } from "../popup/answers";
 import { forgetLinks } from "../popup/links";
 import { DialogRequests } from "./dialogs.svelte";
-import type { Reveal } from "../problems/navigate";
+import type { Pending, Reveal } from "../problems/navigate";
 import { TextBuffers } from "../text/textbuffers.svelte";
 import { MissingDeclarations } from "./declarations.svelte";
 import { AxiomKeys } from "./persist.svelte";
@@ -61,8 +61,8 @@ export class ProjectSession {
   closed: ClosedTab[] = $state([]);
   /** What was selected last in Entities or Project. */
   selection: Selection | null = $state(null);
-  /** The file selections asked for; only the latest one of the session selects. */
-  readonly selecting = new Requests();
+  /** Only the latest navigation may choose a destination. */
+  readonly places = new Requests();
   readonly sourceNavigation = new Requests();
   /** What the focus mode shows: a tab outside the groups, whose target follows each choice; `null` with nothing. */
   focusTab: Tab | null = $state(null);
@@ -74,8 +74,11 @@ export class ProjectSession {
   readonly movable = new SvelteMap<string, () => AxiomIdDto[]>();
   /** The diagnostics of the last rejected command: their places are marked until the model changes or Esc. */
   rejected: Diagnostic[] = $state([]);
-  /** A place of a problem to show in its tab once the tab has its view: scroll to it, pin the popup. */
-  pendingReveal: Reveal | null = $state(null);
+  /** A place of a problem to show in its tab once the tab has its view or text: scroll to it, pin the popup. Going
+   *  anywhere else drops it. */
+  pendingReveal: Pending<Reveal> | null = $state(null);
+  /** A line (from 1) to show in the text tab of `path` once its text is there. Going anywhere else drops it. */
+  pendingLine: Pending<{ path: string; line: number }> | null = $state(null);
   readonly filters = new ScopeFilters();
   /** The stable keys of the axioms of the kept UI state. */
   readonly axiomKeys = new AxiomKeys();
@@ -140,7 +143,7 @@ export class ProjectSession {
   end() {
     this.alive = false;
     this.dialogs.end();
-    this.selecting.end();
+    this.places.end();
     this.sourceNavigation.end();
     for (const input of this.inputs) input.end();
     this.inputs.clear();

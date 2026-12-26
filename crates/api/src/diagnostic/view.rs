@@ -9,7 +9,7 @@ use model::{AxiomId, DocId};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::diagnostic::{Anchor, Diagnostic, Severity};
+use crate::diagnostic::{Anchor, Diagnostic, Location, Severity};
 use crate::dto::{DocIdDto, RevisionDto, SharedStr};
 use crate::edit::HeaderField;
 use crate::message::{Language, Message, msg};
@@ -244,6 +244,25 @@ pub struct ProblemMark {
     pub severity: Severity,
     /// The diagnostics there.
     pub ids: Vec<String>,
+}
+
+/// Where a problem is in the text of a source editor, in editor positions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type")]
+pub enum SourcePlace {
+    /// In the text of `version`.
+    At {
+        /// The version of the text of the document, as an opened source names it.
+        version: RevisionDto,
+        /// From.
+        from: usize,
+        /// To.
+        to: usize,
+    },
+    /// The problems are not found in the latest text yet; the window is told once they are.
+    Later,
+    /// The problem is gone, or has no such place in a source text.
+    Gone,
 }
 
 /// A mark on the scroll bar of a source text.
@@ -632,6 +651,15 @@ impl DiagnosticIndex {
             .filter_map(|id| self.by_id.get(id))
             .map(|i| self.diagnostics[*i].clone())
             .collect()
+    }
+
+    /// The place of the problem `id`: where it is, or the `related` place it names; `None` if it has none.
+    pub(crate) fn place(&self, id: &str, related: Option<usize>) -> Option<&Location> {
+        let diagnostic = &self.diagnostics[*self.by_id.get(id)?];
+        match related {
+            None => diagnostic.location(),
+            Some(n) => diagnostic.related.get(n),
+        }
     }
 
     /// The problems of an ontology view in its order: the document as a whole, the header fields, the ontology

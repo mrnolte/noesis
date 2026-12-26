@@ -122,7 +122,7 @@ export const commands = {
 	active: ToolTarget | null,
 } | null>("tool_startup"),
 	/**  A click in this tool window: its project window opens `target` and comes to the front. */
-	openFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_tool", { target })),
+	openFromTool: (target: ToolOpenEvent) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_tool", { target })),
 	/**  A selection in this tool window: its project window's preview tab shows `target`; the focus stays here. */
 	selectFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("select_from_tool", { target })),
 	/**  The ⋮ menu of this tool window: the change goes to the layout of its project window. */
@@ -438,6 +438,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
 	/**  The marks of the scroll bar of a source text. */
 	sourceProblemMarks: (doc: DocIdDto) => typedError<StripeMark[], ErrorDto>(__TAURI_INVOKE("source_problem_marks", { doc })),
+	/**  The place of the problem `id` in the source text of `doc`: its own, or the `related` one it names. */
+	sourcePlace: (doc: DocIdDto, id: string, related: number | null) => typedError<SourcePlace, ErrorDto>(__TAURI_INVOKE("source_place", { doc, id, related })),
 	/**  The next or previous range with a problem in a source text. */
 	sourceNextProblem: (doc: DocIdDto, offset: number, forward: boolean) => typedError<{
 	/**  From. */
@@ -3303,6 +3305,20 @@ export type ReparentDto = {
 	from: string | null,
 };
 
+/**  A problem to show in a view or its source. */
+export type Reveal = {
+	/**  The view to open. */
+	view: ViewRef,
+	/**  The item in the view. */
+	anchor: Anchor | null,
+	/**  Diagnostics for the popup. */
+	ids: string[],
+	/**  Fallback file for an entity outside the view. */
+	file: string | null,
+	/**  The place in the source when no item stands for it. */
+	text: SourceText | null,
+};
+
 /**  A revision of the workspace ([`Revision`]); newer ones are greater. */
 export type RevisionDto = number;
 
@@ -3800,6 +3816,29 @@ export type SourceDecorations = {
 	 *  broken regions and problems; the mapped text brings the final ones.
 	 */
 	provisional: boolean,
+};
+
+/**  Where a problem is in the text of a source editor, in editor positions. */
+export type SourcePlace = 
+/**  In the text of `version`. */
+{ type: "At"; 
+/**  The version of the text of the document, as an opened source names it. */
+version: RevisionDto; 
+/**  From. */
+from: number; 
+/**  To. */
+to: number } | 
+/**  The problems are not found in the latest text yet; the window is told once they are. */
+{ type: "Later" } | 
+/**  The problem is gone, or has no such place in a source text. */
+{ type: "Gone" };
+
+/**  A place in the latest source text, identified by its diagnostic. */
+export type SourceText = {
+	/**  The diagnostic. */
+	id: string,
+	/**  Index among related places, absent for the primary place. */
+	related: number | null,
 };
 
 /**  The source text of a document. */
@@ -4308,8 +4347,18 @@ export type ToolChangeEvent = {
 	change: ToolChange,
 };
 
-/**  To a project window: open `target` in a tab (a click in one of its tool windows). */
-export type ToolOpenEvent = ToolTarget;
+/**  What a detached tool asks the project window to show. */
+export type ToolOpenEvent = 
+/**  Open a tab. */
+{ type: "Tab"; 
+/**  The item or file. */
+target: ToolTarget; 
+/**  One-based line for a text file. */
+line: number | null } | 
+/**  Open a diagnostic at its place. */
+{ type: "Problem"; 
+/**  The place and its popup. */
+reveal: Reveal };
 
 /**  Where a tool window is and how it shows. */
 export type ToolPart = {

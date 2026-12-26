@@ -59,7 +59,7 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
   if (!current()) return false;
   try {
     if (fix.kind.type === "Navigate") {
-      openLocation(ws, fix.kind.location, [d.id]);
+      openLocation(ws, fix.kind.location, d);
       return true;
     }
     if (fix.kind.type === "AcceptReadBack") {
@@ -214,8 +214,9 @@ export async function problemsNow(ws: Workspace, ids: string[]): Promise<Diagnos
   }
 }
 
-/** Applies the first fix of the first of `diagnostics` that has one; without any, says so. */
-export async function applyFirstFixOf(ws: Workspace, diagnostics: Diagnostic[]): Promise<void> {
+/** Only an unambiguous fix runs before the user sees the choices. */
+export async function applyFirstFixOf(ws: Workspace, diagnostics: Diagnostic[], show: () => void): Promise<void> {
+  if (diagnostics.reduce((sum, d) => sum + d.fixes.length, 0) > 1) return show();
   const d = diagnostics.find((x) => x.fixes.length > 0);
   if (d) await runFix(ws, d, 0);
   else ws.notify({ kind: "info", text: NO_QUICK_FIXES });
@@ -228,11 +229,11 @@ export function showFixesAt(marked: HTMLElement[], pin: (element: HTMLElement, i
   if (ids.length > 0) pin(marked[0], ids);
 }
 
-/** Apply First Quick Fix on the marks `marked`: the first fix of their first problem that has one. */
-export async function applyFirstFixAt(ws: Workspace, marked: HTMLElement[]): Promise<void> {
+/** Ask for the current fixes at the marks before deciding whether to show the choices. */
+export async function applyFirstFixAt(ws: Workspace, marked: HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {
   const ids = problemIds(marked);
   if (ids.length === 0) return;
   const found = await problemsNow(ws, ids);
   if (found?.length === 0) ws.notify({ kind: "info", text: PROBLEM_GONE });
-  else if (found) await applyFirstFixOf(ws, found);
+  else if (found) await applyFirstFixOf(ws, found, () => pin(marked[0], ids));
 }

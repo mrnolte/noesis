@@ -64,3 +64,22 @@ it("a_change_is_awaited_until_it_is_answered_or_refused", async () => {
   await over;
   expect(edits.awaits(AXIOM)).toBe(false);
 });
+
+it("a_step_reads_each_name_it_brings_a_fixed_number_of_times", async () => {
+  const readsOf = async (axioms: number) => {
+    let reads = 0;
+    const renamed = Array.from({ length: axioms }, (_, key) => ({
+      get axiom() {
+        reads++;
+        return { doc: 3, key };
+      },
+      before: `a${key}`,
+      after: `b${key}`,
+    }));
+    const edits = new FieldEdits(() => true);
+    await edits.step(Promise.resolve({ ...answer(5), renamed }));
+    expect(edits.markOf(`3:${axioms - 1}`, `a${axioms - 1}`)).toBe(`b${axioms - 1}`);
+    return reads / axioms;
+  };
+  expect(await readsOf(400)).toBe(await readsOf(4));
+});

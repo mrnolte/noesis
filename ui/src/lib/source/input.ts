@@ -201,6 +201,19 @@ export class InputQueue {
     return this.pending !== null || this.flight !== null;
   }
 
+  /** Where the place `from` to `to` of the core's text is in the editor's, which has the changes not taken as well.
+   *  Only without pending input (`hasPending`). */
+  inEditor(from: number, to: number): { from: number; to: number } {
+    if (this.notTaken === null) return { from, to };
+    const start = this.notTaken.mapPos(from, 1);
+    return { from: start, to: Math.max(start, this.notTaken.mapPos(to, -1)) };
+  }
+
+  /** Where the place `at` of the editor's text is in the core's, the other way round. */
+  inCore(at: number): number {
+    return this.notTaken === null ? at : this.notTaken.invertedDesc.mapPos(at);
+  }
+
   /** Whether a live queue has no local input left when its editor goes away. */
   drained(): boolean {
     return !this.over && !this.busy();

@@ -130,10 +130,12 @@ export class TextBuffers {
 
   /** Loads `path` if it has no buffer yet; `false` if it does not open as text (the status bar says why, unless
    *  `quiet`). */
-  async open(path: string, quiet = false): Promise<boolean> {
+  async open(path: string, quiet = false, ticket?: Ticket): Promise<boolean> {
     if (this.buffers[path]) return true;
     try {
       const file = await call(commands.readFile(path));
+      // A cancelled navigation owns no buffer. It neither creates one nor releases a shared draft.
+      if (ticket && !ticket.current) return false;
       if (!this.buffers[path]) {
         const buffer = new TextBuffer(path);
         buffer.text = file.text;
@@ -142,6 +144,7 @@ export class TextBuffers {
       }
       return true;
     } catch (err) {
+      if (ticket && !ticket.current) return false;
       // A transfer may have supplied the text before this older read failed.
       if (this.buffers[path]) return true;
       if (!quiet) {

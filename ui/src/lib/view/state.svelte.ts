@@ -380,7 +380,7 @@ export class ViewState {
       // documents do not): the file shows as text instead of a view that says it is outside the project.
       const wanted = this.ws.pendingReveal;
       const target = this.target;
-      if (wanted?.file && target.type === "entity" && wanted.view.type === "Entity" && wanted.view.iri === target.iri && this.shown !== key) {
+      if (wanted?.file && wanted.tab === current.id && target.type === "entity" && wanted.view.type === "Entity" && wanted.view.iri === target.iri && this.shown !== key) {
         this.ws.pendingReveal = null;
         this.ws.closeTab(current.id);
         openFile(this.ws, wanted.file);

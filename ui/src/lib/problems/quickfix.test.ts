@@ -355,6 +355,7 @@ describe("quick fixes", () => {
 });
 
 describe("quick fixes at marks", () => {
+  const unexpected = () => { throw new Error("unexpected choice"); };
   const mark = (ids: string) => {
     const span = document.createElement("span");
     if (ids !== "") span.dataset.problems = ids;
@@ -376,7 +377,7 @@ describe("quick fixes at marks", () => {
     expect(pinned).toEqual([["d1", "d2"]]);
   });
 
-  it("apply_first_runs_the_first_fix_of_the_first_problem_that_has_one", async () => {
+  it("the_first_fix_runs_at_once_only_when_it_is_the_only_one", async () => {
     const applied: unknown[] = [];
     setup((cmd, args) => {
       if (cmd === "diagnostics_by_id") return [withoutFix("d1"), withFix("d2")];
@@ -384,16 +385,24 @@ describe("quick fixes at marks", () => {
       if (cmd === "apply_quick_fix") applied.push(args);
       return undefined;
     });
-    await applyFirstFixAt(ws!, [mark("d1 d2")]);
+    await applyFirstFixAt(ws!, [mark("d1 d2")], unexpected);
     await until(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ id: "d2", fix: "k" });
+  });
+
+  it("several_fixes_are_shown_before_one_is_applied", async () => {
+    const calls = setup((cmd) => cmd === "diagnostics_by_id" ? [withFix("d1"), withFix("d2")] : undefined);
+    const shown: string[][] = [];
+    await applyFirstFixAt(ws!, [mark("d1 d2")], (_, ids) => void shown.push(ids));
+    expect(shown).toEqual([["d1", "d2"]]);
+    expect(calls).not.toContain("preview_quick_fix");
   });
 
   it("a_late_diagnostic_cannot_start_a_fix_in_the_next_project", async () => {
     let answer!: (value: Diagnostic[]) => void;
     const calls = setup((cmd) => cmd === "diagnostics_by_id" ? new Promise((resolve) => (answer = resolve)) : undefined);
     const w = ws!;
-    const running = applyFirstFixAt(w, [mark("d1")]);
+    const running = applyFirstFixAt(w, [mark("d1")], unexpected);
     await until(() => answer !== undefined);
     const old = w.session;
     w.session = new ProjectSession(w);
@@ -405,13 +414,13 @@ describe("quick fixes at marks", () => {
 
   it("apply_first_without_a_fix_says_so", async () => {
     setup((cmd) => (cmd === "diagnostics_by_id" ? [withoutFix("d1")] : undefined));
-    await applyFirstFixAt(ws!, [mark("d1")]);
+    await applyFirstFixAt(ws!, [mark("d1")], unexpected);
     expect(noticeText(ws)).toBe("No Quick Fixes");
   });
 
   it("apply_first_on_problems_that_are_gone_says_so", async () => {
     setup((cmd) => (cmd === "diagnostics_by_id" ? [] : undefined));
-    await applyFirstFixAt(ws!, [mark("d1")]);
+    await applyFirstFixAt(ws!, [mark("d1")], unexpected);
     expect(noticeText(ws)).toBe("Problem No Longer Exists");
   });
 
@@ -420,7 +429,7 @@ describe("quick fixes at marks", () => {
       if (cmd === "diagnostics_by_id") throw new Error("Problem Gone");
       return undefined;
     });
-    await applyFirstFixAt(ws!, [mark("d1")]);
+    await applyFirstFixAt(ws!, [mark("d1")], unexpected);
     expect(ws!.error).toBe("Problem Gone");
   });
 });

@@ -11,7 +11,7 @@
   import { targetOf, toolTargetOf } from "../lib/shell/transfer";
   import SideWindow from "../lib/shell/SideWindow.svelte";
   import ViewHost from "../lib/shell/ViewHost.svelte";
-  import { Workspace, type TabKind, type TabTarget } from "../lib/shell/workspace.svelte";
+  import { Workspace } from "../lib/shell/workspace.svelte";
   import { worded } from "../lib/i18n/i18n.svelte";
   import { TOOLS, type ToolId } from "../lib/tools/layout.svelte";
   import { isTool, RemoteLayout } from "../lib/tools/windowed.svelte";
@@ -32,12 +32,9 @@
     if (title && project) void getCurrentWebviewWindow().setTitle(`${title} – ${project}`).catch(() => {});
   });
 
-  /** What the project window opens or previews for `target`. */
-  const toolTarget = (target: TabTarget, name?: string, kind?: TabKind): ToolTarget =>
-    toolTargetOf(target, name ?? (target.type === "entity" ? target.iri : ""), kind ?? "Class");
-  ws.redirect = (target, name, kind) => void call(commands.openFromTool(toolTarget(target, name, kind))).catch((err) => ws.report(err));
+  ws.redirect = (destination) => void call(commands.openFromTool(destination)).catch((err) => ws.report(err));
   ws.redirectSelect = ({ target, title, kind }) =>
-    void call(commands.selectFromTool(toolTarget(target, title, kind))).catch((err) => ws.report(err));
+    void call(commands.selectFromTool(toolTargetOf(target, title, kind))).catch((err) => ws.report(err));
 
   onMount(() => {
     const window = getCurrentWebviewWindow();

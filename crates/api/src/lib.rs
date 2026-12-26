@@ -63,7 +63,7 @@ pub use core::{Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, Tas
 pub use diagnostic::settings::{RuleDto, RuleGroupDto, rule_catalog};
 pub use diagnostic::view::{
     ProblemFilter, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage, ProblemSummary,
-    SeverityCounts, StripeMark, ViewProblem, ViewProblemGroup, ViewProblems,
+    SeverityCounts, SourcePlace, StripeMark, ViewProblem, ViewProblemGroup, ViewProblems,
 };
 pub use diagnostic::{
     Anchor, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview, Severity,

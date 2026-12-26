@@ -19,7 +19,7 @@ export function transferOf(tab: Tab, edits: FieldEdits, unsaved: UnsavedText | n
 }
 
 /** A tab's target as the app passes it between windows. */
-export function toolTargetOf(target: TabTarget, title: string, kind: TabKind): ToolTarget {
+export function toolTargetOf(target: TabTarget, title = target.type === "entity" ? target.iri : "", kind: TabKind = "Class"): ToolTarget {
   if (target.type === "ontology") return { type: "Ontology", doc: target.doc };
   if (target.type === "file") return { type: "File", path: target.path };
   return { type: "Entity", iri: target.iri, name: title, kind: kind === "Ontology" || kind === "File" ? "Class" : kind };

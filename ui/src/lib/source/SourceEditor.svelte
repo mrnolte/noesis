@@ -38,7 +38,7 @@
   import { problemMenu } from "../actions/problem";
   import { msg, t, worded } from "../i18n/i18n.svelte";
   import { LiveWords } from "../i18n/live.svelte";
-  import { NO_PROBLEMS_HERE, applyFirstFixAt, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
+  import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
 
@@ -128,7 +128,7 @@
     quickFixes: {
       enabled: () => (problemIds(markedAtCaret()).length > 0 ? true : NO_PROBLEMS_HERE),
       show: () => showFixesAt(markedAtCaret(), (element, ids) => popups.pin(element, ids, null)),
-      applyFirst: () => void applyFirstFixAt(ws, markedAtCaret()),
+      applyFirst: () => void applyFirstFixAt(ws, markedAtCaret(), (element, ids) => popups.pin(element, ids, null)),
     },
   };
   onDestroy(() => leavePlace(place));
@@ -150,20 +150,61 @@
     return true;
   }
 
+  /** The problem whose popup is pinned once its mark is drawn, from where the editor just went to it: at `from`. */
+  let due: { id: string; from: number } | null = null;
+
+  /** Selects `from` to `to` in the middle of the editor and pins the popup of the problem `id` there. */
+  function goTo(from: number, to: number, id: string | null) {
+    if (!view) return;
+    view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    view.focus();
+    due = id === null ? null : { id, from };
+    requestDecorations();
+  }
+
+  /** Pins the popup due, now that the marks of `from` to `to` are drawn. */
+  function pinDue(from: number, to: number) {
+    // Not scrolled there yet: the marks of the new part follow.
+    if (!view || !due || due.from < from || due.from > to) return;
+    const { id } = due;
+    due = null;
+    const marked = [...view.dom.querySelectorAll<HTMLElement>("[data-problems]")];
+    const at = marked.find((m) => m.dataset.problems?.split(" ").includes(id));
+    if (at) popups.pin(at, null, null);
+  }
+
+  /** Goes to a place asked for from elsewhere, once the core knows it in the text the editor has. */
+  async function reveal() {
+    const wanted = ws.pendingReveal;
+    const ticket = shownTicket;
+    if (!wanted?.text || wanted.tab !== current.id || target.type !== "ontology" || wanted.view.type !== "Ontology") return;
+    if (wanted.view.doc !== target.doc || !view || !ticket?.current || shown !== current.key || queue?.hasPending()) return;
+    try {
+      const place = await call(commands.sourcePlace(target.doc, wanted.text.id, wanted.text.related));
+      if (!ticket.current || ws.pendingReveal !== wanted) return;
+      // Asked again with the next text or the next problems.
+      if (place.type === "Later" || (place.type === "At" && (place.version !== textBase() || queue?.hasPending()))) return;
+      ws.pendingReveal = null;
+      if (place.type === "Gone") return ws.notify({ kind: "info", text: PROBLEM_GONE });
+      const { from, to } = queue?.inEditor(place.from, place.to) ?? place;
+      goTo(from, to, wanted.text.related === null ? wanted.text.id : null);
+    } catch {
+      // The project closed.
+    }
+  }
+
   /** F2 / Shift+F2 in the source: the next or previous range with a problem, with its popup pinned. */
   async function step(forward: boolean) {
     const ticket = shownTicket;
     if (!view || !ticket || target.type !== "ontology") return;
+    ws.dropPlaces();
+    const request = ws.session.places.next();
+    const { head } = view.state.selection.main;
     try {
-      const mark = await call(commands.sourceNextProblem(target.doc, view.state.selection.main.head, forward));
-      if (!mark || !view || !ticket.current) return;
-      view.dispatch({ selection: { anchor: mark.from, head: mark.to }, effects: EditorView.scrollIntoView(mark.from, { y: "center" }) });
-      view.focus();
-      setTimeout(() => {
-        const marked = [...(view?.dom.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
-        const at = marked.find((m) => m.dataset.problems?.split(" ").includes(mark.ids[0])) ?? marked[0];
-        if (at) popups.pin(at, null, null);
-      }, 80);
+      const mark = await call(commands.sourceNextProblem(target.doc, queue?.inCore(head) ?? head, forward));
+      if (!mark || !view || !ticket.current || !request.current) return;
+      const { from, to } = queue?.inEditor(mark.from, mark.to) ?? mark;
+      goTo(from, to, mark.ids[0]);
     } catch {
       // The project closed.
     }
@@ -219,6 +260,9 @@
           queue.setDrafts(count);
           ws.textsChanged();
         }
+        // The user moved on meanwhile: no popup over it.
+        if (update.docChanged || update.selectionSet) due = null;
+        if (update.selectionSet && current.id === ws.active) ws.dropPlaces();
         if (update.viewportChanged || update.docChanged) requestDecorations();
       }),
       ...extra,
@@ -247,7 +291,10 @@
       return;
     }
     if (decorationTimer) clearTimeout(decorationTimer);
-    decorationTimer = setTimeout(() => void decorate(), 40);
+    decorationTimer = setTimeout(() => {
+      void decorate();
+      void reveal();
+    }, 40);
   }
 
   /** The version of the text the editor has: input the core took moves it on. */
@@ -263,6 +310,7 @@
       if (!ticket.current) return;
       if (view && part.version === textBase() && !(queue && queue.busy())) {
         view.dispatch({ effects: setPart.of({ ...part, from, to }) });
+        pinDue(from, to);
       }
     } catch {
       // Keep the old decorations.
@@ -321,6 +369,8 @@
         busyChanged: (busy) => {
           if (!session.alive || queue !== made) return;
           tab.sourceBusy = busy;
+          // A place asked for meanwhile waited for it too.
+          if (ws.pendingReveal) void reveal();
           // A text that came meanwhile waited for this answer.
           if (!busy && stale) void refresh(doc);
         },
@@ -680,6 +730,11 @@
     });
   });
 
+  // A place asked for while the text shows already; one that loads asks with its first colors.
+  $effect(() => {
+    if (ws.pendingReveal) untrack(() => void reveal());
+  });
+
   onMount(() => {
     void load();
     const { id } = current;
@@ -691,13 +746,13 @@
     const stopColors = ws.onProvisionalColors((doc) => {
       if (target.type === "ontology" && target.doc === doc) requestDecorations();
     }, id);
-    ws.steppers.set(id, (forward) => void step(forward));
+    ws.sourceSteppers.set(id, (forward) => void step(forward));
     return () => {
       stop();
       stopRebuild();
       stopProblems();
       stopColors();
-      ws.steppers.delete(id);
+      ws.sourceSteppers.delete(id);
       // No answer acts on this editor any more, nor makes a queue; what was typed still goes out.
       loads.end();
       refreshes.end();

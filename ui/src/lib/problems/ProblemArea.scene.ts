@@ -15,7 +15,7 @@ const entity = (value: string): Arg => ({ type: "Entity", value });
 const location = { file: "/p/acme-mfg/ontologies/mfg.ttl", line: 27, column: 5, range: null, doc: 3, axiom: null, anchor: null, view: null };
 
 function diagnostic(id: string, rule: string, severity: Diagnostic["severity"], message: Message, fixes: Omit<QuickFix, "key">[]): Diagnostic {
-  return { id, rule, severity, locations: [location], message, detail: null, related: [], fixes: fixes.map((fix, i) => ({ ...fix, key: `${id}-${i}` })), suppressible: true };
+  return { id, rule, severity, locations: [location], message, detail: null, related: id === "d1" ? [{ ...location, line: 12 }] : [], fixes: fixes.map((fix, i) => ({ ...fix, key: `${id}-${i}` })), suppressible: true };
 }
 
 const DIAGNOSTICS: Diagnostic[] = [

@@ -33,7 +33,7 @@ const asked: { text?: string | null }[] = [];
 /** The filters the groups of the foreground tabs were asked with. */
 const tabAsked: { text?: string | null }[] = [];
 
-async function mountTool(partial: boolean, calls: string[] = [], counts: Partial<SeverityCounts> = {}) {
+async function mountTool(partial: boolean, calls: string[] = [], counts: Partial<SeverityCounts> = {}, lookup = diagnostic) {
   asked.length = 0;
   tabAsked.length = 0;
   mockIPC(
@@ -46,7 +46,7 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
       }
       if (cmd === "diagnostics_by_id") {
         const ids = (args as { ids: string[] }).ids;
-        return ids.map((id) => diagnostic(Number(id.slice(1))));
+        return ids.map((id) => lookup(Number(id.slice(1))));
       }
       if (cmd === "view_problem_group") {
         // As the core: what the view counts (d6, d5), once each, searched in the message.
@@ -74,7 +74,7 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         // Each group its own problems: a.ttl d1 to d3, the others from d100 on.
         const key = (args as { key: { type: string; path?: string } }).key;
         const base = key.path === undefined || key.path === "/p/a.ttl" ? 0 : 100 * (1 + extraGroups.findIndex(([f]) => key.path === `/p/${f}`));
-        return { revision: 4, stand: 1, total: 3, items: [1, 2, 3].map((n) => diagnostic(base + n)) };
+        return { revision: 4, stand: 1, total: 3, items: [1, 2, 3].map((n) => lookup(base + n)) };
       }
       return null;
     },
@@ -305,6 +305,22 @@ describe("keys of the tree", () => {
     expect(document.querySelector('.menu-pop[aria-label="Problem"]')?.textContent).toContain("Fix It");
   });
 
+  it("several_fixes_are_shown_before_one_is_applied", async () => {
+    const calls: string[] = [];
+    await mountTool(false, calls, {}, (n) => {
+      const d = diagnostic(n);
+      if (d.fixes.length) d.fixes.push({ ...d.fixes[0], title: foreign("Another Fix"), key: "another" });
+      return d;
+    });
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    await selectProblem(list, 1);
+    pressAt(list, { key: "Enter", altKey: true, shiftKey: true });
+    await until(() => document.querySelector(".menu-pop") !== null || calls.includes("preview_quick_fix"));
+    expect(document.querySelector(".menu-pop")?.textContent).toContain("Another Fix");
+    expect(calls).not.toContain("apply_quick_fix");
+  });
+
   it("alt_enter_on_a_problem_without_fixes_says_so_in_its_menu", async () => {
     await mountTool(false);
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
@@ -497,6 +513,32 @@ describe("pages of the problems as the content changes", () => {
     await until(() => selected() === "p204");
     pressAt(tree, { key: "ArrowUp" });
     await until(() => selected() === "p203");
+  });
+
+  it("an_old_problem_lookup_does_not_replace_a_newer_destination", async () => {
+    const waiting = deferred<Diagnostic[]>();
+    const page = deferred<unknown>();
+    let looking = false;
+    let loading = false;
+    const d = problem("d1", "the problem");
+    const core = {
+      revision: 4,
+      text: null,
+      page: (): unknown => ({ revision: 4, total: 1, items: [d] }),
+      byId: () => { looking = true; return waiting.promise; },
+    };
+    mountPages(core);
+    await until(() => shown().includes("the problem"));
+    core.revision = 5;
+    core.page = () => { loading = true; return page.promise; };
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await until(() => loading);
+    document.querySelector(".pr > .msg")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until(() => looking);
+    ws!.openTab({ type: "ontology", doc: 3 });
+    waiting.resolve([d]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ws!.tab(ws!.active)?.target).toEqual({ type: "ontology", doc: 3 });
   });
 
   it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {

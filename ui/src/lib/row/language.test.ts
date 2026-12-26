@@ -140,12 +140,12 @@ describe("the metrics explain themselves and set targets", () => {
   it("a_click_explains_in_the_language_window", async () => {
     await mountMfg(() => READY);
     await until(() => document.querySelector(".lang .chip") !== null);
-    let shown = 0;
+    const shown: string[] = [];
     if (!ws) throw new Error("no workspace");
-    ws.languageTool = () => shown++;
+    ws.openTool = (id) => shown.push(id);
     const el = [...document.querySelectorAll<HTMLButtonElement>(".lang .chip")].find((c) => c.textContent === "EL");
     el?.click();
-    expect(shown).toBe(1);
+    expect(shown).toEqual(["language"]);
     expect(ws.languageUi).toMatchObject({ doc: 3, side: "Ontology", tab: "EL", focus: null });
     document.querySelectorAll<HTMLButtonElement>(".lang .dl")[1]?.click();
     expect(ws.languageUi).toMatchObject({ doc: 3, side: "Closure", tab: "name", focus: null });

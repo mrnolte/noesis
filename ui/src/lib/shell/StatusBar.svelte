@@ -26,6 +26,13 @@
 
   /** What `task` does: its title, with its step if it says one. */
   const taskText = (task: TaskStatusDto) => worded(task.title) + (task.step ? ` · ${worded(task.step)}` : "");
+
+  function withEstimate(label: string, task: TaskStatusDto) {
+    const ms = task.eta_ms;
+    if (ms === null) return label;
+    const time = ms < 60_000 ? t("status-under-minute") : t("status-minutes-left", { minutes: Math.round(ms / 60_000) });
+    return label + " · " + time;
+  }
 </script>
 
 <footer class="status">
@@ -87,8 +94,8 @@
     {#if main}
       <Popup label={t("status-tasks")} role="dialog" above end>
         {#snippet button({ open, toggle })}
-          <button type="button" class="task" title={t("status-running")} aria-expanded={open} onclick={toggle}>
-            <span class="tt" title={taskText(main)}>{taskText(main)}</span>
+          <button type="button" class="task" title={withEstimate(t("status-running"), main)} aria-expanded={open} onclick={toggle}>
+            <span class="tt" title={withEstimate(taskText(main), main)}>{taskText(main)}</span>
             {#if tasks.length > 1}<span class="more">+{tasks.length - 1}</span>{/if}
             <span class="bar"><ProgressBar value={main.progress} track={false} /></span>
           </button>
@@ -97,7 +104,7 @@
           <div class="tasks">
             {#each tasks as task (task.id)}
               <div class="trow">
-                <span class="tt">{taskText(task)}</span>
+                <span class="tt">{withEstimate(taskText(task), task)}</span>
                 <span class="bar"><ProgressBar value={task.progress} label={worded(task.title)} track={false} /></span>
                 {#if task.cancellable}
                   <button
