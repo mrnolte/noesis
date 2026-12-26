@@ -12,6 +12,7 @@ import ProblemArea from "./ProblemArea.svelte";
 import ProblemPills from "./ProblemPills.svelte";
 import { TabProblems } from "./problems.svelte";
 import { cleanUp, mountTest } from "../../test/helpers";
+import { reactive } from "../../test/state.svelte";
 
 let ws: Workspace | null = null;
 afterEach(() =>
@@ -258,6 +259,41 @@ describe("problem area of a pinned popup", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle();
     expect(calls).toContain("apply_quick_fix");
+  });
+
+  it("the_chosen_fix_stays_chosen_when_another_goes_and_none_takes_its_place", async () => {
+    const applied: string[] = [];
+    let found = [diagnostic("d1"), diagnostic("d2"), diagnostic("d3")];
+    const space = setup((cmd, args) => {
+      if (cmd === "diagnostics_by_id") return found;
+      if (cmd === "apply_quick_fix") applied.push((args as { id: string }).id);
+      return cmd === "preview_quick_fix" ? preview() : null;
+    });
+    vi.spyOn(space, "loadUndo").mockResolvedValue(undefined);
+    const props = reactive({ ws: space, ids: ["d1", "d2", "d3"], revision: 4, pinned: true });
+    mountTest(ProblemArea, { target: document.body, props });
+    await settle();
+    const press = async (name: string) => {
+      document.querySelector(".pa")!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+      await settle();
+    };
+    const chosen = () => document.querySelector(".fix.sel")?.closest(".pd")?.querySelector(".ph")?.textContent ?? "none";
+    await press("ArrowDown");
+    expect(chosen()).toContain("d2");
+    found = found.slice(1);
+    props.revision = 5;
+    await settle();
+    expect(chosen()).toContain("d2");
+    found = found.slice(1);
+    props.revision = 6;
+    await settle();
+    // The third stands now where the chosen one was.
+    expect(chosen()).toBe("none");
+    await press("Enter");
+    expect(applied).toEqual([]);
+    await press("ArrowDown");
+    await press("Enter");
+    expect(applied).toEqual(["d3"]);
   });
 
   /** The popup with two problems; the addresses it opened, and its links by their names. */

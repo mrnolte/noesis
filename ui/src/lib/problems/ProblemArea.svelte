@@ -43,13 +43,20 @@
   let diagnostics: Diagnostic[] = $state([]);
   let all = $state(false);
   let menu = $state(false);
-  /** The chosen fix, as an index into the flat list of the fixes shown. */
-  let chosen = $state(0);
+  /** The chosen fix by its name: it stays chosen when the fixes before it change. Once it is gone none is, so that Enter
+   *  never applies the one that took its place. */
+  let chosen: string | null = $state(null);
   let side: QuickFixPreview | null = $state(null);
   let box: HTMLDivElement | undefined = $state();
 
   const shown = $derived(all ? diagnostics : diagnostics.slice(0, MAX));
-  const flat = $derived(shown.flatMap((d, di) => d.fixes.map((_, fi) => ({ d, di, fi }))));
+  /** What the fix `fi` of `d` is called whatever stands before it: the problem and its title, and which of that title. */
+  const nameOf = (d: Diagnostic, fi: number): string => {
+    const title = JSON.stringify(d.fixes[fi].title);
+    return `${d.id} ${d.fixes.slice(0, fi).filter((fix) => JSON.stringify(fix.title) === title).length} ${title}`;
+  };
+  const flat = $derived(shown.flatMap((d) => d.fixes.map((_, fi) => ({ d, fi, name: nameOf(d, fi) }))));
+  const pick = $derived(flat.find((f) => f.name === chosen));
 
   const loads = new Requests();
   const previews = new Requests();
@@ -65,14 +72,15 @@
     // A list that follows its ids: a failure keeps what showed, and the next revision asks again.
     void call(commands.diagnosticsById(wanted))
       .then((found) => {
-        if (ticket.current) diagnostics = found;
+        if (!ticket.current) return;
+        diagnostics = found;
+        if (chosen === null || (!pinned && !pick)) chosen = flat[0]?.name ?? null;
       })
       .catch(() => {});
   });
 
   // The preview of the chosen fix, once the choice rests for a moment.
   $effect(() => {
-    const pick = flat[chosen];
     side = null;
     if (!pinned || !pick || pick.d.fixes[pick.fi].kind.type !== "Change") return;
     const ticket = previews.next();
@@ -131,11 +139,12 @@
       onclose?.();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      if (flat.length > 0) chosen = (chosen + (event.key === "ArrowDown" ? 1 : flat.length - 1)) % flat.length;
+      const at = flat.findIndex((f) => f.name === chosen);
+      const next = event.key === "ArrowDown" ? at + 1 : at < 0 ? flat.length - 1 : at - 1;
+      if (flat.length > 0) chosen = flat[(next + flat.length) % flat.length].name;
     } else if (event.key === "Enter" && event.target === box) {
       // Enter on a button inside (Suppress, Close, More, a menu) is that button's.
       event.preventDefault();
-      const pick = flat[chosen];
       if (pick) void apply(pick.d, pick.fi);
     }
   }
@@ -158,14 +167,14 @@
         {#if d.detail}<div class="pdet"><Message text={d.detail} /></div>{/if}
         {#if d.fixes.length > 0}
           <ul class="fixes">
-            {#each d.fixes as fix, fi (fi)}
-              {@const at = flat.findIndex((f) => f.d === d && f.fi === fi)}
+            {#each d.fixes as fix, fi (nameOf(d, fi))}
+              {@const name = nameOf(d, fi)}
               <li>
-                <button type="button" class="fix" class:sel={pinned && at === chosen} onclick={() => void apply(d, fi)} onpointerenter={() => (chosen = at)}>
+                <button type="button" class="fix" class:sel={pinned && name === chosen} onclick={() => void apply(d, fi)} onpointerenter={() => (chosen = name)}>
                   <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={fix.title} /></span>
                   {#if di === 0 && fi === 0}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
                 </button>
-                {#if pinned && at === chosen && side && (side.added.length > 0 || side.removed.length > 0 || side.warnings.length > 0)}
+                {#if pinned && name === chosen && side && (side.added.length > 0 || side.removed.length > 0 || side.warnings.length > 0)}
                   <div class="pv">
                     {#each side.removed as tokens, i (i)}<div class="l rm"><span>−</span><Tokens {tokens} /></div>{/each}
                     {#each side.added as tokens, i (i)}<div class="l ad"><span>+</span><Tokens {tokens} /></div>{/each}
