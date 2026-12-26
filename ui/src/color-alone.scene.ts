@@ -1,7 +1,9 @@
 // What differs in meaning differs in more than its color: compared are the shapes and lines, with every color left out.
 
 import { expect, test } from "vitest";
+import App from "./App.svelte";
 import type { Diagnostic } from "./lib/api/bindings";
+import { mfgView } from "./lib/fixtures";
 import { foreign, msg } from "./lib/i18n/i18n.svelte";
 import FixDialogs from "./lib/problems/FixDialogs.svelte";
 import "./lib/problems/squiggles.css";
@@ -37,14 +39,27 @@ test("severities_have_signs_of_their_own", async () => {
   ws.stop();
 });
 
-/** The lines and the shape of an element of the class `name`. */
+/** The lines and the shape of an element of the class `name`, which has to look different from one without. */
 function shapeOf(name: string): string {
+  const [shape, color] = lookOf(name);
+  expect(`${shape} ${color}`, `the class ${name} is drawn`).not.toBe(lookOf(name.replace(/\S+$/, "")).join(" "));
+  return shape;
+}
+
+/** The lines and the shape, then the colors, of an element of the classes `name`. */
+function lookOf(name: string): [string, string] {
   const element = document.createElement("span");
   element.className = name;
   element.textContent = "a";
   document.querySelector("#app")!.append(element);
   const style = getComputedStyle(element);
-  return ["textDecorationLine", "textDecorationStyle", "textDecorationThickness", "width", "height", "right", "borderRadius", "clipPath", "borderStyle"].map((key) => style[key as keyof CSSStyleDeclaration]).join(" ");
+  const read = (keys: readonly (keyof CSSStyleDeclaration)[]) => keys.map((key) => style[key]).join(" ");
+  const look: [string, string] = [
+    read(["textDecorationLine", "textDecorationStyle", "textDecorationThickness", "width", "height", "right", "borderRadius", "clipPath", "borderStyle"]),
+    read(["textDecorationColor", "backgroundColor"]),
+  ];
+  element.remove();
+  return look;
 }
 
 test("severities_have_lines_of_their_own_under_the_text", async () => {
@@ -58,6 +73,25 @@ test("severities_have_marks_of_their_own_at_the_scroll_bar", async () => {
   target();
   await knownGap("the same: expected [ 'Error = Warning' ]", () => {
     expect(same(["Error", "Warning"].map((severity) => [severity, shapeOf(`ovs-mark ovs-mark-${severity}`)] as const)), "the same").toEqual([]);
+  });
+});
+
+test("loaded_unresolved_and_skipped_imports_have_signs_of_their_own", async () => {
+  mockApp(LOOKS[0], (cmd, args) => {
+    if (cmd !== "view_ontology") return coreMock(cmd, args);
+    const view = mfgView();
+    const [first] = view.imports;
+    const made = (iri: string, type: "Unresolved" | "NotLoaded", key: number) => ({ ...first, row: { ...first.row, id: { ...first.row.id, key } }, iri, resolved: null, source: type === "Unresolved" ? { type, catalog: null } : { type } });
+    return { ...view, imports: [first, made("http://e/lost", "Unresolved", 901), made("http://e/skipped", "NotLoaded", 902)] };
+  });
+  await mounted(App, {}, async () => {
+    const signs = () => ["Loaded", "Unresolved", "Not Loaded"].map((name) => document.querySelector<HTMLElement>(`[aria-label^="Import "] .mk [role=img][aria-label="${name}"]`));
+    await until(() => signs().every((sign) => sign !== null), "the signs of the imports");
+    const looks = signs().map((sign) => {
+      const { width, borderStyle, borderRadius } = getComputedStyle(sign!);
+      return [sign!.getAttribute("aria-label")!, [sign!.innerHTML, width, borderStyle, borderRadius].join(" ")] as const;
+    });
+    expect(same(looks), "the same").toEqual([]);
   });
 });
 

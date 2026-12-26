@@ -7,7 +7,9 @@ import { userEvent } from "vitest/browser";
 import App from "../../App.svelte";
 import ShortcutsDialog from "../actions/ShortcutsDialog.svelte";
 import type { DeleteFilesPreview, DeletePreview, MovePreview, QuickFixPreview } from "../api/bindings";
+import { knownGap } from "../../test/known";
 import { CATALOG, PAGES, SCHEMA } from "../../test/settings";
+import { inaccessible } from "../accessible";
 import { foreign } from "../i18n/i18n.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "../scene";
 import type { DialogRequest } from "./dialogs.svelte";
@@ -115,7 +117,7 @@ async function round(box: HTMLElement, key: string): Promise<Set<HTMLElement>> {
   throw new Error(`${key} does not come round to ${say(start)}`);
 }
 
-type Check = (opener: () => HTMLElement, open: () => void | Promise<void>) => Promise<void>;
+type Check = (opener: () => HTMLElement, open: () => void | Promise<void>, name: string) => Promise<void>;
 
 /** `opener` focused and `open` done with it: the dialog, which has the focus. */
 async function shownFrom(opener: () => HTMLElement, open: () => void | Promise<void>): Promise<HTMLElement> {
@@ -151,9 +153,17 @@ const givesFocusBack: Check = async (opener, open) => {
   expect(focused(), "the focus is back").toBe(opener());
 };
 
+const keepsTheRules: Check = async (opener, open, name) => {
+  await shownFrom(opener, open);
+  const broken = await inaccessible(`dialog-${name.replaceAll(" ", "-")}`);
+  await closed();
+  expect(broken).toEqual([]);
+};
+
 const CHECKS: readonly [string, Check][] = [
   ["every_dialog_works_without_a_mouse", worksWithoutMouse],
   ["every_dialog_gives_the_focus_back", givesFocusBack],
+  ["every_dialog_keeps_the_accessibility_rules", keepsTheRules],
 ];
 
 const opener = () => document.querySelector<HTMLElement>("#opener")!;
@@ -178,7 +188,7 @@ for (const [title, check] of CHECKS) {
       await inWindow((window) => check(opener, async () => {
         open(window);
         await until(() => document.querySelector(loaded) !== null, name);
-      }));
+      }, name));
     });
   }
 
@@ -186,7 +196,7 @@ for (const [title, check] of CHECKS) {
     await inWindow(async ({ ws }) => {
       const opening = new Opening(ws);
       const question = mount(OpenQuestion, { target: document.querySelector("#app")!, props: { opening } });
-      await check(opener, () => void (opening.question = { path: "/p/b", name: "b" }));
+      await check(opener, () => void (opening.question = { path: "/p/b", name: "b" }), "open question");
       await unmount(question);
     });
   });
@@ -196,7 +206,7 @@ for (const [title, check] of CHECKS) {
       let shown: Record<string, unknown> | null = null;
       await check(opener, () => {
         shown = mount(ShortcutsDialog, { target: document.querySelector("#app")!, props: { onclose: () => void unmount(shown!) } });
-      });
+      }, "shortcuts");
     });
   });
 
@@ -217,10 +227,21 @@ for (const [title, check] of CHECKS) {
         for (let steps = 0; focused() !== about && steps < 10; steps++) await userEvent.keyboard("{ArrowDown}");
         expect(focused()).toBe(about);
         await userEvent.keyboard("{Enter}");
-      });
+      }, "about");
     });
   });
 }
+
+test("the_focus_stays_in_the_window_when_what_opened_a_dialog_is_gone", async () => {
+  await inWindow(async (window) => {
+    const { open } = DIALOGS.find(({ name }) => name === "delete entities")!;
+    await shownFrom(opener, () => open(window));
+    opener().remove();
+    await closed();
+    await settled();
+    await knownGap("the element with the focus: expected 'BODY'", () => expect(focused().tagName, "the element with the focus").not.toBe("BODY"));
+  });
+});
 
 test("every_dialog_is_in_the_table", () => {
   const sources = import.meta.glob<string>(["../**/*.svelte", "../../*.svelte"], { query: "?raw", import: "default", eager: true });

@@ -5,10 +5,11 @@ import { expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import App from "./App.svelte";
 import type { Diagnostic } from "./lib/api/bindings";
-import { msg } from "./lib/i18n/i18n.svelte";
+import EditorPage from "./editor/EditorPage.svelte";
+import { msg, t } from "./lib/i18n/i18n.svelte";
 import ProblemArea from "./lib/problems/ProblemArea.svelte";
 import { knownGap } from "./test/known";
-import { coreMock, LOOKS, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
+import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
 import { Workspace } from "./lib/shell/workspace.svelte";
 import SourceEditor from "./lib/source/SourceEditor.svelte";
 import { addDrafts } from "./lib/source/drafts";
@@ -28,6 +29,26 @@ async function inProjectWindow(run: () => Promise<void>) {
     await until(() => document.querySelectorAll('[role="tree"][aria-label="Entities"] [role="treeitem"]').length > 1, "the entity tree");
     await until(() => document.querySelectorAll('[role="tree"][aria-label="Project"] [role="treeitem"]').length > 1, "the file tree");
     await until(() => document.querySelectorAll('[data-section], .editor [role="treeitem"]').length > 5, "the view");
+    await settled();
+    await run();
+  });
+}
+
+/** The view of an entity in an editor window. */
+async function inEditorWindow(run: () => Promise<void>) {
+  const part = { target: { type: "Entity", iri: `${MFG}Machine`, name: "Machine", kind: "Class" }, mode: "editor", unsaved: null, view: null };
+  mockApp(
+    LOOKS[0],
+    (cmd, args) => {
+      if (cmd === "claim_tab_drop") return 10_000;
+      if (cmd === "answer_tab_drop") return true;
+      if (cmd === "editor_startup") return { owner: "main", drop_id: 1, part: null, tabs: [part] };
+      return coreMock(cmd, args);
+    },
+    "editor-1",
+  );
+  await mounted(EditorPage, {}, async () => {
+    await until(() => document.querySelectorAll('[role="tree"] [role="treeitem"]').length > 3, "the rows");
     await settled();
     await run();
   });
@@ -135,6 +156,35 @@ test("the_columns_of_a_table_change_their_width_with_the_keyboard", async () => 
   });
 });
 
+/** The dividers of the window, which change the sizes beside them. */
+const dividers = (within: string) => [...document.querySelectorAll<HTMLElement>(`${within} .div[title="${t("drag-to-resize")}"]`)];
+
+test("the_tool_windows_change_their_size_with_the_keyboard", async () => {
+  await knownGap("Tab does not reach a divider beside a tool window", async () => {
+    await inProjectWindow(async () => {
+      const found = dividers("body");
+      expect(found.length, "dividers").toBeGreaterThan(0);
+      await tabTo(labelled("Main Menu"), (element) => found.includes(element), "a divider beside a tool window");
+    });
+  });
+});
+
+test("editors_side_by_side_change_their_size_with_the_keyboard", async () => {
+  await knownGap("Tab does not reach the divider of the editors", async () => {
+    await inProjectWindow(async () => {
+      // Not with the pointer, which would stay there for the scenes after this one.
+      labelled("Tab Actions").click();
+      await settled();
+      document.querySelector<HTMLElement>('[data-action="tab.splitRight"]')!.click();
+      await until(() => document.querySelectorAll('[role="tablist"]').length > 1, "two groups");
+      await settled();
+      const found = dividers(".split");
+      expect(found.length, "dividers").toBe(1);
+      await tabTo(labelled("Main Menu"), (element) => found.includes(element), "the divider of the editors");
+    });
+  });
+});
+
 for (const tree of ["Entities", "Project"]) {
   test(`the_chosen_row_of_a_tree_is_told_to_screen_readers: ${tree}`, async () => {
     await knownGap("the tree has the focus and names no row", async () => {
@@ -163,6 +213,78 @@ test("a_button_that_opens_a_menu_says_so", async () => {
   });
 });
 
+/** The button that declares the entity of a view in another ontology, with the focus. */
+function declareButton(): HTMLElement {
+  const button = labelled(t("view-declare"));
+  button.focus();
+  return button;
+}
+
+test("a_button_of_a_view_that_opens_a_menu_says_so", async () => {
+  await inEditorWindow(async () => {
+    const button = declareButton();
+    button.click();
+    await settled();
+    expect(menu()?.getAttribute("aria-label")).toBe(t("view-declare-in"));
+    await press("{Escape}");
+    await knownGap("told: Declare", () => expect(button.getAttribute("aria-haspopup"), "told: Declare").toBe("menu"));
+  });
+});
+
+/** The names of the buttons of the view that Enter does not press: something else takes the key. The titles of sections
+ *  and groups fold by the key itself. */
+async function deafButtons(): Promise<string[]> {
+  const pressed = new Set<EventTarget>();
+  // Only whether the press arrives counts, not what it does.
+  const listen = (event: MouseEvent) => {
+    const button = (event.target as Element).closest("button");
+    if (button) pressed.add(button);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener("click", listen, true);
+  const deaf = new Set<string>();
+  try {
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.tabIndex >= 0 && button.checkVisibility());
+    expect(buttons.length, "buttons").toBeGreaterThan(3);
+    for (const button of buttons) {
+      if (!button.isConnected) continue;
+      button.focus();
+      await userEvent.keyboard("{Enter}");
+      if (!pressed.has(button)) deaf.add((button.getAttribute("aria-label") ?? button.textContent ?? "").replace(/\s+/g, " ").trim());
+      await userEvent.keyboard("{Escape}");
+    }
+  } finally {
+    window.removeEventListener("click", listen, true);
+  }
+  return [...deaf].sort();
+}
+
+test("enter_presses_the_button_that_has_the_focus", async () => {
+  await inEditorWindow(async () => {
+    const deaf = await deafButtons();
+    // Of a group, and the ontology of a row.
+    expect(deaf).toEqual(expect.arrayContaining([t("view-declare"), "mfg"]));
+    await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
+  });
+  await inProjectWindow(async () => {
+    const deaf = await deafButtons();
+    // Of a section and a group; of a line and a row, which begin to be edited instead.
+    expect(deaf).toEqual(expect.arrayContaining(["Add Prefixes", "Copy Ontology IRI", "Pin Ontology IRI", "Delete Prefix"]));
+    await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
+  });
+});
+
+test("a_menu_opened_with_a_key_stands_at_its_button_and_has_the_focus", async () => {
+  await inEditorWindow(async () => {
+    const button = declareButton();
+    await press(" ");
+    const [at, of] = [menu()!.getBoundingClientRect(), button.getBoundingClientRect()];
+    await knownGap("beside the button", () => expect(Math.abs(at.left - of.left) < 40 && Math.abs(at.top - of.bottom) < 40, "beside the button").toBe(true));
+    await knownGap("the focus is in the menu", () => expect(menu()!.contains(focused()), "the focus is in the menu").toBe(true));
+  });
+});
+
 const PROBLEM: Diagnostic = { id: "d1", rule: "prefix.unused", severity: "Warning", locations: [], message: msg("problem-prefix-unused", { prefix: { type: "Code", value: "prov:" } }), detail: null, related: [], fixes: [], suppressible: true };
 
 /** The problems of the pinned popup with the menu Suppress open; `closed` counts how often it asked to close. */
@@ -180,6 +302,13 @@ async function suppressing(run: (closed: () => number) => Promise<void>) {
   });
   ws.stop();
 }
+
+test("the_button_suppress_says_that_it_opens_a_menu", async () => {
+  await suppressing(async () => {
+    expect(document.querySelector(".smenu")?.getAttribute("role")).toBe("menu");
+    await knownGap("told: Suppress", () => expect(document.querySelector(".sbtn")!.getAttribute("aria-haspopup"), "told: Suppress").toBe("menu"));
+  });
+});
 
 test("the_menu_suppress_moves_with_the_arrows", async () => {
   await knownGap("an entry has the focus", async () => {

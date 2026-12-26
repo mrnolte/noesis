@@ -30,6 +30,18 @@ test("a_known_violation_that_is_gone_must_go", async () => {
   expect(await inaccessible("made-up", known)).toEqual(["aria-required-children: nothing breaks it any more at .tree"]);
 });
 
+test("one_more_than_is_known_fails_the_scene", async () => {
+  const small = `<button class="small" style="width: 12px; height: 12px; padding: 0; border: 0">A</button>`;
+  const known = [{ rule: "target-size", element: ".small", scenes: /^made-/, counts: { "made-up": 2 }, why: "made up" }];
+  const buttons = (count: number) => (app.innerHTML = `<div style="display: flex">${small.repeat(count)}</div>`);
+  buttons(2);
+  expect(await inaccessible("made-up-light-de", known)).toEqual([]);
+  buttons(3);
+  expect(await inaccessible("made-up-light-de", known)).toEqual(["target-size: 3 at .small, known are 2"]);
+  // A scene nobody counted for.
+  expect(await inaccessible("made-other-dark", known)).toEqual(["target-size: 3 at .small, known are none"]);
+});
+
 test("a_small_button_beside_another_fails_the_scene", async () => {
   const small = `<button style="width: 12px; height: 12px; padding: 0; border: 0">A</button>`;
   app.innerHTML = `<div style="display: flex">${small}${small}</div>`;

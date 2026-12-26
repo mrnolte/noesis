@@ -1,5 +1,6 @@
 // Where the keyboard focus is can be seen: everything Tab reaches looks different in the picture with the focus than
-// without it. Each kind of control is looked at once; how strongly it differs is a matter of the contrast of the tokens.
+// without it. Of each kind of control one is looked at in the picture, and every single one must have nothing over it; how
+// strongly it differs is a matter of the contrast of the tokens.
 
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -40,17 +41,27 @@ function differing(a: ImageData, b: ImageData, box: DOMRect): number {
 /** What kind of control `element` is: its tag, role and classes. */
 const kindOf = (element: Element) => [element.tagName.toLowerCase(), element.getAttribute("role"), ...[...element.classList].filter((name) => !name.startsWith("svelte-"))].filter(Boolean).join(".");
 
-/** The kinds of controls Tab reaches on the page that look the same with and without the focus. */
-async function unseen(): Promise<string[]> {
+/** Whether something else lies over the middle of `element`, or it is out of sight. */
+function covered(element: Element): boolean {
+  const box = element.getBoundingClientRect();
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return top === null || !(element.contains(top) || top.contains(element) || top.closest("label")?.contains(element));
+}
+
+/** The kinds of controls Tab reaches on the page that look the same with and without the focus, and every control that is
+ *  covered while it has the focus. */
+async function unseen(): Promise<{ same: string[]; covered: string[] }> {
   const seen = new Set<Element>();
   const kinds = new Set<string>();
-  const out: string[] = [];
+  const out = { same: [] as string[], covered: [] as string[] };
   for (let steps = 0; steps < 150; steps++) {
     await userEvent.keyboard("{Tab}");
     const element = document.activeElement as HTMLElement;
     if (seen.has(element)) break;
     seen.add(element);
-    if (element === document.body || kinds.has(kindOf(element))) continue;
+    if (element === document.body) continue;
+    if (covered(element)) out.covered.push(element.getAttribute("aria-label") ?? kindOf(element));
+    if (kinds.has(kindOf(element))) continue;
     kinds.add(kindOf(element));
     await settled();
     const box = element.getBoundingClientRect();
@@ -59,7 +70,7 @@ async function unseen(): Promise<string[]> {
     await settled();
     const plain = await picture();
     element.focus();
-    if (differing(await pixels(focused), await pixels(plain), box) < 8) out.push(kindOf(element));
+    if (differing(await pixels(focused), await pixels(plain), box) < 8) out.same.push(kindOf(element));
   }
   expect(kinds.size, "kinds of controls").toBeGreaterThan(3);
   return out;
@@ -122,23 +133,24 @@ const welcome = (look: (typeof LOOKS)[number]) => {
     });
 };
 
-/** The areas, each with what does not show its focus for now: exactly these, so that one that does must go. */
+/** The areas, each with what does not show its focus for now and what is covered while it has it: exactly these, so that one
+ *  that is repaired must go. */
 const AREAS = [
   // A tree without a chosen row shows it only at its button in the stripe.
-  { name: "project_window", area: projectWindow, unseen: ["div.tree.tree.ovs"] },
-  // It lies under the toolbar of the view.
-  { name: "editor_window", area: editorWindow, unseen: ["button.ib.sm.on.keep"] },
-  { name: "welcome", area: welcome, unseen: [] },
+  { name: "project_window", area: projectWindow, unseen: ["div.tree.tree.ovs"], covered: [] },
+  // They lie under the toolbar of the view.
+  { name: "editor_window", area: editorWindow, unseen: ["button.ib.sm.on.keep"], covered: ["Copy IRI", "Pin IRI"] },
+  { name: "welcome", area: welcome, unseen: [], covered: [] },
   // The pages with the most kinds of controls.
-  ...["editor-general", "rendering", "inspections"].map((id) => ({ name: `settings_${id}`, area: settings(id), unseen: [] })),
+  ...["editor-general", "rendering", "inspections"].map((id) => ({ name: `settings_${id}`, area: settings(id), unseen: [], covered: [] })),
 ];
 
 for (const look of LOOKS.filter(({ language }) => language === "English")) {
-  for (const { name, area, unseen: known } of AREAS) {
+  for (const { name, area, unseen: same, covered } of AREAS) {
     test(`the_focus_can_be_seen_on_everything_tab_reaches: ${name}, ${look.name}`, async () => {
       await area(look)(async () => {
         await settled();
-        expect(await unseen()).toEqual(known);
+        expect(await unseen()).toEqual({ same, covered });
       });
     }, 60_000);
   }
