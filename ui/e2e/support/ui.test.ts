@@ -1,6 +1,6 @@
 // The helpers of the flows that decide whether a test goes on.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { checked, idle, whileChecked } from "./ui";
 
 /** A browser whose status bar, or whose view, shows the text `running` for the first `polls` questions (`Infinity`: always). */
@@ -48,16 +48,41 @@ describe("checked", () => {
 });
 
 describe("whileChecked", () => {
-  /** A view that is being checked as long as `busy` says so. */
-  const view = (busy: () => boolean) => ({ ...statusBar(0), $: () => ({ isExisting: async () => busy() }) }) as unknown as WebdriverIO.Browser;
+  afterEach(() => (document.body.innerHTML = ""));
+
+  /** A browser whose page is the one of this test. */
+  const page = {
+    execute: async (run: (...args: unknown[]) => unknown, ...args: unknown[]) => run(...args),
+    $: (selector: string) => ({ isExisting: async () => document.querySelector(selector) !== null }),
+  } as unknown as WebdriverIO.Browser;
+  const mark = '<span aria-label="Checking"></span>';
+  const task = '<button title="Running Tasks">Check</button>';
+  /** The page shows `html` for a moment. */
+  const flash = async (html: string) => {
+    document.body.innerHTML = html;
+    await new Promise((r) => setTimeout(r, 1));
+    document.body.innerHTML = "";
+  };
 
   it("what_was_taken_while_a_check_began_fails", async () => {
-    let running = false;
-    await expect(whileChecked(view(() => running), async () => (running = true))).rejects.toThrow("a check began");
+    await expect(whileChecked(page, async () => (document.body.innerHTML = mark))).rejects.toThrow("a check ran");
+  });
+
+  it("a_check_or_a_task_that_began_and_ended_while_the_picture_was_taken_fails", async () => {
+    await expect(whileChecked(page, () => flash(mark))).rejects.toThrow("a check ran");
+    await expect(whileChecked(page, () => flash(task))).rejects.toThrow("a task ran");
   });
 
   it("a_quiet_view_gives_what_was_taken", async () => {
+    document.body.innerHTML = "<p>Quiet</p>";
     let taken = 0;
-    await expect(whileChecked(view(() => false), async () => ++taken)).resolves.toBe(1);
+    await expect(whileChecked(page, async () => ++taken)).resolves.toBe(1);
+    // What shows afterwards belongs to no picture.
+    await flash(mark);
+    await expect(whileChecked(page, async () => ++taken)).resolves.toBe(2);
+  });
+
+  it("a_picture_that_fails_says_why_itself", async () => {
+    await expect(whileChecked(page, () => Promise.reject(new Error("no picture")))).rejects.toThrow("no picture");
   });
 });

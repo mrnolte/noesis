@@ -152,15 +152,54 @@ export async function checked(browser: Browser, ms = 60_000) {
   await until(browser, async () => !(await checking(browser)), "the view is still being checked", ms);
 }
 
+/** The marks of a view that is still being checked. */
+const CHECKING = () => [say("problems-checking"), say("problems-still-checking")].map((name) => `[aria-label="${name}"]`).join(", ");
+
 function checking(browser: Browser): Promise<boolean> {
-  const names = [say("problems-checking"), say("problems-still-checking")];
-  return browser.$(names.map((name) => `[aria-label="${name}"]`).join(", ")).isExisting();
+  return browser.$(CHECKING()).isExisting();
 }
 
-/** What `take` gives of a view that is checked; fails if a check began meanwhile, whose mark may be in it. */
+/** What the page of `whileChecked` keeps while it is watched. */
+type Watched = Window & { watchedMarks?: { seen: string | null; stop: () => void } };
+
+/** What `take` gives of a view that is checked; fails if a check or a task showed meanwhile, also one that began and
+ *  ended: its mark may be in what was taken. */
 export async function whileChecked<T>(browser: Browser, take: () => Promise<T>): Promise<T> {
-  const taken = await take();
-  if (await checking(browser)) throw new Error("a check began while the picture was taken");
+  const running = say("status-running");
+  await browser.execute(
+    (marks: { selector: string; what: string }[]) => {
+      const page = window as Watched;
+      page.watchedMarks?.stop();
+      const watched = { seen: null as string | null, stop: () => observer.disconnect() };
+      const look = () => {
+        watched.seen ??= marks.find(({ selector }) => document.querySelector(selector) !== null)?.what ?? null;
+      };
+      const observer = new MutationObserver(look);
+      observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label", "title", "data-tip"] });
+      look();
+      page.watchedMarks = watched;
+    },
+    [
+      { selector: CHECKING(), what: "a check" },
+      { selector: `button[title="${running}"], button[data-tip="${running}"]`, what: "a task" },
+    ],
+  );
+  /** Ends the watch and says what showed; `undefined` if the page that was watched is gone. */
+  const ended = () =>
+    browser.execute(() => {
+      const page = window as Watched;
+      const watched = page.watchedMarks;
+      watched?.stop();
+      delete page.watchedMarks;
+      return watched && { seen: watched.seen };
+    });
+  const taken = await take().catch(async (error: unknown) => {
+    await ended().catch(() => undefined);
+    throw error;
+  });
+  const watched = await ended();
+  if (!watched) throw new Error("the page changed while the picture was taken");
+  if (watched.seen !== null) throw new Error(`${watched.seen} ran while the picture was taken`);
   return taken;
 }
 

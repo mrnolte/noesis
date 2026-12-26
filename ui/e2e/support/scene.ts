@@ -5,7 +5,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { compare, describe } from "./compare";
+import { compare, describe, type Verdict } from "./compare";
 import { checked, idle, whileChecked } from "./ui";
 import type { Language } from "./words";
 
@@ -63,6 +63,27 @@ export async function fix(browser: Browser) {
   }, FIXED);
 }
 
+/** Runs `body` while nothing in the page reacts to the pointer; afterwards it does again, also if `body` fails. */
+export async function withoutPointer<T>(browser: Browser, body: () => Promise<T>): Promise<T> {
+  await browser.execute(() => document.documentElement.style.setProperty("pointer-events", "none", "important"));
+  try {
+    return await body();
+  } finally {
+    await browser.execute(() => document.documentElement.style.removeProperty("pointer-events"));
+  }
+}
+
+/** What `look` says of the scene `name`; after a mismatch that of a second look, `wait` later: now and then a single
+ *  frame was caught mid-paint. A real change differs in both. The first mismatch is always told, so that one that comes
+ *  often is not taken for none. */
+export async function settledVerdict(name: string, look: () => Promise<Verdict>, wait: () => Promise<unknown>): Promise<Verdict> {
+  const first = await look();
+  if (first.kind !== "mismatch") return first;
+  console.warn(`${name}: a second picture is taken, the first one differs: ${describe(first)}`);
+  await wait();
+  return look();
+}
+
 /** Takes the picture `name` of the current window, once no task runs and the view is checked, and compares it with
  *  the reference; fails on a difference. The WebDriver pointer moves out of the content first (the empty middle of
  *  the title bar), so that no hover popup or hover look stays from the step before; menus and pinned popups stay, as
@@ -88,11 +109,6 @@ export async function shoot(browser: Browser, name: string) {
     });
   await checked(browser);
   await fix(browser);
-  await browser.execute(async () => {
-    document.documentElement.style.setProperty("pointer-events", "none", "important");
-    await document.fonts.ready;
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  });
   // WebView2 takes the scale of the screen the window is on (a second monitor may have another), so the references
   // are kept per scale: `app/100/`, `app/200/`.
   const scale = Math.round((await browser.execute(() => window.devicePixelRatio)) * 100);
@@ -101,15 +117,17 @@ export async function shoot(browser: Browser, name: string) {
     await browser.pause(400);
     return browser.takeScreenshot();
   };
-  const picture = async () => Buffer.from(await whileChecked(browser, taken), "base64");
-  let verdict = compare(name, await picture(), `app/${scale}`);
-  if (verdict.kind === "mismatch") {
-    // A second picture a second later: now and then a single frame was caught mid-paint (the placeholder of the
-    // welcome window's field, 297 pixels). A real change differs in both.
-    await browser.pause(1_000);
-    verdict = compare(name, await picture(), `app/${scale}`);
-  }
-  await browser.execute(() => document.documentElement.style.removeProperty("pointer-events"));
+  const verdict = await withoutPointer(browser, async () => {
+    await browser.execute(async () => {
+      await document.fonts.ready;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    return settledVerdict(
+      name,
+      async () => compare(name, Buffer.from(await whileChecked(browser, taken), "base64"), `app/${scale}`),
+      () => browser.pause(1_000),
+    );
+  });
   // One line per scene in the run's output: the differing pixels of a match show how much noise there is.
   console.log(`${name}: ${describe(verdict)}`);
   // The scene fails but goes on: what it does after the picture (a mode switched back) is what the next scene starts
