@@ -2,12 +2,13 @@
 // constructs of a description logic name with an open one, and what an axiom breaks of a profile.
 
 import { type Component, tick } from "svelte";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import type { Arg, Diagnostic, LanguageDetails, LanguagePage, Location } from "../api/bindings";
 import { entity, row } from "../fixtures";
 import { msg, oneOf } from "../i18n/i18n.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
+import { knownGap } from "../../test/known";
 import { Workspace } from "../shell/workspace.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
@@ -101,3 +102,23 @@ for (const look of LOOKS) {
     });
   }
 }
+
+test("a_message_breaks_between_its_words_not_in_a_name", async () => {
+  const PROBLEM = problem("d1", "Error", "project.duplicate-ontology-iri", msg("problem-duplicate-ontology-iri", { iris: named("http://example.org/bfo.owl") }), [12]);
+  mockApp(LOOKS[0], (cmd, args) => (cmd === "problem_page" ? { revision: 4, stand: 1, total: 1, items: [PROBLEM] } : core(cmd, args)));
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  await mounted(ProblemsTool, { ws, layout: new ToolLayout() }, async () => {
+    const app = document.getElementById("app") as HTMLElement;
+    const name = () => document.querySelector<HTMLElement>(".pr [data-ref]");
+    await until(() => name() !== null, "the row");
+    const broken: number[] = [];
+    for (let width = 420; width <= 760; width += 10) {
+      app.style.cssText = `width: ${width}px; height: 260px`;
+      await settled();
+      if ((name()?.getClientRects().length ?? 0) > 1) broken.push(width);
+    }
+    await knownGap("widths that break the name", () => expect(broken, "widths that break the name").toEqual([]));
+  });
+  ws.stop();
+});

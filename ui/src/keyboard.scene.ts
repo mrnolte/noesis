@@ -350,3 +350,17 @@ test("the_buttons_of_source_not_taken_are_reached_with_tab", async () => {
   });
   ws.stop();
 });
+
+test("the_message_of_a_refused_prefix_is_not_covered", async () => {
+  await inProjectWindow(async () => {
+    const field = [...document.querySelectorAll<HTMLElement>(`[aria-label="${t("field-edit", { what: t("prefix-namespace") })}"]`)].find((_, at, all) => at < all.length - 1)!;
+    field.scrollIntoView({ block: "center" });
+    field.click();
+    await until(() => document.querySelector(".fb.ed") !== null, "the field");
+    const hint = document.querySelector<HTMLElement>(".edhint")!;
+    await settled();
+    const { left, top, width, height } = hint.getBoundingClientRect();
+    const above = document.elementFromPoint(left + width / 2, top + height / 2);
+    await knownGap("on top of the line", () => expect(above === hint, "on top of the line").toBe(true));
+  });
+});

@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import EditorArea from "../shell/EditorArea.svelte";
 import SaveDialogs from "../shell/SaveDialogs.svelte";
 import { Workspace } from "../shell/workspace.svelte";
-import { folderOf } from "./textbuffers.svelte";
+import { folderOf, TextBuffers } from "./textbuffers.svelte";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
 import { foreign } from "../i18n/i18n.svelte";
-
+import { knownGap } from "../../test/known";
 
 // jsdom has no Web Animations; Svelte asks an element for its running ones when it goes.
 if (typeof Element.prototype.getAnimations !== "function") Element.prototype.getAnimations = () => [];
@@ -97,6 +97,18 @@ describe("text tab", () => {
     const versions = disk.settled.map((reply) => (reply as { versions: number[][] }).versions);
     expect(versions[1]).toEqual(versions[0]);
     expect(versions[2]).not.toEqual(versions[0]);
+  });
+
+  it("a_file_that_is_no_utf8_is_named_when_it_does_not_open", async () => {
+    const told: unknown[] = [];
+    const host = { notify: (notice: unknown) => told.push(notice), report: () => {}, askConflict: () => {}, changed: () => {}, shows: () => true };
+    mockIPC((cmd) => {
+      if (cmd === "read_file") throw { code: "NotUtf8", message: foreign("x"), rejection: null, field: null, unsaved: null };
+      return null;
+    });
+    await new TextBuffers(host).open("docs/latin.md");
+    expect(told).toHaveLength(1);
+    await knownGap("the notice names the file", () => expect(JSON.stringify(told).includes("latin.md"), "the notice names the file").toBe(true));
   });
 
   it("back_from_a_missing_file_in_the_focus_mode_the_text_takes_edits", async () => {

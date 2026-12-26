@@ -3,6 +3,7 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
+import { knownGap } from "../../test/known";
 import type { ModelChanged, ProjectInfo, StreamState, TaskStatusDto, UndoStateDto } from "../api/bindings";
 import { uniqueNames, Workspace } from "./workspace.svelte";
 import { emitCore, noticeText, until } from "../../test/helpers";
@@ -615,6 +616,16 @@ describe("names of documents", () => {
       ]),
     );
     expect([...names.values()]).toEqual(["bfo (bfo-core)", "bfo (bfo-2020)", "mfg", "content (a1/content)", "content (b2/content)"]);
+  });
+
+  it("files_of_one_name_in_two_formats_are_told_apart", async () => {
+    const names = uniqueNames(
+      new Map([
+        [1, { name: "pizza", path: "/home/me/p/pizza.omn" }],
+        [2, { name: "pizza", path: "/home/me/p/pizza.ttl" }],
+      ]),
+    );
+    await knownGap("told apart", () => expect(new Set(names.values()).size, "told apart").toBe(2));
   });
 
   it("documents_in_alike_folders_get_as_many_folders_as_tell_them_apart", () => {

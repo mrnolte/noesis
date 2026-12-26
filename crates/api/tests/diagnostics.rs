@@ -118,6 +118,26 @@ fn revision(core: &Core) -> api::dto::RevisionDto {
         .revision
 }
 
+// Known gap: all such rows of the list read alike.
+#[test]
+#[should_panic(expected = "the problem does not name its file")]
+fn an_ontology_without_an_iri_is_named_by_its_file() {
+    let fixture = fixture();
+    fs::write(
+        fixture.project.join("nameless.ttl"),
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n[] a owl:Ontology .\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _events) = open(&fixture.project);
+    let problem =
+        find(&core, "project.missing-ontology-iri").unwrap_or_else(|| panic!("no problem"));
+    let told = format!("{:?} {:?}", problem.message, problem.detail);
+    assert!(
+        told.contains("nameless"),
+        "the problem does not name its file"
+    );
+}
+
 /// The datatype of a literal is marked where it is written, not where the text of a literal spells it.
 #[test]
 fn the_undeclared_datatype_of_a_literal_is_marked_in_every_format() {

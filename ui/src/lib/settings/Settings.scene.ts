@@ -2,12 +2,13 @@
 // say, the search with a number that does not fit, an option that waits for another, one changed elsewhere, and the
 // dialog in a small window; in both themes and languages.
 
-import { afterEach, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import { page as screen } from "vitest/browser";
 import { CATALOG, PAGES, SCHEMA } from "../../test/settings";
 import type { SettingEntryDto, SettingLayer, SettingsStateDto, SettingValueDto, SuppressionDto } from "../api/bindings";
 import { foreign, msg } from "../i18n/i18n.svelte";
 import { type Look, LOOKS, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
+import { knownGap } from "../../test/known";
 import { Workspace } from "../shell/workspace.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
 
@@ -102,6 +103,15 @@ const withoutFile = () => until(() => document.querySelectorAll('[data-key="proj
 
 /** The dialog on `page` as the look has it, photographed as `name`. */
 async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: (ws: Workspace) => Promise<void> = async () => {}, pages = PAGES, suppressions: SuppressionDto[] = []) {
+  await dialogOn(look, page, state, pages, suppressions, async (ws) => {
+    await act(ws);
+    await settled();
+    await shoot(screen, `settings-${name}-${look.name}`);
+  });
+}
+
+/** Runs `act` with the dialog open on `page`. */
+async function dialogOn(look: Look, page: string, state: ReturnType<typeof stateOf>, pages: typeof PAGES, suppressions: SuppressionDto[], act: (ws: Workspace) => Promise<void>) {
   mockApp(look, (cmd, args) => {
     if (cmd === "settings_schema") return SCHEMA;
     if (cmd === "settings_pages") return pages;
@@ -119,8 +129,6 @@ async function scene(look: Look, page: string, name: string, state = stateOf({},
   await mounted(SettingsDialog, { ws, onclose: () => {} }, async () => {
     await until(() => document.querySelector("[data-key]") !== null, "the options");
     await act(ws);
-    await settled();
-    await shoot(screen, `settings-${name}-${look.name}`);
   });
   ws.stop();
 }
@@ -351,3 +359,13 @@ for (const look of LOOKS) {
     await scene(look, "editor-general", "small");
   });
 }
+
+test("the_switch_of_an_option_does_not_cover_its_choices_in_a_small_dialog", async () => {
+  await screen.viewport(660, 440);
+  const look = LOOKS.find(({ name }) => name === "light-de")!;
+  await dialogOn(look, "formatting", stateOf({}, {}, null), PAGES, [], async () => {
+    const content = document.querySelector<HTMLElement>("[role=dialog] .content")!;
+    await settled();
+    await knownGap("wider than its room", () => expect(content.scrollWidth - content.clientWidth, "wider than its room").toBe(0));
+  });
+});

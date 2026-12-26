@@ -7,6 +7,7 @@ import { EditorGroups } from "./groups.svelte";
 import { AxiomKeys, Persister, restoreLook, restoreTabs, windowPart } from "./persist.svelte";
 import { FOCUS, Workspace } from "./workspace.svelte";
 import { foreign } from "../i18n/i18n.svelte";
+import { knownGap } from "../../test/known";
 
 afterEach(() => {
   clearMocks();
@@ -221,6 +222,20 @@ describe("persistence after failures and changes", () => {
     await persister.flush();
     await persister.flush();
     expect(sends).toBe(2);
+  });
+
+  it("what_changed_right_before_a_window_closes_is_kept", async () => {
+    mockWindows("main");
+    const kept: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "set_workspace_part") kept.push((args as { part: unknown }).part);
+      return null;
+    });
+    const persister = new Persister(async () => ({ tabs: [] }) as unknown as WindowPart);
+    persister.start(60_000);
+    persister.stop();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await knownGap("states kept", () => expect(kept.length, "states kept").toBe(1));
   });
 
   it("stable_keys_are_asked_again_after_the_model_changed", async () => {

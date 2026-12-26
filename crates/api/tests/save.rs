@@ -513,6 +513,29 @@ fn merge_external_in_core() {
     assert_eq!(folder.read("a.ttl"), merged_text);
 }
 
+// Known gap: what is no axiom goes, and nothing says so.
+#[test]
+#[should_panic(expected = "the comment written on disk is gone")]
+fn a_merge_keeps_the_comments_of_the_file_or_says_that_they_go() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let path = folder.write(
+        "a.ttl",
+        &format!("{}\n# checked by a colleague\n", with_d(A_TTL)),
+    );
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(text(&core, a).contains(":D a owl:Class"));
+    assert!(
+        text(&core, a).contains("# checked by a colleague") || !report.failed.is_empty(),
+        "the comment written on disk is gone"
+    );
+}
+
 /// A save of `a.ttl` that wrote the file and is not recorded yet.
 struct Unrecorded {
     core: Core,

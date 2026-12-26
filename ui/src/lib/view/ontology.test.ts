@@ -14,6 +14,7 @@ import { arrangeOntology, typeColumn } from "./model";
 import ViewTab from "./ViewTab.svelte";
 import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
 import { foreign } from "../i18n/i18n.svelte";
+import { knownGap } from "../../test/known";
 
 let component: ReturnType<typeof mount> | null = null;
 let ws: Workspace | null = null;
@@ -313,6 +314,40 @@ describe("ontology view polish", () => {
     document.querySelector('[aria-label="Annotation Value"][contenteditable]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await until(() => calls.edits.length === 1);
     expect(calls.edits[0].value).toEqual({ type: "Annotation", property: "rdfs:comment", value: "", value_type: { type: "Plain" } });
+  });
+
+  it("the_field_of_a_new_import_says_what_it_takes", async () => {
+    await mountMfg();
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h")].find((h) => h.textContent?.includes("Direct"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => document.querySelector('[contenteditable="plaintext-only"]') !== null);
+    const label = document.querySelector('[contenteditable="plaintext-only"]')?.getAttribute("aria-label");
+    await knownGap("the name of the field", () => expect(label, "the name of the field").toContain("Import"));
+  });
+
+  it("escape_in_the_property_of_a_new_annotation_ends_it", async () => {
+    await mountMfg();
+    const property = () => document.querySelector<HTMLElement>('[aria-label="Annotation Property"][contenteditable]');
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h")].find((h) => h.textContent?.includes("Annotations"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => property() !== null);
+    property()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    for (let i = 0; i < 5; i++) await tick();
+    await knownGap("the field after Escape", () => expect(property(), "the field after Escape").toBeNull());
+  });
+
+  it("another_field_takes_the_focus_from_a_new_annotation", async () => {
+    await mountMfg();
+    const property = () => document.querySelector<HTMLElement>('[aria-label="Annotation Property"][contenteditable]');
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h")].find((h) => h.textContent?.includes("Annotations"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => property() !== null);
+    const other = document.body.appendChild(document.createElement("input"));
+    other.focus();
+    for (let i = 0; i < 5; i++) await tick();
+    const focused = document.activeElement;
+    other.remove();
+    await knownGap("the other field has the focus", () => expect(focused === other, "the other field has the focus").toBe(true));
   });
 
   it("annotation_columns_property_type_value", async () => {

@@ -202,6 +202,23 @@ fn current(open: &Open) -> Option<DocId> {
     open.core.snapshots().latest().current_ontology()
 }
 
+// Known gap: the second „and“ becomes the class :and.
+#[test]
+#[should_panic(expected = "a keyword became a class")]
+fn a_keyword_typed_twice_is_no_class() {
+    let open = project();
+    let view = entity(&open, "C");
+    let edited = open.core.edit_field(edit(
+        FieldTarget::AddToEntity {
+            iri: format!("{MAIN}C"),
+            group: "class.subClassOf".to_owned(),
+        },
+        text("A and and"),
+        view.revision,
+    ));
+    assert!(edited.is_err(), "a keyword became a class");
+}
+
 #[test]
 fn links_open_entities_documents_or_the_browser() {
     let open = project();

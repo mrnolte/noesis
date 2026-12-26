@@ -14,6 +14,7 @@ import { ViewState } from "./state.svelte";
 import { runMenu, type MenuHost } from "./targets";
 import { cleanUp, emitCore, mountTest, pressAt, stubClipboard, until, windowKeys } from "../../test/helpers";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
+import { knownGap } from "../../test/known";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
 
@@ -665,6 +666,47 @@ describe("entity tab", () => {
     key(editor(), "Escape");
     await until(() => document.querySelector('[data-row="r:3:901"]') !== null);
     expect(document.querySelector('[data-row="r:3:86"]')).toBeNull();
+  });
+
+  it("a_text_being_typed_stays_when_a_name_changes_on_disk", async () => {
+    const views = { current: machineView(4) };
+    await mountMachine(views);
+    field("r:3:86").click();
+    flushSync();
+    editor().textContent = "Asset and Thing";
+    views.current = withRow(machineView(5), 86, expr(row(901, [entity("Equipment", "https://w3id.org/acme/mfg#Equipment")])));
+    await emitCore("ModelChanged", external(5, [{ doc: 3, key: 86 }], [{ doc: 3, key: 901 }]));
+    await until(() => (document.querySelector(".edhint")?.textContent ?? "").includes("Changed on Disk"));
+    expect(editor().textContent).toBe("Asset and Thing");
+    // The change brings a name too: the index of the names is made anew and told of.
+    await emitCore("EntityIndexReady", { revision: 5 });
+    await sleep(20);
+    await knownGap("the text being typed", () =>
+      expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent, "the text being typed").toBe("Asset and Thing"),
+    );
+  });
+
+  it.each(["Enter", "Escape"])("after_%s_in_a_field_the_focus_is_on_the_row_again", async (name) => {
+    await mountMachine({ current: machineView(4) });
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')?.focus();
+    key(document.activeElement!, "Enter");
+    await until(() => document.activeElement?.getAttribute("contenteditable") === "plaintext-only");
+    key(document.activeElement!, name);
+    await until(() => document.querySelector('[contenteditable="plaintext-only"]') === null);
+    await sleep(20);
+    await knownGap("the focus", () => expect(document.activeElement?.getAttribute("data-focus") ?? null, "the focus").toBe("r:3:86"));
+  });
+
+  it("ctrl_s_reaches_the_app_from_a_field", async () => {
+    await mountMachine({ current: machineView(4) });
+    field("r:3:86").click();
+    flushSync();
+    const heard: string[] = [];
+    const listen = (event: KeyboardEvent) => heard.push(event.key);
+    window.addEventListener("keydown", listen);
+    restore.push(() => window.removeEventListener("keydown", listen));
+    editor().dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
+    await knownGap("the keys the app hears", () => expect(heard, "the keys the app hears").toEqual(["s"]));
   });
 
   it("field_sends_command_only_on_enter_or_blur", async () => {

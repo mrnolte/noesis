@@ -43,6 +43,9 @@ interface StartOptions {
   /** The language of the user interface (`appearance.language`), English without one: the flows look for English words,
    *  while the system is German (`driverEnv`). */
   language?: "system" | "en" | "de";
+  /** A copy of the folder of an app that ended: starts again on what it left, its project and its profile. Needs `dir`,
+   *  the folder of that app, as the profile keeps whole paths. */
+  again?: string;
   /** A fixed folder in place of a fresh temporary one, emptied first: the scenes, whose pictures show paths. */
   dir?: string;
 }
@@ -244,7 +247,8 @@ export async function startApp(options: StartOptions): Promise<App> {
     dir = mkdtempSync(join(tmpdir(), "noesis-ui-"));
   }
   const project = options.project ? join(dir, "project") : null;
-  if (options.project && project) {
+  if (options.again) cpSync(options.again, dir, { recursive: true });
+  else if (options.project && project) {
     // Without the UI state a local run of the app left in the corpus (`.noesis/workspace.json`, ignored by git):
     // every flow starts from the default layout.
     cpSync(join(ROOT, "corpus", options.project), project, {
@@ -267,11 +271,11 @@ export async function startApp(options: StartOptions): Promise<App> {
     writeFileSync(join(dir, "profile", "data", "user.json"), JSON.stringify(user));
   }
   mkdirSync(join(dir, "profile"), { recursive: true });
-  writeFileSync(join(dir, "profile", "settings.toml"), settingsOf(options));
+  if (!options.again) writeFileSync(join(dir, "profile", "settings.toml"), settingsOf(options));
   // The system speaks German (`driverEnv`).
   speaks(options.language === undefined || options.language === "en" ? "en" : "de");
   try {
-    fillWebCache(dir);
+    if (!options.again) fillWebCache(dir);
   } catch (err) {
     rmSync(dir, { recursive: true, force: true });
     throw err;
