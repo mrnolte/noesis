@@ -596,6 +596,23 @@ describe("entity tab", () => {
     expect(ws?.error).toBe("Refused");
   });
 
+  it("a_deleted_row_hands_the_focus_to_its_neighbor_which_the_keys_act_on", async () => {
+    const calls = await mountMachine({ current: machineView(4) });
+    const keys = () => [...document.querySelectorAll<HTMLElement>("[data-focus]")].map((node) => node.dataset.focus);
+    const at = keys().indexOf("r:3:86");
+    const [before, after] = [keys()[at - 1], keys()[at + 1]];
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')?.focus();
+    key(document.activeElement!, "Delete");
+    await until(() => !keys().includes("r:3:86"));
+    await sleep(20);
+    const focused = document.activeElement?.getAttribute("data-focus");
+    expect(focused).toBe(after?.startsWith("r:") ? after : before);
+    expect(calls.names.filter((c) => c === "execute")).toHaveLength(1);
+    key(document.activeElement!, "ArrowUp");
+    await sleep(20);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe(keys()[keys().indexOf(focused!) - 1]);
+  });
+
   it("patch_keeps_unchanged_rows_focus_and_scroll", async () => {
     const views = { current: machineView(4) };
     const calls = await mountMachine(views);
@@ -728,7 +745,7 @@ describe("entity tab", () => {
     key(document.activeElement!, name);
     await until(() => document.querySelector('[contenteditable="plaintext-only"]') === null);
     await sleep(20);
-    await knownGap("the focus", () => expect(document.activeElement?.getAttribute("data-focus") ?? null, "the focus").toBe("r:3:86"));
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("r:3:86");
   });
 
   it("ctrl_s_reaches_the_app_from_a_field", async () => {

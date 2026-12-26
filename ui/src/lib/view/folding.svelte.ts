@@ -134,10 +134,7 @@ export class ViewFolding {
 
   /** Opens the field to add a row to the group `id`. */
   readonly addTo = (id: string) => {
-    this.s.editing.key = null;
-    this.s.current.folding.adding.add(id);
-    this.s.current.folding.collapsed.delete(id);
-    this.changed();
+    this.adding(id, true);
   };
 
   /** Opens or shuts the nested rows of the row `key`; a second click while they close turns the closing back from
@@ -170,16 +167,18 @@ export class ViewFolding {
   readonly addNested = (key: string, open: boolean) => {
     const folding = this.s.current.folding;
     if (open) {
+      this.s.editing.open(`an:${key}`);
       folding.addingNested.add(key);
       folding.expanded.add(key);
     } else folding.addingNested.delete(key);
     this.touchRow(key);
   };
 
-  /** Opens or shuts the field to add a row to the group `id`, keeping the editing as it is. */
+  /** Opens or shuts the field to add a row to the group `id`. */
   readonly adding = (id: string, open: boolean) => {
     const folding = this.s.current.folding;
     if (open) {
+      this.s.editing.open(`a:${id}`);
       folding.adding.add(id);
       folding.collapsed.delete(id);
     } else folding.adding.delete(id);

@@ -1,6 +1,6 @@
 <!-- Ontology headers, imports, metrics and prefixes. The core supplies editable fields; indirect imports and built-in prefixes stay read-only. -->
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { untrack } from "svelte";
   import Lock from "./icons/Lock.svelte";
   import LockMark from "./LockMark.svelte";
   import Warning from "./icons/Warning.svelte";
@@ -14,6 +14,7 @@
   import { motion } from "../shell/tabbar";
   import type { Entry } from "../view/model";
   import { tab } from "../view/context";
+  import { entryKey } from "../view/flatten";
   import { externalCursor, icons } from "../icons";
   import FieldBox from "./FieldBox.svelte";
   import IriLine from "./IriLine.svelte";
@@ -28,7 +29,9 @@
   /** The ontology of the row. A row lives as long as its tab shows this ontology, and what is typed in it goes there. */
   const doc = untrack(() => ctx.doc ?? 0);
 
-  let editingPart: string | null = $state(null);
+  /** The key of the item, by which the view knows what is edited. */
+  const key = $derived(entry === null ? "a:prefixes" : entryKey(entry));
+  const edit = (part: string) => ctx.editing.set(key, part, true);
   /** The draft of a new prefix: its name shows while the namespace is typed; an error of the name
    *  from the core opens the name again, and the namespace stays. */
   let newName = $state("");
@@ -37,16 +40,13 @@
 
   function bind(part: string) {
     return {
-      get: () => editingPart === part,
-      set: (on: boolean) => {
-        if (on) editingPart = part;
-        else if (editingPart === part) editingPart = null;
-      },
+      get: () => ctx.editing.is(key, part),
+      set: (on: boolean) => ctx.editing.set(key, part, on),
     };
   }
 
-  onMount(() => {
-    if (adding) editingPart = "name";
+  $effect(() => {
+    if (ctx.editing.opening(key)) edit("name");
   });
   const nameEdit = bind("name");
   const valueEdit = bind("value");
@@ -107,15 +107,15 @@
    *  the version IRI; `refresh` fetches a cached web import anew. */
   export function act(what: "edit" | "name" | "version" | "delete" | "refresh") {
     if (entry?.type === "ids" && editable) {
-      if (what === "edit") editingPart = "value";
-      if (what === "version") editingPart = "version";
+      if (what === "edit") edit("value");
+      if (what === "version") edit("version");
     } else if (entry?.type === "import") {
-      if (what === "edit" && entry.imp.row.fields.length > 0) editingPart = "value";
+      if (what === "edit" && entry.imp.row.fields.length > 0) edit("value");
       if (what === "delete" && editable) removeImport(entry.imp);
       if (what === "refresh" && entry.imp.source.type === "Web") void refresh(entry.imp.source.address);
     } else if (entry?.type === "prefix" && editable && !entry.prefix.built_in) {
-      if (what === "edit") editingPart = "value";
-      if (what === "name") editingPart = "name";
+      if (what === "edit") edit("value");
+      if (what === "name") edit("name");
       if (what === "delete") deletePrefix(entry.prefix.name);
     }
   }
@@ -192,7 +192,7 @@
           if (name === "") return { message: msg("field-type-prefix"), range: null, part: "Name" };
           newName = name;
           nameProblem = null;
-          editingPart = "value";
+          edit("value");
           return null;
         }}
         oncancel={() => ctx.adding("prefixes", false)}
@@ -217,7 +217,7 @@
           } else if (error.part === "Name") {
             newNamespace = text;
             nameProblem = error;
-            editingPart = "name";
+            edit("name");
             return null;
           }
           return error;
@@ -284,6 +284,7 @@
         editable={imp.row.fields.length > 0}
         mono
         label={t("section-import")}
+        outside={ctx.editing.outside}
         bind:editing={valueEdit.get, valueEdit.set}
         oncommit={(text) => ctx.edit({ type: "Row", id: imp.row.id, path: [], subject: null }, { type: "Text", text })}
       >

@@ -12,7 +12,7 @@ import { Workspace } from "../shell/workspace.svelte";
 import { flatten, folding } from "./flatten";
 import { arrangeOntology, typeColumn } from "./model";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
 import { foreign } from "../i18n/i18n.svelte";
 import { knownGap } from "../../test/known";
 
@@ -333,7 +333,7 @@ describe("ontology view polish", () => {
     await until(() => property() !== null);
     property()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     for (let i = 0; i < 5; i++) await tick();
-    await knownGap("the field after Escape", () => expect(property(), "the field after Escape").toBeNull());
+    expect(property()).toBeNull();
   });
 
   it("another_field_takes_the_focus_from_a_new_annotation", async () => {
@@ -347,7 +347,7 @@ describe("ontology view polish", () => {
     for (let i = 0; i < 5; i++) await tick();
     const focused = document.activeElement;
     other.remove();
-    await knownGap("the other field has the focus", () => expect(focused === other, "the other field has the focus").toBe(true));
+    expect(focused === other).toBe(true);
   });
 
   it("annotation_columns_property_type_value", async () => {
@@ -504,6 +504,63 @@ describe("ontology view polish", () => {
     await until(() => calls.edits.length === 2);
     expect(calls.edits[1].value).toEqual({ type: "Prefix", name: "bla", namespace: "http://bla.example/" });
     await until(() => document.querySelector(".tr.add") === null);
+  });
+
+  /** Opens the row to add of the group `title` and gives its fields `texts`, each with Enter. The core takes the last
+   *  one, which makes the view `after`. */
+  async function add(title: string, texts: string[], after: OntologyView) {
+    let view = annotated();
+    await mountMfg(view, undefined, (cmd) => {
+      if (cmd === "view_ontology") return view;
+      if (cmd !== "edit_field") return undefined;
+      view = after;
+      void emitCore("ModelChanged", {
+        revision: after.revision, label: foreign("Add"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+        current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
+        axioms: { added: [], removed: [], replaced: [] }, rerender: true, input: null,
+      });
+      return { revision: after.revision, label: foreign(""), effect: true, changed_docs: [3], created: [] };
+    });
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h, .sec-h")].find((h) => h.textContent?.includes(title));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    let last: Element | null = null;
+    for (const text of texts) {
+      await until(() => document.activeElement?.hasAttribute("contenteditable") === true && document.activeElement !== last);
+      last = document.activeElement;
+      last!.textContent = text;
+      last!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }
+    await until(() => document.querySelector("[contenteditable]") === null);
+    await until(() => document.activeElement !== document.body);
+  }
+
+  it("a_new_prefix_has_the_focus_once_it_is_there", async () => {
+    const view = { ...annotated(), revision: 5 };
+    view.prefixes = [{ name: "ab", namespace: "http://ab.example/", usages: 0, built_in: false }, ...view.prefixes];
+    await add("Prefixes", ["ab", "http://ab.example/"], view);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("p:ab");
+  });
+
+  it("a_new_import_has_the_focus_once_it_is_there", async () => {
+    const view = { ...annotated(), revision: 5 };
+    const [first] = view.imports;
+    view.imports = [...view.imports, { ...first, iri: "http://example.org/new", row: { ...first.row, id: { doc: 3, key: 902 } } }];
+    await add("Direct", ["http://example.org/new"], view);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("i:3:902");
+  });
+
+  it("escape_in_a_new_prefix_leaves_the_focus_in_the_view", async () => {
+    await mountMfg();
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h, .sec-h")].find((h) => h.textContent?.includes("Prefixes"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => document.activeElement?.hasAttribute("contenteditable") === true);
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => document.querySelector(".tr.add") === null);
+    await until(() => document.activeElement !== document.body);
+    expect(document.activeElement?.getAttribute("data-focus")).toMatch(/^p:/);
+    // Again, the row opens at its field.
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => document.activeElement?.hasAttribute("contenteditable") === true);
   });
 
   it("list_tail_room", async () => {

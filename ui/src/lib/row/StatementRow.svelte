@@ -76,13 +76,8 @@
   /** The type the tag shows when it is not the cell's: the pending one, or the new annotation's. */
   const shownType = $derived(pending?.type ?? (cell ? null : newType));
 
-  function editingKey(part: string): boolean {
-    return ctx.editing.key === `${key}#${part}`;
-  }
-  function setEditing(part: string, on: boolean) {
-    if (on) ctx.editing.key = `${key}#${part}`;
-    else if (ctx.editing.key === `${key}#${part}`) ctx.editing.key = null;
-  }
+  const editingKey = (part: string): boolean => ctx.editing.is(key, part);
+  const setEditing = (part: string, on: boolean) => ctx.editing.set(key, part, on);
 
   function target() {
     if (props.mode === "row") {
@@ -165,6 +160,15 @@
     }
   }
 
+  /** Escape in a field: answers under way no longer act on the row, and one to add closes. */
+  function cancel(part: string) {
+    edits.drop();
+    typeEdits.drop();
+    pending = null;
+    setEditing(part, false);
+    closeAdd();
+  }
+
   function closeAdd() {
     if (props.mode === "add") ctx.adding(props.group.id, false);
     if (props.mode === "addNested") ctx.addNested(key.slice(3), false);
@@ -222,9 +226,9 @@
     return n === 0 ? 0 : n * 23 - 1;
   });
 
-  // Add rows open in editing: an annotation at its property, which is empty, anything else at its value.
+  // A row to add opens at its first field: an annotation at its property while that is empty, else at its value.
   $effect(() => {
-    if ((props.mode === "add" || props.mode === "addNested") && ctx.editing.key === null) {
+    if (ctx.editing.opening(key)) {
       setEditing(addKind === "Annotation" && newProperty === "" ? "property" : "value", true);
     }
   });
@@ -260,7 +264,7 @@
             outside={ctx.editing.outside}
             bind:editing={() => editingKey("property"), (on) => setEditing("property", on)}
             oncommit={commitProperty}
-            oncancel={() => setEditing("property", false)}
+            oncancel={() => cancel("property")}
           >
             {#snippet display()}
               {#if cell && cell.property.type === "Entity"}
@@ -308,13 +312,7 @@
               bind:editing={() => editingKey("value"), (on) => setEditing("value", on)}
               problem={pending?.error ?? null}
               oncommit={commitValue}
-              oncancel={() => {
-                edits.drop();
-                typeEdits.drop();
-                pending = null;
-                setEditing("value", false);
-                closeAdd();
-              }}
+              oncancel={() => cancel("value")}
             >
               {#snippet display()}
                 {#if cell}
@@ -334,13 +332,11 @@
           mono
           label={props.mode === "add" ? t("row-new-of", { title: props.group.title }) : t("row-expression")}
           placeholder={addKind === "Iri" ? t("ontology-iri") : t("row-manchester")}
+          fresh={addKind !== null}
           outside={ctx.editing.outside}
           bind:editing={() => editingKey("value"), (on) => setEditing("value", on)}
           oncommit={commitValue}
-          oncancel={() => {
-            setEditing("value", false);
-            closeAdd();
-          }}
+          oncancel={() => cancel("value")}
         >
           {#snippet display()}
             {#if row}<Tokens tokens={row.tokens} marks={marks?.tokens} />{/if}

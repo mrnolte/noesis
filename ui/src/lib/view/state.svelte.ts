@@ -13,6 +13,7 @@ import { openFile } from "../popup/links";
 import { TabProblems } from "../problems/problems.svelte";
 import { Selection } from "../select/selection.svelte";
 import { EXTERNAL_CHANGE, type Tab, type Workspace } from "../shell/workspace.svelte";
+import { Editing } from "./editing.svelte";
 import { axiomOfKey, flatten, type Item } from "./flatten";
 import type { RowInfo } from "./menus";
 import { arrangeEntity, arrangeOntology, axiomKey, countRows, onlyDocuments, onlyRows, patchEntity, patchOntology, pending, rowsOf, withRows, type Arranged } from "./model";
@@ -49,7 +50,7 @@ export class ViewState {
   list: VirtualList<Item> | undefined = $state();
   /** Bumped when the folding changes; the folding sets themselves are not reactive. */
   foldVersion = $state(0);
-  readonly editing = $state({ key: null as string | null, outside: false });
+  readonly editing = new Editing();
   /** The rows in the DOM that act on keys and menu entries, by item key. */
   readonly rows = new Map<string, RowControl>();
   /** The selected rows: rows of axioms, by item key. */

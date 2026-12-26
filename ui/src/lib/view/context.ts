@@ -14,6 +14,7 @@ import {
 } from "../api/bindings";
 import { call, CoreError, messageOf } from "../api/core";
 import type { Workspace } from "../shell/workspace.svelte";
+import type { Editing } from "./editing.svelte";
 import type { Folding } from "./flatten";
 import type { TableScroll } from "./tables.svelte";
 import type { TabProblems } from "../problems/problems.svelte";
@@ -33,11 +34,8 @@ interface TabContext {
   readonly focus: string | null;
   /** The revision of the shown view. */
   revision(): number;
-  /**
-   * The key of the field being edited: `<item key>#<field>`; `outside` when a change on disk removed its row
-   *: the field keeps its text and says so.
-   */
-  editing: { key: string | null; outside: boolean };
+  /** The field being edited. */
+  editing: Editing;
   edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null>;
   /** Runs the commands as one transaction; whether the core took them. */
   run(label: Message, list: CommandDto[]): Promise<boolean>;

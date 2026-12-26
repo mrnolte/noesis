@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mfgView } from "../fixtures";
 import { Selection } from "../select/selection.svelte";
+import { Editing } from "./editing.svelte";
 import { flatten, folding } from "./flatten";
 import type { ViewMenuContext } from "../actions/row";
 import { prefixSelectable, ViewKeys, type KeyActions } from "./keys.svelte";
@@ -20,7 +21,7 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: 
     indexOf: (key: string | null) => items.findIndex((it) => it.key === key),
     selection,
     current,
-    editing: { key: null, outside: false },
+    editing: new Editing(),
     rows: new Map([[current.focus, { act: (what: string) => done.push(`act ${what}`) }]]),
     target: { type: "ontology", doc: 3 },
     live: true,

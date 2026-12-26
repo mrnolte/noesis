@@ -38,6 +38,7 @@
   import { popupContext } from "../popup/side.svelte";
   import { targetEntries, viewMenuContext } from "../actions/row";
   import type { MenuAction } from "./menus";
+  import { FocusKeeper } from "./editing.svelte";
   import { STALE_MS, ViewState } from "./state.svelte";
   import { ViewFolding } from "./folding.svelte";
   import { ProblemNav } from "./problemnav.svelte";
@@ -72,6 +73,18 @@
     keyContexts: (element) => (s.live ? keyTargets(element, menuView).map((t) => viewMenuContext(ws, current, t, runMenu)) : []),
   });
   const moves = new RowMoves(s, keys, (action) => runMenu(action));
+
+  // Fields that close and rows that go hand the focus on.
+  const keeper = new FocusKeeper(s.editing, {
+    list: () => s.list?.element(),
+    focus: (key) => void s.focusAt(s.indexOf(key)),
+  });
+  $effect.pre(() => {
+    const items = s.items;
+    const target = s.live ? s.shown : null;
+    void s.editing.key;
+    untrack(() => keeper.changing(items, target));
+  });
 
   // What the template reads, by the names it reads them.
   const { rows, selection, tables, problems, editing } = s;
