@@ -146,8 +146,9 @@ impl Entry {
             .commands
             .iter()
             .flat_map(Command::written_documents)
-            // A step may change a text and leave the model as it was.
+            // A step may change a text and leave the model as it was, and a merge only the base.
             .chain(restore.text.iter().map(|step| step.doc))
+            .chain(restore.base.iter().map(|step| step.doc))
             .collect();
         Entry {
             inverse,

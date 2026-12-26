@@ -683,7 +683,7 @@ impl Writer {
     }
 
     /// Applies a merge of a file changed on disk ([`merge::External::plan`]): one transaction „Merge External
-    /// Changes“, an undo step, whose text is the one planned. Afterwards the file is the document's base and file
+    /// Changes“, whose text is the one planned; an undo step, also if only the base changes. Afterwards the file is the document's base and file
     /// state, so the next save overwrites it without [`SaveError::ExternallyChanged`](crate::save::SaveError); the
     /// document is clean if it is the file now. Undo steps stay (no version is discarded). Undoing the merge brings the
     /// base from before it back, so that a save finds the file changed again; redoing it takes the merged one.
@@ -726,7 +726,13 @@ impl Writer {
             exact: true,
             ..Restore::default()
         };
+        let theirs = &plan.external.theirs;
         let before = self.saved_base(doc);
+        // Also a merge that leaves the document as it is takes the file as its base: without a step for that, undoing
+        // what the document did before would write over the file unasked.
+        let rebased = before
+            .as_ref()
+            .is_some_and(|base| base.file != *theirs.file());
         let (mut applied, mut restore) = self
             .try_apply(tx, Some(&texts), None, &Accept::Nothing)
             .map_err(merge::MergeRejection::Rejected)?;
@@ -737,11 +743,10 @@ impl Writer {
                 unless_newer: None,
             })
         });
-        if applied.changed.changes_documents() {
+        if applied.changed.changes_documents() || rebased {
             self.undo
                 .record(Entry::new(applied.inverse.clone(), restore), None, |_| {});
         }
-        let theirs = &plan.external.theirs;
         let base = SavedBase {
             version: Arc::clone(theirs),
             text: plan.external.text.as_deref().map(SavedText::of),
@@ -928,9 +933,6 @@ impl Writer {
                     self.undo.push(side, entry);
                     return Err(rejection);
                 }
-                Ok((applied, _)) if applied.changed.is_empty() => {
-                    tracing::debug!(?side, label = %entry.inverse.label, "without effect, dropped");
-                }
                 Ok((mut applied, mut restore)) => {
                     restore.base = entry
                         .restore
@@ -938,6 +940,10 @@ impl Writer {
                         .as_deref()
                         .and_then(|step| self.step_base(side, step, &mut applied))
                         .map(Box::new);
+                    if applied.changed.is_empty() {
+                        tracing::debug!(?side, label = %entry.inverse.label, "without effect, dropped");
+                        continue;
+                    }
                     tracing::debug!(?side, revision = %applied.revision, label = %applied.inverse.label, "applied");
                     self.undo
                         .push(side.other(), Entry::new(applied.inverse.clone(), restore));

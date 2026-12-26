@@ -415,6 +415,39 @@ fn the_bases_of_two_merges_come_back_with_their_steps() {
     }
 }
 
+/// A merge that changes nothing in the document changes its base all the same: that is a step of its own.
+#[test]
+fn the_base_of_a_merge_that_changes_nothing_goes_and_comes_back_with_a_step() {
+    let (mut writer, a, _, _) = writer();
+    let component = declare_class("X");
+    apply(
+        &mut writer,
+        vec![Command::AddComponent { doc: a, component }],
+    );
+    let base = version(&writer, a).file().clone();
+    let same = "Declaration(Class(:C))\nDeclaration(Class(:X))\n";
+    // First the file gets what the document has; then a merge of a file that says it once more.
+    merge(&mut writer, a, file(same));
+    let first = version(&writer, a).file().clone();
+    let steps = writer.undo_state().undo_len;
+    let content = comps(&writer, a);
+    let again = file(&format!("{same}Declaration(Class(:X))\n"));
+    let theirs = again.file.clone();
+    merge(&mut writer, a, again);
+    assert_eq!(comps(&writer, a), content);
+    assert_eq!(writer.undo_state().undo_len, steps + 1);
+    for _ in 0..2 {
+        writer.undo().unwrap_or_else(|r| panic!("{r}"));
+        assert_eq!(version(&writer, a).file(), &first);
+        writer.redo().unwrap_or_else(|r| panic!("{r}"));
+        assert_eq!(version(&writer, a).file(), &theirs);
+        assert_eq!(comps(&writer, a), content);
+    }
+    assert_ne!(first, base);
+    // Another program's change to the file takes the step along like any other of the document.
+    assert_eq!(writer.forget_undo(&BTreeSet::from([a])), steps + 1);
+}
+
 #[test]
 fn merge_on_a_changed_base_is_stale() {
     let (mut writer, a, _, _) = writer();
