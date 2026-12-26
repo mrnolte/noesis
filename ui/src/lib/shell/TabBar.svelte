@@ -11,7 +11,8 @@
   import { overlayScroll } from "../scroll/overlay";
   import { wheelPixels } from "../scroll/wheel";
   import type { Group } from "./groups.svelte";
-  import ContextMenu from "./ContextMenu.svelte";
+  import ContextMenu, { menuAt } from "./ContextMenu.svelte";
+  import { menuKey } from "./keys";
   import Popup from "./Popup.svelte";
   import {
     ANIMATION_MS,
@@ -65,8 +66,8 @@
   let strip: HTMLDivElement | undefined = $state();
   /** The tabs not wholly shown, left and right. */
   let hidden: { left: string[]; right: string[] } = $state({ left: [], right: [] });
-  /** The context menu: for which tab, where. */
-  let context: { tab: string; left: number; top: number } | null = $state(null);
+  /** The context menu: for which tab, where, and whether a key opened it. */
+  let context: { tab: string; left: number; top: number; keyboard: boolean } | null = $state(null);
   /** Where the wheel scrolls the strip to, and the frame that glides there. */
   let wheelTarget: number | null = null;
   let gliding = 0;
@@ -264,6 +265,12 @@
     const buttons = [...(strip?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])];
     const at = buttons.indexOf(event.target as HTMLButtonElement);
     if (at < 0) return;
+    if (menuKey(event)) {
+      event.preventDefault();
+      const id = (buttons[at].closest(".etab") as HTMLElement | null)?.dataset.tab;
+      if (id) context = { tab: id, ...menuAt(null, buttons[at]) };
+      return;
+    }
     if (event.key === "Delete") {
       event.preventDefault();
       const id = (buttons[at].closest(".etab") as HTMLElement | null)?.dataset.tab;
@@ -334,7 +341,7 @@
         }}
         oncontextmenu={(e) => {
           e.preventDefault();
-          context = { tab: tab.id, left: e.clientX, top: e.clientY };
+          context = { tab: tab.id, ...menuAt({ x: e.clientX, y: e.clientY }, null) };
         }}
       >
         <TabButton
@@ -400,7 +407,7 @@
 </nav>
 {#if context}
   <ContextMenu
-    menu={{ entries: menuFor(context.tab), left: context.left, top: context.top, label: t("tabs-actions"), keyboard: false }}
+    menu={{ entries: menuFor(context.tab), left: context.left, top: context.top, label: t("tabs-actions"), keyboard: context.keyboard }}
     minWidth={240}
     onclose={() => (context = null)}
   />

@@ -94,13 +94,16 @@ test("every_row_of_a_view_shows_its_menu_with_a_key", async () => {
 });
 
 test("the_menu_of_a_tab_opened_with_a_key_takes_the_focus", async () => {
-  await knownGap("the menu of the tab has the focus", async () => {
-    await inProjectWindow(async () => {
-      document.querySelector<HTMLElement>('[role="tab"]')!.focus();
-      await press("{Shift>}{F10}{/Shift}");
-      expect(actions()).toContain("tab.closeOthers");
-      expect(menu()!.contains(focused()), "the menu of the tab has the focus").toBe(true);
-    });
+  await inProjectWindow(async () => {
+    const tab = document.querySelector<HTMLElement>('[role="tab"]')!;
+    tab.focus();
+    await press("{Shift>}{F10}{/Shift}");
+    expect(actions()).toContain("tab.closeOthers");
+    expect(document.querySelectorAll(".menu-pop").length).toBe(1);
+    expect(menu()!.contains(focused()), "the menu of the tab has the focus").toBe(true);
+    await press("{ArrowDown}{Escape}");
+    expect(menu()).toBeNull();
+    expect(focused()).toBe(tab);
   });
 });
 

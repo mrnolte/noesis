@@ -7,6 +7,7 @@ import { commands, type AxiomIdDto, type Message, type Row } from "../api/bindin
 import { call } from "../api/core";
 import type { coreActions } from "./context";
 import { focusable, type Item } from "./flatten";
+import { menuKey } from "../shell/keys";
 import { nounOf, type MenuTarget } from "./menus";
 import { axiomKey, pending } from "./model";
 import { FILL, type ViewState } from "./state.svelte";
@@ -188,7 +189,7 @@ export class ViewKeys {
     const { selection, current, items } = s;
     if (event.key === "Escape" && s.ws.rejected.length > 0) s.ws.rejected = [];
     if (s.editing.key !== null) return;
-    if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") {
+    if (menuKey(event)) {
       event.preventDefault();
       const active = document.activeElement;
       this.keyboardMenu = performance.now();

@@ -580,6 +580,24 @@ describe("tab bar", () => {
     expect(ws.editors.groupOf("doc:0")?.id).toBe("g1");
   });
 
+  // Without a `contextmenu` event: not every system sends one for the key.
+  it.each([
+    ["F10", true],
+    ["ContextMenu", false],
+  ])("the_menu_of_a_tab_opens_with_the_key_%s_and_takes_the_focus", async (key, shiftKey) => {
+    const ws = workspace(3);
+    const tab = bar(ws).querySelector<HTMLElement>('[data-tab="doc:0"] [role="tab"]')!;
+    tab.focus();
+    const event = new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true });
+    tab.dispatchEvent(event);
+    await vi.waitFor(() => expect(document.querySelector(".menu-pop")?.contains(document.activeElement)).toBe(true));
+    // Else the system sends `contextmenu` as well.
+    expect(event.defaultPrevented).toBe(true);
+    // The menu of the tab with the focus, not of the active one.
+    menuItem("Close Tabs to the Right").click();
+    expect(ws.tabs.map(({ id }) => id)).toEqual(["doc:0"]);
+  });
+
   it("move_to_opposite_group_only_with_two_groups", () => {
     mockIPC(() => null);
     const ws = workspace(3);

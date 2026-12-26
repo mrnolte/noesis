@@ -1,6 +1,8 @@
 // The keys of every tree of the tool windows: which row a key selects, opens, closes, activates or opens the menu of.
 // The trees carry the intent out themselves (selecting, loading, opening).
 
+import { menuKey } from "../shell/keys";
+
 /** What a key needs to know of a row. `parent`: the key of the row it hangs under, `null` at the top. */
 export interface KeyRow {
   key: string;
@@ -22,7 +24,7 @@ export function treeKey(event: Keys, rows: readonly KeyRow[], at: number): TreeI
   const row = at >= 0 ? rows[at] : undefined;
   const last = rows.length - 1;
   const select = (index: number): TreeIntent => ({ type: "select", index: Math.max(0, Math.min(last, index)) });
-  if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") return row ? { type: "menu", index: at } : null;
+  if (menuKey(event)) return row ? { type: "menu", index: at } : null;
   if (event.shiftKey || event.altKey) return null;
   switch (event.key) {
     case "ArrowDown":
