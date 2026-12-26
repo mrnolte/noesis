@@ -1,12 +1,12 @@
 // Workspace-owned quick-fix input and preview continuations, rendered by FixDialogs.
 
-import type { InputKind, QuickFixPreview } from "../api/bindings";
+import type { InputKind, Message, QuickFixPreview } from "../api/bindings";
 
 export type FixDialog =
   | {
       type: "preview";
       /** The title of the fix. */
-      title: string;
+      title: Message;
       preview: QuickFixPreview;
       /** Whether the fix does something else than when it was chosen. */
       changed: boolean;
@@ -15,9 +15,9 @@ export type FixDialog =
     }
   | {
       type: "input";
-      title: string;
+      title: Message;
       /** The label of the field. */
-      prompt: string;
+      prompt: Message;
       kind: InputKind;
       initial: string;
       /** The text, or `null` for Cancel. Fails if the fix does not take the text; the question then stays open. */

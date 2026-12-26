@@ -1,0 +1,383 @@
+// The windows with real keys: which menus and parts the keyboard reaches, and what a screen reader is told of the place
+// it is at. The dialogs have their own (`lib/shell/dialogs.scene.ts`).
+
+import { expect, test } from "vitest";
+import { userEvent } from "vitest/browser";
+import App from "./App.svelte";
+import type { Diagnostic } from "./lib/api/bindings";
+import EditorPage from "./editor/EditorPage.svelte";
+import { msg, t } from "./lib/i18n/i18n.svelte";
+import ProblemArea from "./lib/problems/ProblemArea.svelte";
+import { knownGap } from "./test/known";
+import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
+import { Workspace } from "./lib/shell/workspace.svelte";
+import SourceEditor from "./lib/source/SourceEditor.svelte";
+import { addDrafts } from "./lib/source/drafts";
+
+const focused = () => document.activeElement as HTMLElement;
+const menu = () => document.querySelector<HTMLElement>(".menu-pop");
+const actions = () => [...document.querySelectorAll<HTMLElement>(".menu-pop [data-action]")].map((entry) => entry.dataset.action);
+const labelled = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+const press = async (keys: string) => {
+  await userEvent.keyboard(keys);
+  await settled();
+};
+
+async function inProjectWindow(run: () => Promise<void>) {
+  mockApp(LOOKS[0], coreMock);
+  await mounted(App, {}, async () => {
+    await until(() => document.querySelectorAll('[role="tree"][aria-label="Entities"] [role="treeitem"]').length > 1, "the entity tree");
+    await until(() => document.querySelectorAll('[role="tree"][aria-label="Project"] [role="treeitem"]').length > 1, "the file tree");
+    await until(() => document.querySelectorAll('[data-section], .editor [role="treeitem"]').length > 5, "the view");
+    await settled();
+    await run();
+  });
+}
+
+/** The view of an entity in an editor window. */
+async function inEditorWindow(run: () => Promise<void>) {
+  const part = { target: { type: "Entity", iri: `${MFG}Machine`, name: "Machine", kind: "Class" }, mode: "editor", unsaved: null, view: null };
+  mockApp(
+    LOOKS[0],
+    (cmd, args) => {
+      if (cmd === "claim_tab_drop") return 10_000;
+      if (cmd === "answer_tab_drop") return true;
+      if (cmd === "editor_startup") return { owner: "main", drop_id: 1, part: null, tabs: [part] };
+      return coreMock(cmd, args);
+    },
+    "editor-1",
+  );
+  await mounted(EditorPage, {}, async () => {
+    await until(() => document.querySelectorAll('[role="tree"] [role="treeitem"]').length > 3, "the rows");
+    await settled();
+    await run();
+  });
+}
+
+/** Tab from `from` to the first element `wanted` holds of; fails if none comes in more than a round through the page. */
+async function tabTo(from: HTMLElement, wanted: (element: HTMLElement) => boolean, what: string) {
+  from.focus();
+  for (let steps = 0; steps < 120; steps++) {
+    await userEvent.keyboard("{Tab}");
+    if (wanted(focused())) return;
+  }
+  throw new Error(`Tab does not reach ${what}`);
+}
+
+test("the_menus_of_buttons_open_with_enter_and_close_with_escape", async () => {
+  await inProjectWindow(async () => {
+    for (const name of ["Main Menu", "Switch Project", "Entities Options", "Project Options", "Problems Options", "Tab Actions", "New…"]) {
+      const button = labelled(name) ?? document.querySelector<HTMLElement>(`[title="${name}"]`)!;
+      button.focus();
+      await press("{Enter}");
+      expect(menu(), name).not.toBeNull();
+      expect(menu()!.contains(focused()), `${name}: the first entry has the focus`).toBe(true);
+      await press("{Escape}");
+      expect(menu(), name).toBeNull();
+      expect(focused(), name).toBe(button);
+    }
+  });
+});
+
+test("the_menus_of_the_trees_open_with_a_key", async () => {
+  await inProjectWindow(async () => {
+    for (const [tree, wanted] of [["Entities", ["entity.newOfKind", "tree.copyIris"]], ["Project", ["file.reveal"]]] as const) {
+      document.querySelector<HTMLElement>(`[role="tree"][aria-label="${tree}"]`)!.focus();
+      const seen = new Set<string | undefined>();
+      for (let row = 0; row < 5; row++) {
+        await press("{ArrowDown}{Shift>}{F10}{/Shift}");
+        actions().forEach((action) => seen.add(action));
+        expect(menu()?.contains(focused()), `${tree}: the first entry has the focus`).toBe(true);
+        await press("{Escape}");
+        expect(menu(), tree).toBeNull();
+        // Opens a branch, whose rows come next.
+        await press("{ArrowRight}");
+      }
+      for (const action of wanted) expect([...seen], tree).toContain(action);
+    }
+  });
+});
+
+test("every_row_of_a_view_shows_its_menu_with_a_key", async () => {
+  await inProjectWindow(async () => {
+    await tabTo(labelled("Tab Actions"), (element) => element.closest('.editor [role="treeitem"]') !== null, "a row of the view");
+    const seen = new Set<string | undefined>();
+    for (let last: HTMLElement | null = null; focused() !== last; ) {
+      await press("{Shift>}{F10}{/Shift}");
+      expect(menu()?.contains(focused()), "the first entry has the focus").toBe(true);
+      actions().forEach((action) => seen.add(action));
+      await press("{Escape}");
+      last = focused();
+      await press("{ArrowDown}");
+    }
+    for (const action of ["row.edit", "iri.pin", "import.showPaths", "catalog.open", "prefix.copyName", "section.add", "view.wideTables"]) expect([...seen]).toContain(action);
+  });
+});
+
+test("the_menu_of_a_tab_opened_with_a_key_takes_the_focus", async () => {
+  await inProjectWindow(async () => {
+    const tab = document.querySelector<HTMLElement>('[role="tab"]')!;
+    tab.focus();
+    await press("{Shift>}{F10}{/Shift}");
+    expect(actions()).toContain("tab.closeOthers");
+    expect(document.querySelectorAll(".menu-pop").length).toBe(1);
+    expect(menu()!.contains(focused()), "the menu of the tab has the focus").toBe(true);
+    await press("{ArrowDown}{Escape}");
+    expect(menu()).toBeNull();
+    expect(focused()).toBe(tab);
+  });
+});
+
+test("tab_stays_in_an_open_menu_or_closes_it", async () => {
+  await knownGap("an open menu without the focus", async () => {
+    await inProjectWindow(async () => {
+      labelled("Main Menu").focus();
+      await press("{Enter}");
+      for (let steps = 0; steps < 12; steps++) await userEvent.keyboard("{Tab}");
+      await settled();
+      expect(menu() === null || menu()!.contains(focused()), "an open menu without the focus").toBe(true);
+    });
+  });
+});
+
+test("references_and_paths_of_a_view_are_reached_with_tab", async () => {
+  await knownGap("Tab does not reach a reference or a path", async () => {
+    await inProjectWindow(async () => {
+      await tabTo(labelled("Tab Actions"), (element) => element.matches(".editor [data-ref], .editor [data-menu]"), "a reference or a path");
+    });
+  });
+});
+
+test("the_columns_of_a_table_change_their_width_with_the_keyboard", async () => {
+  await knownGap("Tab does not reach the edge of a column", async () => {
+    await inProjectWindow(async () => {
+      await tabTo(labelled("Tab Actions"), (element) => element.matches('.editor [role="separator"]'), "the edge of a column");
+    });
+  });
+});
+
+/** The dividers of the window, which change the sizes beside them. */
+const dividers = (within: string) => [...document.querySelectorAll<HTMLElement>(`${within} .div[title="${t("drag-to-resize")}"]`)];
+
+test("the_tool_windows_change_their_size_with_the_keyboard", async () => {
+  await knownGap("Tab does not reach a divider beside a tool window", async () => {
+    await inProjectWindow(async () => {
+      const found = dividers("body");
+      expect(found.length, "dividers").toBeGreaterThan(0);
+      await tabTo(labelled("Main Menu"), (element) => found.includes(element), "a divider beside a tool window");
+    });
+  });
+});
+
+test("editors_side_by_side_change_their_size_with_the_keyboard", async () => {
+  await knownGap("Tab does not reach the divider of the editors", async () => {
+    await inProjectWindow(async () => {
+      // Not with the pointer, which would stay there for the scenes after this one.
+      labelled("Tab Actions").click();
+      await settled();
+      document.querySelector<HTMLElement>('[data-action="tab.splitRight"]')!.click();
+      await until(() => document.querySelectorAll('[role="tablist"]').length > 1, "two groups");
+      await settled();
+      const found = dividers(".split");
+      expect(found.length, "dividers").toBe(1);
+      await tabTo(labelled("Main Menu"), (element) => found.includes(element), "the divider of the editors");
+    });
+  });
+});
+
+for (const tree of ["Entities", "Project"]) {
+  test(`the_chosen_row_of_a_tree_is_told_to_screen_readers: ${tree}`, async () => {
+    await knownGap("the tree has the focus and names no row", async () => {
+      await inProjectWindow(async () => {
+        const element = document.querySelector<HTMLElement>(`[role="tree"][aria-label="${tree}"]`)!;
+        element.focus();
+        await press("{ArrowDown}{ArrowDown}");
+        const chosen = element.querySelector('[aria-selected="true"]');
+        expect(chosen).not.toBeNull();
+        const told = focused() === chosen || (chosen!.id !== "" && focused().getAttribute("aria-activedescendant") === chosen!.id);
+        expect(told, "the tree has the focus and names no row").toBe(true);
+      });
+    });
+  });
+}
+
+test("a_button_that_opens_a_menu_says_so", async () => {
+  await knownGap("without aria-haspopup: expected [ 'Main Menu', 'Switch Project', …(3) ]", async () => {
+    await inProjectWindow(async () => {
+      const silent: string[] = [];
+      for (const button of document.querySelectorAll<HTMLElement>("[data-menu-button], .wid, .curo, [aria-label='Tab Actions']")) {
+        if (button.getAttribute("aria-haspopup") !== "menu") silent.push(button.getAttribute("aria-label") ?? button.title);
+      }
+      expect(silent, "without aria-haspopup").toEqual([]);
+    });
+  });
+});
+
+/** The button that declares the entity of a view in another ontology, with the focus. */
+function declareButton(): HTMLElement {
+  const button = labelled(t("view-declare"));
+  button.focus();
+  return button;
+}
+
+test("a_button_of_a_view_that_opens_a_menu_says_so", async () => {
+  await inEditorWindow(async () => {
+    const button = declareButton();
+    button.click();
+    await settled();
+    expect(menu()?.getAttribute("aria-label")).toBe(t("view-declare-in"));
+    await press("{Escape}");
+    await knownGap("told: Declare", () => expect(button.getAttribute("aria-haspopup"), "told: Declare").toBe("menu"));
+  });
+});
+
+/** The names of the buttons of the view that Enter does not press: something else takes the key; `skipped` are those
+ *  that were there at the start and not when their turn came. The titles of sections and groups fold by the key itself.
+ *  From the last one up: a button whose key folds its group takes the rows below it along. */
+async function deafButtons(): Promise<{ deaf: string[]; skipped: string[] }> {
+  const pressed = new Set<EventTarget>();
+  // Only whether the press arrives counts, not what it does.
+  const listen = (event: MouseEvent) => {
+    const button = (event.target as Element).closest("button");
+    if (button) pressed.add(button);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  const nameOf = (button: HTMLElement) => (button.getAttribute("aria-label") ?? button.textContent ?? "").replace(/\s+/g, " ").trim();
+  const buttons = () =>
+    [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.tabIndex >= 0 && button.checkVisibility());
+  window.addEventListener("click", listen, true);
+  const deaf = new Set<string>();
+  const skipped: string[] = [];
+  try {
+    const names = new Set(buttons().map(nameOf).reverse());
+    expect(names.size, "buttons").toBeGreaterThan(3);
+    for (const name of names) {
+      // The focus scrolls, and rows out of sight are not drawn.
+      document.querySelector(".editor .viewport")!.scrollTop = 0;
+      await settled();
+      const button = buttons().find((button) => nameOf(button) === name);
+      if (!button) {
+        skipped.push(name);
+        continue;
+      }
+      button.focus();
+      await userEvent.keyboard("{Enter}");
+      if (!pressed.has(button)) deaf.add(name);
+      await userEvent.keyboard("{Escape}");
+      await settled();
+    }
+  } finally {
+    window.removeEventListener("click", listen, true);
+  }
+  return { deaf: [...deaf].sort(), skipped: skipped.sort() };
+}
+
+test("enter_presses_the_button_that_has_the_focus", async () => {
+  await inEditorWindow(async () => {
+    const { deaf, skipped } = await deafButtons();
+    expect(skipped, "skipped").toEqual([]);
+    // Of a group, and the ontology of a row.
+    expect(deaf).toEqual(expect.arrayContaining([t("view-declare"), "mfg"]));
+    await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
+  });
+  await inProjectWindow(async () => {
+    await until(() => document.querySelector('.editor [aria-label="Delete Prefix"]') !== null, "the rows of the prefixes");
+    await settled();
+    const { deaf, skipped } = await deafButtons();
+    expect(skipped, "skipped").toEqual([]);
+    // Of a section and a group; of a line and a row, which begin to be edited instead.
+    expect(deaf).toEqual(expect.arrayContaining(["Add Prefixes", "Copy Ontology IRI", "Pin Ontology IRI", "Delete Prefix"]));
+    await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
+  });
+});
+
+test("a_menu_opened_with_a_key_stands_at_its_button_and_has_the_focus", async () => {
+  await inEditorWindow(async () => {
+    const button = declareButton();
+    await press(" ");
+    const [at, of] = [menu()!.getBoundingClientRect(), button.getBoundingClientRect()];
+    await knownGap("beside the button", () => expect(Math.abs(at.left - of.left) < 40 && Math.abs(at.top - of.bottom) < 40, "beside the button").toBe(true));
+    await knownGap("the focus is in the menu", () => expect(menu()!.contains(focused()), "the focus is in the menu").toBe(true));
+  });
+});
+
+const PROBLEM: Diagnostic = { id: "d1", rule: "prefix.unused", severity: "Warning", locations: [], message: msg("problem-prefix-unused", { prefix: { type: "Code", value: "prov:" } }), detail: null, related: [], fixes: [], suppressible: true };
+
+/** The problems of the pinned popup with the menu Suppress open; `closed` counts how often it asked to close. */
+async function suppressing(run: (closed: () => number) => Promise<void>) {
+  mockApp(LOOKS[0], (cmd, args) => (cmd === "diagnostics_by_id" ? [PROBLEM] : coreMock(cmd, args)));
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  let closed = 0;
+  await mounted(ProblemArea, { ws, ids: ["d1"], revision: 4, pinned: true, position: { n: 1, of: 1 }, onclose: () => void closed++ }, async () => {
+    await until(() => document.querySelector(".sbtn") !== null, "the button");
+    document.querySelector<HTMLElement>(".sbtn")!.focus();
+    await press("{Enter}");
+    expect(document.querySelector(".smenu")).not.toBeNull();
+    await run(() => closed);
+  });
+  ws.stop();
+}
+
+test("the_button_suppress_says_that_it_opens_a_menu", async () => {
+  await suppressing(async () => {
+    expect(document.querySelector(".smenu")?.getAttribute("role")).toBe("menu");
+    await knownGap("told: Suppress", () => expect(document.querySelector(".sbtn")!.getAttribute("aria-haspopup"), "told: Suppress").toBe("menu"));
+  });
+});
+
+test("the_menu_suppress_moves_with_the_arrows", async () => {
+  await knownGap("an entry has the focus", async () => {
+    await suppressing(async () => {
+      await press("{ArrowDown}");
+      expect(focused().closest(".smenu"), "an entry has the focus").not.toBeNull();
+    });
+  });
+});
+
+test("escape_closes_the_menu_suppress_alone", async () => {
+  await knownGap("how often the popup closed: expected 1", async () => {
+    await suppressing(async (closed) => {
+      await press("{Escape}");
+      expect(closed(), "how often the popup closed").toBe(0);
+      expect(document.querySelector(".smenu")).toBeNull();
+    });
+  });
+});
+
+test("the_buttons_of_source_not_taken_are_reached_with_tab", async () => {
+  mockApp(LOOKS[0], (cmd, args) => {
+    if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: { id: 3, name: "mfg", path: projectInfo().documents[1].path, editable: true, dirty: false, gone: false }, format: "Turtle", language: "turtle", text: "a\nb\nc\n", editable: true, reason: null } };
+    if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: [], folds: [], broken: [], problems: [], provisional: false };
+    return coreMock(cmd, args);
+  });
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.openTab({ type: "ontology", doc: 3 });
+  const tab = ws.tab(ws.active)!;
+  tab.mode = "source";
+  await mounted(SourceEditor, { ws, tab }, async () => {
+    await until(() => ws.sources.get(tab.id) !== undefined, "the editor");
+    ws.sources.get(tab.id)!.dispatch({ effects: addDrafts.of([{ at: 2, text: "x", deleted: "b" }]) });
+    await settled();
+    expect(document.querySelectorAll(".cm-draft-action").length).toBe(3);
+    await tabTo(document.querySelector<HTMLElement>(".cm-content")!, (element) => element.matches(".cm-draft-action"), "the buttons of a draft");
+  });
+  ws.stop();
+});
+
+test("the_message_of_a_refused_prefix_is_not_covered", async () => {
+  await inProjectWindow(async () => {
+    const field = [...document.querySelectorAll<HTMLElement>(`[aria-label="${t("field-edit", { what: t("prefix-namespace") })}"]`)].find((_, at, all) => at < all.length - 1)!;
+    field.scrollIntoView({ block: "center" });
+    field.click();
+    await until(() => document.querySelector(".fb.ed") !== null, "the field");
+    const hint = document.querySelector<HTMLElement>(".edhint")!;
+    await settled();
+    const { left, top, width, height } = hint.getBoundingClientRect();
+    const above = document.elementFromPoint(left + width / 2, top + height / 2);
+    await knownGap("on top of the line", () => expect(above === hint, "on top of the line").toBe(true));
+  });
+});

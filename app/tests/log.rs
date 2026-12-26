@@ -54,7 +54,7 @@ fn log_file_has_core_spans() {
         let revision: RevisionDto = core.snapshots().latest().revision().into();
         let applied = core
             .execute(TransactionDto {
-                label: "marker prefix".to_owned(),
+                label: api::foreign("marker prefix"),
                 expected: revision,
                 commands: vec![CommandDto::SetPrefix {
                     doc: doc.id.into(),

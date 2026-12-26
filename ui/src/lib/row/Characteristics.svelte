@@ -1,14 +1,15 @@
 <!-- Property characteristics asserted by the closure. A read-only assertion cannot be switched off. -->
 <script lang="ts">
-  import type { FieldKind, Row } from "../api/bindings";
+  import type { FieldKind, Message, Row } from "../api/bindings";
   import { icons } from "../icons";
   import { tab } from "../view/context";
+  import { t, worded } from "../i18n/i18n.svelte";
 
-  let { groups }: { groups: { id: string; title: string; rows: Row[]; add: FieldKind | null }[] } = $props();
+  let { groups }: { groups: { id: string; title: Message; rows: Row[]; add: FieldKind | null }[] } = $props();
   const ctx = tab();
 </script>
 
-<div class="ccs" role="group" aria-label="Characteristics">
+<div class="ccs" role="group" aria-label={t("characteristics")}>
   {#each groups as group (group.id)}
     {@const on = group.rows.length > 0}
     {@const locked = group.rows.some((r) => !r.provenance.editable)}
@@ -20,11 +21,11 @@
       class:rod={!enabled}
       aria-pressed={on}
       disabled={!enabled}
-      title={locked ? "Asserted in a Read-Only Ontology" : on ? `Remove ${group.title}` : `Make ${group.title}`}
+      title={locked ? t("characteristic-inherited") : on ? t("characteristic-remove", { name: worded(group.title) }) : t("characteristic-make", { name: worded(group.title) })}
       onclick={() =>
-        ctx.subject !== null && ctx.edit({ type: "AddToEntity", iri: ctx.subject, group: group.id }, { type: "Toggle", on: !on })}
+        ctx.subject !== null && ctx.edit({ type: "AddToEntity", doc: ctx.ws.current, iri: ctx.subject, group: group.id }, { type: "Toggle", on: !on })}
     >
-      {#if locked}<span class="lk">{@html icons.lock}</span>{/if}{group.title}
+      {#if locked}<span class="lk">{@html icons.lock}</span>{/if}{worded(group.title)}
     </button>
   {/each}
 </div>
@@ -56,12 +57,19 @@
   }
   .cc.on {
     background: var(--bg-select);
-    border-color: var(--accent);
+    border-color: var(--focus);
     color: var(--text-strong);
+  }
+  /* The edge has the color of the focus, which shows inside it. */
+  .cc.on:focus-visible {
+    outline-offset: -3px;
   }
   .cc.rod {
     cursor: not-allowed;
-    opacity: 0.75;
+  }
+  /* One that holds says something, also where it cannot be switched off. */
+  .cc.rod:not(.on) {
+    color: var(--text-dim);
   }
   .lk {
     display: inline-flex;

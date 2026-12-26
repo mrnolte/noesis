@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TextBuffers } from "./textbuffers.svelte";
 import { uiSettings } from "../settings.svelte";
 import { cleanUp, uiSettingsOf } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 afterEach(() => cleanUp());
 
@@ -191,7 +192,7 @@ describe("saving text files", () => {
     expect(texts.unsaved()).toEqual(["a"]);
     const saving = texts.saveAll();
     await settle();
-    writes[0].done.reject({ code: "Io", message: "disk full" });
+    writes[0].done.reject({ code: "Io", message: foreign("disk full") });
     expect(await Promise.all([writing, saving])).toEqual([false, false]);
     expect(texts.unsaved()).toEqual([]);
     expect(texts.get("a")?.hash).toBe("h0");
@@ -281,7 +282,7 @@ describe("saving text files", () => {
     const all = texts.saveAll();
     await settle();
     writes[0].done.resolve("h1");
-    writes[1].done.reject({ code: "Io", message: "disk full" });
+    writes[1].done.reject({ code: "Io", message: foreign("disk full") });
     expect(await all).toBe(false);
     expect(texts.unsaved()).toEqual(["b"]);
   });
@@ -314,7 +315,7 @@ describe("saving text files", () => {
     const first = texts.save("a");
     const second = texts.save("a");
     await settle();
-    writes[0].done.reject({ code: "Conflict", message: "changed on disk", disk: { hash: "theirs" } });
+    writes[0].done.reject({ code: "Conflict", message: foreign("changed on disk"), disk: { hash: "theirs" } });
     expect(await Promise.all([first, second])).toEqual([false, false]);
     expect(writes).toHaveLength(1);
     // „Overwrite“ asked while a plain write runs: it writes after that one, over the version on disk it was for.
@@ -337,7 +338,7 @@ describe("saving text files", () => {
     texts.edit("a", "one");
     const first = texts.save("a");
     await settle();
-    writes[0].done.reject({ code: "Io", message: "disk full" });
+    writes[0].done.reject({ code: "Io", message: foreign("disk full") });
     expect(await first).toBe(false);
     const again = texts.save("a");
     await settle();
@@ -400,7 +401,7 @@ describe("saving text files", () => {
   });
 
   it("a_deletion_a_save_finds_creates_the_file_only_if_the_save_was_asked_for", async () => {
-    const gone = { code: "Conflict", message: "changed", disk: { hash: null } };
+    const gone = { code: "Conflict", message: foreign("changed"), disk: { hash: null } };
     const { texts, writes } = buffers();
     autoSave(true, null);
     await texts.open("a");

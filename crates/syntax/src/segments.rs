@@ -135,10 +135,11 @@ impl SegmentSyntax {
     /// node element, after the root start tag, says whether the segment before ends cleanly.
     fn may_start_block(self, line: &str, head: Option<&XmlHead>) -> bool {
         match self {
+            // The lexer skips a byte order mark at the start of what it reads; within the text it is an error.
             SegmentSyntax::Turtle => line
-                .bytes()
+                .chars()
                 .next()
-                .is_some_and(|b| !b.is_ascii_whitespace() && b != b'#'),
+                .is_some_and(|c| !c.is_ascii_whitespace() && c != '#' && c != '\u{FEFF}'),
             SegmentSyntax::Functional => {
                 let line = prefix(line, crate::functional::LONGEST + 1);
                 let word = line
@@ -527,14 +528,11 @@ impl Segment {
             // Replace the prefix before the included ranges. A real edit near the cut may overlap the virtual
             // opening of the segment, whose contents have stayed the same.
             let opening = cache.syntax.opening().len();
-            tree.edit(&InputEdit {
-                start_byte: 0,
-                old_end_byte: self.range.start - opening,
-                new_end_byte: range.start - opening,
-                start_position: Point::new(0, 0),
-                old_end_position: Point::new(self.start_row, 0),
-                new_end_position: Point::new(start_row, 0),
-            });
+            move_start(
+                tree,
+                (self.range.start - opening, Point::new(self.start_row, 0)),
+                (range.start - opening, Point::new(start_row, 0)),
+            );
         }
         *slot.tree.lock().unwrap_or_else(PoisonError::into_inner) = tree;
         Segment {
@@ -1356,6 +1354,10 @@ fn own_errors(text: &Text, range: &Range<usize>, errors: Vec<SyntaxError>) -> Ve
 
 /// The tree of the segment `range` of `text` in `syntax`, which starts in row `row` at a line start, in its
 /// wrapper; `old` is the tree of the text before an edit, edited, to reuse.
+///
+/// The segment is parsed as if its wrapper started the text, and the tree moved to its place after: tree-sitter counts
+/// the lines and bytes before the first node as skipped when it weighs ways to recover from an error, so the tree of a
+/// broken segment would depend on where the segment stands.
 fn parse_tree(
     syntax: SegmentSyntax,
     text: &Text,
@@ -1377,11 +1379,14 @@ fn parse_tree(
         })?;
     let (open, close) = syntax.wrapper(&range, text.len());
     // The wrapper takes the bytes right before and after the segment; the input serves its text there.
-    let opening = range.start - open.len()..range.start;
-    let closing = range.end..range.end + close.len();
+    let base = range.start - open.len();
+    let place = Point::new(row, 0);
+    let opening = 0..open.len();
+    let closing = range.end - base..range.end - base + close.len();
     if range != (0..text.len()) {
-        let start = Point::new(row, 0);
+        let start = Point::new(0, 0);
         let end = point(text, range.end);
+        let end = Point::new(end.row - row, end.column);
         let mut ranges = Vec::with_capacity(3);
         if !open.is_empty() {
             ranges.push(tree_sitter::Range {
@@ -1392,8 +1397,8 @@ fn parse_tree(
             });
         }
         ranges.push(tree_sitter::Range {
-            start_byte: range.start,
-            end_byte: range.end,
+            start_byte: opening.end,
+            end_byte: closing.start,
             start_point: start,
             end_point: end,
         });
@@ -1414,12 +1419,12 @@ fn parse_tree(
     }
     let mut input = |offset: usize, _: Point| -> &[u8] {
         if opening.contains(&offset) {
-            return &open.as_bytes()[offset - opening.start..];
+            return &open.as_bytes()[offset..];
         }
         if closing.contains(&offset) {
             return &close.as_bytes()[offset - closing.start..];
         }
-        let chunk = text.input_at(offset);
+        let chunk = text.input_at(base + offset);
         // A chunk that reaches into the closing would be read in its place.
         if !close.is_empty() && offset < closing.start {
             &chunk[..chunk.len().min(closing.start - offset)]
@@ -1427,9 +1432,31 @@ fn parse_tree(
             chunk
         }
     };
-    parser
-        .parse_with_options(&mut input, old, None)
-        .ok_or(ParseError::NoTree { language })
+    let old = old.map(|old| {
+        let mut old = old.clone();
+        move_start(&mut old, (base, place), (0, Point::new(0, 0)));
+        old
+    });
+    let mut tree = parser
+        .parse_with_options(&mut input, old.as_ref(), None)
+        .ok_or(ParseError::NoTree { language })?;
+    move_start(&mut tree, (0, Point::new(0, 0)), (base, place));
+    Ok(tree)
+}
+
+/// Moves `tree`, whose first included range starts at `from`, so that it starts at `to`.
+fn move_start(tree: &mut Tree, from: (usize, Point), to: (usize, Point)) {
+    if from == to {
+        return;
+    }
+    tree.edit(&InputEdit {
+        start_byte: 0,
+        old_end_byte: from.0,
+        new_end_byte: to.0,
+        start_position: Point::new(0, 0),
+        old_end_position: from.1,
+        new_end_position: to.1,
+    });
 }
 
 #[cfg(test)]
@@ -2249,7 +2276,7 @@ mod tests {
             "{:?}\n{:?}\n{:?}\n{:?}",
             index.blocks().iter().collect::<Vec<_>>(),
             index.end,
-            index.error.as_ref().map(|e| (e.offset, &e.message)),
+            index.error.as_ref().map(|e| (e.offset, &e.problem)),
             index.repeated_ids().collect::<Vec<_>>()
         )
     }

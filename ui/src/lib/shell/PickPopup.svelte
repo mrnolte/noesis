@@ -5,6 +5,7 @@
   import { overlayScroll } from "../scroll/overlay";
   import { composing } from "./keys";
   import type { MenuEntry } from "./menu";
+  import { t } from "../i18n/i18n.svelte";
 
   /** An entry: an ontology with its color class. `pending` while what it would do is not known yet; `blocked` says
    *  why it cannot be picked; `sign` marks it (an import would be needed); `note` is muted text at the right. */
@@ -74,8 +75,8 @@
 
 <AnchoredPopup {anchor} label={heading} {heading} width={{ min: 240, max: 520 }} height={320} {onclose}>
   <div class="pick">
-    <input class="in" {onkeydown} bind:value={filter} placeholder="Filter Ontologies" aria-label="Filter Ontologies" spellcheck="false" />
-    <div class="list" role="listbox" aria-label="Target Ontology" use:overlayScroll bind:this={list}>
+    <input class="in" {onkeydown} bind:value={filter} placeholder={t("filter-ontologies")} aria-label={t("filter-ontologies")} spellcheck="false" />
+    <div class="list" role="listbox" aria-label={t("ontology-target")} use:overlayScroll bind:this={list}>
       {#each shown as target (target.id)}
         <button
           type="button"
@@ -90,11 +91,12 @@
           onclick={() => pick(target)}
           ><span class="od {target.tag}"></span><span class="name">{target.name}</span>{#if target.note}<span class="note">{target.note}</span>{/if}{#if target.sign}<span
               class="imp"
+              role="img"
               aria-label={target.sign}>{@html icons.arrowSquareIn}</span
             >{:else if target.pending}<span class="wait">…</span>{/if}</button
         >
       {:else}
-        <div class="none">{targets.length === 0 ? "No Other Editable Ontology" : "No Match"}</div>
+        <div class="none">{targets.length === 0 ? t("pick-no-other") : t("pick-no-match")}</div>
       {/each}
     </div>
     {#if extra.length > 0}
@@ -152,7 +154,7 @@
     white-space: nowrap;
   }
   .mopt:hover:not(:disabled) {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .mopt.on {
     background: var(--bg-select);
@@ -167,7 +169,7 @@
     font-size: var(--size-small);
   }
   .mopt:disabled {
-    color: var(--text-faint);
+    color: var(--text-dim);
     cursor: default;
   }
   .mopt.plain {

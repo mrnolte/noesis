@@ -110,6 +110,11 @@ pub const OWL_MEMBERS: &str = owl!("members");
 /// `owl:members`.
 pub const OWL_DISTINCT_MEMBERS: &str = owl!("distinctMembers");
 
+/// `dcterms:creator`.
+pub const DCTERMS_CREATOR: &str = "http://purl.org/dc/terms/creator";
+/// `dcterms:created`.
+pub const DCTERMS_CREATED: &str = "http://purl.org/dc/terms/created";
+
 #[cfg(test)]
 mod tests {
     use super::*;

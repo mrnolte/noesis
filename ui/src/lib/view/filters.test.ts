@@ -5,9 +5,9 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import OntologyChooser from "../shell/OntologyChooser.svelte";
-import { Workspace } from "../shell/workspace.svelte";
-import { coreActions } from "./context";
+import { FieldEdit, FieldEdits } from "./fieldedits.svelte";
 import { entityScope, everything, filters, scopeFrom, scopeMenu, scopeTo, shownChosen, toggled, type ScopeSetting } from "../shell/scope";
+import { Workspace } from "../shell/workspace.svelte";
 import type { DocumentInfo, Row } from "../api/bindings";
 import { onlyDocuments, onlyRows, type Arranged } from "./model";
 import { cleanUp, mountTest } from "../../test/helpers";
@@ -18,12 +18,13 @@ afterEach(() => cleanUp());
 describe("add flicker", () => {
   it("ui_edit_field_stays_until_the_view_shows_the_change", async () => {
     mockWindows("main");
-    mockIPC(() => ({ revision: 2 }));
+    mockIPC(() => ({ revision: 2, effect: true, renamed: [] }));
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
-    const core = coreActions(() => new Workspace(), () => 1, () => gate);
+    const view = { live: true, revision: () => 1, here: () => true, settled: () => gate };
+    const field = new FieldEdit(new FieldEdits(() => true), { type: "Prefix", doc: 0, name: null }, view);
     let done = false;
-    const edit = core.edit({ type: "Prefix", doc: 0, name: null }, { type: "Prefix", name: "a", namespace: "http://a/" }).then((r) => {
+    const edit = field.send({ type: "Prefix", name: "a", namespace: "http://a/" }).then((r) => {
       done = true;
       return r;
     });
@@ -35,8 +36,8 @@ describe("add flicker", () => {
 });
 
 const docs = [
-  { id: 1, path: shownAt("C:/p/main.ttl", "C:/p"), key: "main.ttl", format: "Turtle", origin: { type: "Project" } },
-  { id: 2, path: shownAt("C:/p/lib.ttl", "C:/p"), key: "lib.ttl", format: "Turtle", origin: { type: "Project" } },
+  { id: 1, path: shownAt("C:/p/main.ttl", "C:/p"), key: "main.ttl", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+  { id: 2, path: shownAt("C:/p/lib.ttl", "C:/p"), key: "lib.ttl", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
 ] as unknown as DocumentInfo[];
 
 describe("filter by ontology", () => {
@@ -87,7 +88,7 @@ describe("filter by ontology", () => {
       name: "p",
       has_settings: false,
       current: 1,
-      documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `${id}`, format: "Turtle", origin: { type: "Project" as const } })),
+      documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `${id}`, format: "Turtle", keeps_text: true, origin: { type: "Project" as const } })),
     };
     let setting: ScopeSetting = { mode: "All", chosen: [1] };
     mountTest(OntologyChooser, {
@@ -99,7 +100,7 @@ describe("filter by ontology", () => {
       },
     });
     flushSync();
-    const option = document.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]')!;
+    const option = document.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
     expect(option.getAttribute("aria-checked")).toBe("false");
     option.click();
     expect(setting).toEqual({ mode: "Chosen", chosen: [1] });

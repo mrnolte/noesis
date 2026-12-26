@@ -48,7 +48,7 @@ pub(super) fn run_writer(
 ) {
     let changed = |writer: &Writer,
                    before: (&model::Snapshot, &Sources),
-                   label: &str,
+                   label: Message,
                    set: &ChangeSet,
                    input: Option<InputRef>,
                    how: Follow| {
@@ -114,7 +114,7 @@ pub(super) fn run_writer(
                 let current = current.and_then(|path| infos.iter().find(|i| i.path == path));
                 if let Some(info) = current {
                     let tx = Transaction {
-                        label: label.clone(),
+                        label: label.clone().into(),
                         commands: vec![Command::SetCurrentOntology { doc: Some(info.id) }],
                         expected: writer.revision(),
                     };
@@ -123,7 +123,7 @@ pub(super) fn run_writer(
                         Err(err) => tracing::warn!(%err, "cannot set the current ontology"),
                     }
                 }
-                changed(&writer, before, &label, &set, None, Follow::Rebuild);
+                changed(&writer, before, label, &set, None, Follow::Rebuild);
                 let _ = reply.send((infos, writer.revision(), pending));
             }
             Request::AttachSource {
@@ -147,7 +147,7 @@ pub(super) fn run_writer(
                             .follow(set, before, (&after.0, &after.1), Follow::Rebuild);
                     }
                     let mut event = ModelChanged::new(
-                        "Map Source Text",
+                        msg!("undo-map-source"),
                         set,
                         before,
                         (&after.0, &after.1),
@@ -168,7 +168,7 @@ pub(super) fn run_writer(
                     changed(
                         &writer,
                         before,
-                        &applied.inverse.label,
+                        (&applied.inverse.label).into(),
                         &applied.changed,
                         None,
                         Follow::Carry,
@@ -188,7 +188,7 @@ pub(super) fn run_writer(
                     changed(
                         &writer,
                         before,
-                        &applied.inverse.label,
+                        (&applied.inverse.label).into(),
                         &applied.changed,
                         Some(input),
                         Follow::Carry,
@@ -203,7 +203,7 @@ pub(super) fn run_writer(
                     changed(
                         &writer,
                         before,
-                        &applied.inverse.label,
+                        (&applied.inverse.label).into(),
                         &applied.changed,
                         None,
                         Follow::Carry,
@@ -217,7 +217,7 @@ pub(super) fn run_writer(
                     changed(
                         &writer,
                         before,
-                        &applied.inverse.label,
+                        (&applied.inverse.label).into(),
                         &applied.changed,
                         None,
                         Follow::Carry,
@@ -235,7 +235,7 @@ pub(super) fn run_writer(
                 // The history is the open project's: a step of a project closed meanwhile does not belong in it.
                 let open = open_session(project).is_some_and(|open| Arc::ptr_eq(&open, &session));
                 if open {
-                    writer.record_external(label, token, undoable);
+                    writer.record_external(label.into(), token, undoable);
                     free_dropped(&mut writer, project);
                 }
                 let _ = reply.send(open);
@@ -258,14 +258,17 @@ pub(super) fn run_writer(
             Request::UndoState { reply } => {
                 let _ = reply.send((writer.undo_state(), writer.revision()));
             }
+            Request::RedoDocuments { reply } => {
+                let _ = reply.send(writer.redo_documents());
+            }
             Request::External { build, reply } => {
-                let change = build(&writer.snapshot());
+                let change = build(&writer.snapshot(), writer.redo_documents());
                 let result = writer.apply_external(change);
                 if let Ok(applied) = &result {
                     changed(
                         &writer,
                         before,
-                        reload::LABEL,
+                        msg!("undo-external-change"),
                         &applied.changed,
                         None,
                         Follow::Rebuild,
@@ -300,21 +303,31 @@ pub(super) fn run_writer(
                         saved: BTreeSet::from([doc]),
                         ..ChangeSet::default()
                     };
-                    changed(&writer, before, "Save", &set, None, Follow::Carry);
+                    changed(
+                        &writer,
+                        before,
+                        msg!("undo-save"),
+                        &set,
+                        None,
+                        Follow::Carry,
+                    );
                 }
                 let _ = reply.send(());
             }
             Request::SavedVersion { doc, reply } => {
                 let _ = reply.send(writer.saved_version(doc));
             }
-            Request::Merge { external, reply } => {
-                let result = writer.merge_external(&external);
+            Request::Trial(reply) => {
+                let _ = reply.send(writer.trial());
+            }
+            Request::Merge { plan, reply } => {
+                let result = writer.apply_merge(&plan);
                 if let Ok(merged) = &result {
                     let set = &merged.applied.changed;
                     changed(
                         &writer,
                         before,
-                        commands::merge::LABEL,
+                        msg!("undo-merge"),
                         set,
                         None,
                         Follow::Rebuild,
@@ -334,7 +347,7 @@ pub(super) fn run_writer(
                     free_dropped(&mut writer, project);
                 }
                 let set = writer.remove_documents(&docs);
-                changed(&writer, before, &label, &set, None, Follow::Rebuild);
+                changed(&writer, before, label, &set, None, Follow::Rebuild);
                 // The removed documents are free when the caller learns they are gone.
                 drop(before_sources);
                 drop(before_snapshot);

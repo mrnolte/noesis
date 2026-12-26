@@ -1,6 +1,6 @@
 //! An open project: its documents in the writer, import closure, settings and diagnostics.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -17,7 +17,8 @@ use specta::Type;
 use crate::diagnostic::Diagnostic;
 use crate::dto::DocIdDto;
 use crate::error::ApiError;
-use crate::mapping::{self, Deliver, MapSource, Mapping};
+use crate::mapping::{Deliver, MapSource, Mapping};
+use crate::message::msg;
 use crate::task_docs::TaskDocs;
 use crate::view::{Languages, Names, Rendering};
 
@@ -109,6 +110,8 @@ pub struct DocumentInfo {
     /// The name of the format its file was read in (`Turtle`, `OWL/XML`); empty for a document the snapshot does not
     /// have. A file read again in another format is another document.
     pub format: String,
+    /// Whether saving keeps the layout and the comments of its file; `false` for a format written anew.
+    pub keeps_text: bool,
 }
 
 /// An open project.
@@ -154,6 +157,40 @@ pub(crate) struct ProjectState {
     pub(crate) session: Arc<crate::core::Session>,
     /// The paths shown so far by this state; a reload starts anew, so no answer outlives the files it was given for.
     pub(crate) shown: Arc<crate::paths::ShownPaths>,
+}
+
+impl ProjectState {
+    /// Whether loading this state and `other`, two of one opening, found the same: views and diagnostics made from the
+    /// one hold for the other, as far as the documents do not differ.
+    pub(crate) fn finds_the_same(&self, other: &ProjectState) -> bool {
+        let ProjectState {
+            documents,
+            problems,
+            catalogs,
+            imports,
+            names,
+            languages,
+            project_languages,
+            // The same for every state of an opening.
+            root: _,
+            options: _,
+            single_file: _,
+            default_name: _,
+            web: _,
+            closed: _,
+            language_findings: _,
+            session: _,
+            // Fills with the questions of the UI.
+            shown: _,
+        } = self;
+        *documents == other.documents
+            && *problems == other.problems
+            && *catalogs == other.catalogs
+            && imports.iter().eq(other.imports.iter())
+            && *names == other.names
+            && *languages == other.languages
+            && *project_languages == other.project_languages
+    }
 }
 
 /// The settings of the project opened from `target` over the user's settings `user`: a folder's own, none for a
@@ -232,6 +269,15 @@ pub(crate) fn load(
     Ok(project)
 }
 
+/// The files `settings` leave out of the project.
+pub(crate) fn excluded(settings: &settings::Settings) -> BTreeSet<Utf8PathBuf> {
+    let Some(project) = settings.project() else {
+        return BTreeSet::new();
+    };
+    let files = settings.excluded_files().into_iter();
+    files.map(|file| file.path(project.root())).collect()
+}
+
 /// The options of the resolver for opening and reloading with `options`; the excluded files from `settings`.
 pub(crate) fn resolver_options(
     options: &OpenOptions,
@@ -239,16 +285,7 @@ pub(crate) fn resolver_options(
 ) -> ProjectOptions {
     let WebAccess { web, cache } = web_options(options, settings);
     ProjectOptions {
-        excluded: settings
-            .project()
-            .map(|project| {
-                settings
-                    .excluded_files()
-                    .into_iter()
-                    .map(|file| file.path(project.root()))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        excluded: excluded(settings),
         web,
         cache,
     }
@@ -295,7 +332,7 @@ pub(crate) fn end_group<T>(group: TaskGroup, result: &Result<T, ApiError>) {
     match result {
         Ok(_) => group.finish(),
         Err(ApiError::Cancelled | ApiError::NoProject) => drop(group),
-        Err(err) => group.fail(err.to_string()),
+        Err(err) => group.fail(err.message()),
     }
 }
 
@@ -414,7 +451,7 @@ pub(crate) fn map_sources(
             continue;
         }
         let task = MapSource {
-            title: format!("Map {}", p.name),
+            title: msg!("task-map-source", file = text(p.name)),
             doc,
             source: p.source,
             components: p.components,
@@ -432,7 +469,7 @@ pub(crate) fn map_sources(
     if now.is_empty() {
         return Vec::new();
     }
-    let group = tasks.group(mapping::GROUP_TITLE, TaskKind::Load, false);
+    let group = tasks.group(msg!("task-map-sources"), TaskKind::Load, false);
     docs.set(group.id(), now.iter().map(|t| t.doc).collect());
     group.set_priority(Priority::Medium);
     let mut handles = Vec::with_capacity(now.len());
@@ -482,11 +519,13 @@ impl ProjectState {
         let target = resolver::absolute(target).unwrap_or_else(|_| target.to_owned());
         let single_file = target.is_file().then(|| target.clone());
         let (names, languages, project_languages) = naming(&settings, &options.system_languages);
+        let session = crate::core::Session::with_settings(settings);
+        session.read_suppressions(single_file.is_none().then_some(loaded.root.as_path()));
         ProjectState {
             web: Arc::default(),
             closed: Arc::default(),
             language_findings: Arc::default(),
-            session: Arc::new(crate::core::Session::with_settings(settings)),
+            session: Arc::new(session),
             shown: Arc::default(),
             options: options.clone(),
             single_file,
@@ -772,7 +811,7 @@ mod tests {
             // A failure stays one, also after a cancel, with its text.
             assert_eq!(
                 group_end(&failure(), cancelled),
-                TaskEnd::Failed(message.clone())
+                TaskEnd::Failed(message.clone().into())
             );
         }
     }

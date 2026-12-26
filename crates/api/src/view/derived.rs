@@ -812,7 +812,7 @@ AnnotationAssertion(rdfs:label {e} \"label\")
                 (Step::Redo, _) => writer.redo().ok().flatten(),
                 (_, Some(command)) => writer
                     .apply(Transaction {
-                        label: format!("{step:?}"),
+                        label: format!("{step:?}").into(),
                         commands: vec![command],
                         expected: writer.revision(),
                     })
@@ -947,7 +947,7 @@ Declaration(NamedIndividual(:A))
             let before = writer.snapshots().latest_with_sources();
             let applied = writer
                 .apply(Transaction {
-                    label: "Remove".to_owned(),
+                    label: "Remove".into(),
                     commands: vec![Command::RemoveComponent { id }],
                     expected: writer.revision(),
                 })

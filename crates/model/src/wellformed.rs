@@ -59,6 +59,19 @@ pub fn is_absolute_iri(iri: &str) -> bool {
     oxiri::Iri::parse(iri).is_ok()
 }
 
+/// Whether `text`, given without brackets, is meant as a full IRI: it has an authority, or a scheme without one that
+/// IRIs of ontologies use and something behind it. Otherwise `nope:label` would be an IRI of the scheme `nope` rather
+/// than a prefix nobody declared.
+pub fn is_full_iri(text: &str) -> bool {
+    text.contains("://")
+        || ["urn:", "mailto:", "tag:", "info:", "doi:"]
+            .iter()
+            .any(|scheme| {
+                text.strip_prefix(scheme)
+                    .is_some_and(|rest| !rest.is_empty())
+            })
+}
+
 #[derive(Default)]
 struct Checker {
     found: Vec<Malformed>,

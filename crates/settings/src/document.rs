@@ -6,11 +6,14 @@
 //! its values; another type where a table belongs is an error, never replaced.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Key, Table, TableLike, Value};
+use toml_edit::{ArrayOfTables, Document, DocumentMut, Item, Key, Table, TableLike, Value};
 
+use crate::entries::set_table;
 use crate::project::{SettingsError, read_text};
+use crate::wrong::Unfit;
 
 /// The version of the settings files this Noesis writes. A file without `version` is of version 1; one of a newer
 /// version is read as far as understood and never written.
@@ -44,24 +47,67 @@ pub(crate) struct SettingsDocument {
     original: Option<String>,
     /// Whether `doc` holds an [`ANCHOR`] for each line of the text.
     anchored: bool,
+    /// Comments behind entries that went, by the number of their line: they stay on a line of their own.
+    left: BTreeMap<usize, String>,
 }
 
 /// Starts the comment put before each line of a file read for a change, followed by the number of the line. An entry
 /// removed takes the comments above it along; the numbers missing afterwards say which, and the next one still there
 /// says where they belong.
-const ANCHOR: &str = "#\u{E000}";
+pub(crate) const ANCHOR: &str = "#\u{E000}";
 
-/// `text` (line ends `\n`) with an [`ANCHOR`] before each line that is not empty; `None` if it cannot have them.
+/// The numbers of the lines of `text` (line ends `\n`) that start within a text over several lines: they are part of the
+/// value, whatever they look like.
+fn lines_in_texts(text: &str) -> HashSet<usize> {
+    fn of_value(value: &Value, out: &mut Vec<Range<usize>>) {
+        match value {
+            Value::String(_) => out.extend(value.span()),
+            Value::Array(array) => array.iter().for_each(|value| of_value(value, out)),
+            Value::InlineTable(table) => table.iter().for_each(|(_, value)| of_value(value, out)),
+            _ => {}
+        }
+    }
+    fn of_table(table: &Table, out: &mut Vec<Range<usize>>) {
+        for (_, item) in table {
+            match item {
+                Item::Value(value) => of_value(value, out),
+                Item::Table(table) => of_table(table, out),
+                Item::ArrayOfTables(tables) => tables.iter().for_each(|table| of_table(table, out)),
+                Item::None => {}
+            }
+        }
+    }
+    let mut texts = Vec::new();
+    if let Ok(doc) = Document::parse(text) {
+        of_table(doc.as_table(), &mut texts);
+    }
+    texts.retain(|range| {
+        text.get(range.clone())
+            .is_some_and(|text| text.contains('\n'))
+    });
+    let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1));
+    starts
+        .enumerate()
+        .filter(|(_, start)| {
+            let mut within = texts.iter();
+            within.any(|range| range.start < *start && *start < range.end)
+        })
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// `text` (line ends `\n`) with an [`ANCHOR`] before each line that is neither empty nor in a text over several lines;
+/// `None` if it cannot have them.
 fn anchored(text: &str) -> Option<DocumentMut> {
     // A byte order mark counts only at the start.
     let text = text.trim_start_matches('\u{FEFF}');
-    // In a string over several lines, an anchor would be part of the value.
-    if text.contains(ANCHOR) || text.contains("\"\"\"") || text.contains("'''") {
+    if text.contains(ANCHOR) {
         return None;
     }
+    let in_texts = lines_in_texts(text);
     let mut out = String::with_capacity(text.len() * 2);
     for (at, line) in text.split_inclusive('\n').enumerate() {
-        if !line.trim().is_empty() {
+        if !line.trim().is_empty() && !in_texts.contains(&at) {
             out.push_str(&format!("{ANCHOR}{at}\n"));
         }
         out.push_str(line);
@@ -69,21 +115,32 @@ fn anchored(text: &str) -> Option<DocumentMut> {
     out.parse().ok()
 }
 
-/// The text of `doc` without its anchors, with the comment lines of `original` that went with a removed entry: before
-/// what followed them and is still there, or at the end.
-fn without_anchors(doc: &DocumentMut, original: &str) -> String {
+/// The number of the line whose [`ANCHOR`] stands last in `before`, what stands before an entry.
+pub(crate) fn line_of(before: &str) -> Option<usize> {
+    before.lines().rev().find_map(anchor)
+}
+
+/// The number in the [`ANCHOR`] that is `line`.
+fn anchor(line: &str) -> Option<usize> {
+    line.trim().strip_prefix(ANCHOR)?.parse().ok()
+}
+
+/// The text of `doc` without its anchors, with the comment lines of `original` that went with a removed entry and the
+/// comments `left` of such entries: before what followed them and is still there, or at the end.
+fn without_anchors(doc: &DocumentMut, original: &str, left: &BTreeMap<usize, String>) -> String {
     let text = doc.to_string();
-    let anchor = |line: &str| {
-        let number = line.trim().strip_prefix(ANCHOR)?;
-        number.parse::<usize>().ok()
-    };
     let there: HashSet<usize> = text.lines().filter_map(anchor).collect();
-    let before: Vec<&str> = original.trim_start_matches('\u{FEFF}').lines().collect();
+    let original_text = original.trim_start_matches('\u{FEFF}');
+    let in_texts = lines_in_texts(original_text);
+    let before: Vec<&str> = original_text.lines().collect();
     // The lost comments, each with the number of the line it goes before.
     let mut lost: Vec<(usize, usize)> = before
         .iter()
         .enumerate()
-        .filter(|(at, line)| line.trim_start().starts_with('#') && !there.contains(at))
+        .filter(|(at, line)| {
+            let comment = line.trim_start().starts_with('#') && !in_texts.contains(at);
+            (comment || left.contains_key(at)) && !there.contains(at)
+        })
         .map(|(at, _)| {
             let next = (at..before.len()).find(|at| there.contains(at));
             (next.unwrap_or(usize::MAX), at)
@@ -105,7 +162,8 @@ fn without_anchors(doc: &DocumentMut, original: &str) -> String {
             if parted && out.last().is_some_and(|line| !line.trim().is_empty()) {
                 out.push(String::new());
             }
-            out.push(before[at].trim_end().to_owned());
+            let comment = left.get(&at).map_or(before[at], String::as_str);
+            out.push(comment.trim_end().to_owned());
         }
         if rest.is_empty() && next != usize::MAX {
             rest.push(String::new());
@@ -158,6 +216,7 @@ impl SettingsDocument {
             anchored: with_anchors.is_some(),
             doc: with_anchors.unwrap_or(doc),
             original,
+            left: BTreeMap::new(),
         })
     }
 
@@ -203,7 +262,8 @@ impl SettingsDocument {
                 new.set_implicit(implicit || depth + 1 < keys.len());
                 table.insert(key, Item::Table(new));
             }
-            table = as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], "a table"))?;
+            table =
+                as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], Unfit::Table))?;
         }
         Ok(table)
     }
@@ -219,9 +279,26 @@ impl SettingsDocument {
             if !table.contains_key(key) {
                 return Ok(None);
             }
-            table = as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], "a table"))?;
+            table =
+                as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], Unfit::Table))?;
         }
         Ok(Some(table))
+    }
+
+    /// Makes `entries` the entries of the table at `keys`, which is created where missing.
+    pub(crate) fn set_table(
+        &mut self,
+        keys: &[&str],
+        entries: &[(String, String)],
+    ) -> Result<(), SettingsError> {
+        let left = set_table(self.table_mut(keys)?, entries);
+        self.leave(left);
+        Ok(())
+    }
+
+    /// Keeps `comments`, each behind an entry that went, by the number of its line: they stay on a line of their own.
+    pub(crate) fn leave(&mut self, comments: impl IntoIterator<Item = (usize, String)>) {
+        self.left.extend(comments);
     }
 
     /// The array of tables `key` in the table `parent`, created where missing.
@@ -235,8 +312,7 @@ impl SettingsDocument {
         if !table.contains_key(key) {
             table.insert(key, Item::ArrayOfTables(ArrayOfTables::new()));
         }
-        as_tables(table, key)
-            .ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), "an array of tables"))
+        as_tables(table, key).ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), Unfit::Tables))
     }
 
     /// The array of tables `key` in the table `parent` if it exists; nothing is created.
@@ -254,7 +330,7 @@ impl SettingsDocument {
         }
         as_tables(table, key)
             .map(Some)
-            .ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), "an array of tables"))
+            .ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), Unfit::Tables))
     }
 
     /// Removes the other spellings of the entry `parts` (the names of the tables down to it, then its own) that the
@@ -293,11 +369,11 @@ impl SettingsDocument {
         let doc = if self.anchored {
             let original = self.original.as_deref().unwrap_or_default();
             // Never `self.doc` instead: its anchors are not for the user's file.
-            without_anchors(&self.doc, &original.replace("\r\n", "\n"))
+            without_anchors(&self.doc, &original.replace("\r\n", "\n"), &self.left)
                 .parse::<DocumentMut>()
                 .map_err(|err| SettingsError::Syntax {
                     path: self.path.clone(),
-                    message: format!("the change does not come out as TOML: {}", err.message()),
+                    why: Unfit::Change(err.message().to_owned()),
                 })?
         } else {
             self.doc.clone()
@@ -536,10 +612,10 @@ fn to_header_key(parent: &mut Table, key: &str) -> Option<String> {
     comment
 }
 
-fn not_a(path: &Utf8Path, keys: &[&str], what: &str) -> SettingsError {
+fn not_a(path: &Utf8Path, keys: &[&str], what: fn(String) -> Unfit) -> SettingsError {
     SettingsError::Syntax {
         path: path.to_owned(),
-        message: format!("{} must be {what}", keys.join(".")),
+        why: what(keys.join(".")),
     }
 }
 

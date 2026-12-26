@@ -116,7 +116,7 @@ fn declaration(name: &str) -> Arc<Comp> {
 /// Adds the declaration of class `name` to `doc`.
 fn touch(writer: &mut Writer, doc: DocId, name: &str) {
     let tx = Transaction {
-        label: format!("Add {name}"),
+        label: format!("Add {name}").into(),
         commands: vec![Command::AddComponent {
             doc,
             component: declaration(name),
@@ -453,7 +453,7 @@ fn a_file_declared_ascii_is_not_saved_with_other_characters() {
     };
     let add = |writer: &mut Writer, value: &str| {
         let tx = Transaction {
-            label: "Label".to_owned(),
+            label: "Label".into(),
             commands: vec![Command::AddComponent {
                 doc,
                 component: label(value),
@@ -823,7 +823,7 @@ proptest! {
         for (specs, base) in &transactions {
             let commands = resolve(&writer, &docs, &mut seen, specs);
             let expected = expected(base, writer.revision());
-            let _ = writer.apply(Transaction { label: "random".to_owned(), commands, expected });
+            let _ = writer.apply(Transaction { label: "random".into(), commands, expected });
         }
         let mut refused = Vec::new();
         for doc in save::dirty_documents(&writer.snapshot()) {
@@ -1045,14 +1045,14 @@ fn restored(name: &str, text: &str, comp: &Arc<Comp>) -> Option<Restored> {
         .unwrap_or_else(|| panic!("{name}: no declaration"));
     let id = model::AxiomId { doc, key };
     let remove = Transaction {
-        label: "Remove".to_owned(),
+        label: "Remove".into(),
         commands: vec![Command::RemoveComponent { id }],
         expected: writer.revision(),
     };
     must(writer.apply(remove));
     // A restore is not checked for structure: undo brings back what was loaded.
     let restore = Transaction {
-        label: "Restore".to_owned(),
+        label: "Restore".into(),
         commands: vec![Command::RestoreComponent {
             id,
             component: Arc::clone(comp),

@@ -40,6 +40,7 @@ function list(items = Array.from({ length: 3000 }, (_, i) => i)) {
     props: {
       items,
       key: String,
+      label: "Numbers",
       estimate: () => 10,
       overscan: 0,
       item: createRawSnippet<[number, number]>((value) => ({ render: () => `<span>${value()}</span>` })),

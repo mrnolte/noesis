@@ -137,6 +137,7 @@ expression: json(&view)
               "text": "Plant convention: every spindle-driven machine is **CNC-controlled**. Manual lathes are modeled under `ManualMachine`."
             }
           ],
+          "mark": "…",
           "path": [
             0
           ]
@@ -409,6 +410,7 @@ expression: json(&view)
               "text": "2025-11-04"
             }
           ],
+          "mark": "…",
           "path": [
             0
           ]
@@ -452,6 +454,7 @@ expression: json(&view)
               "text": "https://w3id.org/acme/docs/safety-rules#SR-14"
             }
           ],
+          "mark": "…",
           "path": [
             1
           ]
@@ -497,6 +500,7 @@ expression: json(&view)
                   "text": "https://w3id.org/acme/people/j-brandt"
                 }
               ],
+              "mark": "…",
               "path": [
                 2,
                 0
@@ -554,6 +558,7 @@ expression: json(&view)
               "text": "Derived from ACME safety rule *SR-14* (handling of hazardous materials). Applies to all shifts and subcontracted processes."
             }
           ],
+          "mark": "…",
           "path": [
             2
           ]
@@ -989,6 +994,7 @@ expression: json(&view)
               "text": "Kept for backwards compatibility with QA tooling that does not use a reasoner."
             }
           ],
+          "mark": "…",
           "path": [
             0
           ]
@@ -1563,6 +1569,7 @@ expression: json(&view)
                 "text": "https://w3id.org/acme/people/j-brandt"
               }
             ],
+            "mark": "…",
             "path": [
               0
             ]
@@ -1608,6 +1615,7 @@ expression: json(&view)
                 "text": "2025-06-12"
               }
             ],
+            "mark": "…",
             "path": [
               1
             ]
@@ -1794,6 +1802,7 @@ expression: json(&view)
                 "text": "Applies to the TBox only. Instance data is licensed separately."
               }
             ],
+            "mark": "…",
             "path": [
               0
             ]
@@ -2197,39 +2206,66 @@ expression: json(&view)
     ],
     "metrics": [
       {
-        "name": "Axioms",
+        "name": {
+          "args": {},
+          "id": "metric-axioms"
+        },
         "value": 249
       },
       {
-        "name": "Logical Axioms",
+        "name": {
+          "args": {},
+          "id": "metric-logical-axioms"
+        },
         "value": 66
       },
       {
-        "name": "Classes",
+        "name": {
+          "args": {},
+          "id": "metric-classes"
+        },
         "value": 25
       },
       {
-        "name": "Object Properties",
+        "name": {
+          "args": {},
+          "id": "metric-object-properties"
+        },
         "value": 10
       },
       {
-        "name": "Data Properties",
+        "name": {
+          "args": {},
+          "id": "metric-data-properties"
+        },
         "value": 4
       },
       {
-        "name": "Annotation Properties",
+        "name": {
+          "args": {},
+          "id": "metric-annotation-properties"
+        },
         "value": 15
       },
       {
-        "name": "Individuals",
+        "name": {
+          "args": {},
+          "id": "metric-individuals"
+        },
         "value": 6
       },
       {
-        "name": "Datatypes",
+        "name": {
+          "args": {},
+          "id": "metric-datatypes"
+        },
         "value": 1
       },
       {
-        "name": "Imports Closure",
+        "name": {
+          "args": {},
+          "id": "metric-imports-closure"
+        },
         "value": 2
       }
     ],
@@ -2293,7 +2329,10 @@ expression: json(&view)
       "info": {
         "cached_ms": null,
         "path": null,
-        "reason": "Offline and not in the cache",
+        "reason": {
+          "args": {},
+          "id": "unresolved-offline"
+        },
         "referenced": null,
         "title": null
       },
@@ -2337,7 +2376,10 @@ expression: json(&view)
       "info": {
         "cached_ms": null,
         "path": null,
-        "reason": "Offline and not in the cache",
+        "reason": {
+          "args": {},
+          "id": "unresolved-offline"
+        },
         "referenced": null,
         "title": null
       },
@@ -2381,7 +2423,34 @@ expression: json(&view)
       "info": {
         "cached_ms": null,
         "path": null,
-        "reason": "Catalog entry in line 8 points to a missing file: <corpus>/acme-mfg/imports/acme-qa-1.4.0.owl; Offline and not in the cache",
+        "reason": {
+          "args": {
+            "first": {
+              "type": "Message",
+              "value": {
+                "args": {
+                  "file": {
+                    "type": "File",
+                    "value": "<corpus>/acme-mfg/imports/acme-qa-1.4.0.owl"
+                  },
+                  "line": {
+                    "type": "Text",
+                    "value": "8"
+                  }
+                },
+                "id": "unresolved-catalog-target"
+              }
+            },
+            "rest": {
+              "type": "Message",
+              "value": {
+                "args": {},
+                "id": "unresolved-offline"
+              }
+            }
+          },
+          "id": "list-semicolon"
+        },
         "referenced": null,
         "title": null
       },

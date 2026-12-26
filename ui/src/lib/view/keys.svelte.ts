@@ -3,13 +3,15 @@
 import { eventKey, offered } from "../actions/action";
 import { actionFor, dispatch, inText } from "../actions/keymap";
 import { VIEW_KEY_ACTIONS, type ViewMenuContext } from "../actions/row";
-import { commands, type AxiomIdDto, type Row } from "../api/bindings";
+import { commands, type AxiomIdDto, type Message, type Row } from "../api/bindings";
 import { call } from "../api/core";
 import type { coreActions } from "./context";
 import { focusable, type Item } from "./flatten";
+import { menuKey } from "../shell/keys";
 import { nounOf, type MenuTarget } from "./menus";
 import { axiomKey, pending } from "./model";
 import { FILL, type ViewState } from "./state.svelte";
+import { msg } from "../i18n/i18n.svelte";
 
 type Entry = Extract<Item, { type: "entry" }>;
 /** The commands of one step. */
@@ -37,7 +39,7 @@ function isAnnotation(it: Entry & { entry: { type: "row" } }): boolean {
 /** What the keys reach beyond the selection. */
 export interface KeyActions {
   /** Runs commands as one step (deleted rows leave at once). */
-  run(label: string, list: Commands): Promise<boolean>;
+  run(label: Message, list: Commands): Promise<boolean>;
   /** Opens the context menu of `element` (`null`: the view's), at `point` or beside the element. */
   openMenu(element: HTMLElement | null, point: { x: number; y: number } | null): void;
   /** Opens or shuts the section or group `id`. */
@@ -142,14 +144,14 @@ export class ViewKeys {
     if (!this.s.live) return;
     const prefixes = this.selectedPrefixes();
     if (prefixes.length && prefixes.every((it) => !it.entry.prefix.built_in) && target.type === "ontology" && this.editableOntology()) {
-      void this.act.run(`Delete ${prefixes.length} Prefixes`, prefixes.map((it) => ({ type: "RemovePrefix" as const, doc: target.doc, prefix: it.entry.prefix.name })));
+      void this.act.run(msg("undo-delete-prefixes", { count: prefixes.length }), prefixes.map((it) => ({ type: "RemovePrefix" as const, doc: target.doc, prefix: it.entry.prefix.name })));
       selection.clear();
       return;
     }
     const list = this.selectedRows().filter((row) => row.provenance.editable);
     if (list.length === 0) return;
     void this.act.run(
-      list.length === 1 ? `Delete ${textOf(list[0]) || "Row"}` : `Delete ${list.length} Rows`,
+      list.length === 1 && textOf(list[0]) ? msg("undo-delete", { name: textOf(list[0]) }) : msg("undo-delete-rows", { count: list.length }),
       list.map((row) => ({ type: "RemoveComponent" as const, id: row.id })),
     );
     selection.clear();
@@ -187,7 +189,7 @@ export class ViewKeys {
     const { selection, current, items } = s;
     if (event.key === "Escape" && s.ws.rejected.length > 0) s.ws.rejected = [];
     if (s.editing.key !== null) return;
-    if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") {
+    if (menuKey(event)) {
       event.preventDefault();
       const active = document.activeElement;
       this.keyboardMenu = performance.now();

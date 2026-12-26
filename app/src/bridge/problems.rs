@@ -140,25 +140,11 @@ pub async fn suppressions(
     blocking(&windows, &window, move |core| core.suppressions()).await
 }
 
-/// Removes an entry of the project's suppressions.
+/// Every rule of the diagnostics by its group.
 #[tauri::command]
 #[specta::specta]
-pub async fn unsuppress(
-    window: WebviewWindow,
-    windows: State<'_, Windows>,
-    suppression: api::SuppressionDto,
-) -> Result<api::dto::AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| core.unsuppress(&suppression)).await
-}
-
-/// Every rule of the diagnostics with what the project settings say.
-#[tauri::command]
-#[specta::specta]
-pub async fn diagnostic_rules(
-    window: WebviewWindow,
-    windows: State<'_, Windows>,
-) -> Result<Vec<api::RuleDto>, ErrorDto> {
-    blocking(&windows, &window, Core::diagnostic_rules).await
+pub fn rule_catalog() -> Vec<api::RuleGroupDto> {
+    api::rule_catalog()
 }
 
 /// Switches a rule on or off and sets its severity; one undoable step.
@@ -173,21 +159,6 @@ pub async fn set_diagnostic_rule(
 ) -> Result<api::dto::AppliedDto, ErrorDto> {
     blocking(&windows, &window, move |core| {
         core.set_diagnostic_rule(&rule, enabled, severity)
-    })
-    .await
-}
-
-/// Switches a group of rules on or off; one undoable step.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_diagnostic_group(
-    window: WebviewWindow,
-    windows: State<'_, Windows>,
-    group: String,
-    enabled: bool,
-) -> Result<api::dto::AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
-        core.set_diagnostic_group(&group, enabled)
     })
     .await
 }

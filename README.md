@@ -25,11 +25,25 @@ just check   # format, lints, tests, license checks, UI checks
 just quick   # the part of `check` the changes of the branch need
 ```
 
+## Website
+
+`site/` holds the website with the documentation, built with [Astro](https://astro.build) and
+[Starlight](https://starlight.astro.build). The pages on settings, keyboard shortcuts and problems are generated from the
+app; tests fail while they are out of date.
+
+```sh
+just site          # build it and show it at http://127.0.0.1:4321/noesis/
+just site-pages    # write the generated pages
+just site-screens  # copy the screenshots from the reference images of the UI tests, if you have them
+just site-check    # licenses of its packages, build and links; part of `just check`
+```
+
 ## Layout
 
 - `crates/`: the core (model, syntax, commands, analysis, resolver, API, CLI, …),
 - `app/`: the desktop app (Tauri),
 - `ui/`: the interface (Svelte),
+- `site/`: the website (Astro),
 - `grammars/`: the tree-sitter grammars, third-party code with its own licenses,
 - `corpus/`: ontologies for tests and measurements,
 - `ci/`: scripts of the checks and the CI.

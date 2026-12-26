@@ -22,6 +22,8 @@ fn closing_a_project_frees_what_it_held() {
         ..OpenOptions::default()
     };
     let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    // The words of the app load on their first use and stay for the process; they belong to no project.
+    let _ = api::foreign("").english();
     let before = GLOBAL.allocated();
     core.open_project(&folder, &options)
         .unwrap_or_else(|e| panic!("{folder}: {e}"));

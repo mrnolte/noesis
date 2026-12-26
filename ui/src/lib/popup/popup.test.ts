@@ -8,6 +8,7 @@ import ContextPopup from "./ContextPopup.svelte";
 import { Hover, type HoverTarget } from "./hover.svelte";
 import { cleanUp, mountTest, uiSettingsOf, unmountTest } from "../../test/helpers";
 import { uiSettings } from "../settings.svelte";
+import { foreign } from "../i18n/i18n.svelte";
 
 /** The user's settings of these tests, with times of their own. */
 const OPEN_DELAY = 300;
@@ -35,14 +36,14 @@ const entity: ReferenceView = {
   partial: false,
   iri: "http://purl.obolibrary.org/obo/BFO_0000040",
   name: "obo:BFO_0000040",
-  shown: { text: "material entity", source: "From rdfs:label@en", ambiguous: null },
+  shown: { text: "material entity", source: foreign("From rdfs:label@en"), ambiguous: null },
   kinds: ["Class"],
   declared_in: bfoDoc,
   editable: false,
   imported_from: { doc: bfoDoc, title: "BFO 2020" },
   deprecated: true,
   annotations: [],
-  axioms: [{ group: "SubClass Of", tokens: [{ type: "Entity", kind: "Class", iri: "http://purl.obolibrary.org/obo/BFO_0000004", text: "obo:BFO_0000004" }] }],
+  axioms: [{ group: foreign("SubClass Of"), tokens: [{ type: "Entity", kind: "Class", iri: "http://purl.obolibrary.org/obo/BFO_0000004", text: "obo:BFO_0000004" }] }],
   more_axioms: 2,
   usages: 7,
   namespace: "http://purl.obolibrary.org/obo/", paths: [],

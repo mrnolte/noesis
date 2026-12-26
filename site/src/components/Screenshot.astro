@@ -1,0 +1,27 @@
+---
+// A scene of the UI tests, in the theme of the page. Without the images a box shows what they would; with
+// `SITE_SCREENS=required` the build fails.
+import type { ImageMetadata } from "astro";
+import { screensOf } from "../../scripts/screens.mjs";
+
+interface Props {
+  scene: string;
+  alt: string;
+}
+const { scene, alt } = Astro.props;
+
+const files = import.meta.glob<{ default: ImageMetadata }>("../assets/screens/*.png", { eager: true });
+const images = Object.fromEntries(Object.entries(files).map(([path, file]) => [path.split("/").at(-1), file.default]));
+const screens = screensOf(scene, images, process.env.SITE_SCREENS === "required");
+---
+
+{
+  screens ? (
+    <>
+      <img class="screenshot light:sl-hidden" src={screens.dark.src} width={screens.dark.width} height={screens.dark.height} alt={alt} />
+      <img class="screenshot dark:sl-hidden" src={screens.light.src} width={screens.light.width} height={screens.light.height} alt={alt} />
+    </>
+  ) : (
+    <p class="screenshot-missing">{alt}</p>
+  )
+}

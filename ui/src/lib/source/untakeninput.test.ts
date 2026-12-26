@@ -14,6 +14,7 @@ import SourceEditor from "./SourceEditor.svelte";
 import { untakenRanges } from "./untaken";
 import { draftsOf, removeDraft } from "./drafts";
 import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 // The editor measures text when it scrolls to a selection; jsdom lays nothing out.
 beforeAll(() => {
@@ -58,7 +59,7 @@ function source(doc: number) {
     language: "manchester",
     text: TEXT,
     editable: lock === null,
-    reason: lock,
+    reason: lock === null ? null : foreign(lock),
   };
 }
 
@@ -70,7 +71,7 @@ const refused = (input: InputDto, message: string): InputResult => ({
   resync: null,
   joined: [],
   drafts: [],
-  message,
+  message: foreign(message),
 });
 
 const taken = (input: InputDto): InputResult => ({
@@ -114,7 +115,7 @@ async function editor(input: (input: InputDto) => unknown, area = false, readFil
   w.project = {
     revision: 5,
     root: "/p",
-    documents: [{ id: 3, path: shownAt("/p/a.omn"), key: "a.omn", name: "a", format: "Manchester Syntax", origin: { type: "Project" } }],
+    documents: [{ id: 3, path: shownAt("/p/a.omn"), key: "a.omn", name: "a", format: "Manchester Syntax", keeps_text: true, origin: { type: "Project" } }],
     current: 3,
     name: "p",
     has_settings: false,
@@ -148,7 +149,7 @@ describe("source input the core does not take", () => {
     expect(unsaved).toEqual([["/p/a.omn"]]);
     // The message leads to the place and selects it.
     const error = w.notifications.balloons[0];
-    expect(error.actions[0].label).toBe("Show");
+    expect(worded(error.actions[0].label)).toBe("Show");
     w.notifications.run(error.id, error.actions[0]);
     expect(view.state.selection.main).toMatchObject({ from: 8, to: 10 });
     // Typing in front moves the mark; the corrected text goes out with it, in one, and the mark ends.
@@ -188,11 +189,11 @@ describe("source input the core does not take", () => {
     tab.mode = "source";
     flushSync();
     expect(w.sources.get(tab.id)?.state.doc.toString()).toBe("Class: A X\n");
-    expect(w.notifications.list.map((n) => n.text)).not.toContain("Input Not Taken Discarded: a.omn");
+    expect(w.notifications.list.map((n) => worded(n.text))).not.toContain("Input Not Taken Discarded: a.omn");
     // From the editor, the message's Show brings the source to the front with the text selected.
     tab.mode = "editor";
     flushSync();
-    const error = w.notifications.list.find((n) => n.text === "Input Not Taken: Unknown class");
+    const error = w.notifications.list.find((n) => worded(n.text) === "Input Not Taken: Unknown class");
     error?.actions[0].run();
     flushSync();
     expect(tab.mode).toBe("source");
@@ -310,7 +311,7 @@ describe("source input the core does not take", () => {
     (w as unknown as { forget(docs: number[]): void }).forget([3]);
     flushSync();
     expect(w.tab(tab.id)).toBeUndefined();
-    expect(w.notifications.list.map((notice) => notice.text)).toContain("Input Not Taken Discarded: a.omn");
+    expect(w.notifications.list.map((notice) => worded(notice.text))).toContain("Input Not Taken Discarded: a.omn");
     expect(sent).toEqual([]);
   });
 
@@ -424,7 +425,7 @@ describe("source input the core does not take", () => {
     await until(() => w.saving.dialog?.type === "closeUntaken");
     w.saving.answerCloseUntaken();
     await until(() => w.inputs.size === 0);
-    expect(w.notifications.list.map((n) => n.text)).toContain("Input Not Taken Discarded: a.omn");
+    expect(w.notifications.list.map((n) => worded(n.text))).toContain("Input Not Taken Discarded: a.omn");
     expect(w.untakenPaths()).toEqual([]);
   });
 });
@@ -479,7 +480,7 @@ describe("drafts of the source editor", () => {
     view.dispatch({ changes: { from: 8, insert: "X" } });
     await until(() => sent.length === 1);
     const changed = (revision: number, id: number) => emitCore("ModelChanged", {
-      revision, label: "Typing", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      revision, label: foreign("Typing"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
       current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
       axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: { editor: id, seq: 1 },
     });
@@ -533,15 +534,15 @@ describe("drafts of the source editor", () => {
   });
 
   it("text_typed_while_the_core_answers_becomes_a_draft", async () => {
-    let release: (result: unknown) => void = () => undefined;
+    let release = null as ((result: unknown) => void) | null;
     const { view } = await editor(
       (input) => new Promise((resolve) => (release = () => resolve({ ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [] }))),
     );
     view.dispatch({ changes: { from: 7, to: 8, insert: "C" } });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until(() => release !== null);
     // Typed while the input is out: it does not get lost when the editor takes the core's text.
     view.dispatch({ changes: { from: 0, to: 5, insert: "Individual" } });
-    release(null);
+    release?.(null);
     await until(() => document.querySelectorAll(".cm-draft").length === 1);
     expect(view.state.doc.toString()).toBe("Class: B\n");
     expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: Individual");
@@ -575,7 +576,7 @@ describe("drafts of the source editor", () => {
     // The core no longer has the editor: it loads its text anew, and the draft comes along.
     editorId = 2;
     await emitCore("ModelChanged", {
-      revision: 7, label: "External Change", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      revision: 7, label: foreign("External Change"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
       current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
       axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: null,
     });
@@ -587,7 +588,7 @@ describe("drafts of the source editor", () => {
     expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
     // Carried over, nothing was discarded.
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"))).toEqual([]);
+    expect(w.notifications.balloons.map((b) => worded(b.text)).filter((t) => t.includes("Discarded"))).toEqual([]);
   });
 
   it("locking_and_unlocking_reach_the_open_editor", async () => {
@@ -648,7 +649,7 @@ describe("drafts of the source editor", () => {
     await until(() => sent.length === 2);
     expect(sent[1].edits).toEqual([{ from: 8, to: 8, text: " X" }]);
     await until(() => w.untakenPaths().length === 0);
-    expect(w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"))).toEqual([]);
+    expect(w.notifications.balloons.map((b) => worded(b.text)).filter((t) => t.includes("Discarded"))).toEqual([]);
   });
 
   it("input_on_its_way_when_the_lock_comes_is_kept_as_a_draft", async () => {
@@ -694,7 +695,7 @@ describe("drafts of the source editor", () => {
     expect(w.sources.get(tabId)?.state.doc.toString()).toBe(TEXT);
     expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"))).toEqual([]);
+    expect(w.notifications.balloons.map((b) => worded(b.text)).filter((t) => t.includes("Discarded"))).toEqual([]);
   });
 
   it("input_on_its_way_when_the_editor_is_rebuilt_becomes_a_draft", async () => {
@@ -711,7 +712,7 @@ describe("drafts of the source editor", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: X");
     expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
-    expect(w.notifications.balloons.map((b) => b.text)).toEqual([]);
+    expect(w.notifications.balloons.map((b) => worded(b.text))).toEqual([]);
   });
 
   it("a_late_text_does_not_take_back_input_the_core_took_since", async () => {
@@ -750,7 +751,7 @@ describe("drafts of the source editor", () => {
       await until(() => w.sources.has(tab.id));
       return w.sources.get(tab.id) as EditorView;
     }
-    const discarded = (w: Workspace) => w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"));
+    const discarded = (w: Workspace) => w.notifications.balloons.map((b) => worded(b.text)).filter((t) => t.includes("Discarded"));
 
     it("drafts_come_along", async () => {
       const { w, tab, view, mounted } = await editor((input) => ({ ...refused(input, "The text changed where you typed"), resync: TEXT, drafts: [{ at: 8, text: "X", deleted: "" }] }));
@@ -825,7 +826,7 @@ describe("drafts of the source editor", () => {
 /** The event of the document 3 locked or unlocked in the settings at `revision`: its text stays. */
 function relocked(revision: number) {
   return {
-    revision, label: "Settings", changed_docs: [], changed_iris: [], headers: [], prefixes: [], texts: [], saved: [],
+    revision, label: foreign("Settings"), changed_docs: [], changed_iris: [], headers: [], prefixes: [], texts: [], saved: [],
     current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [3],
     undo_forgotten: [], axioms: { added: [], removed: [], replaced: [] }, rerender: true, input: null,
   };

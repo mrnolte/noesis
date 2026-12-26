@@ -237,7 +237,7 @@ pub enum ViolationKind {
         /// The document.
         doc: DocId,
         /// Why.
-        reason: String,
+        reason: syntax::EditsError,
     },
     /// The format of the document needs declarations of entities the change uses that neither the document nor its
     /// import closure has: its text would not read back to the change. Adding them to the transaction resolves it.

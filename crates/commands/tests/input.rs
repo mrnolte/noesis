@@ -321,7 +321,7 @@ fn command_on_stale_component_is_rejected() {
         let source = sources.get(doc).unwrap();
         let line = source.stale(sub.key).unwrap().line(source.text());
         let tx = Transaction {
-            label: "Remove".to_owned(),
+            label: "Remove".into(),
             commands: vec![Command::RemoveComponent { id: sub }],
             expected: writer.revision(),
         };
@@ -433,7 +433,7 @@ fn input_on_changed_text_conflicts() {
     // Meanwhile a command changes the document, and with it the text.
     writer
         .apply(Transaction {
-            label: "Add".to_owned(),
+            label: "Add".into(),
             commands: vec![Command::AddComponent {
                 doc,
                 component: declare_class("D"),
@@ -460,7 +460,7 @@ fn input_needs_source_text_and_fitting_edits() {
         text: String::new(),
     };
     let tx = Transaction {
-        label: "Typing".to_owned(),
+        label: "Typing".into(),
         commands: vec![
             Command::ApplyTextEdits {
                 doc: plain,
@@ -501,7 +501,7 @@ fn input_needs_source_text_and_fitting_edits() {
     let doc = read_document(&mut writer, Format::Manchester, MANCHESTER);
     let current = text_of(&writer, doc);
     let tx = Transaction {
-        label: "Typing".to_owned(),
+        label: "Typing".into(),
         commands: vec![Command::ApplyTextEdits {
             doc,
             edits: vec![replacing(&current, "Class: :C\n", "")],

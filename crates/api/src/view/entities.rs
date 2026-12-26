@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::dto::{DocIdDto, RevisionDto};
+use crate::message::msg;
 use crate::view::EntityKindDto;
 use crate::view::name::{LabelValue, NameDto, Names};
 
@@ -665,7 +666,7 @@ impl EntityIndex {
                         name: "owl:Thing".to_owned(),
                         shown: NameDto {
                             text: "owl:Thing".to_owned(),
-                            source: "From the Short Name with Prefix owl:".to_owned(),
+                            source: msg!("name-from-prefix", prefix = text("owl")),
                             ambiguous: None,
                         },
                         kind: kind.into(),

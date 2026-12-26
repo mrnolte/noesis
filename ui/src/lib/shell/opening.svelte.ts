@@ -1,9 +1,12 @@
 // A project window ends when opening fails or is cancelled, or its project closes.
 // The opening origin decides whether cancellation returns to the welcome window.
 
-import { commands, type StartupInfo, type WelcomeAfter, type WindowOrigin } from "../api/bindings";
+import { commands, type Message, type StartupInfo, type WelcomeAfter, type WindowOrigin } from "../api/bindings";
 import { call, CoreError } from "../api/core";
+import { t } from "../i18n/i18n.svelte";
 import { fileName } from "../paths";
+import { holdPage } from "./modal";
+import { openDialogWords } from "./opendialog";
 import type { OpenOutcome, Workspace } from "./workspace.svelte";
 
 /** The answer to „This Window / New Window“. */
@@ -43,7 +46,7 @@ export class Opening {
   /** „Open…“: the native dialog, then as for a recent project. */
   async choose() {
     try {
-      const path = await call(commands.chooseProject());
+      const path = await call(commands.chooseProject(openDialogWords(t("open-dialog-title"))));
       if (path !== null) await this.pick(path);
     } catch (err) {
       this.ws.report(err);
@@ -138,9 +141,10 @@ export class Opening {
     }
   }
 
-  private async closeWindow(welcome: WelcomeAfter, error: string | null) {
+  /** The window has no project left and takes no input until it closes; it takes some again if it has to stay. */
+  private async closeWindow(welcome: WelcomeAfter, error: Message | null) {
     try {
-      await call(commands.closeProjectWindow(welcome, error));
+      await holdPage(() => call(commands.closeProjectWindow(welcome, error)));
     } catch (err) {
       this.ws.report(err);
     }

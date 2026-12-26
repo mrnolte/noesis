@@ -15,6 +15,7 @@ use specta::Type;
 use tasks::{Task, TaskCtx, TaskError, TaskKind};
 
 use crate::dto::DocIdDto;
+use crate::message::msg;
 
 pub(crate) mod key;
 
@@ -364,10 +365,12 @@ pub(crate) struct Computing {
 impl Task for Computing {
     type Output = ();
 
-    fn title(&self) -> String {
+    fn title(&self) -> tasks::Words {
         match self.scope {
-            Scope::Document => format!("Determine Expressivity of {}", self.name),
-            Scope::Closure => format!("Determine Expressivity of the Imports of {}", self.name),
+            Scope::Document => msg!("task-expressivity", name = text(self.name.clone())).into(),
+            Scope::Closure => {
+                msg!("task-expressivity-imports", name = text(self.name.clone())).into()
+            }
         }
     }
 
@@ -446,8 +449,8 @@ mod tests {
     impl Task for Consuming {
         type Output = Option<String>;
 
-        fn title(&self) -> String {
-            "Consume".to_owned()
+        fn title(&self) -> tasks::Words {
+            "Consume".into()
         }
 
         fn kind(&self) -> TaskKind {

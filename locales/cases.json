@@ -1,0 +1,196 @@
+[
+  {
+    "message": {
+      "id": "age-days",
+      "args": {
+        "count": {
+          "type": "Number",
+          "value": 1
+        }
+      }
+    },
+    "en": "1 day ago",
+    "de": "vor 1 Tag"
+  },
+  {
+    "message": {
+      "id": "age-days",
+      "args": {
+        "count": {
+          "type": "Number",
+          "value": 2
+        }
+      }
+    },
+    "en": "2 days ago",
+    "de": "vor 2 Tagen"
+  },
+  {
+    "message": {
+      "id": "age-days",
+      "args": {
+        "count": {
+          "type": "Number",
+          "value": 999
+        }
+      }
+    },
+    "en": "999 days ago",
+    "de": "vor 999 Tagen"
+  },
+  {
+    "message": {
+      "id": "age-days",
+      "args": {
+        "count": {
+          "type": "Number",
+          "value": 1000
+        }
+      }
+    },
+    "en": "1,000 days ago",
+    "de": "vor 1.000 Tagen"
+  },
+  {
+    "message": {
+      "id": "age-days",
+      "args": {
+        "count": {
+          "type": "Number",
+          "value": 1234567
+        }
+      }
+    },
+    "en": "1,234,567 days ago",
+    "de": "vor 1.234.567 Tagen"
+  },
+  {
+    "message": {
+      "id": "undo-entities",
+      "args": {
+        "count": {
+          "type": "Number",
+          "value": 12345
+        }
+      }
+    },
+    "en": "12,345 Entities",
+    "de": "12.345 Entitäten"
+  },
+  {
+    "message": {
+      "id": "foreign",
+      "args": {
+        "text": {
+          "type": "Number",
+          "value": 1234
+        }
+      }
+    },
+    "en": "1,234",
+    "de": "1.234"
+  },
+  {
+    "message": {
+      "id": "foreign",
+      "args": {
+        "text": {
+          "type": "List",
+          "value": []
+        }
+      }
+    },
+    "en": "",
+    "de": ""
+  },
+  {
+    "message": {
+      "id": "foreign",
+      "args": {
+        "text": {
+          "type": "List",
+          "value": [
+            {
+              "type": "Entity",
+              "value": "http://e/a"
+            }
+          ]
+        }
+      }
+    },
+    "en": "<http://e/a>",
+    "de": "<http://e/a>"
+  },
+  {
+    "message": {
+      "id": "foreign",
+      "args": {
+        "text": {
+          "type": "List",
+          "value": [
+            {
+              "type": "Entity",
+              "value": "http://e/a"
+            },
+            {
+              "type": "Ontology",
+              "value": "http://e/o"
+            },
+            {
+              "type": "Code",
+              "value": "qa:"
+            },
+            {
+              "type": "File",
+              "value": "/p/a.ttl"
+            },
+            {
+              "type": "Number",
+              "value": 1500
+            }
+          ]
+        }
+      }
+    },
+    "en": "<http://e/a>, <http://e/o>, `qa:`, /p/a.ttl and 1,500",
+    "de": "<http://e/a>, <http://e/o>, `qa:`, /p/a.ttl und 1.500"
+  },
+  {
+    "message": {
+      "id": "foreign",
+      "args": {
+        "text": {
+          "type": "Text",
+          "value": "1234 { $x }"
+        }
+      }
+    },
+    "en": "1234 { $x }",
+    "de": "1234 { $x }"
+  },
+  {
+    "message": {
+      "id": "in-line",
+      "args": {
+        "line": {
+          "type": "Text",
+          "value": "1234"
+        },
+        "why": {
+          "type": "Message",
+          "value": {
+            "id": "xml-entity",
+            "args": {
+              "reference": {
+                "type": "Code",
+                "value": "&x;"
+              }
+            }
+          }
+        }
+      }
+    },
+    "en": "line 1234: undefined entity `&x;`",
+    "de": "Zeile 1234: nicht definierte Entität `&x;`"
+  }
+]

@@ -4,6 +4,7 @@ import { entity, expr, machineView, mfgView, patchOf, row, withIds } from "../fi
 import { flatten, folding, segment, touch } from "./flatten";
 import { arrangeEntity, arrangeOntology, countRows, onlyDocuments, patchEntity, patchOntology, pending, type Arranged, type VGroup } from "./model";
 import { orderOf } from "./reorder";
+import { foreign } from "../i18n/i18n.svelte";
 
 function group(view: Arranged, id: string): VGroup {
   const found = view.sections.flatMap((s) => s.groups).find((g) => g.id === id);
@@ -150,6 +151,7 @@ describe("arranged views", () => {
     const view = machineView();
     const note: NestedAnnotation = {
       path: [0],
+      mark: "0",
       cell: {
         property: { type: "Entity", kind: "AnnotationProperty", iri: "http://www.w3.org/2000/01/rdf-schema#comment", text: "rdfs:comment" },
         value: { text: "A note", value_type: { type: "Plain" }, type_label: "", display: { markdown: false, blocks: [] } },
@@ -225,14 +227,14 @@ describe("axioms of chosen documents", () => {
   it("characteristics_of_other_documents_are_left_out_and_counted", () => {
     const dto: EntityView = machineView();
     const assertion = row(99003, []);
-    dto.sections.push({ id: "characteristics", title: "Characteristics", groups: [{ id: "object.functional", title: "Functional", add: "Characteristic", rows: [assertion], ids: [assertion.id] }] });
+    dto.sections.push({ id: "characteristics", title: foreign("Characteristics"), groups: [{ id: "object.functional", title: foreign("Functional"), add: "Characteristic", rows: [assertion], ids: [assertion.id] }] });
     const view = arrangeEntity(dto);
     const all = countRows(view);
     const filtered = onlyDocuments(view, new Set([99]));
     const entry = filtered.sections.find((s) => s.id === "characteristics")?.groups[0].entries[0];
     if (entry?.type !== "characteristics") throw new Error("no characteristics");
     // The group stays with its title and its „+“; the axiom of the other document goes.
-    expect(entry.groups[0].title).toBe("Functional");
+    expect(entry.groups[0].title).toEqual(foreign("Functional"));
     expect(entry.groups[0].add).toBe("Characteristic");
     expect(entry.groups[0].rows).toEqual([]);
     expect(countRows(filtered)).toBe(0);

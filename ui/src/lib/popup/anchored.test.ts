@@ -2,7 +2,7 @@
 
 import { createRawSnippet, flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanUp, mountTest, unmountTest } from "../../test/helpers";
+import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
 import AnchoredPopup from "./AnchoredPopup.svelte";
 import NestedPopups from "./NestedPopups.fixture.svelte";
 
@@ -67,6 +67,28 @@ describe("anchored popup", () => {
     expect(document.activeElement?.hasAttribute("data-autofocus")).toBe(true);
   });
 
+  it.each(["Tab", "Unidentified"])("tab_goes_round_in_it: Shift+Tab as %s", async (backwards) => {
+    // In a dialog, the next element behind it would take the focus, and Escape then close the dialog.
+    open();
+    await tick();
+    const [field, one] = [document.querySelector<HTMLElement>(".field")!, document.querySelector<HTMLElement>(".one")!];
+    const tab = (target: Element, shiftKey = false) => target.dispatchEvent(new KeyboardEvent("keydown", { key: shiftKey ? backwards : "Tab", code: "Tab", shiftKey, bubbles: true, cancelable: true }));
+    one.focus();
+    tab(one);
+    expect(document.activeElement).toBe(field);
+    tab(field, true);
+    expect(document.activeElement).toBe(one);
+  });
+
+  it("tab_leaves_a_popup_beside_which_the_window_stays_usable", async () => {
+    open({ outside: ".menu" });
+    await tick();
+    const one = document.querySelector<HTMLElement>(".one")!;
+    one.focus();
+    one.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(one);
+  });
+
   it("a_press_beside_it_closes_it", () => {
     const { closed } = open();
     document.querySelector<HTMLElement>(".back")?.click();
@@ -128,6 +150,22 @@ describe("anchored popup", () => {
     // Still below, as high as the room there: the rest scrolls.
     expect(panel()!.style.top).toBe("522px");
     expect(panel()!.style.maxHeight).toBe(`${768 - 8 - 522}px`);
+  });
+
+  it("it_goes_with_an_anchor_that_moves", async () => {
+    let top = 100;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "dialog" ? new DOMRect(0, 0, 300, 100) : new DOMRect(100, top, 60, 18);
+    });
+    const { anchor } = open();
+    expect(panel()!.style.top).toBe("122px");
+    top = 126;
+    await until(() => panel()!.style.top === "148px");
+    // Gone, there is nothing to follow.
+    top = 300;
+    anchor.remove();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(panel()!.style.top).toBe("148px");
   });
 
   it("escape_closes_only_the_popup_opened_last", () => {

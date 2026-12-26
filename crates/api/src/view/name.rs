@@ -6,8 +6,11 @@
 //! them apart; the name they share may follow in parentheses („SOMA:State (State)“). Only the entity index sees all
 //! names, so only it tells them apart.
 
+use crate::message::{Message, msg};
+use model::annotation::is_language_tag;
 use model::label::{SKOS_PREF_LABEL, labels_of};
 use model::vocab::RDFS_LABEL;
+use model::wellformed::{is_absolute_iri, is_full_iri};
 use model::{Iri, Prefixes, Snapshot, tokens};
 use serde::Serialize;
 use specta::Type;
@@ -19,12 +22,13 @@ pub struct NameDto {
     /// share in parentheses.
     pub text: String,
     /// Where it comes from, for the tooltip: „From rdfs:label@en“, „From the IRI Fragment“.
-    pub source: String,
+    pub source: Message,
     /// The name it shares with other entities, if any; `text` then tells it apart where it can.
     pub ambiguous: Option<String>,
 }
 
-/// The content languages of the project and the languages of the system, lower case, in their order.
+/// The content languages of the project, as they are spelt there, and the languages of the system, lower case, in
+/// their order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Languages {
     project: Vec<String>,
@@ -32,14 +36,16 @@ pub struct Languages {
 }
 
 impl Languages {
-    /// The project's languages as its settings give them, and the system's (`system`, as the UI reports them, e.g.
-    /// `de-DE`): each of those first with its full tag, then its primary language (`de-DE`, then `de`).
+    /// The project's languages as its settings give them, without those that are no language tag, and the system's
+    /// (`system`, as the UI reports them, e.g. `de-DE`): each of those first with its full tag, then its primary
+    /// language (`de-DE`, then `de`).
     pub fn new(project: Option<Vec<String>>, system: &[String]) -> Languages {
         let project = unique(
             project
                 .unwrap_or_default()
                 .iter()
-                .map(|tag| tag.trim().to_lowercase()),
+                .map(|tag| tag.trim().to_owned())
+                .filter(|tag| is_language_tag(tag)),
         );
         let system = unique(system.iter().flat_map(|tag| {
             let tag = tag.trim().to_lowercase();
@@ -69,11 +75,11 @@ impl Languages {
     }
 }
 
-/// `tags` without empty and repeated ones, in their order.
+/// `tags` without empty and repeated ones, in their order; tags compare without case, and the first spelling stays.
 fn unique(tags: impl Iterator<Item = String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for tag in tags {
-        if !tag.is_empty() && !out.contains(&tag) {
+        if !tag.is_empty() && !out.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
             out.push(tag);
         }
     }
@@ -116,7 +122,8 @@ pub enum NameSource {
 impl NameSource {
     /// The source an entry of the settings names: `fragment`, `prefixed`, `iri`, or a property (`rdfs:label`,
     /// `skos:prefLabel` or a full IRI, with or without `<>`) with `@` and a tag, `project`, `system` or `*`; without
-    /// `@` the literals without a tag. `None` for an entry that does not read.
+    /// `@` the literals without a tag. `None` for an entry that does not read, also for a tag that is none: no literal
+    /// has it.
     pub fn parse(entry: &str) -> Option<NameSource> {
         let entry = entry.trim();
         match entry.to_lowercase().as_str() {
@@ -134,8 +141,13 @@ impl NameSource {
             "rdfs:label" => RDFS_LABEL.to_owned(),
             "skos:prefLabel" => SKOS_PREF_LABEL.to_owned(),
             iri => {
-                let iri = iri.trim_start_matches('<').trim_end_matches('>');
-                if !iri.contains("://") && !iri.starts_with("urn:") {
+                let inner = iri.strip_prefix('<').and_then(|iri| iri.strip_suffix('>'));
+                // Without brackets, `RDFS:label` is rather a prefix than a scheme.
+                if inner.is_none() && !is_full_iri(iri) {
+                    return None;
+                }
+                let iri = inner.unwrap_or(iri);
+                if !is_absolute_iri(iri) {
                     return None;
                 }
                 iri.to_owned()
@@ -146,10 +158,48 @@ impl NameSource {
             Some(lang) if lang == "project" => NameLang::Project,
             Some(lang) if lang == "system" => NameLang::System,
             Some(lang) if lang == "*" => NameLang::Any,
-            Some(lang) if !lang.is_empty() => NameLang::Tag(lang),
+            Some(lang) if is_language_tag(&lang) => NameLang::Tag(lang),
             Some(_) => return None,
         };
         Some(NameSource::Annotation { property, lang })
+    }
+
+    /// The source as an entry of the settings, which [`parse`](NameSource::parse) reads.
+    pub fn written(&self) -> String {
+        let (property, lang) = match self {
+            NameSource::Fragment => return "fragment".to_owned(),
+            NameSource::Prefixed => return "prefixed".to_owned(),
+            NameSource::Iri => return "iri".to_owned(),
+            NameSource::Annotation { property, lang } => (property.as_str(), lang),
+        };
+        let property = match property {
+            RDFS_LABEL => "rdfs:label".to_owned(),
+            SKOS_PREF_LABEL => "skos:prefLabel".to_owned(),
+            // The brackets tell an `@` of the IRI from the one before the language, and a scheme from a prefix.
+            iri if iri.contains('@') || !is_full_iri(iri) => format!("<{iri}>"),
+            iri => iri.to_owned(),
+        };
+        match lang {
+            NameLang::Untagged => property,
+            NameLang::Tag(tag) => format!("{property}@{tag}"),
+            NameLang::Project => format!("{property}@project"),
+            NameLang::System => format!("{property}@system"),
+            NameLang::Any => format!("{property}@*"),
+        }
+    }
+}
+
+/// Gives each entry of `new` that names the same source as one of `old` the spelling it has there.
+pub(crate) fn keep_spelling(old: &[String], new: &mut [String]) {
+    let mut old: Vec<(&String, NameSource)> = old
+        .iter()
+        .filter_map(|entry| Some((entry, NameSource::parse(entry)?)))
+        .collect();
+    for entry in new {
+        let source = NameSource::parse(entry);
+        if let Some(at) = old.iter().position(|(_, of)| Some(of) == source.as_ref()) {
+            entry.clone_from(old.remove(at).0);
+        }
     }
 }
 
@@ -258,7 +308,7 @@ impl Names {
                     };
                     let tags = |tags: &[String]| {
                         tags.iter()
-                            .map(|t| Some(Some(t.clone())))
+                            .map(|t| Some(Some(t.to_lowercase())))
                             .collect::<Vec<_>>()
                     };
                     let langs = match lang {
@@ -406,7 +456,7 @@ impl Names {
     }
 
     /// Where step `at` comes from, for the tooltip.
-    fn source(&self, at: usize, name: &str, prefixes: &Prefixes) -> String {
+    fn source(&self, at: usize, name: &str, prefixes: &Prefixes) -> Message {
         match self.steps.get(at) {
             Some(Step::Annotation { property, lang }) => {
                 let iri = self.properties[*property].as_str();
@@ -416,19 +466,23 @@ impl Names {
                     other => tokens::short_name(other, prefixes),
                 };
                 match lang {
-                    Some(Some(tag)) => format!("From {property}@{tag}"),
-                    _ => format!("From {property}"),
+                    Some(Some(tag)) => msg!(
+                        "name-from-property-tag",
+                        property = text(property),
+                        tag = text(tag.to_string())
+                    ),
+                    _ => msg!("name-from-property", property = text(property)),
                 }
             }
-            Some(Step::Fragment) => "From the IRI Fragment".to_owned(),
+            Some(Step::Fragment) => msg!("name-from-fragment"),
             Some(Step::Prefixed) => match name.split_once(':') {
-                Some(("", _)) => "From the Short Name with the Default Prefix".to_owned(),
+                Some(("", _)) => msg!("name-from-default-prefix"),
                 Some((prefix, _)) if !name.starts_with('<') => {
-                    format!("From the Short Name with Prefix {prefix}:")
+                    msg!("name-from-prefix", prefix = text(prefix.to_owned()))
                 }
-                _ => "From the IRI".to_owned(),
+                _ => msg!("name-from-iri"),
             },
-            Some(Step::Iri) | None => "From the IRI".to_owned(),
+            Some(Step::Iri) | None => msg!("name-from-iri"),
         }
     }
 }
@@ -463,9 +517,28 @@ mod tests {
     #[test]
     fn system_languages_expand_to_primary() {
         let system = ["de-DE".to_owned(), "en-US".to_owned(), "de".to_owned()];
-        let languages = Languages::new(Some(vec![" EN ".to_owned()]), &system);
+        let project = [" EN ", "de-CH", "en", "de-ch"].map(str::to_owned);
+        let languages = Languages::new(Some(project.to_vec()), &system);
         assert_eq!(languages.system, ["de-de", "de", "en-us", "en"]);
-        assert_eq!(languages.project, ["en"]);
+        // As spelt, for what is written; names compare without case.
+        assert_eq!(languages.project, ["EN", "de-CH"]);
+        let source = NameSource::Annotation {
+            property: RDFS_LABEL.to_owned(),
+            lang: NameLang::Project,
+        };
+        let rendering = Rendering {
+            sources: vec![source],
+            ..Rendering::default()
+        };
+        let langs: Vec<_> = Names::new(&rendering, &languages)
+            .steps
+            .into_iter()
+            .map(|step| match step {
+                Step::Annotation { lang, .. } => lang.flatten().unwrap_or_default(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(langs, ["en", "de-ch"]);
     }
 
     #[test]
@@ -492,7 +565,18 @@ mod tests {
                 lang: NameLang::Untagged
             })
         );
-        assert_eq!(NameSource::parse("label"), None);
+        for none in [
+            "label",
+            "rdfs:label@",
+            "rdfs:label@d",
+            "http://e/a b",
+            "<http://e/a>b@en",
+            "RDFS:label@de",
+            "e:p",
+            "<e>",
+        ] {
+            assert_eq!(NameSource::parse(none), None, "{none}");
+        }
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_owned())
             .unwrap_or_else(|p| panic!("{}", p.display()));
@@ -509,7 +593,7 @@ mod tests {
         assert!(
             settings
                 .problems()
-                .any(|p| p.message.contains("`nonsense`")),
+                .any(|p| p.wrong == settings::Wrong::NoNameSource("nonsense".to_owned())),
             "the entry is a problem of the file"
         );
         let mut expected = Vec::new();
@@ -528,6 +612,37 @@ mod tests {
         }
         expected.extend([NameSource::Fragment, NameSource::Prefixed]);
         assert_eq!(Rendering::default().sources, expected);
+    }
+
+    #[test]
+    fn every_name_source_reads_back_as_written() {
+        let mut sources = vec![NameSource::Fragment, NameSource::Prefixed, NameSource::Iri];
+        for property in [
+            RDFS_LABEL,
+            SKOS_PREF_LABEL,
+            "http://e/p",
+            "urn:e:p",
+            "http://e/a@b",
+            "http://u@e/p",
+            "http://e/𝔘#名",
+            "tag:example.org,2020:label",
+            "e:p",
+        ] {
+            for lang in [
+                NameLang::Untagged,
+                NameLang::Tag("de-ch".to_owned()),
+                NameLang::Project,
+                NameLang::System,
+                NameLang::Any,
+            ] {
+                let property = property.to_owned();
+                sources.push(NameSource::Annotation { property, lang });
+            }
+        }
+        for source in sources {
+            let written = source.written();
+            assert_eq!(NameSource::parse(&written), Some(source), "{written}");
+        }
     }
 
     #[test]

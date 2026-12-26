@@ -6,6 +6,10 @@ set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
 # Found from `git --exec-path` (`<git>/mingw64/libexec/git-core`), whichever `git.exe` (`cmd/` or `mingw64/bin/`) is first.
 bash := if os_family() == "windows" { "& (Join-Path (git --exec-path) '../../../bin/bash.exe')" } else { "bash" }
 
+# On Windows a desktop no screen shows, for the windows of the UI tests; nothing elsewhere (`ui-wsl` and CI have a virtual
+# display on Linux).
+own_desktop := if os_family() == "windows" { "& ./ci/own-desktop.ps1" } else { "" }
+
 default: check
 
 # The binaries of the workspace, built as one (`build`): Cargo unifies features per call, so every other selection
@@ -13,9 +17,9 @@ default: check
 exe := if os_family() == "windows" { ".exe" } else { "" }
 bin := "./target/debug/"
 
-# Format, lints, tests, license checks (Rust and UI), UI checks and the tests of the CI scripts. Before a change is
-# done and in CI; while working, `quick`.
-check: fmt clippy test machete deny ui ci-test
+# Format, lints, tests, license checks (Rust, UI and website), UI checks, the tests of the CI scripts and the website.
+# Before a change is done and in CI; while working, `quick`.
+check: fmt clippy test machete deny ui ci-test site-check
 
 # The steps of `check` the changes of the branch need (`ci/quick.mjs`): Rust tests of the changed packages and those
 # depending on them, `deny`, UI and CI script tests only when their files changed. `--dry-run` lists the steps.
@@ -78,6 +82,48 @@ ui:
 ci-test:
     node --test "ci/*.test.mjs"
 
+# Build the website and show it at http://127.0.0.1:4321/noesis/ until Ctrl+C. The built pages, not a development server,
+# which has no search.
+site: site-build
+    pnpm -C site preview
+
+# Build the website into `site/dist`.
+site-build:
+    pnpm -C site install
+    pnpm -C site build
+
+# Check the licenses of the packages of the website, build it and check its links.
+site-check:
+    pnpm -C site install
+    pnpm -C site licenses:check
+    pnpm -C site build
+    node ci/site-links.mjs site/dist https://mrnolte.github.io/noesis/
+
+# Build the website and check every page of it for accessibility, light and dark, in the browser of the component scenes.
+# Not part of `check`: it takes about a minute.
+site-accessibility: site-build site-accessibility-built
+
+# `site-accessibility` with the website built already.
+site-accessibility-built:
+    pnpm -C ui install
+    node ui/scripts/site-accessibility.mjs site/dist https://mrnolte.github.io/noesis/
+
+# Write the pages of the website that show what the app has: its settings, its rules and its shortcuts. Tests fail until
+# they are current.
+site-pages:
+    {{bash}} -c 'NOESIS_WRITE_SITE=1 cargo nextest run --workspace --test site_pages -E "test(site_pages_are_current)"'
+    {{bash}} -c 'NOESIS_WRITE_SITE=1 pnpm -C ui exec vitest run src/lib/actions/site.test.ts -t the_shortcuts_page_is_current'
+
+# Write the table of every action and the places it is offered at.
+places:
+    {{bash}} -c 'NOESIS_WRITE_PLACES=1 pnpm -C ui exec vitest run src/lib/actions/places.test.ts -t the_table_of_actions_and_places_is_current'
+
+# Copy the screenshots the website shows from the reference images of the scenes: those of Linux, or a folder with
+# others, such as a downloaded artifact of the UI tests. The website builds without them; with `SITE_SCREENS=required`
+# it does not.
+site-screens *folder:
+    node site/scripts/screens.mjs {{folder}}
+
 # The WebDriver of the UI flows and scenes: `tauri-driver` in this version, and the driver of
 # the system (`ci/webdriver.sh`: msedgedriver of the installed WebView2 below `target/webdriver/`; Linux checks for
 # `WebKitWebDriver`).
@@ -88,15 +134,17 @@ webdriver:
 
 # The flows of the app over WebDriver: UI and binaries as `build` builds them, then `ui/e2e/flows`.
 # Not part of `check` (driver needed, minutes). Arguments go to Vitest, e.g. `just ui-flows edit-ontology`.
+# On Windows no window of the app shows; with `NOESIS_UI_SHOW=1` in the environment they do, to watch the test, and then
+# they take the focus. The same for `ui-scenes`.
 ui-flows *args: ui-build build webdriver
-    pnpm -C ui exec vitest run --project flows {{args}}
+    {{own_desktop}} pnpm -C ui exec vitest run --project flows {{args}}
 
 # The scenes of the app: pictures of fixed states of the app over WebDriver, compared
 # with the references of this system in `ui/e2e/references/<os>/app/` (not versioned; the first run writes them).
 # Current and difference images of failed scenes go to `target/ui-scenes/<os>/app/`. Not part of `check`.
 # Arguments go to Vitest, e.g. `just ui-scenes welcome`.
 ui-scenes *args: ui-build build webdriver
-    pnpm -C ui exec vitest run --project scenes {{args}}
+    {{own_desktop}} pnpm -C ui exec vitest run --project scenes {{args}}
 
 # Accept the current images as the references (after looking at the artifacts `ui-scenes-<system>` of the last run):
 # the workflow `ui-tests.yml` runs with `accept` on this branch and keeps them as the artifacts

@@ -189,7 +189,7 @@ fn reload_go_base_after_one_class() {
     let changes: Vec<_> = events
         .try_iter()
         .filter_map(|e| match e {
-            api::Event::ModelChanged(changed) if changed.label == "External Change" => {
+            api::Event::ModelChanged(changed) if changed.label.english() == "External Change" => {
                 Some(changed)
             }
             _ => None,
@@ -305,7 +305,7 @@ fn entities_on_go_closure_within_limit() {
         .find(|d| d.path.path().file_name() == Some("closure.ttl"))
         .unwrap_or_else(|| panic!("closure.ttl not loaded"));
     core.execute(TransactionDto {
-        label: "Set Prefix".to_owned(),
+        label: api::foreign("Set Prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: closure.id.into(),
             prefix: "noesis".to_owned(),
@@ -432,11 +432,14 @@ fn go_base_annotate_general_class_axiom() {
     let start = Instant::now();
     let applied = core
         .edit_field(FieldEditDto {
-            target: FieldTarget::AddAnnotation { id, path: vec![] },
+            target: FieldTarget::AddAnnotation {
+                id,
+                annotation: None,
+            },
             value: FieldValueDto::Annotation {
-                property: "rdfs:comment".to_owned(),
-                value: "measured".to_owned(),
-                value_type: ValueTypeDto::Plain,
+                property: Some("rdfs:comment".to_owned()),
+                value: Some("measured".to_owned()),
+                value_type: Some(ValueTypeDto::Plain),
             },
             expected: view.revision,
         })
@@ -629,7 +632,7 @@ fn go_base_delete_right_after_opening() {
     let delete = |id: api::dto::AxiomIdDto, what: &str| {
         let begin = Instant::now();
         core.execute(TransactionDto {
-            label: "Delete".to_owned(),
+            label: api::foreign("Delete"),
             commands: vec![CommandDto::RemoveComponent { id }],
             expected: core.snapshots().latest().revision().into(),
         })
@@ -949,13 +952,7 @@ fn go_language_first_runs() {
                 .iter()
                 .filter(|d| d.rule == "project.profile-exceeded")
                 .take(5)
-                .map(|d| {
-                    format!(
-                        "{} at {:?}",
-                        d.message.plain(|p| p.to_string()),
-                        d.locations[0].file
-                    )
-                })
+                .map(|d| format!("{} at {:?}", d.message.english(), d.locations[0].file))
                 .collect();
             println!(
                 "check: {} exceeded, e.g. {mine:#?}",

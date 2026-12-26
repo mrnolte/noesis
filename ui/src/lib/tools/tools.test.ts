@@ -9,14 +9,15 @@ import ProjectTool from "./ProjectTool.svelte";
 import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
 import { uiSettings } from "../settings.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, noticeText, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 let component: ReturnType<typeof mount> | null = null;
 
 afterEach(() => cleanUp());
 
 function entity(name: string, imported = false, children = 0): EntityNode {
-  return { iri: `http://e/${name}`, name, shown: { text: name, source: "From the IRI Fragment", ambiguous: null }, kind: "Class", imported, origin: imported ? "Outside" : "Current", children };
+  return { iri: `http://e/${name}`, name, shown: { text: name, source: msg("name-from-fragment"), ambiguous: null }, kind: "Class", imported, origin: imported ? "Outside" : "Current", children };
 }
 
 /** The core of a small project: two classes under owl:Thing, one imported; Machine has CNC below. */
@@ -604,7 +605,7 @@ describe("tool windows", () => {
         };
       if (cmd === "read_file") {
         const path = (args as { path: string }).path;
-        if (path === "logo.png") throw { code: "Binary", message: "binary", rejection: null, field: null, unsaved: null };
+        if (path === "logo.png") throw { code: "Binary", message: foreign("binary"), rejection: null, field: null, unsaved: null };
         return { path, text: `text of ${path}`, hash: "h" };
       }
       return null;
@@ -632,7 +633,7 @@ describe("tool windows", () => {
     // A binary file does not open; the status bar says why.
     row("logo.png")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await until(() => ws.notice !== null);
-    expect(ws.notice?.text).toBe("Cannot Open: Binary File");
+    expect(noticeText(ws)).toBe("Cannot Open: Binary File");
     expect(ws.tabs.some((t) => t.key === "file:logo.png")).toBe(false);
   });
 });

@@ -5,6 +5,7 @@
   import { icons } from "../icons";
   import { fileName, shownText } from "../paths";
   import type { Origin } from "./resolution";
+  import { t } from "../i18n/i18n.svelte";
 
   let { origin, compact = false, fileLink = true }: { origin: Origin; compact?: boolean; fileLink?: boolean } = $props();
 
@@ -21,14 +22,14 @@
   {#if origin.file}
     {@const file = origin.file}
     <span class="file"
-      >{#if fileLink}<span class="ref mono" data-file={file.path} data-menu="path" data-path={file.path} data-relative={file.relative} title="{file.path}&#10;Ctrl+Click to Open"
+      >{#if fileLink}<span class="ref mono" data-file={file.path} data-menu="path" data-path={file.path} data-relative={file.relative} title={t("copy-path-tip", { path: file.path })}
           >{shownText(file)}</span
         >{:else}<span class="mono" data-menu="path" data-path={file.path} data-relative={file.relative} title={file.path}>{shownText(file)}</span>{/if}<button
         type="button"
         class="cp"
         class:done={copied.shown}
-        title={copied.shown ? "Copied" : "Copy Path"}
-        aria-label="Copy Path"
+        title={copied.shown ? t("copied") : t("action-copy-path")}
+        aria-label={t("action-copy-path")}
         onclick={() => void copied.copy(file.path)}>{@html copied.shown ? icons.check : icons.copy}</button
       ></span
     >
@@ -82,7 +83,7 @@
     opacity: 1;
   }
   .cp:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
     color: var(--text);
   }
   .why {

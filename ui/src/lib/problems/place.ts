@@ -1,32 +1,34 @@
 // Model-place labels; locations without a model anchor retain their file and line.
 
-import type { Location, RichText } from "../api/bindings";
+import type { Location } from "../api/bindings";
+import { around, GAP, msg, segments, type Segment } from "../i18n/i18n.svelte";
 import { fileName } from "../paths";
 
 /** The place of `at` in the model as a text with references; `file:line` for a place without a model target. */
-export function placeOf(at: Location): RichText {
+export function placeOf(at: Location): Segment[] {
   const anchor = at.anchor;
   if (anchor === null) {
     return [{ type: "Text", value: at.line === null ? fileName(at.file) : `${fileName(at.file)}:${at.line}` }];
   }
   switch (anchor.type) {
     case "Prefix":
-      return [{ type: "Text", value: "Prefix " }, { type: "Code", value: `${anchor.name}:` }];
+      return segments(msg("problem-place-prefix", { name: { type: "Code", value: `${anchor.name}:` } }));
     case "Header":
-      return [{ type: "Text", value: anchor.field === "OntologyIri" ? "Ontology IRI" : "Version IRI" }];
+      return segments(anchor.field === "OntologyIri" ? msg("ontology-iri") : msg("version-iri"));
     case "Entity":
       return [{ type: "Entity", value: anchor.iri }];
     case "Document":
-      return [{ type: "Text", value: "Ontology" }];
+      return segments(msg("kind-ontology"));
     case "Row":
       // A row of an entity's view: that entity; a row of the ontology view (annotation, import, general axiom).
-      return at.view?.type === "Entity" ? [{ type: "Entity", value: at.view.iri }] : [{ type: "Text", value: "Ontology" }];
+      return at.view?.type === "Entity" ? [{ type: "Entity", value: at.view.iri }] : segments(msg("kind-ontology"));
   }
 }
 
 /** „also at“ a further place: its place, with the file when it lies in another one than the main place. */
-export function alsoAt(at: Location, main: Location | undefined): RichText {
-  const place = placeOf(at);
-  if (at.anchor === null || main === undefined || main.file === at.file) return [{ type: "Text", value: "also at " }, ...place];
-  return [{ type: "Text", value: "also at " }, ...place, { type: "Text", value: ` in ${fileName(at.file)}` }];
+export function alsoAt(at: Location, main: Location | undefined): Segment[] {
+  const elsewhere = at.anchor !== null && main !== undefined && main.file !== at.file;
+  const words = elsewhere ? around("place-also-in", { place: GAP, file: fileName(at.file) }) : around("place-also", { place: GAP });
+  const [before, after] = words.map((value): Segment => ({ type: "Text", value }));
+  return [before, ...placeOf(at), after].filter((piece) => piece.value !== "");
 }

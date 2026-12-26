@@ -5,10 +5,11 @@
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
-  import { commands, events, type SplashEvent } from "../lib/api/bindings";
+  import { commands, events, type Message, type SplashEvent } from "../lib/api/bindings";
   import Logo from "../lib/shell/Logo.svelte";
+  import { msg, t, worded } from "../lib/i18n/i18n.svelte";
 
-  let step = $state("Starting Core…");
+  let step = $state.raw<Message>(msg("app-step-core"));
   let failed = $state(false);
   let version = $state("");
 
@@ -51,10 +52,10 @@
   <div class="name">Noesis</div>
   <div class="ver">{version}</div>
   {#if failed}
-    <div class="err" role="alert">Noesis Could Not Start: no window was ready after 10 s ({step})</div>
-    <button type="button" class="btn pri" onclick={() => void commands.exit()}>Close</button>
+    <div class="err" role="alert">{t("splash-failed", { step })}</div>
+    <button type="button" class="btn pri" onclick={() => void commands.exit()}>{t("button-close")}</button>
   {:else}
-    <div class="step" aria-live="polite">{step}</div>
+    <div class="step" aria-live="polite">{worded(step)}</div>
   {/if}
 </div>
 

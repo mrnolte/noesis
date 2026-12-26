@@ -9,7 +9,8 @@ import App from "../../App.svelte";
 import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, emitCore, mountTest, until, textOf } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, noticeText, textOf, until } from "../../test/helpers";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -25,8 +26,8 @@ function project(): ProjectInfo {
     name: "p",
     has_settings: true,
     documents: [
-      { id: 1, path: shownAt("/p/a.ttl"), key: "a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 2, path: shownAt("/p/o.ofn"), key: "o.ofn", name: "", format: "Functional Syntax", origin: { type: "Project" } },
+      { id: 1, path: shownAt("/p/a.ttl"), key: "a.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 2, path: shownAt("/p/o.ofn"), key: "o.ofn", name: "", format: "Functional Syntax", keeps_text: true, origin: { type: "Project" } },
     ],
     current: 1,
   };
@@ -38,7 +39,7 @@ function report(failed: SaveErrorDto[], saved: number[] = []): SaveReport {
 
 function failure(doc: number, code: SaveErrorDto["code"]): SaveErrorDto {
   const disk = code === "ExternallyChanged" ? { hash: `h${doc}` } : code === "ExternallyDeleted" ? { hash: null } : null;
-  return { doc, path: doc === 1 ? "/p/a.ttl" : "/p/o.ofn", code, message: `${code}`, disk };
+  return { doc, path: doc === 1 ? "/p/a.ttl" : "/p/o.ofn", code, message: foreign(`${code}`), disk };
 }
 
 /** A workspace with the project `/p` and the save dialogs mounted. */
@@ -153,7 +154,7 @@ describe("saving", () => {
 
   /** A queue of document 1 whose input the core refuses, with "d" typed. */
   function refusedInput(w: Workspace): InputQueue {
-    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" });
+    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: foreign("Unknown class") });
     const queue = new InputQueue(1, 1, 4, refuse, () => false);
     w.inputs.add(queue);
     queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
@@ -180,7 +181,7 @@ describe("saving", () => {
     w.inputs.add(input);
     finish("h1");
     expect(await saving).toBe(false);
-    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+    expect(noticeText(w)).toBe("Input Not Taken Is Not Saved: a.ttl");
   });
 
   it("save_all_reports_a_new_draft_created_while_writing", async () => {
@@ -193,7 +194,7 @@ describe("saving", () => {
       return report([], [1]);
     });
     expect(await w.saving.saveAll()).toBe(false);
-    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+    expect(noticeText(w)).toBe("Input Not Taken Is Not Saved: a.ttl");
   });
 
   it("saving_says_that_typed_text_the_core_did_not_take_is_not_written", async () => {
@@ -207,7 +208,7 @@ describe("saving", () => {
     expect(await w.saving.saveAll()).toBe(false);
     // The rest is saved; the typed text stays the editor's.
     expect(calls).toContain("save_all");
-    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+    expect(noticeText(w)).toBe("Input Not Taken Is Not Saved: a.ttl");
     expect(queue.holdsUntaken()).toBe(true);
     // Saving another document does not count it.
     expect(await w.saving.save([2])).toBe(true);
@@ -258,7 +259,7 @@ describe("saving", () => {
     const w = opened();
     const held = refusedInput(w);
     await held.settle().catch(() => {});
-    const other = new InputQueue(2, 1, 4, async () => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: "No" }), () => false);
+    const other = new InputQueue(2, 1, 4, async () => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: foreign("No") }), () => false);
     other.push(ChangeSet.of({ from: 0, insert: "x" }, 3), textOf(3));
     await other.settle().catch(() => {});
     w.openTab({ type: "ontology", doc: 1 }, "a", "Ontology");
@@ -403,7 +404,7 @@ describe("saving", () => {
     await w.listen();
     const queue = new InputQueue(1, 1, 4, async () => {
       calls.push("input_text");
-      return { diagnostics: [], seq: 1, version: 5, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" };
+      return { diagnostics: [], seq: 1, version: 5, applied: false, resync: null, joined: [], drafts: [], message: foreign("Unknown class") };
     }, () => false);
     w.inputs.add(queue);
     // Typed right before closing; the core refuses it.
@@ -443,7 +444,7 @@ describe("saving", () => {
     w.saving.closeRequested({ attempt: 3, unsaved: [], lost: [], texts: [], ask: false });
     await until(() => answers.length === 1);
     expect(answers).toEqual([{ attempt: 3, answer: "Cancel" }]);
-    expect(w.notifications.balloons.map((b) => b.text)).toContain("Input Not Taken Is Not Saved: a.ttl");
+    expect(w.notifications.balloons.map((b) => worded(b.text))).toContain("Input Not Taken Is Not Saved: a.ttl");
   });
 
   it("refused_save_opens_rel_03_dialog", async () => {
@@ -470,7 +471,7 @@ describe("saving", () => {
         case "reload_documents":
           return 6;
         case "merge_external":
-          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }], failed: [] };
+          return { revision: 7, merged: [{ doc: 1, conflicts: 2, both: [] }], failed: [], losses: [] };
         case "save":
           return report([], [1]);
         default:
@@ -496,7 +497,7 @@ describe("saving", () => {
     flushSync();
     button("Merge").click();
     await until(() => title() === "a.ttl Merged");
-    expect(calls.at(-1)).toEqual(["merge_external", { docs: [1] }]);
+    expect(calls.at(-1)).toEqual(["merge_external", { docs: [1], agreed: [] }]);
     expect(document.body.textContent).toContain("2 changes on disk touched what you changed too");
 
     // A deleted file cannot be merged; keeping mine recreates it.
@@ -590,7 +591,7 @@ describe("saving", () => {
       // The file changed again before the answer went out: the core knows it, and merges what it reads.
       w.saving.externally({ revision: 6, changed: [at("h2")], resolved: [] });
       w.saving.externally({ revision: 7, changed: [], resolved: [at("h2")] });
-      return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] };
+      return { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [], losses: [] };
     });
     w.externallyChanged = [1];
     w.saving.externally({ revision: 5, changed: [at("h1")], resolved: [] });
@@ -603,7 +604,7 @@ describe("saving", () => {
     const calls: string[] = [];
     mockIPC((cmd) => {
       calls.push(cmd);
-      if (cmd === "merge_external") return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] };
+      if (cmd === "merge_external") return { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [], losses: [] };
       return cmd === "save" ? report([], [1]) : null;
     });
     const w = opened();
@@ -638,7 +639,7 @@ describe("saving", () => {
   it("a_document_merge_could_not_take_stays_to_be_decided", async () => {
     mockIPC((cmd) =>
       cmd === "merge_external"
-        ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [{ ...failure(2, "Io"), message: "o.ofn does not read at line 3" }] }
+        ? { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [{ ...failure(2, "Io"), message: foreign("o.ofn does not read at line 3") }], losses: [] }
         : null,
     );
     const w = opened();
@@ -650,9 +651,117 @@ describe("saving", () => {
     expect(w.externallyChanged).toEqual([2]);
   });
 
+  it("a_merge_that_leaves_the_values_of_both_names_them", async () => {
+    const both = [
+      { subject: "Machine", property: "rdfs:label", mine: ['"machinery"@en'], theirs: ['"apparatus"@en'] },
+      { subject: null, property: "owl:versionInfo", mine: ['"2"'], theirs: ['"3"'] },
+    ];
+    mockIPC((cmd) => (cmd === "merge_external" ? { revision: 7, merged: [{ doc: 1, conflicts: 0, both }, { doc: 2, conflicts: 0, both: [] }], failed: [], losses: [] } : null));
+    const w = opened();
+    await w.saving.merge([1, 2]);
+    flushSync();
+    expect(title()).toBe("a.ttl Merged");
+    const items = [...document.querySelectorAll('[aria-label="Values of Both in a.ttl"] li')].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
+    expect(items).toEqual(['Machine rdfs:label "machinery"@en (yours), "apparatus"@en (file)', 'a.ttl owl:versionInfo "2" (yours), "3" (file)']);
+    expect(document.querySelector('[role="dialog"]')?.textContent, "nothing was kept against the file").not.toContain("your version was kept");
+  });
+
+  it("a_merge_that_would_lose_text_asks_and_loses_only_what_was_agreed_to", async () => {
+    const losses = [{ doc: 1, texts: ["# my note"] }];
+    const asked: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd !== "merge_external") return null;
+      asked.push(args);
+      const agreed = (args as { agreed: unknown[] }).agreed.length > 0;
+      return { revision: 7, merged: agreed ? [{ doc: 1, conflicts: 0, both: [] }] : [], failed: [], losses: agreed ? [] : losses };
+    });
+    const w = opened();
+    w.externallyChanged = [1];
+    await w.saving.merge([1]);
+    flushSync();
+    expect(title()).toBe("Merge a.ttl and Lose Text?");
+    expect(document.body.textContent).toContain("# my note");
+    // Not merged, so still to be decided about.
+    expect(w.externallyChanged).toEqual([1]);
+    button("Merge Anyway").click();
+    await until(() => w.externallyChanged.length === 0);
+    expect(asked).toEqual([{ docs: [1], agreed: [] }, { docs: [1], agreed: losses }]);
+    expect(w.saving.dialog).toBeNull();
+  });
+
+  it("merge_promises_comments_and_order_only_where_noesis_keeps_them", async () => {
+    const losses = [1, 2].map((doc) => ({ doc, texts: [`# of ${doc}`] }));
+    mockIPC((cmd, args) => {
+      if (cmd !== "merge_external") return null;
+      const { docs } = args as { docs: number[] };
+      return { revision: 7, merged: [], failed: [], losses: losses.filter((loss) => docs.includes(loss.doc)) };
+    });
+    const w = opened();
+    const files = project().documents.map((doc) => ({ ...doc, key: doc.id === 2 ? "o.owx" : doc.key, path: doc.id === 2 ? shownAt("/p/o.owx") : doc.path, keeps_text: doc.id === 1 }));
+    w.project = { ...project(), documents: files };
+    const kept = "Merge takes the file on disk, with its comments and order, and puts your changes into it.";
+    const anew = "Noesis writes o.owx anew when saving: Merge takes the content on disk and puts your changes into it, but not its comments and order.";
+    const both = "Where both replaced the same label or superclass, both versions stay";
+    const lost = "The merged text is the one of the file on disk with your changed axioms.";
+    const lostAnew = "Noesis writes o.owx anew when saving, without its comments.";
+    for (const docs of [[1], [2], [1, 2]]) {
+      const says = (text: string, when: boolean) =>
+        expect(document.querySelector('[role="dialog"]')?.textContent?.includes(text), `${docs.join()}: ${text}`).toBe(when);
+      w.saving.show({ type: "external", deleted: false, changes: docs.map((doc) => ({ doc, disk: { hash: "h" } })), saving: [] });
+      flushSync();
+      says(kept, docs.includes(1));
+      says(anew, docs.includes(2));
+      says(both, true);
+      w.saving.dismiss();
+      await w.saving.merge(docs);
+      flushSync();
+      says(lost, docs.includes(1));
+      says(lostAnew, docs.includes(2));
+      w.saving.dismiss();
+      flushSync();
+    }
+  });
+
+  it("a_merge_takes_what_was_just_typed_along", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return cmd === "merge_external" ? { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [], losses: [] } : null;
+    });
+    const w = opened();
+    const send = async (): Promise<InputResult> => {
+      calls.push("input_text");
+      return { diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], drafts: [], message: null };
+    };
+    const queue = new InputQueue(1, 1, 4, send, () => false);
+    w.inputs.add(queue);
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    await w.saving.merge([1]);
+    expect(calls).toEqual(["input_text", "merge_external"]);
+  });
+
+  it("a_document_with_typed_text_the_core_did_not_take_is_not_merged", async () => {
+    const asked: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd !== "merge_external") return null;
+      asked.push(args);
+      return { revision: 7, merged: [{ doc: 2, conflicts: 0, both: [] }], failed: [], losses: [] };
+    });
+    const w = opened();
+    const queue = refusedInput(w);
+    w.externallyChanged = [1, 2];
+    await w.saving.merge([1, 2]);
+    flushSync();
+    expect(asked).toEqual([{ docs: [2], agreed: [] }]);
+    expect(title()).toBe("a.ttl Not Merged");
+    expect(document.body.textContent).toContain("what you typed in the source text is not taken yet; merge again once it is, or undo it");
+    expect(w.externallyChanged).toEqual([1]);
+    expect(queue.holdsUntaken()).toBe(true);
+  });
+
   it("a_question_that_comes_while_another_is_answered_stays", async () => {
     const answers: { click: string; command: string; answer: unknown }[] = [
-      { click: "Merge", command: "merge_external", answer: { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] } },
+      { click: "Merge", command: "merge_external", answer: { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [], losses: [] } },
       { click: "Take External Changes and Discard Mine", command: "reload_documents", answer: null },
     ];
     for (const { click, command, answer } of answers) {
@@ -768,7 +877,7 @@ describe("saving", () => {
     // No dialog of its own.
     expect(title()).toBeNull();
     expect(w.notice?.kind).toBe("warning");
-    expect(w.notice?.text).toBe("Auto-Save Failed: a.ttl");
+    expect(noticeText(w)).toBe("Auto-Save Failed: a.ttl");
     w.notice?.action?.();
     flushSync();
     expect(title()).toBe("a.ttl Not Saved");

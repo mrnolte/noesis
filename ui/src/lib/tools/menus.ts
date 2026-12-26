@@ -1,7 +1,8 @@
 // What the button "+" of an entity tree makes, and its tooltip.
 
 import type { EntityKindDto } from "../api/bindings";
-import { KINDS, belowLabel, subName } from "../kinds";
+import { oneOf, t } from "../i18n/i18n.svelte";
+import { hasBelow } from "../kinds";
 import type { NewEntityContext } from "../shell/workspace.svelte";
 
 /** An entity of a tree as the menu needs it. */
@@ -15,12 +16,12 @@ interface MenuEntity {
  *  `kind`, which the dialog lets the user change. */
 export function newEntityContext(focused: (MenuEntity & { name: string }) | null, kind: EntityKindDto): NewEntityContext {
   if (focused === null) return { type: "any", kind };
-  if (belowLabel(focused.kind) !== null) return { type: "below", kind: focused.kind, parent: focused.iri, name: focused.name };
+  if (hasBelow(focused.kind)) return { type: "below", kind: focused.kind, parent: focused.iri, name: focused.name };
   return { type: "kind", kind: focused.kind };
 }
 
 /** The title of „+“ for `context`. */
 export function newEntityTitle(context: NewEntityContext): string {
-  if (context.type === "below") return `New ${subName(context.kind)} of ${context.name}`;
-  return `New ${KINDS[context.kind].name}`;
+  if (context.type === "below") return t("kind-new-below-of", { kind: oneOf(context.kind), name: context.name });
+  return t("kind-new", { kind: oneOf(context.kind) });
 }

@@ -1,6 +1,6 @@
 <!-- Annotation value type chooser. Core-supplied languages and datatypes populate the lists; datatype hover/focus opens a side popup. -->
 <script lang="ts">
-  import type { ValueTypeDto, ValueTypes } from "../api/bindings";
+  import type { Message, ValueTypeDto, ValueTypes } from "../api/bindings";
   import { onDestroy } from "svelte";
   import { fly } from "svelte/transition";
   import { Requests } from "../async/requests";
@@ -10,6 +10,8 @@
   import { overlayScroll } from "../scroll/overlay";
   import { motion } from "../shell/tabbar";
   import TagPill from "./TagPill.svelte";
+  import { msg, oneOf, t, worded } from "../i18n/i18n.svelte";
+  import { languageName } from "../i18n/languageName";
 
   let {
     value,
@@ -26,11 +28,11 @@
   } = $props();
 
   type Segment = "Language" | "Datatype" | "Iri" | "Plain";
-  const SEGMENTS: [Segment, string][] = [
-    ["Language", "Language"],
-    ["Datatype", "Datatype"],
-    ["Iri", "IRI"],
-    ["Plain", "None"],
+  const SEGMENTS: [Segment, Message][] = [
+    ["Language", msg("language-window")],
+    ["Datatype", msg("kind-title", { kind: oneOf("Datatype") })],
+    ["Iri", msg("iri")],
+    ["Plain", msg("value-type-without")],
   ];
   let open = $state(false);
   let segment: Segment = $state("Plain");
@@ -45,22 +47,6 @@
     segment = next;
   }
 
-  /** The English name of the language `tag` („German“ for `de`), `""` if the tag names none. */
-  const names = (() => {
-    try {
-      return new Intl.DisplayNames(["en"], { type: "language" });
-    } catch {
-      return null;
-    }
-  })();
-  function languageName(tag: string): string {
-    try {
-      const name = names?.of(tag) ?? "";
-      return name.toLowerCase() === tag.toLowerCase() ? "" : name;
-    } catch {
-      return "";
-    }
-  }
   let types: ValueTypes | null = $state(null);
   let other = $state("");
   let anchor: HTMLButtonElement | undefined = $state();
@@ -105,18 +91,18 @@
 <span class="vtt"
   ><TagPill
     bind:element={anchor}
-    text={label === "" ? "none" : label}
+    text={label === "" ? t("value-type-none") : label}
     none={label === ""}
     {open}
     disabled={!editable}
-    title={`${label === "" ? "None" : label}
-${editable ? "Change Value Type" : "Value Type"}`}
-    label="Value Type {label === '' ? 'None' : label}"
+    title={`${label === "" ? t("value-type-without") : label}
+${editable ? t("value-type-change") : t("value-type")}`}
+    label={t("value-type-named", { name: label === "" ? msg("value-type-without") : label })}
     onclick={toggle}
   /></span
 >
 {#if open && anchor}
-  <AnchoredPopup {anchor} label="Value Type" width={{ min: 300, max: 300 }} height={300} onclose={() => (open = false)}>
+  <AnchoredPopup {anchor} label={t("value-type")} width={{ min: 300, max: 300 }} height={300} onclose={() => (open = false)}>
     <!-- Without a list beneath (IRI, None) no room beneath. -->
     <div class="seg" class:over={segment === "Language" || segment === "Datatype"} class:still={motion() === 0} role="tablist">
       <span class="slide" style:transform="translateX({at * 100}%)" aria-hidden="true"></span>
@@ -130,7 +116,7 @@ ${editable ? "Change Value Type" : "Value Type"}`}
             choose(id);
             if (id === "Iri") pick({ type: "Iri" });
             if (id === "Plain") pick({ type: "Plain" });
-          }}>{name}</button
+          }}>{worded(name)}</button
         >
       {/each}
     </div>
@@ -155,10 +141,10 @@ ${editable ? "Change Value Type" : "Value Type"}`}
               if (other.trim() !== "") pick({ type: "Language", tag: other.trim().replace(/^@/, "") });
             }}
           >
-            <input class="in" placeholder="Other Tag, e.g. fr" aria-label="Other Language Tag" bind:value={other} />
+            <input class="in" placeholder={t("value-type-other-hint")} aria-label={t("value-type-other")} bind:value={other} />
           </form>
         {:else if segment === "Datatype"}
-          <div class="list" role="listbox" aria-label="Datatypes" tabindex="-1" use:overlayScroll bind:this={datatypeList} onpointerleave={() => dwell.leave()}>
+          <div class="list" role="listbox" aria-label={t("datatypes")} tabindex="-1" use:overlayScroll bind:this={datatypeList} onpointerleave={() => dwell.leave()}>
             {#each types?.datatypes ?? [] as datatype (datatype.iri)}
               <button
                 type="button"
@@ -263,7 +249,7 @@ ${editable ? "Change Value Type" : "Value Type"}`}
     flex: none;
   }
   .topt:hover {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .topt.on {
     background: var(--bg-select);

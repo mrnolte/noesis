@@ -195,8 +195,8 @@ pub(crate) fn apply(
                 component: old.component.clone(),
                 ann: annotations.clone(),
             };
+            let new = read_there(change, ctx, id.doc, new.into());
             first(malformed(&new, Some(&old)))?;
-            let new = Arc::new(new);
             let old = replace(change, *id, Arc::clone(&new), progress)?;
             push_inverse(progress, *id, old, &new, |old| {
                 Command::SetAxiomAnnotations {
@@ -267,6 +267,7 @@ pub(crate) fn apply(
                     Some(renamed) => Arc::new(renamed),
                     None => comp,
                 };
+                let comp = read_there(change, ctx, *to, comp);
                 let moved = add(change, *to, &comp, progress)?;
                 progress.created.push(moved);
             }
@@ -319,10 +320,26 @@ pub(crate) fn net_changes(base: &Snapshot, change: &Change<'_>, progress: &Progr
     changed
 }
 
-/// `component` with its anonymous individuals under labels the text of `doc` can write: one `doc` has already is
-/// that individual; one whose label the format does not allow, or that the text uses for structure, gets its
-/// [`portable_label`](model::rdf::portable_label), which names the same individual each time. As it is for a
-/// document with input.
+/// `component` with its literals as `doc` reads them once they are written ([`model::reading::as_read`]); as it is for
+/// a document with input, whose text says what it holds.
+fn read_there(
+    change: &Change<'_>,
+    ctx: &Context<'_>,
+    doc: DocId,
+    component: Arc<Comp>,
+) -> Arc<Comp> {
+    match change.document(doc) {
+        Some(document) if !ctx.input.contains(&doc) => {
+            model::reading::shared_as_read(document.format(), &component)
+        }
+        _ => component,
+    }
+}
+
+/// `component` as `doc` holds it: its literals as the text reads ([`read_there`]), its anonymous individuals under
+/// labels the text of `doc` can write. One `doc` has already is that individual; one whose label the format does
+/// not allow, or that the text uses for structure, gets its [`portable_label`](model::rdf::portable_label), which names
+/// the same individual each time. As it is for a document with input, whose text says what it holds.
 fn entering(
     change: &Change<'_>,
     ctx: &Context<'_>,
@@ -337,6 +354,7 @@ fn entering(
     }
     let store = document.store();
     let format = document.format();
+    let component = &read_there(change, ctx, doc, Arc::clone(component));
     let rename = |label: &str| -> Option<String> {
         if store.has_anonymous(label)
             || (model::rdf::label_fits(format, label) && !(ctx.writes_label)(doc, label))

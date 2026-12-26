@@ -8,7 +8,8 @@ import { byLabel, byText, choose, chooseIn, contextMenu, drag, Key, mainMenu, sh
 
 let app: App;
 beforeAll(async () => {
-  app = await startApp({ project: "acme-mfg" });
+  // A window that loses the focus, also to another program, would save the drafts these flows compare.
+  app = await startApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = false\n" });
 });
 afterAll(async () => {
   await app?.close();
@@ -23,6 +24,14 @@ test("flow_tabs", async () => {
   await openEntity(b, "Classes", "Machine", "Maschine");
   await leaveFocusMode(b);
   await until(b, async () => (await tabTitles(b)).length === 2, "two tabs");
+
+  // T: Ctrl+Shift+Tab goes to the tab before, Ctrl+Tab to the next one.
+  const active = async () => (await textOf(await b.$('[role="tab"][aria-selected="true"]').getElement())).trim();
+  const entity = await active();
+  await shortcut(b, [Key.Ctrl, Key.Shift, Key.Tab]);
+  await until(b, async () => (await active()) !== entity, "the tab before", 5_000);
+  await shortcut(b, [Key.Ctrl, Key.Tab]);
+  await until(b, async () => (await active()) === entity, "the next tab", 5_000);
 
   // ⋮: Split Right makes a second group.
   await (await byLabel(b, "Tab Actions")).click();
@@ -91,10 +100,10 @@ test("a_remote_drop_reports_conflicting_text_and_preserves_both_drafts", async (
       });
       return null;
     } catch (error) {
-      return typeof error === "object" && error !== null && "message" in error ? String(error.message) : String(error);
+      return typeof error === "object" && error !== null && "message" in error ? JSON.stringify(error.message) : String(error);
     }
   }, destination, outgoing, saved);
-  expect(error).toContain("Different Unsaved Draft");
+  expect(error).toContain("app-draft-differs");
   expect(await textOf(await editor.getElement())).toContain(" Origin draft.");
   await switchToShowing(b, "editor", ".cm-content");
   expect(await textOf(await b.$(".cm-content").getElement())).toContain(" Destination draft.");

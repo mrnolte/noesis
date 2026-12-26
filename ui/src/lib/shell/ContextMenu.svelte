@@ -1,4 +1,4 @@
-<!-- Pointer- or keyboard-anchored menu. Outside press, Escape, external scroll, blur and resize close it and restore focus. -->
+<!-- Pointer- or keyboard-anchored menu. Outside press, Escape, external scroll, blur, resize and another language close it and restore focus. -->
 <script lang="ts" module>
   import type { MenuEntry } from "./menu";
 
@@ -21,7 +21,8 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { language } from "../i18n/i18n.svelte";
   import MenuList from "./MenuList.svelte";
 
   let { menu, onclose, minWidth = 200 }: { menu: OpenMenu; onclose: () => void; minWidth?: number } = $props();
@@ -33,6 +34,12 @@
     onclose();
     if (back?.isConnected) back.focus({ preventScroll: true });
   }
+
+  // The entries were worded when the menu opened and would stay in that language, so another language closes it.
+  const opened = untrack(language);
+  $effect(() => {
+    if (language() !== opened) untrack(close);
+  });
 
   onMount(() => {
     const scrolled = (event: Event) => {

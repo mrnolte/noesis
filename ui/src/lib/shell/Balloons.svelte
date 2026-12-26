@@ -1,7 +1,9 @@
 <!-- The newest three notification popups, oldest on top. Hover pauses info expiry; errors and warnings stay. More opens history. -->
 <script lang="ts">
   import { icons } from "../icons";
+  import { severityName, severityOf } from "../problems/severity";
   import { MAX_BALLOONS, type Notification, type Notifications } from "./notifications.svelte";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let { notifications, onmore }: { notifications: Notifications; onmore?: () => void } = $props();
 
@@ -38,9 +40,9 @@
 </script>
 
 {#if shown.length > 0}
-  <div class="balloons" role="region" aria-label="Notifications" data-over-modal>
+  <div class="balloons" role="region" aria-label={t("tool-notifications")} data-over-modal>
     {#if more > 0}
-      <button type="button" class="more" onclick={() => onmore?.()}>+{more} More</button>
+      <button type="button" class="more" onclick={() => onmore?.()}>{t("popup-more", { count: more })}</button>
     {/if}
     {#each shown as n (n.id)}
       <div
@@ -48,20 +50,20 @@
         role={n.kind === "info" ? "status" : "alert"}
         use:holding={n.id}
       >
-        <span class="ic" aria-hidden="true">{@html icon(n)}</span>
+        <span class="ic" role="img" aria-label={severityName(severityOf(n.kind))}>{@html icon(n)}</span>
         <div class="body">
           <div class="text">
-            {n.text}{#if n.count > 1}<span class="count" title="{n.count} Times">×{n.count}</span>{/if}
+            {worded(n.text)}{#if n.count > 1}<span class="count" title={t("notify-times", { count: n.count })}>×{n.count}</span>{/if}
           </div>
           {#if n.actions.length > 0}
             <div class="actions">
               {#each n.actions as action, i (i)}
-                <button type="button" class="act" class:fix={i === 0 && !action.secondary} onclick={() => notifications.run(n.id, action)}>{action.label}</button>
+                <button type="button" class="act" class:fix={i === 0 && !action.secondary} onclick={() => notifications.run(n.id, action)}>{worded(action.label)}</button>
               {/each}
             </div>
           {/if}
         </div>
-        <button type="button" class="ib sm close" title="Close" aria-label="Close" onclick={() => notifications.dismiss(n.id)}>{@html icons.x}</button>
+        <button type="button" class="ib sm close" title={t("button-close")} aria-label={t("button-close")} onclick={() => notifications.dismiss(n.id)}>{@html icons.x}</button>
       </div>
     {/each}
   </div>

@@ -27,7 +27,7 @@ export const editorTheme: Extension = [
     "&": { height: "100%", fontSize: "var(--size-mono)", backgroundColor: "var(--bg-editor)", color: "var(--text)" },
     ".cm-content": { fontFamily: "var(--font-mono)", padding: `${TOP_PADDING}px 0 28px`, caretColor: "var(--text)" },
     ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: `${LINE_HEIGHT}px` },
-    ".cm-gutters": { backgroundColor: "var(--bg-editor)", color: "var(--text-dim)", border: "none" },
+    ".cm-gutters": { backgroundColor: "var(--bg-editor)", color: "var(--text-faint)", border: "none" },
     ".cm-activeLine": { backgroundColor: "var(--bg-hover)" },
     ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--text-muted)" },
     "&.cm-focused": { outline: "none" },

@@ -200,11 +200,11 @@ pizza.ttl
   1766:25 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ThinAndCrispyBase> has no comment or definition
                                                     Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
   1766:25 Info        modeling.merged-concepts       The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ThinAndCrispyBase> seems to merge several concepts
-                                                    A class for „A and B“ or „A or B“ mixes two concepts; two classes, combined by intersection or union where needed, can each be reused. OOPS! P07.
+                                                    A class for “A and B” or “A or B” mixes two concepts; two classes, combined by intersection or union where needed, can each be reused. OOPS! P07.
   1774:26 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ThinAndCrispyPizza> has no comment or definition
                                                     Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
   1774:26 Info        modeling.merged-concepts       The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ThinAndCrispyPizza> seems to merge several concepts
-                                                    A class for „A and B“ or „A or B“ mixes two concepts; two classes, combined by intersection or union where needed, can each be reused. OOPS! P07.
+                                                    A class for “A and B” or “A or B” mixes two concepts; two classes, combined by intersection or union where needed, can each be reused. OOPS! P07.
   1788:26 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#TobascoPepperSauce> has no comment or definition
                                                     Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
   1800:21 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#TomatoTopping> has no comment or definition

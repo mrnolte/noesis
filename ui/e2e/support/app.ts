@@ -4,7 +4,7 @@
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, Socket } from "node:net";
+import { type AddressInfo, createServer, type Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { expect } from "vitest";
@@ -13,6 +13,7 @@ import { outputDir } from "./compare";
 import { recordFailure } from "./failure-record";
 import { newestLog } from "./startlog";
 import { idle, switchTo } from "./ui";
+import { say, speaks } from "./words";
 import { elevated, POLICY_SWITCH, webviewDelivery, writePolicy } from "./webview";
 
 /** The root of the repository. */
@@ -27,6 +28,8 @@ interface StartOptions {
   /** Opens this file of the copied project (relative to it) instead of its folder: a project of one file. Needs
    *  `project`. */
   file?: string;
+  /** Without `project`: starts with this project below the folder, which is not there, so that opening it fails. */
+  missing?: string;
   /** The inner size of the project windows. */
   size?: { width: number; height: number };
   /** More arguments for the WebView (WebView2 only), e.g. for the scenes. */
@@ -35,8 +38,14 @@ interface StartOptions {
   recent?: Corpus;
   /** The color theme kept in the profile (`user.json`); without it the app follows the system. */
   theme?: "Dark" | "Light";
-  /** The user settings of the profile (`settings.toml`, TOML); without them the defaults apply. */
+  /** The user settings of the profile (`settings.toml`, TOML) besides the language; without them the defaults apply. */
   settings?: string;
+  /** The language of the user interface (`appearance.language`), English without one: the flows look for English words,
+   *  while the system is German (`driverEnv`). */
+  language?: "system" | "en" | "de";
+  /** A copy of the folder of an app that ended: starts again on what it left, its project and its profile. Needs `dir`,
+   *  the folder of that app, as the profile keeps whole paths. */
+  again?: string;
   /** A fixed folder in place of a fresh temporary one, emptied first: the scenes, whose pictures show paths. */
   dir?: string;
 }
@@ -107,15 +116,16 @@ function tauriDriver(): string {
   return path;
 }
 
-async function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
+/** Two free ports. Both are held until both are known: a system may give one that was let go again at once. */
+async function freePorts(): Promise<[number, number]> {
+  const held = await Promise.all([1, 2].map(() => new Promise<Server>((done, fail) => {
     const server = createServer();
     server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
-    });
-  });
+    server.listen(0, "127.0.0.1", () => done(server));
+  })));
+  const [port, other] = held.map((server) => (server.address() as AddressInfo).port);
+  await Promise.all(held.map((server) => new Promise((done) => server.close(done))));
+  return [port, other];
 }
 
 async function waitForPort(port: number, ms: number): Promise<void> {
@@ -160,12 +170,44 @@ function processes(): string {
 
 /** The answer of `asked`, or a failure after `ms`: an app that hangs answers nothing, and the driver would wait and ask
  *  again for minutes, longer than the time limit of the test. */
-async function within<T>(ms: number, asked: Promise<T>): Promise<T> {
+export async function within<T>(ms: number, asked: Promise<T>): Promise<T> {
   let bound: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, fail) => {
     bound = setTimeout(() => fail(new Error(`no answer within ${ms / 1000} s`)), ms);
   });
   return Promise.race([asked, late]).finally(() => clearTimeout(bound));
+}
+
+/** The process ids of the app started with the folder of `app`, however many windows it has left; never another Noesis. */
+export function appProcesses(app: Pick<App, "dir">): number[] {
+  // The profile below the folder is on the command line of the app; the WebView's processes go by another name.
+  const lines = windows
+    ? execFileSync(
+        "powershell",
+        ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='app.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],
+        { encoding: "utf8" },
+      )
+    : execFileSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8" });
+  return lines
+    .split(/\r?\n/)
+    // msedgedriver puts quotes around the values.
+    .map((line) => line.replaceAll('"', ""))
+    .filter((line) => line.includes(`--profile=${join(app.dir, "profile")}`) && line.includes(join("target", "debug", "app")))
+    .map((line) => Number.parseInt(line, 10));
+}
+
+/** Gives the focus to the project window of `app` from its editor window, the current and only other one, as the system
+ *  gives it. */
+export async function focusProjectWindow(app: Pick<App, "browser" | "dir">) {
+  if (process.env.NOESIS_OWN_DESKTOP === "1") {
+    const [pid] = appProcesses(app);
+    execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "activate-other.ps1"), String(pid)]);
+    return;
+  }
+  await app.browser.execute(() => {
+    const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<void> } }).__TAURI_INTERNALS__;
+    void invoke("plugin:window|set_focus", { label: "main" });
+  });
 }
 
 /** Leaves a picture of the window `app` shows and a note as `name` in `target/ui-scenes/<os>/failures/`, while its session
@@ -174,7 +216,7 @@ export async function recordApp(app: Pick<App, "browser" | "dir">, name: string)
   const missing = await recordFailure(outputDir("failures"), name.replace(/[^\w-]+/g, "_"), {
     screenshot: () => within(10_000, app.browser.takeScreenshot()),
     url: () => within(10_000, app.browser.getUrl()),
-    tasks: async () => String((await within(10_000, app.browser.$('button[title="Running Tasks"]').getProperty("innerText"))) ?? ""),
+    tasks: async () => String((await within(10_000, app.browser.$(`button[title="${say("status-running")}"]`).getProperty("innerText"))) ?? ""),
     local: () => `${processes()}${appLog(app.dir)}`,
   }).catch((err: unknown) => [`all (${String(err).split("\n")[0]})`]);
   if (missing.length > 0) console.log(`failure recorded without ${missing.join("; ")}`);
@@ -186,15 +228,27 @@ const FROM_THE_WEB = [
   ["http://www.w3.org/ns/prov-o", "prov-o.ttl"],
 ] as const;
 
-/** Fills the web cache of the profile below `dir` with what the corpus projects import from the web, so that no start
- *  asks the network or depends on what an earlier one loaded. */
+/** The ontologies of acme-mfg, which is made up: the web has nothing at their IRIs. */
+const NOT_ON_THE_WEB = ["https://w3id.org/acme/mfg", "https://w3id.org/acme/mfg-de"];
+
+/** Fills the web cache of the profile below `dir` with what the corpus projects import from the web and what it answers
+ *  at the IRIs of acme-mfg, so that no start asks the network or depends on what an earlier one loaded. */
 function fillWebCache(dir: string) {
   const files = FROM_THE_WEB.flatMap(([address, name]) => {
     const file = join(ROOT, "corpus", "fetched", "web", name);
     if (!existsSync(file)) throw new Error(`no ${file}; run \`just fetch\``);
     return [address, "text/turtle", file];
   });
+  const nothing = join(dir, "profile", "nothing.txt");
+  writeFileSync(nothing, "nothing here");
+  files.push(...NOT_ON_THE_WEB.flatMap((address) => [address, "text/plain", nothing]));
   execFileSync(binary("fill-web-cache"), [join(dir, "profile", "cache"), ...files], { stdio: ["ignore", "ignore", "inherit"] });
+}
+
+/** The text of the user settings `options` ask for. */
+export function settingsOf(options: Pick<StartOptions, "settings" | "language">): string {
+  // Dotted, before every table: settings of a flow may have an `[appearance]` table only without this key.
+  return `appearance.language = "${options.language ?? "en"}"\n${options.settings ?? ""}`;
 }
 
 /** Starts the app as `options` say. */
@@ -208,7 +262,8 @@ export async function startApp(options: StartOptions): Promise<App> {
     dir = mkdtempSync(join(tmpdir(), "noesis-ui-"));
   }
   const project = options.project ? join(dir, "project") : null;
-  if (options.project && project) {
+  if (options.again) cpSync(options.again, dir, { recursive: true });
+  else if (options.project && project) {
     // Without the UI state a local run of the app left in the corpus (`.noesis/workspace.json`, ignored by git):
     // every flow starts from the default layout.
     cpSync(join(ROOT, "corpus", options.project), project, {
@@ -230,12 +285,12 @@ export async function startApp(options: StartOptions): Promise<App> {
     mkdirSync(join(dir, "profile", "data"), { recursive: true });
     writeFileSync(join(dir, "profile", "data", "user.json"), JSON.stringify(user));
   }
-  if (options.settings !== undefined) {
-    mkdirSync(join(dir, "profile"), { recursive: true });
-    writeFileSync(join(dir, "profile", "settings.toml"), options.settings);
-  }
+  mkdirSync(join(dir, "profile"), { recursive: true });
+  if (!options.again) writeFileSync(join(dir, "profile", "settings.toml"), settingsOf(options));
+  // The system speaks German (`driverEnv`).
+  speaks(options.language === undefined || options.language === "en" ? "en" : "de");
   try {
-    fillWebCache(dir);
+    if (!options.again) fillWebCache(dir);
   } catch (err) {
     rmSync(dir, { recursive: true, force: true });
     throw err;
@@ -244,10 +299,10 @@ export async function startApp(options: StartOptions): Promise<App> {
   // Values after `=`: msedgedriver puts `--` before every argument without one.
   const args = [`--profile=${join(dir, "profile")}`, `--window-size=${size.width}x${size.height}`];
   if (options.file && !project) throw new Error("`file` needs `project`");
+  if (options.missing) args.push(`--project=${join(dir, options.missing)}`);
   if (project) args.push(`--project=${options.file ? join(project, options.file) : project}`);
 
-  const port = await freePort();
-  const nativePort = await freePort();
+  const [port, nativePort] = await freePorts();
   const driver: ChildProcess = spawn(
     tauriDriver(),
     ["--port", String(port), "--native-port", String(nativePort), "--native-driver", nativeDriver()],
@@ -346,7 +401,7 @@ export async function withApp(options: StartOptions, use: (app: App) => Promise<
  *  first checks), else the welcome window. */
 async function ready(browser: WebdriverIO.Browser, withProject: boolean) {
   await switchTo(browser, withProject ? "main" : "welcome", { ms: 60_000 });
-  const marker = withProject ? '[role="tree"]' : '[role="dialog"][aria-label="Welcome"]';
+  const marker = withProject ? '[role="tree"]' : `[role="dialog"][aria-label="${say("welcome")}"]`;
   await browser.$(marker).waitForDisplayed({ timeout: 60_000, timeoutMsg: `the first window shows no ${marker}` });
   if (withProject) await idle(browser);
 }

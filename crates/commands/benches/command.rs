@@ -123,7 +123,7 @@ fn replacement(writer: &Writer, doc: DocId, annotated: bool) -> Option<(AxiomId,
 
 fn apply(writer: &mut Writer, label: &str, commands: Vec<Command>) {
     let tx = Transaction {
-        label: label.to_owned(),
+        label: label.into(),
         commands,
         expected: writer.revision(),
     };

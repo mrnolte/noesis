@@ -1,10 +1,12 @@
-<!-- Inline text editing with stable display geometry. Enter/blur commits; Escape cancels. External changes stay visible as a hint without replacing the draft. Unchanged Ctrl/Cmd+click follows the underlying reference. -->
+<!-- Inline text editing with stable display geometry. Enter/blur commits; Escape cancels. Whoever closes the field, saves or closes the window, what was typed goes to what the field was opened for; refused once the field is gone, the tab tells it. External changes stay visible as a hint without replacing the draft. Unchanged Ctrl/Cmd+click follows the underlying reference. -->
 <script lang="ts">
   import { composing } from "../shell/keys";
-  import { onDestroy, tick, untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import type { FieldError } from "../api/bindings";
-  import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
+  import type { SourceInput } from "../shell/session.svelte";
+  import { tab, type FieldText } from "../view/context";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let {
     editing = $bindable(false),
@@ -15,10 +17,11 @@
     multiline = false,
     label,
     placeholder = "",
-    oncommit,
+    onopen,
     oncancel,
     display,
     outside = false,
+    elsewhere = false,
     problem = null,
     wide = false,
     tools,
@@ -33,11 +36,13 @@
     multiline?: boolean;
     label: string;
     placeholder?: string;
-    /** Commits `text`; `moved` says whether the field holds another text by now, which an owner must not close. */
-    oncommit: (text: string, moved: () => boolean) => Promise<FieldError | null>;
+    /** The field opens: what its text is for from now on, whatever the row around it shows later. */
+    onopen: () => FieldText;
     oncancel?: () => void;
     display?: Snippet;
     outside?: boolean;
+    /** What the field was opened for changed elsewhere or is gone. */
+    elsewhere?: boolean;
     /** An error to show from the start of editing (a change elsewhere in the row needs another text); Enter commits
      *  even an unchanged text then. */
     problem?: FieldError | null;
@@ -55,45 +60,161 @@
   let ghost: HTMLSpanElement | undefined = $state();
   let start = $state("");
   let error: FieldError | null = $state(null);
-  /** One ticket per editing session: a commit's answer acts only on the session it was made in. */
-  const sessions = new Requests();
-  let session: Ticket = sessions.next();
-  /** A commit of the current session waits for its answer. */
-  let busy = false;
+  const ctx = tab();
+  /** One editing of the field, from its opening until its last answer, which can come after it closed. */
+  interface Session {
+    of: FieldText;
+    label: string;
+    /** The element with the text; `null` once the field closed. */
+    box: HTMLElement | null;
+    /** The text when the field closed. */
+    typed: string;
+    /** The commit under way. */
+    busy: Promise<void> | null;
+    /** The text was typed on while the commit was under way, and the field left: it goes out after that. */
+    again: boolean;
+    /** The text the core refused, and why. */
+    refused: { text: string; error: FieldError } | null;
+    /** Nothing is left to do: taken, unchanged, given up with Escape, or told. */
+    done: boolean;
+    input: SourceInput | null;
+  }
+  let session: Session | null = null;
   /** The core took a commit, whose text the owner has not brought yet: the next one is no change from elsewhere. */
   let awaited = $state(false);
-  let cancelled = false;
   /** Where the click that started editing was, for the caret. */
   let clickAt: { x: number; y: number } | null = null;
 
+  const textOf = (node: HTMLElement): string => node.textContent ?? "";
   // The text the core had when editing started; a newer one means the row changed elsewhere.
-  const changedElsewhere = $derived(editing && !awaited && text !== start);
+  const changedElsewhere = $derived(editing && !awaited && (text !== start || elsewhere));
 
+  // The binding can tell of the same state again.
+  const open = $derived(editing);
   $effect(() => {
-    if (editing && box && box.dataset.started !== "1") {
-      box.dataset.started = "1";
-      session = sessions.next();
-      busy = false;
-      awaited = false;
-      start = text;
-      box.textContent = text;
-      error = problem;
-      cancelled = false;
-      box.focus();
-      const at = clickAt;
-      clickAt = null;
-      const selection = window.getSelection();
-      if (at && caretAt(box, at.x, at.y)) {
-
-      } else if (selection && box.firstChild) {
-        const range = document.createRange();
-        range.selectNodeContents(box);
-        range.collapse(false);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-    }
+    if (!open || !box) return;
+    const held = box;
+    const mine = untrack(() => started(held));
+    return () => closed(mine);
   });
+
+  function started(held: HTMLElement): Session {
+    const mine: Session = { of: onopen(), label, box: held, typed: "", busy: null, again: false, refused: null, done: false, input: null };
+    session = mine;
+    awaited = false;
+    start = text;
+    held.textContent = text;
+    error = problem;
+    hold(mine);
+    held.focus();
+    const at = clickAt;
+    clickAt = null;
+    const selection = window.getSelection();
+    if (!(at && caretAt(held, at.x, at.y)) && selection && held.firstChild) {
+      const range = document.createRange();
+      range.selectNodeContents(held);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    return mine;
+  }
+
+  /** The field of `mine` closed, by itself or because its owner, another field or the tab closed it: a text that did
+   *  not go out yet goes now, and one refused is told, as no field shows it any more. */
+  function closed(mine: Session) {
+    if (mine.box === null) return;
+    const changed = dirty(mine);
+    mine.typed = textOf(mine.box);
+    mine.box = null;
+    if (session === mine) session = null;
+    if (mine.done) over(mine);
+    // The commit under way goes on with the text.
+    else if (mine.busy !== null) return;
+    else if (!changed || mine.of.part) over(mine);
+    else if (mine.refused?.text === mine.typed) tell(mine, mine.refused.error);
+    else run(mine, rest(mine, null));
+  }
+
+  /** The text typed into the closed field of `mine` after `sent` went out goes out too. */
+  async function rest(mine: Session, sent: string | null) {
+    if (mine.done) return;
+    if (mine.typed !== sent) {
+      const result = await mine.of.commit(mine.typed, () => false);
+      mine.refused = result === null ? null : { text: mine.typed, error: result };
+    }
+    if (mine.done) return;
+    if (mine.refused !== null) tell(mine, mine.refused.error);
+    else over(mine);
+  }
+
+  function tell(mine: Session, why: FieldError) {
+    over(mine);
+    ctx?.refused(mine.label, mine.typed, why);
+  }
+
+  function over(mine: Session) {
+    mine.done = true;
+    if (mine.input) ctx?.ws.session.inputs.delete(mine.input);
+    mine.input = null;
+  }
+
+  function run(mine: Session, work: Promise<void>) {
+    mine.busy = work.finally(() => {
+      mine.busy = null;
+      if (mine.again && session === mine) commit();
+      mine.again = false;
+    });
+  }
+
+  /** Whether the open field of `mine` holds a text that is not the one it started with. */
+  const dirty = (mine: Session): boolean => mine.box !== null && textOf(mine.box) !== untrack(() => start);
+
+  /** Saving and closing know of what is typed and not in the model: they send it first. */
+  function hold(mine: Session) {
+    const { doc } = mine.of;
+    if (!ctx || doc === null) return;
+    let mark = {};
+    let marked: string | null = null;
+    /** The core does not have the text, and sending it again does not help. */
+    const untaken = () => {
+      if (mine.done || mine.box === null) return false;
+      return dirty(mine) ? mine.of.part === true || mine.refused?.text === textOf(mine.box) : mine.of.begun === true;
+    };
+    mine.input = {
+      doc,
+      // It is at no version of a source text.
+      base: 0,
+      get inputMark() {
+        const now = mine.box ? textOf(mine.box) : mine.typed;
+        if (now !== marked) mark = {};
+        marked = now;
+        return mark;
+      },
+      holdsUntaken: () => mine.busy === null && untaken(),
+      hasPending: () => mine.busy !== null || (!mine.done && dirty(mine) && !untaken()),
+      drained: () => mine.busy === null && (mine.done || !dirty(mine)),
+      async settle(retry = true) {
+        let again = retry;
+        while (!mine.done) {
+          if (mine.busy !== null) {
+            await mine.busy;
+            continue;
+          }
+          if (mine.box === null || !dirty(mine) || mine.of.part) return;
+          if (mine.refused?.text === textOf(mine.box)) {
+            if (!again) return;
+            again = false;
+          }
+          commit();
+        }
+      },
+      end: () => {
+        mine.done = true;
+      },
+    };
+    ctx.ws.session.inputs.add(mine.input);
+  }
 
   $effect(() => {
     const now = text;
@@ -152,57 +273,56 @@
     hit.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: event.ctrlKey, metaKey: event.metaKey }));
   }
 
-  // Editing ended (here or by the owner): a commit still under way no longer acts on the field.
-  $effect(() => {
-    if (!editing) sessions.drop();
-  });
-  onDestroy(() => sessions.end());
-
-  async function commit() {
-    if (busy || !box) return;
-    const draft = box.textContent ?? "";
+  /** Sends the text of the open field, unless an earlier one waits for its answer: then it goes out after that. */
+  function commit() {
+    const mine = session;
+    if (mine === null || mine.busy !== null || mine.box === null) return;
+    const draft = textOf(mine.box);
     if (draft === start && !changedElsewhere && problem === null && !fresh) {
+      mine.done = true;
       editing = false;
       return;
     }
-    const ticket = session;
-    const moved = () => ticket.current && (box?.textContent ?? "") !== draft;
-    busy = true;
-    // Typed on while the answer was out, and the field left since: that text goes out too.
-    let again = false;
-    try {
-      const result = await oncommit(draft, moved);
-      if (!ticket.current) return;
-      if (moved()) {
-        // The answer is about another text: the field keeps the newer one, without the error of the older.
-        error = null;
-        // What was taken is what the field starts from now, also before the owner brings it.
-        if (result === null) {
-          awaited = text === start;
-          start = awaited ? draft : text;
-        }
-        again = box !== document.activeElement;
-        return;
-      }
-      error = result;
-      if (result === null) editing = false;
-      else {
-        await tick();
-        if (ticket.current) box?.focus();
-      }
-    } finally {
-      if (ticket.current) busy = false;
-      if (again) void commit();
+    run(mine, send(mine, draft));
+  }
+
+  async function send(mine: Session, draft: string) {
+    const moved = () => mine.box !== null && textOf(mine.box) !== draft;
+    const result = await mine.of.commit(draft, moved);
+    mine.refused = result === null ? null : { text: draft, error: result };
+    if (mine.box === null) {
+      await rest(mine, draft);
+      return;
     }
+    if (moved()) {
+      // The answer is about another text: the field keeps the newer one, without the error of the older.
+      error = null;
+      // What was taken is what the field starts from now, also before the owner brings it.
+      if (result === null) {
+        awaited = text === start;
+        start = awaited ? draft : text;
+      }
+      mine.again = mine.box !== document.activeElement;
+      return;
+    }
+    error = result;
+    if (result === null) {
+      mine.done = true;
+      editing = false;
+      return;
+    }
+    await tick();
+    mine.box?.focus();
   }
 
   /** The error goes: what it was about changed (another value type). */
   export function clearError() {
     error = null;
+    if (session) session.refused = null;
   }
 
   function cancel() {
-    cancelled = true;
+    if (session) session.done = true;
     error = null;
     editing = false;
     oncancel?.();
@@ -216,18 +336,18 @@
       cancel();
     } else if (event.key === "Enter" && !(event.shiftKey && (markdown || multiline))) {
       event.preventDefault();
-      void commit();
+      commit();
     }
   }
 
   function onblur() {
-    if (cancelled || !editing) return;
+    if (!session || session.done || !editing) return;
     // Leaving a field of a new row as it started ends editing only.
     if (fresh && (box?.textContent ?? "") === start && problem === null) {
       editing = false;
       return;
     }
-    void commit();
+    commit();
   }
 
   /** Wraps the selection in `mark` (the Markdown bar). */
@@ -255,10 +375,10 @@
 <span class="fbw" class:block={multiline || markdown || wide} style:--tools="{toolsWidth}px">
   {#if editing}
     {#if markdown}
-      <span class="ovl mdbar" role="toolbar" aria-label="Formatting">
-        <button type="button" class="ib sm" title="Bold" aria-label="Bold" onmousedown={(e) => e.preventDefault()} onclick={() => wrap("**")}>{@html icons.textBold}</button>
-        <button type="button" class="ib sm" title="Italic" aria-label="Italic" onmousedown={(e) => e.preventDefault()} onclick={() => wrap("*")}>{@html icons.textItalic}</button>
-        <button type="button" class="ib sm" title="Code" aria-label="Code" onmousedown={(e) => e.preventDefault()} onclick={() => wrap("`")}>{@html icons.code}</button>
+      <span class="ovl mdbar" role="toolbar" aria-label={t("field-formatting")}>
+        <button type="button" class="ib sm" title={t("field-bold")} aria-label={t("field-bold")} onmousedown={(e) => e.preventDefault()} onclick={() => wrap("**")}>{@html icons.textBold}</button>
+        <button type="button" class="ib sm" title={t("field-italic")} aria-label={t("field-italic")} onmousedown={(e) => e.preventDefault()} onclick={() => wrap("*")}>{@html icons.textItalic}</button>
+        <button type="button" class="ib sm" title={t("field-code")} aria-label={t("field-code")} onmousedown={(e) => e.preventDefault()} onclick={() => wrap("`")}>{@html icons.code}</button>
         <span class="mdl">Markdown</span>
       </span>
     {/if}
@@ -283,13 +403,13 @@
     {/if}
     <span class="ovl edhint" class:bad={error !== null || changedElsewhere || outside}>
       {#if error}
-        {error.message}
+        {worded(error.message)}
       {:else if outside}
-        Changed on Disk · Esc Takes the File
+        {t("field-changed-disk")}
       {:else if changedElsewhere}
-        Changed elsewhere · Enter Keeps Yours · Esc Takes the New Value
+        {t("field-changed")}
       {:else}
-        Enter Apply · Esc Cancel{markdown || multiline ? " · Shift+Enter New Line" : ""}
+        {markdown || multiline ? t("field-hint-lines") : t("field-hint")}
       {/if}
     </span>
   {:else}
@@ -300,7 +420,7 @@
       class:empty={text === "" && placeholder !== ""}
       onclick={begin}
       role={editable ? "button" : undefined}
-      aria-label={editable ? `Edit ${label}` : undefined}
+      aria-label={editable ? t("field-edit", { what: label }) : undefined}
       >{#if display}{@render display()}{:else if text === ""}{placeholder}{:else}{text}{/if}</span
     >
   {/if}
@@ -372,8 +492,8 @@
     color: var(--text-faint);
   }
   .fb.ed {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
+    border-color: var(--focus);
+    box-shadow: 0 0 0 1px var(--focus);
     background: var(--bg-edit);
     min-width: 120px;
   }
@@ -390,8 +510,8 @@
     color: var(--text-faint);
   }
   .fb.ed.err {
-    border-color: var(--squiggle-error);
-    box-shadow: 0 0 0 1px var(--squiggle-error);
+    border-color: var(--error);
+    box-shadow: 0 0 0 1px var(--error);
   }
   .ovl {
     position: absolute;

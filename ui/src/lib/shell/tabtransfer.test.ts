@@ -5,6 +5,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { dragging } from "../drag/drag.svelte";
+import { worded } from "../i18n/i18n.svelte";
 import EditorArea from "./EditorArea.svelte";
 import { ProjectSession } from "./session.svelte";
 import TabBar from "./TabBar.svelte";
@@ -182,7 +183,7 @@ describe("moving a tab to another window", () => {
     await until(() => w.notifications.list.length === 1);
     expect(w.tab("file:/p/notes.md")).toBeDefined();
     expect(w.texts.get("/p/notes.md")?.text).toBe("typed more");
-    expect(w.notifications.list[0].text).toContain("notes.md");
+    expect(worded(w.notifications.list[0].text)).toContain("notes.md");
   });
 
   it("a_text_saved_while_its_tab_moved_does_not_keep_the_tab", async () => {

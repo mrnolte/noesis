@@ -55,7 +55,7 @@ pub async fn delete_files(
     windows: State<'_, Windows>,
     paths: Vec<String>,
     key: String,
-) -> Result<String, ErrorDto> {
+) -> Result<api::Message, ErrorDto> {
     blocking(&windows, &window, move |core| {
         core.delete_files(&paths, &key)
     })
@@ -84,6 +84,21 @@ pub async fn paths_below(
 ) -> Result<Vec<bool>, ErrorDto> {
     blocking(&windows, &window, move |core| {
         core.paths_below(&paths, &roots)
+    })
+    .await
+}
+
+/// For each of `entries` of the option `key`, a list that names files, whether it names an ontology file of the project.
+#[tauri::command]
+#[specta::specta]
+pub async fn entries_with_file(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    key: String,
+    entries: Vec<String>,
+) -> Result<Vec<bool>, ErrorDto> {
+    blocking(&windows, &window, move |core| {
+        core.entries_with_file(&key, &entries)
     })
     .await
 }

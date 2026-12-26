@@ -1,12 +1,13 @@
 //! Rule switches and severities from the project settings. The findings
 //! do not depend on the settings: switching a rule only filters, nothing is computed again.
 
-use analysis::{Group, RULES, RuleInfo};
+use analysis::{Group, RULES};
 use serde::Serialize;
 use settings::{DiagnosticSettings, RuleSetting};
 use specta::Type;
 
 use crate::diagnostic::Severity;
+use crate::message::{Message, msg};
 
 /// The effective severity of `rule` under `settings`; `None` if it is off. Rules the catalog does not know are on
 /// with `default`.
@@ -36,19 +37,17 @@ pub(crate) fn effective(
 
 /// The problems of the settings files in `settings`, as problems of their files.
 pub(crate) fn problems(settings: &settings::Settings) -> Vec<crate::diagnostic::Diagnostic> {
-    use crate::diagnostic::{Diagnostic, Location, RichText, rules};
+    use crate::diagnostic::{Diagnostic, Location, rules};
     settings
         .problems()
         .map(|problem| {
             let (rule, detail) = match problem.kind {
-                settings::ProblemKind::Invalid => (
-                    rules::SETTINGS_INVALID,
-                    "The value does not count: the one of the layer before, or the default, does.",
-                ),
-                settings::ProblemKind::Unknown => (
-                    rules::SETTINGS_UNKNOWN,
-                    "Noesis leaves it as it is and does not use it.",
-                ),
+                settings::ProblemKind::Invalid => {
+                    (rules::SETTINGS_INVALID, msg!("detail-setting-invalid"))
+                }
+                settings::ProblemKind::Unknown => {
+                    (rules::SETTINGS_UNKNOWN, msg!("detail-setting-unknown"))
+                }
             };
             let severity =
                 analysis::rule_info(rule).map_or(Severity::Warning, |r| r.severity.into());
@@ -66,67 +65,65 @@ pub(crate) fn problems(settings: &settings::Settings) -> Vec<crate::diagnostic::
                 rule,
                 severity,
                 location,
-                RichText::new().text(problem.message.clone()),
-                RichText::new().text(detail),
+                crate::refusal::wrong_setting(&problem.wrong),
+                Some(detail),
             )
         })
         .collect()
 }
 
-/// A rule as the settings page shows it.
+/// A group of rules as the settings dialog and the website show it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct RuleGroupDto {
+    /// The key in the settings, e.g. `imports`.
+    pub id: String,
+    /// Its title.
+    pub title: Message,
+    /// Whether settings can turn it and its rules off: a refused change always says why.
+    pub switchable: bool,
+    /// Its rules.
+    pub rules: Vec<RuleDto>,
+}
+
+/// A rule as the settings dialog and the website show it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct RuleDto {
     /// The id, e.g. `import.unused`.
     pub id: String,
-    /// The group key, e.g. `imports`.
-    pub group: String,
-    /// The title of the group.
-    pub group_title: String,
-    /// Whether the group is on.
-    pub group_enabled: bool,
     /// A short title.
-    pub title: String,
+    pub title: Message,
     /// What the rule finds.
-    pub description: String,
+    pub description: Message,
+    /// Why a finding is a problem, where the title and the description do not say it.
+    pub why: Option<Message>,
     /// The pitfall of the OOPS! catalog, e.g. `P06`.
     pub pitfall: Option<String>,
     /// The severity without settings.
-    pub default_severity: Severity,
-    /// Whether the rule is on (its group aside).
-    pub enabled: bool,
-    /// The severity it has when on.
     pub severity: Severity,
 }
 
-/// Every rule with what `settings` say, in the order of the settings page.
-pub fn rules(settings: &DiagnosticSettings) -> Vec<RuleDto> {
-    RULES.iter().map(|rule| dto(rule, settings)).collect()
-}
-
-fn dto(rule: &RuleInfo, settings: &DiagnosticSettings) -> RuleDto {
-    let default: Severity = rule.severity.into();
-    let (enabled, severity) = match settings.rules.get(rule.id) {
-        Some(RuleSetting::Enabled(on)) => (*on, default),
-        Some(RuleSetting::Severity(name)) => (
-            true,
-            analysis::Severity::from_name(name)
-                .map(Severity::from)
-                .unwrap_or(default),
-        ),
-        None => (true, default),
-    };
-    RuleDto {
-        id: rule.id.to_owned(),
-        group: rule.group.key().to_owned(),
-        group_title: rule.group.title().to_owned(),
-        group_enabled: settings.groups.get(rule.group.key()) != Some(&false),
-        title: rule.title.to_owned(),
-        description: rule.description.to_owned(),
-        pitfall: rule.pitfall.map(str::to_owned),
-        default_severity: default,
-        enabled,
-        severity,
-    }
+/// Every rule by its group, in the order of the settings page.
+pub fn rule_catalog() -> Vec<RuleGroupDto> {
+    Group::ALL
+        .into_iter()
+        .map(|group| RuleGroupDto {
+            id: group.key().to_owned(),
+            title: Message::new(format!("rule-group-{}", group.key()), []),
+            switchable: group != Group::Commands,
+            rules: RULES
+                .iter()
+                .filter(|rule| rule.group == group)
+                .map(|rule| RuleDto {
+                    id: rule.id.to_owned(),
+                    title: super::rule_words::title(rule.id),
+                    description: super::rule_words::description(rule.id),
+                    why: super::rule_words::why(rule),
+                    pitfall: rule.pitfall.map(str::to_owned),
+                    severity: rule.severity.into(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// Whether `key` names a group.
@@ -162,11 +159,24 @@ mod tests {
             effective(&settings, "modeling.class-cycle", Severity::Info),
             None
         );
-        assert!(
-            rules(&settings)
-                .iter()
-                .all(|r| r.group != "modeling" || !r.group_enabled)
-        );
         assert!(is_group("modeling"));
+    }
+
+    #[test]
+    fn every_rule_that_can_be_switched_is_on_the_page() {
+        let catalog = rule_catalog();
+        let mut listed: Vec<&str> = catalog
+            .iter()
+            .flat_map(|group| &group.rules)
+            .map(|rule| rule.id.as_str())
+            .collect();
+        listed.sort_unstable();
+        let mut every: Vec<&str> = RULES.iter().map(|rule| rule.id).collect();
+        every.sort_unstable();
+        assert_eq!(listed, every);
+        for group in &catalog {
+            assert!(is_group(&group.id) && !group.rules.is_empty(), "{group:?}");
+            assert_eq!(group.switchable, group.id != "commands");
+        }
     }
 }

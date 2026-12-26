@@ -9,6 +9,7 @@
   import type { TabProblems } from "../problems/problems.svelte";
   import { everything, filters, scopeLabel } from "../shell/scope";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     ws,
@@ -25,22 +26,22 @@
   const label = $derived(scopeLabel(setting, (doc) => ws.ontologyName(doc)));
 </script>
 
-<div class="tools" role="toolbar" aria-label="View Tools">
+<div class="tools" role="toolbar" aria-label={t("view-tools")}>
   {#if filtered}
     <FilterChip
       {label}
-      detail={hidden > 0 ? `${hidden} Hidden` : ""}
-      title="Only Axioms Held by {label}{hidden > 0 ? ` · ${hidden} Hidden` : ''} · Click to Change"
+      detail={hidden > 0 ? t("hidden-count", { count: hidden }) : ""}
+      title={hidden > 0 ? t("view-only-held-hidden", { name: label, count: hidden }) : t("view-only-held", { name: label })}
       entries={ws.axiomFilterMenu(tab.id)}
       onclear={() => ws.setTabScope(tab.id, everything())}
     />
   {/if}
   <ProblemPills {problems} {onjump} {onstep} onmore={() => ws.showProblems()} />
-  <span class="part" role="group" aria-label="Folding">
-    <button type="button" class="ib sm" title="Expand All" aria-label="Expand All" onclick={() => ws.views.get(tab.id)?.foldAll(true)}
+  <span class="part" role="group" aria-label={t("view-folding")}>
+    <button type="button" class="ib sm" title={t("action-expand-all")} aria-label={t("action-expand-all")} onclick={() => ws.views.get(tab.id)?.foldAll(true)}
       >{@html icons.expandAll}</button
     >
-    <button type="button" class="ib sm" title="Collapse All" aria-label="Collapse All" onclick={() => ws.views.get(tab.id)?.foldAll(false)}
+    <button type="button" class="ib sm" title={t("action-collapse-all")} aria-label={t("action-collapse-all")} onclick={() => ws.views.get(tab.id)?.foldAll(false)}
       >{@html icons.collapseAll}</button
     >
   </span>

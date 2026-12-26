@@ -4,7 +4,7 @@ import { Selection } from "../select/selection.svelte";
 import type { Workspace } from "../shell/workspace.svelte";
 import { flatten, folding, type Item } from "./flatten";
 import { prefixSelectable, selectable } from "./keys.svelte";
-import { NOUNS, nounOf, rowNoun, type MenuAction, type MenuTarget } from "./menus";
+import { nounOf, rowNoun, type MenuAction, type MenuTarget } from "./menus";
 import { arrangeOntology } from "./model";
 import { menuTargets, referenceOf, runMenu, tabTarget, type MenuHost, type MenuView } from "./targets";
 
@@ -20,7 +20,7 @@ function viewOf(items: Item[], selection = new Selection()): MenuView {
     rowInfo: () => undefined,
     orderFor: () => null,
     selection,
-    selectionTarget: (): MenuTarget => ({ type: "selection", keys: [...selection.keys], count: selection.size, editable: 0, noun: NOUNS.axiom }),
+    selectionTarget: (): MenuTarget => ({ type: "selection", keys: [...selection.keys], count: selection.size, editable: 0, noun: "axiom" }),
   };
 }
 
@@ -119,11 +119,11 @@ describe("names of rows", () => {
     const axiom = { gca: false, annotation: false };
     const annotation = { gca: false, annotation: true };
     const gca = { gca: true, annotation: false };
-    expect(nounOf([gca, gca])).toBe(NOUNS.gca);
-    expect(nounOf([annotation, annotation])).toBe(NOUNS.annotation);
-    expect(nounOf([gca, annotation])).toBe(NOUNS.axiom);
-    expect(nounOf([axiom])).toBe(NOUNS.axiom);
-    expect(nounOf([])).toBe(NOUNS.axiom);
-    expect(rowNoun(gca)).toBe(NOUNS.gca);
+    expect(nounOf([gca, gca])).toBe("gca");
+    expect(nounOf([annotation, annotation])).toBe("annotation");
+    expect(nounOf([gca, annotation])).toBe("axiom");
+    expect(nounOf([axiom])).toBe("axiom");
+    expect(nounOf([])).toBe("axiom");
+    expect(rowNoun(gca)).toBe("gca");
   });
 });

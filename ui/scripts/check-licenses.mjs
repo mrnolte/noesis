@@ -1,16 +1,17 @@
-// License check of the UI packages, the counterpart of `cargo deny`: licenses compatible with GPL-3.0-or-later.
+// License check of the npm packages, the counterpart of `cargo deny`: licenses compatible with GPL-3.0-or-later.
 //
-// Reads `pnpm licenses list --json` for all installed packages, development tools included, and fails when a
-// package has a license outside the allow list, or when a bundled package (`dependencies` in package.json) is
-// missing from NOTICE. Run with `pnpm licenses:check` after `pnpm install`.
+// `node ui/scripts/check-licenses.mjs [folder]` (`ui` unless given, or `site`) reads `pnpm licenses list --json` for all
+// packages installed there, development tools included, and fails when a package has a license outside the allow list, or
+// when a bundled package (`dependencies` in package.json) is missing from NOTICE. Run with `pnpm licenses:check` after
+// `pnpm install`.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isEntry } from "./entry.mjs";
 
-const ui = join(dirname(fileURLToPath(import.meta.url)), "..");
-const root = join(ui, "..");
+const root = join(fileURLToPath(import.meta.url), "..", "..", "..");
 
 // Permissive licenses compatible with GPL-3.0-or-later, allowed for every package.
 const ALLOW = new Set(["MIT", "MIT-0", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0"]);
@@ -22,9 +23,14 @@ const EXCEPTIONS = {
   "@fontsource/jetbrains-mono": ["OFL-1.1"],
   // CSS transformer of Vite; build tool only, not bundled.
   lightningcss: ["MPL-2.0"],
+  // Checks of the text in the component scenes; test tool only, not bundled.
+  "axe-core": ["MPL-2.0"],
   // Cache of build and test tools; not bundled.
   "lru-cache": ["BlueOak-1.0.0"],
-  // CSS data of the test DOM (jsdom); not bundled.
+  // Path helper and XML reader of Astro, which builds the website; not in its pages.
+  "common-ancestor-path": ["BlueOak-1.0.0"],
+  sax: ["BlueOak-1.0.0"],
+  // CSS data of the test DOM (jsdom) and of Astro; not bundled.
   "mdn-data": ["CC0-1.0"],
   // File search of WebdriverIO, the client of the UI flows; test tool only, not bundled.
   glob: ["BlueOak-1.0.0"],
@@ -59,9 +65,10 @@ function allowed(name, license) {
   return alternatives(license).some((alternative) => ALLOW.has(alternative) || extra.includes(alternative));
 }
 
-function installedPackages() {
+/** The packages installed in `folder`, with their licenses. */
+function installedPackages(folder) {
   // Through the shell, so that `pnpm.cmd` is found on Windows; the command has no variable parts.
-  const result = spawnSync("pnpm licenses list --json", { cwd: ui, encoding: "utf8", shell: true });
+  const result = spawnSync("pnpm licenses list --json", { cwd: folder, encoding: "utf8", shell: true });
   if (result.status !== 0) {
     throw new Error(`pnpm licenses list failed:\n${result.stderr}`);
   }
@@ -83,24 +90,23 @@ function names(text, name) {
   return new RegExp(`(^|[^\\w-])${escaped}($|[^\\w-])`).test(text);
 }
 
-const problems = [];
-const packages = installedPackages();
-for (const { name, versions, license } of packages) {
-  if (!allowed(name, license)) {
-    problems.push(`${name}@${versions.join(",")}: license ${license} is not allowed`);
-  }
+/** What is wrong with `packages`, those installed for `manifest` (its package.json), and with `notice` (NOTICE). */
+export function licenseProblems(packages, manifest, notice) {
+  const problems = packages
+    .filter(({ name, license }) => !allowed(name, license))
+    .map(({ name, versions, license }) => `${name}@${versions.join(",")}: license ${license} is not allowed`);
+  const unnamed = Object.keys(manifest.dependencies ?? {}).filter((name) => !names(notice, name));
+  return [...problems, ...unnamed.map((name) => `${name} is bundled (dependencies) but not named in NOTICE`)];
 }
 
-const notice = readFileSync(join(root, "NOTICE"), "utf8");
-const manifest = JSON.parse(readFileSync(join(ui, "package.json"), "utf8"));
-for (const name of Object.keys(manifest.dependencies ?? {})) {
-  if (!names(notice, name)) {
-    problems.push(`${name} is bundled (dependencies) but not named in NOTICE`);
+if (isEntry(import.meta.url)) {
+  const folder = join(root, process.argv[2] ?? "ui");
+  const packages = installedPackages(folder);
+  const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+  const problems = licenseProblems(packages, manifest, readFileSync(join(root, "NOTICE"), "utf8"));
+  if (problems.length > 0) {
+    console.error(`License check failed:\n  ${problems.join("\n  ")}`);
+    process.exit(1);
   }
+  console.log(`licenses ok: ${packages.length} packages`);
 }
-
-if (problems.length > 0) {
-  console.error(`License check failed:\n  ${problems.join("\n  ")}`);
-  process.exit(1);
-}
-console.log(`licenses ok: ${packages.length} packages`);

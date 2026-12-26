@@ -10,6 +10,7 @@ use specta::Type;
 use syntax::Sources;
 
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto, TaskEventDto};
+use crate::message::Message;
 use crate::source::InputRef;
 
 /// An event of the core.
@@ -45,19 +46,23 @@ pub enum Event {
     ProvisionalColors(ProvisionalColors),
     /// Ontologies moved on disk, and the settings entries that name them followed, or could not.
     EntriesFollowed(EntriesFollowed),
-    /// The value of options changed: set here, in another window or in a settings file on disk.
+    /// Options changed, in effect or on a layer: set here, in another window or in a settings file on disk.
     SettingsChanged(SettingsChanged),
 }
 
-/// Options whose value changed.
+/// Options that changed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct SettingsChanged {
-    /// Their keys, in the order of the schema.
+    /// The keys of those whose value in effect changed, in the order of the schema.
     pub keys: Vec<String>,
+    /// The keys of those that differ on a layer: in the value set there, in what is wrong with it, or in whether the
+    /// layer can be changed. A value a later layer overrides changes only here.
+    pub layers: Vec<String>,
 }
 
-/// The settings entries (language targets, exclusions, suppressions) that name moved files were written to name the
-/// new places, without an undo step; `token` takes it back ([`Core::undo_followed`](crate::Core::undo_followed)).
+/// The settings entries (language targets, exclusions, suppressions, what new entities get by ontology) that name moved
+/// files were written to name the new places, without an undo step; `token` takes it back
+/// ([`Core::undo_followed`](crate::Core::undo_followed)).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct EntriesFollowed {
     /// Names this report, unique for the process: a window that hears it again shows it once.
@@ -67,7 +72,7 @@ pub struct EntriesFollowed {
     /// The moves.
     pub moves: Vec<MovedFile>,
     /// Why the entries could not follow; they name the old places then.
-    pub error: Option<String>,
+    pub error: Option<Message>,
 }
 
 /// A file that moved.
@@ -162,7 +167,7 @@ pub struct ModelChanged {
     pub revision: RevisionDto,
     /// The label of the transaction or undo step; „Open <folder>“ for loading, „Close <folder>“ for closing,
     /// „External Change“ for files changed on disk.
-    pub label: String,
+    pub label: Message,
     /// The documents with changed content.
     pub changed_docs: Vec<DocIdDto>,
     /// The IRIs in the components before and after the change, sorted; empty when documents are added, which
@@ -187,7 +192,8 @@ pub struct ModelChanged {
     pub documents_removed: Vec<DocIdDto>,
     /// Documents whose files were renamed, are gone or there again, or whose lock changed.
     pub documents_moved: Vec<DocIdDto>,
-    /// Documents whose undo steps went because their files changed on disk: the UI shows it.
+    /// Documents whose undo steps went because their files changed on disk, or because a step changed a document that
+    /// left the project too: the UI shows it.
     pub undo_forgotten: Vec<DocIdDto>,
     /// The axioms whose rows changed: the UI patches only these.
     pub axioms: AxiomChanges,
@@ -222,7 +228,7 @@ pub struct PrefixRef {
 impl ModelChanged {
     /// The event of `changed`, which led from `before` to `after` under `label`.
     pub(crate) fn new(
-        label: &str,
+        label: Message,
         changed: &ChangeSet,
         (before, before_sources): (&Snapshot, &Sources),
         (after, after_sources): (&Snapshot, &Sources),
@@ -295,7 +301,7 @@ impl ModelChanged {
         let ids = |set: &BTreeSet<AxiomId>| set.iter().copied().map(AxiomIdDto::from).collect();
         ModelChanged {
             revision: after.revision().into(),
-            label: label.to_owned(),
+            label,
             changed_docs: docs(&changed.documents()),
             changed_iris: iris.into_iter().collect(),
             headers: docs(&changed.headers),

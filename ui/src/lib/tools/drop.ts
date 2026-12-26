@@ -3,6 +3,7 @@
 
 import { outside, type DropTarget, type Point, type Rect } from "../drag/drag.svelte";
 import { SLOTS, type Box, type Slot, type ToolId, type ToolLayout } from "./layout.svelte";
+import { t, worded } from "../i18n/i18n.svelte";
 
 /** What a drop does to the tool window; on a stripe it goes right before the button `before` (`null`: at the end of
  *  its slot). */
@@ -35,7 +36,8 @@ function inside(rect: Rect, p: { x: number; y: number }): boolean {
 }
 
 function label(slot: Slot): string {
-  return SLOTS.find(([s]) => s === slot)?.[1] ?? slot;
+  const name = SLOTS.find(([s]) => s === slot)?.[1];
+  return name ? worded(name) : slot;
 }
 
 /** Whether another tool window than `id` takes room in `slot`. */
@@ -94,7 +96,7 @@ function stripeTarget(point: Point, stripe: Rect, slots: Slot[], geo: WorkGeomet
 /** Where tool window `id` lands when released at `point`; `null` where it cannot (title bar, status bar). */
 export function toolTarget(point: Point, geo: WorkGeometry, layout: ToolLayout, id: ToolId): DropTarget<ToolDrop> | null {
   if (outside(point, geo.width, geo.height)) {
-    return { value: { type: "window", x: point.screenX, y: point.screenY }, label: "Open in Window", preview: null };
+    return { value: { type: "window", x: point.screenX, y: point.screenY }, label: t("drop-tool-window"), preview: null };
   }
   for (const [rect, slots] of [
     [geo.left, ["lt", "lb", "bl"]],
@@ -115,7 +117,7 @@ export function toolTarget(point: Point, geo: WorkGeometry, layout: ToolLayout, 
   const x = Math.max(0, Math.min(c.w - size.w, point.x - c.x - 40));
   const y = Math.max(0, Math.min(c.h - size.h, point.y - c.y - 12));
   const box: Box = { x, y, w: size.w, h: size.h };
-  return { value: { type: "float", box }, label: "Float", preview: { x: c.x + x, y: c.y + y, w: size.w, h: size.h } };
+  return { value: { type: "float", box }, label: t("mode-float"), preview: { x: c.x + x, y: c.y + y, w: size.w, h: size.h } };
 }
 
 /** Applies a drop to the layout: docked pinned in a slot (as „Move To“), floating, or in a window of its own. */

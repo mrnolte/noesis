@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isComplete } from "../ui/scripts/build-inputs.mjs";
+import { isEntry } from "../ui/scripts/entry.mjs";
 
 /** Files that make every Rust test relevant: the workspace, the toolchain, the tool settings and the test corpus. */
 const WHOLE_WORKSPACE = [
@@ -17,10 +18,13 @@ const WHOLE_WORKSPACE = [
   /^\.?(clippy|rustfmt)\.toml$/,
   /^corpus\//,
 ];
-/** Files outside a package that the tests of a package read: the generated bindings, the license notices. */
+/** Files outside a package that the tests of a package read: the generated bindings, the license notices, the words, the
+ *  generated pages of the website. */
 const READ_BY = [
   [/^ui\/src\/lib\/api\/bindings\.ts$/, "app"],
   [/^(NOTICE|LICENSE)$/, "api"],
+  [/^locales\//, "api"],
+  [/^site\/src\/(problems\.json$|content\/docs\/(problems\/|reference\/settings\.md$))/, "api"],
 ];
 /** Where packages live: a path there that belongs to none (a package moved or removed) concerns the workspace. */
 const PACKAGE_DIRS = /^(crates|grammars)\//;
@@ -28,20 +32,31 @@ const PACKAGE_DIRS = /^(crates|grammars)\//;
 const DENY = [/(^|\/)Cargo\.toml$/, /^Cargo\.lock$/, /^deny\.toml$/];
 /** Files the tests of `ci/` read: the scripts, the UI build (its scripts, pages and configuration), the corpus download,
  *  the workflows, the recipes, the settings of Cargo and nextest, the UI sources whose rules they check (tokens, request
- *  tickets), and the Rust tests, whose ignored ones must run somewhere. */
+ *  tickets), the website with the notices, the icon and the scenes it goes by, and the Rust tests, whose ignored ones must
+ *  run somewhere. */
 const CI = [
   /^ci\//,
   /^ui\/scripts\//,
   /^ui\/src\//,
+  /^ui\/e2e\/scenes\//,
   /^ui\/[^/]+\.html$/,
   /^ui\/vite\.config\.ts$/,
   /^corpus\/fetch\.sh$/,
+  /^site\//,
+  /^NOTICE$/,
+  /^app\/icons\/Noesis\.svg$/,
   /^\.github\//,
   /^Justfile$/,
   /^\.cargo\/config\.toml$/,
   /^\.config\/nextest\.toml$/,
   /^(app|crates\/[^/]+)\/tests\//,
 ];
+
+/** What the website is built and checked with. */
+const SITE = [/^site\//, /^ci\/site-links\.mjs$/, /^ui\/scripts\/(check-licenses|entry)\.mjs$/, /^NOTICE$/];
+/** What the UI is built and checked with: itself, the words, the logo, the notices of its packages, and the pages of the
+ *  website, which its tests write or compare its links with. */
+const UI = [/^ui\//, /^locales\//, /^app\/icons\/Noesis\.svg$/, /^NOTICE$/, /^site\/src\/content\/docs\/.*\.md$/];
 
 /**
  * The steps for the changed `files` (paths relative to the repository, `/`-separated); `null` for files unknown,
@@ -61,6 +76,7 @@ export function stepsFor(files, packages, uiBuilt) {
       { recipe: "deny" },
       { recipe: "ui" },
       { recipe: "ci-test" },
+      { recipe: "site-check" },
     ];
   }
   const matches = (rules) => files.some((f) => rules.some((r) => r.test(f)));
@@ -80,7 +96,7 @@ export function stepsFor(files, packages, uiBuilt) {
     }
   }
   const rust = whole || changed.size > 0;
-  const ui = files.some((f) => f.startsWith("ui/"));
+  const ui = matches(UI);
   const steps = [{ recipe: "fmt" }];
   if (rust) {
     // The app embeds `ui/dist`; a built one serves until the UI changes.
@@ -107,6 +123,9 @@ export function stepsFor(files, packages, uiBuilt) {
   }
   if (matches(CI)) {
     steps.push({ recipe: "ci-test" });
+  }
+  if (matches(SITE)) {
+    steps.push({ recipe: "site-check" });
   }
   return steps;
 }
@@ -205,7 +224,7 @@ function branchPoint() {
   return upstream && git(["merge-base", "HEAD", upstream]).trim();
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntry(import.meta.url)) {
   const args = process.argv.slice(2);
   const at = args.indexOf("--base");
   const base = at >= 0 ? args[at + 1] : branchPoint();

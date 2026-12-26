@@ -5,26 +5,27 @@ import type { Workspace } from "../shell/workspace.svelte";
 import { defineAction } from "./action";
 import { type MoveContext, NOTHING_IN_FOCUS } from "./context";
 import { lastPlace } from "./place.svelte";
+import { msg, oneOf } from "../i18n/i18n.svelte";
 
 export const undo = defineAction<{ ws: Workspace }>({
   id: "edit.undo",
-  name: "Undo",
-  group: "Edit",
+  name: msg("action-undo"),
+  group: msg("menu-edit"),
   keys: ["Mod+Z"],
   scope: "app",
   inText: "skip",
-  enabled: (c) => (c.ws.undoState?.undo ? true : "Nothing to Undo"),
+  enabled: (c) => (c.ws.undoState?.undo ? true : msg("why-nothing-to-undo")),
   run: (c) => void c.ws.step("undo"),
 });
 
 export const redo = defineAction<{ ws: Workspace }>({
   id: "edit.redo",
-  name: "Redo",
-  group: "Edit",
+  name: msg("action-redo"),
+  group: msg("menu-edit"),
   keys: ["Mod+Y", "Mod+Shift+Z"],
   scope: "app",
   inText: "skip",
-  enabled: (c) => (c.ws.undoState?.redo ? true : "Nothing to Redo"),
+  enabled: (c) => (c.ws.undoState?.redo ? true : msg("why-nothing-to-redo")),
   run: (c) => void c.ws.step("redo"),
 });
 
@@ -33,8 +34,8 @@ const fixable = () => lastPlace()?.quickFixes?.enabled() ?? NOTHING_IN_FOCUS;
 
 export const quickFixes = defineAction<unknown>({
   id: "edit.quickFixes",
-  name: "Show Quick Fixes",
-  group: "Edit",
+  name: msg("action-quick-fixes"),
+  group: msg("menu-edit"),
   keys: ["Alt+Enter"],
   scope: "app",
   inText: "skip",
@@ -44,8 +45,8 @@ export const quickFixes = defineAction<unknown>({
 
 export const applyFirstFix = defineAction<unknown>({
   id: "edit.applyFirstFix",
-  name: "Apply First Quick Fix",
-  group: "Edit",
+  name: msg("action-first-fix"),
+  group: msg("menu-edit"),
   keys: ["Alt+Shift+Enter"],
   scope: "app",
   inText: "skip",
@@ -55,28 +56,24 @@ export const applyFirstFix = defineAction<unknown>({
 
 export const find = defineAction<unknown>({
   id: "edit.find",
-  name: "Find…",
-  group: "Edit",
+  name: msg("action-find"),
+  group: msg("menu-edit"),
   keys: ["Mod+F"],
   scope: "app",
   inText: "skip",
-  tip: "Filters the tool window that had the focus last",
-  enabled: () => (lastPlace()?.find ? true : "No Filterable Tool Window"),
+  tip: msg("tip-find"),
+  enabled: () => (lastPlace()?.find ? true : msg("why-nothing-to-filter")),
   run: () => lastPlace()?.find?.(),
 });
 
 /** Moves rows of axioms to another ontology: the selection, or the row in focus. */
 export const moveAxioms = defineAction<MoveContext>({
   id: "axioms.move",
-  name: "Move Axioms to Ontology…",
-  title: (c) => {
-    const { count, noun } = c.moving;
-    if (count === 1) return `Move ${noun.one} to Ontology…`;
-    return count > 1 ? `Move ${count} ${noun.many} to Ontology…` : `Move ${noun.many} to Ontology…`;
-  },
-  group: "Refactor",
+  name: msg("action-move-axioms"),
+  title: (c) => msg("action-move-rows", { count: c.moving.count, noun: oneOf(c.moving.noun) }),
+  group: msg("menu-refactor"),
   scope: "app",
   shown: (c) => c.moving.shown !== false,
-  enabled: (c) => (c.moving.count === 0 ? "Select Rows of Editable Axioms" : (c.moving.blocked ?? true)),
+  enabled: (c) => (c.moving.count === 0 ? msg("why-no-rows") : (c.moving.blocked ?? true)),
   run: (c) => c.moving.run(),
 });

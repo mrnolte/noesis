@@ -2,10 +2,13 @@
 <script lang="ts">
   import { composing } from "../shell/keys";
   import { untrack } from "svelte";
-  import { commands } from "../api/bindings";
+  import { commands, type Message } from "../api/bindings";
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
   import { checkedInput } from "../shell/checked.svelte";
+  import { alike, PROFILE_TITLES } from "./targets";
+  import { messageOf } from "../api/core";
   import { arrowFocus } from "../shell/keynav";
+  import { msg, t, worded } from "../i18n/i18n.svelte";
 
   let {
     heading,
@@ -24,16 +27,10 @@
     onclose: () => void;
   } = $props();
 
-  const PROFILES: { value: string; label: string }[] = [
-    { value: "DL", label: "OWL 2 DL" },
-    { value: "EL", label: "OWL 2 EL" },
-    { value: "QL", label: "OWL 2 QL" },
-    { value: "RL", label: "OWL 2 RL" },
-  ];
+  const PROFILES = Object.entries(PROFILE_TITLES).map(([value, label]) => ({ value, label }));
   const isProfile = (t: string) => PROFILES.some((p) => p.value === t);
 
   const nameIn = (targets: string[]) => targets.find((t) => !isProfile(t)) ?? "";
-  const alike = (a: string[], b: string[]) => a.length === b.length && a.every((t) => b.includes(t));
 
   /** The targets the choice was made on. */
   // svelte-ignore state_referenced_locally
@@ -45,16 +42,16 @@
   let changed = $state(false);
   let applying = $state(false);
   let panel: HTMLElement | undefined = $state();
-  type Read = { ok: true; name: string } | { ok: false; why: string };
+  type Read = { ok: true; name: string } | { ok: false; why: Message };
 
   async function readName(typed: string): Promise<Read> {
     try {
       const result = await commands.readLanguageTarget(typed);
       if (result.status !== "ok") return { ok: false, why: result.error.message };
-      if (isProfile(result.data)) return { ok: false, why: "A Profile: Check It Above" };
+      if (isProfile(result.data)) return { ok: false, why: msg("language-target-profile") };
       return { ok: true, name: result.data };
     } catch (err) {
-      return { ok: false, why: err instanceof Error ? err.message : String(err) };
+      return { ok: false, why: messageOf(err) };
     }
   }
 
@@ -127,31 +124,31 @@
 <AnchoredPopup {anchor} label={heading} {heading} width={{ min: 260, max: 260 }} {onclose}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="tpop" bind:this={panel} {onkeydown}>
-    <div class="mlab">OWL 2 Profiles</div>
+    <div class="mlab">{t("language-profiles")}</div>
     {#each PROFILES as profile (profile.value)}
       {@const on = chosen.includes(profile.value)}
-      <button type="button" class="mi" role="menuitemcheckbox" aria-checked={on} onclick={() => toggle(profile.value)}
+      <button type="button" class="mi" role="checkbox" aria-checked={on} onclick={() => toggle(profile.value)}
         ><span class="chk">{on ? "✓" : ""}</span>{profile.label}</button
       >
     {/each}
     <div class="msep"></div>
-    <label class="mlab" for="target-name">Description Logic</label>
+    <label class="mlab" for="target-name">{t("language-target-dl")}</label>
     <input
       id="target-name"
       class="in"
       class:bad={read !== null && !read.ok}
       bind:value={text}
-      placeholder="None, e.g. ALC or SHIQ(D)"
+      placeholder={t("language-target-hint")}
       aria-invalid={read !== null && !read.ok}
       spellcheck="false"
     />
-    <div class="read" class:bad={read !== null && !read.ok} role="status">{read === null ? "" : read.ok ? read.name : read.why}</div>
+    <div class="read" class:bad={read !== null && !read.ok} role="status">{read === null ? "" : read.ok ? read.name : worded(read.why)}</div>
     {#if changed}
-      <div class="changed" role="status">Changed Elsewhere to {base.length === 0 ? "None" : base.join(", ")}: Check the Choice and Confirm</div>
+      <div class="changed" role="status">{t("language-targets-changed", { targets: base.length === 0 ? msg("none") : base.join(", ") })}</div>
     {/if}
     <div class="foot">
-      <button type="button" class="btn" onclick={onclose}>Cancel</button>
-      <button type="button" class="btn pri" disabled={targets === null || applying} onclick={() => void apply()}>OK</button>
+      <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+      <button type="button" class="btn pri" disabled={targets === null || applying} onclick={() => void apply()}>{t("button-ok")}</button>
     </div>
   </div>
 </AnchoredPopup>

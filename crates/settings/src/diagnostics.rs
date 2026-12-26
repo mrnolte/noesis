@@ -12,13 +12,16 @@
 //! `exclude` (in `[diagnostics]`) names folders whose files are not checked; without it, every folder is checked.
 //! The values are read with the other options ([`crate::Settings::diagnostics`]); this module plans changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
-use toml_edit::{Value, value};
 
-use crate::document::{Planned, SettingsDocument, set};
+use crate::change::{Change, plan_values};
+use crate::document::Planned;
+use crate::key::FileKey;
+use crate::options::{DIAGNOSTICS_EXCLUDE, DIAGNOSTICS_RULES, PROJECT_EXCLUDE, PROJECT_LOCKED};
 use crate::project::{PROJECT_SETTINGS, SettingsError};
+use crate::value::Value;
 
 /// What the settings say about one rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,7 +59,7 @@ impl DiagnosticSettings {
 pub(crate) fn matches_any(patterns: &[String], relative: &str) -> bool {
     let parts: Vec<&str> = relative.split('/').collect();
     patterns.iter().any(|pattern| {
-        let pattern = pattern.trim().trim_matches('/');
+        let pattern = as_pattern(pattern);
         if pattern.is_empty() {
             false
         } else if pattern.contains('/') {
@@ -67,33 +70,43 @@ pub(crate) fn matches_any(patterns: &[String], relative: &str) -> bool {
     })
 }
 
-/// The settings file of the project in `root` with `key` set in the table `keys`, or removed for `None` (a table left
-/// empty goes); plans the change, writes nothing. Removing what is not there gives the file as it is.
-fn changed(
+/// Whether the entries of the list `option` name files of the project.
+pub fn names_files(option: &str) -> bool {
+    [
+        PROJECT_EXCLUDE.key(),
+        PROJECT_LOCKED.key(),
+        DIAGNOSTICS_EXCLUDE.key(),
+    ]
+    .contains(&option)
+}
+
+/// For each of `entries` of the list `option` ([`names_files`]) whether it names one of `files` of the project in
+/// `root`, read as the option reads it: excluded files by their path, the others also by folder or name.
+pub fn entries_with_file(
+    option: &str,
     root: &Utf8Path,
-    keys: &[&str],
-    key: &str,
-    item: Option<Value>,
-) -> Result<Planned, SettingsError> {
-    let mut doc = SettingsDocument::open(&root.join(PROJECT_SETTINGS))?;
-    let parts: Vec<&str> = keys.iter().copied().chain([key]).collect();
-    // The names of rules and groups are read without spaces around.
-    let other = doc.remove_other_spellings(&parts, true);
-    match item {
-        Some(item) => {
-            set(doc.table_mut(keys)?, key, value(item));
-        }
-        None => {
-            let removed = doc
-                .existing_table_mut(keys)?
-                .and_then(|table| table.remove(key));
-            if removed.is_none() && !other {
-                return Ok(doc.unchanged());
-            }
-            doc.prune(keys);
-        }
+    entries: &[String],
+    files: &BTreeSet<FileKey>,
+) -> Vec<bool> {
+    if option == PROJECT_EXCLUDE.key() {
+        let there = |entry: &String| files.contains(&FileKey::of_entry(root, entry));
+        return entries.iter().map(there).collect();
     }
-    doc.planned()
+    // What a pattern may be: a file or folder by its path, or by its name.
+    let mut named = BTreeSet::new();
+    for file in files.iter().filter(|file| file.is_inside()) {
+        let path = file.as_str();
+        named.extend(path.split('/'));
+        named.extend(path.match_indices('/').map(|(at, _)| &path[..at]));
+        named.insert(path);
+    }
+    let there = |entry: &String| named.contains(as_pattern(entry));
+    entries.iter().map(there).collect()
+}
+
+/// `pattern` without the space and slashes around it.
+fn as_pattern(pattern: &str) -> &str {
+    pattern.trim().trim_matches('/')
 }
 
 /// The settings file of the project in `root` with what it says about rule `rule`; `None` removes it (the default:
@@ -103,28 +116,18 @@ pub fn with_project_rule(
     rule: &str,
     setting: Option<&RuleSetting>,
 ) -> Result<Planned, SettingsError> {
-    let item = setting.map(|setting| -> Value {
-        match setting {
-            RuleSetting::Enabled(on) => (*on).into(),
-            RuleSetting::Severity(severity) => severity.as_str().into(),
-        }
+    let value = setting.map(|setting| match setting {
+        RuleSetting::Enabled(on) => Value::Bool(*on),
+        RuleSetting::Severity(severity) => Value::Text(severity.clone()),
     });
-    changed(root, &["diagnostics", "rules"], rule, item)
-}
-
-/// The settings file of the project in `root` with group `group` on or off; `None` removes the setting (the default:
-/// on). Plans the change, writes nothing.
-pub fn with_project_group(
-    root: &Utf8Path,
-    group: &str,
-    on: Option<bool>,
-) -> Result<Planned, SettingsError> {
-    changed(root, &["diagnostics", "groups"], group, on.map(Value::from))
+    let change = Change::entry(DIAGNOSTICS_RULES.key(), rule, value);
+    plan_values(&root.join(PROJECT_SETTINGS), Some(root), &[change])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::DIAGNOSTICS_GROUPS;
     use camino::Utf8PathBuf;
 
     /// Writes what `plan` gives for the project in `root`, as the core does: nothing if it is the file as it is.
@@ -137,6 +140,41 @@ mod tests {
             std::fs::write(&path, bytes).unwrap_or_else(|e| panic!("{e}"));
         }
         Ok(())
+    }
+
+    #[test]
+    fn entries_name_files_as_the_patterns_match_them() {
+        let files = ["a.ttl", "sub/a.ttl", "sub/deep/c.ttl", "/far/away/x.ttl"];
+        let keys: BTreeSet<FileKey> = files
+            .iter()
+            .map(|file| FileKey::of(Utf8Path::new("/p"), Utf8Path::new(file)))
+            .collect();
+        let entries = [
+            "a.ttl",
+            "sub",
+            "sub/",
+            " sub/deep ",
+            "deep",
+            "deep/c.ttl",
+            "sub/a",
+            "sub/a.ttl",
+            "su",
+            "",
+            "/",
+            "x.ttl",
+            "far",
+            "sub/deep/c.ttl",
+            "c.ttl/",
+            "b.ttl",
+        ]
+        .map(str::to_owned);
+        let found = entries_with_file(PROJECT_LOCKED.key(), Utf8Path::new("/p"), &entries, &keys);
+        for (entry, found) in entries.iter().zip(found) {
+            let pattern = std::slice::from_ref(entry);
+            let mut inside = keys.iter().filter(|key| key.is_inside());
+            let expected = inside.any(|key| matches_any(pattern, key.as_str()));
+            assert_eq!(found, expected, "{entry}");
+        }
     }
 
     fn set_project_rule(
@@ -152,7 +190,11 @@ mod tests {
         group: &str,
         on: Option<bool>,
     ) -> Result<(), SettingsError> {
-        write(root, with_project_group(root, group, on))
+        let change = Change::entry(DIAGNOSTICS_GROUPS.key(), group, on.map(Value::Bool));
+        write(
+            root,
+            plan_values(&root.join(PROJECT_SETTINGS), Some(root), &[change]),
+        )
     }
 
     #[test]

@@ -10,15 +10,17 @@
     type Diagnostic,
     type Location,
     type ProblemGroupKey,
+    type ProblemSummary,
     type Severity,
     type SeverityCounts,
-    type ViewRef,
-  } from "../api/bindings";
-  import { call, newer } from "../api/core";
+    type ViewRef, type Message as MessageText } from "../api/bindings";
+  import { call, messageOf, newer } from "../api/core";
   import { Requests } from "../async/requests";
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
+  import { severityName } from "../problems/severity";
   import VirtualList from "../list/VirtualList.svelte";
+  import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, placeOf } from "../problems/place";
@@ -39,11 +41,11 @@
 
   /** How many problems one page holds. */
   const PAGE = 200;
-  const SEVERITIES: { severity: Severity; label: string }[] = [
-    { severity: "Error", label: "Errors" },
-    { severity: "Warning", label: "Warnings" },
-    { severity: "WeakWarning", label: "Weak Warnings" },
-    { severity: "Info", label: "Information" },
+  const SEVERITIES: { severity: Severity; label: MessageText }[] = [
+    { severity: "Error", label: msg("problems-errors") },
+    { severity: "Warning", label: msg("problems-warnings") },
+    { severity: "WeakWarning", label: msg("problems-weak-warnings") },
+    { severity: "Info", label: msg("problems-information") },
   ];
 
   /** A group of the tree: of the project or a file (paged by the core), or of a tab in the foreground (all there). */
@@ -61,9 +63,9 @@
     | { type: "pending"; key: string; group: Group; index: number };
 
   /** The groups and counts the core gave, and the question (`query`) they answer. */
-  let summary = $state.raw<{ revision: number; stand: number; partial: boolean; positioned: boolean; failed: string | null; groups: Group[]; query: string } | null>(null);
+  let summary = $state.raw<{ revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"]; groups: Group[]; query: string } | null>(null);
   /** Why asking the core failed, while no answer is there. */
-  let loadError = $state<string | null>(null);
+  let loadError = $state.raw<MessageText | null>(null);
   /** The pages loaded, by group and page number, with what they answer: the question and the state of the summary.
    *  A page of another question is no answer to this one and does not show; one of an older state shows until the
    *  new one comes. */
@@ -92,28 +94,28 @@
       text.trim() === "" ? 0 : 150,
     );
   }
-  const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), text: search === "" ? null : search });
+  const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), ...searchOf(search) });
   /** The question the window asks the core now. */
   const query = $derived(JSON.stringify(filter));
   const scopeEntries = $derived(
     scopeMenu(
-      "Show Problems of Files of",
+      t("problems-choose-files"),
       setting,
       (next) => ws.setToolScope("problems", next),
-      () => ws.chooseOntologies("Show Problems of Files of", () => ws.treeScope("problems"), (next) => ws.setToolScope("problems", next)),
+      () => ws.chooseOntologies(t("problems-choose-files"), () => ws.treeScope("problems"), (next) => ws.setToolScope("problems", next)),
       ws.infos().length === 0,
     ),
   );
   /** The filters in force, a chip each: the foreground tabs, the ontologies. */
   const filtered = $derived([
     ...(ws.problemsUi.foreground
-      ? [{ label: "Foreground Tabs", title: "Only the Problems of the Tabs in the Foreground", entries: [], onclear: () => (ws.problemsUi.foreground = false) }]
+      ? [{ label: t("problems-foreground-tabs"), title: t("problems-foreground-tip"), entries: [], onclear: () => (ws.problemsUi.foreground = false) }]
       : []),
     ...(filters(setting)
       ? [
           {
             label: scopeLabel(setting, (doc) => ws.ontologyName(doc)),
-            title: `Only Problems of Files of ${scopeLabel(setting, (doc) => ws.ontologyName(doc))}`,
+            title: t("problems-only-files", { what: scopeLabel(setting, (doc) => ws.ontologyName(doc)) }),
             onclear: () => ws.setToolScope("problems", everything()),
           },
         ]
@@ -172,7 +174,7 @@
   const groups = $derived<Group[]>(ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
   const count = $derived(groups.reduce((n, g) => n + total(g), 0));
   /** The check of the project while it runs: its fraction, `null` if it cannot tell yet. */
-  const checking = $derived(ws.tasks.find((t) => t.title === "Check Ontologies for Problems") ?? null);
+  const checking = $derived(ws.tasks.find((t) => t.title.id === "task-check-problems") ?? null);
   const busy = $derived(summary === null || (summary.partial && !summary.failed) || checking !== null);
 
   /** Only the answer to the last question counts (a slow older answer, „still checking“, must not replace the final one
@@ -195,7 +197,7 @@
         summary.stand === next.stand &&
         summary.partial === next.partial &&
         summary.positioned === next.positioned &&
-        summary.failed === next.failed &&
+        JSON.stringify(summary.failed) === JSON.stringify(next.failed) &&
         JSON.stringify(summary.groups) === JSON.stringify(next.groups)
       ) {
         summary = { ...summary, revision: next.revision };
@@ -208,7 +210,7 @@
     } catch (err) {
       if (!ticket.current) return;
       // The project is not there yet (a window opening another one): ask again until it answers; what it says shows.
-      loadError = err instanceof Error ? err.message : String(err);
+      loadError = messageOf(err);
       if (summary === null) later(1000);
     }
   }
@@ -301,8 +303,8 @@
   }
 
   /** The state of the summary a page answers: a page of another state is asked for again. */
-  function stateOf(now: { revision: number; stand: number; partial: boolean; positioned: boolean; failed: string | null }): string {
-    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${now.failed}`;
+  function stateOf(now: { revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"] }): string {
+    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${JSON.stringify(now.failed)}`;
   }
 
   // Another question: what showed answers another one; placeholders at once, until its pages come.
@@ -384,7 +386,7 @@
   const filterEntries = $derived(
     SEVERITIES.map(({ severity, label }): MenuEntry => ({
       kind: "item",
-      label: `Show ${label}`,
+      label: t("problems-show", { name: label }),
       checked: ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity) ? "✓" : "",
       run: () => setSeverity(severity, !(ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity))),
     })),
@@ -423,7 +425,7 @@
     selected = row.key;
     const ticket = menus.next();
     const d = await current(row);
-    if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, anchor), label: "Problem" };
+    if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, anchor), label: t("problems-problem") };
   }
 
   /** Opens the problem of `row`, as it is now. */
@@ -473,6 +475,9 @@
 
   const SEVERITY_ICON: Record<Severity, string> = { Error: icons.xCircle, Warning: icons.warning, WeakWarning: icons.info, Info: icons.info };
 
+  /** The severities in the counts of a group. */
+  const COUNT_OF: Record<Severity, keyof SeverityCounts> = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" };
+
   /** The list, which takes the focus of the window. */
   let listRoot: HTMLElement | undefined = $state();
 </script>
@@ -480,13 +485,13 @@
 <ToolWindow
   {quickFixes}
   id="problems"
-  title="Problems"
+  title={t("menu-problems")}
   {layout}
   filterable
   focus={() => listRoot}
-  found={search === "" ? "" : `${count} found`}
+  found={search === "" ? "" : t("found-count", { count })}
   onfilter={onsearch}
-  count={count > 0 ? count : null} menuTop={[...scopeEntries, { kind: "separator" }, { kind: "heading", label: "Severities" }, ...filterEntries]} {filtered}>
+  count={count > 0 ? count : null} menuTop={[...scopeEntries, { kind: "separator" }, { kind: "heading", label: t("problems-severities") }, ...filterEntries]} {filtered}>
   {#snippet tools()}
     {#each SEVERITIES as { severity, label } (severity)}
       {@const on = ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity)}
@@ -495,8 +500,8 @@
         class="ib sm sevb s-{severity}"
         class:off={!on}
         aria-pressed={on}
-        title="{on ? 'Hide' : 'Show'} {label}"
-        aria-label="{on ? 'Hide' : 'Show'} {label}"
+        title={t(on ? "problems-hide" : "problems-show", { name: label })}
+        aria-label={t(on ? "problems-hide" : "problems-show", { name: label })}
         onclick={() => setSeverity(severity, !on)}>{@html SEVERITY_ICON[severity]}</button
       >
     {/each}
@@ -505,40 +510,40 @@
       class="ib sm sevb"
       class:on={ws.problemsUi.foreground}
       aria-pressed={ws.problemsUi.foreground}
-      title="Automatically Filter by the Foreground Tabs"
-      aria-label="Automatically Filter by the Foreground Tabs"
+      title={t("filter-follow-tabs")}
+      aria-label={t("filter-follow-tabs")}
       onclick={() => (ws.problemsUi.foreground = !ws.problemsUi.foreground)}>{@html icons.browsers}</button
     >
-    <button type="button" class="ib sm" title="Expand All" aria-label="Expand All" onclick={() => expandAll(true)}>{@html icons.expandAll}</button>
-    <button type="button" class="ib sm" title="Collapse All" aria-label="Collapse All" onclick={() => expandAll(false)}>{@html icons.collapseAll}</button>
+    <button type="button" class="ib sm" title={t("action-expand-all")} aria-label={t("action-expand-all")} onclick={() => expandAll(true)}>{@html icons.expandAll}</button>
+    <button type="button" class="ib sm" title={t("action-collapse-all")} aria-label={t("action-collapse-all")} onclick={() => expandAll(false)}>{@html icons.collapseAll}</button>
   {/snippet}
   <!-- The check runs: what is found shows, a bar beneath the head says it goes on, with the percent when the task knows it. -->
   {#if busy}
-    <div class="chk"><ProgressBar value={checking?.progress ?? null} label="Checking the Project" track={false} /></div>
+    <div class="chk"><ProgressBar value={checking?.progress ?? null} label={t("problems-check-project")} track={false} /></div>
   {/if}
   {#if summary?.failed}
     <!-- The check stopped: what it says, and a way to try again. -->
     <div class="empty failed" role="alert">
-      <div>The check stopped: {summary.failed}</div>
-      <button type="button" class="btn" onclick={() => void call(commands.retryCheck()).then(() => load())}>Retry</button>
+      <div>{t("problems-check-stopped", { why: worded(summary.failed) })}</div>
+      <button type="button" class="btn" onclick={() => void call(commands.retryCheck()).then(() => load())}>{t("button-retry")}</button>
     </div>
   {:else if summary === null}
     <div class="empty" aria-busy="true">
-      {loadError ? `Waiting for the project: ${loadError}` : "Checking…"}<span class="bone"></span><span class="bone short"></span><span class="bone"></span>
+      {loadError ? t("problems-waiting", { task: loadError }) : t("problems-checking-dots")}<span class="bone"></span><span class="bone short"></span><span class="bone"></span>
     </div>
   {:else if groups.length === 0}
     <div class="empty">
-      {#if ws.problemsUi.foreground && foreground.length === 0}No Tabs in the Foreground{:else if busy}Checking the rules…{:else if search !== ""}No Problems Found{:else if ws.problemsUi.foreground}No Problems in the Foreground Tabs{:else}No Problems{/if}
+      {#if ws.problemsUi.foreground && foreground.length === 0}{t("problems-no-tabs")}{:else if busy}{t("problems-check-rules")}{:else if search !== ""}{t("problems-none-found")}{:else if ws.problemsUi.foreground}{t("problems-none-foreground")}{:else}{t("problems-none")}{/if}
     </div>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-    <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label="Problems" use:holdFocus {onkeydown}>
+    <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label={t("menu-problems")} use:holdFocus {onkeydown}>
       <VirtualList
         bind:this={list}
         items={rows}
         key={(r) => r.key}
         estimate={() => TREE_ROW}
-        label="Problems"
+        label={t("menu-problems")}
         role="tree"
         onrange={(a, b) => fill(a, b)}
       >
@@ -556,12 +561,15 @@
               }}
             >
               <span class="car" class:rot={r.open}>{@html icons.caretRight}</span>
-              <span class="gt">{r.group.title}</span>
+              <span class="gt">{r.group.key.type === "Project" ? t("problems-of-the-project") : r.group.title}</span>
               <span class="cnts">
-                {#if r.group.counts.error > 0}<span class="c e">{r.group.counts.error}</span>{/if}
-                {#if r.group.counts.warning > 0}<span class="c w">{r.group.counts.warning}</span>{/if}
-                {#if r.group.counts.weak_warning > 0}<span class="c i">{r.group.counts.weak_warning}</span>{/if}
-                {#if r.group.counts.info > 0}<span class="c n">{r.group.counts.info}</span>{/if}
+                {#each SEVERITIES as { severity } (severity)}
+                  {@const count = r.group.counts[COUNT_OF[severity]]}
+                  {#if count > 0}
+                    {@const name = t("problems-count", { severity: oneOf(severity), count })}
+                    <span class="c {severity}" role="img" aria-label={name} title={name}>{@html SEVERITY_ICON[severity]}{count}</span>
+                  {/if}
+                {/each}
               </span>
             </button>
           {:else if r.type === "problem"}
@@ -579,7 +587,7 @@
                 void menuFor(r, { x: e.clientX, y: e.clientY }, e.currentTarget);
               }}
             >
-              <span class="sev s-{r.d.severity}" aria-hidden="true">{@html SEVERITY_ICON[r.d.severity]}</span>
+              <span class="sev s-{r.d.severity}" role="img" aria-label={severityName(r.d.severity)}>{@html SEVERITY_ICON[r.d.severity]}</span>
               <span class="msg"><Message text={r.d.message} /></span>
               <!-- Where it is in the model, as the views show it; the line only for places without one. -->
               <span class="where"
@@ -662,7 +670,7 @@
     box-shadow: inset 0 0 0 1px var(--border-pill);
   }
   .sevb[aria-pressed="false"]:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .grp {
     display: flex;
@@ -680,7 +688,7 @@
     cursor: pointer;
   }
   .grp:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .car {
     display: inline-flex;
@@ -699,19 +707,26 @@
     margin-left: auto;
   }
   .c {
-    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px 0 4px;
     border-radius: var(--radius-popup);
     background: var(--bg-hover);
     font-size: var(--size-badge);
     font-weight: 400;
   }
-  .c.e {
-    color: var(--squiggle-error);
+  .c :global(svg) {
+    width: 11px;
+    height: 11px;
   }
-  .c.w {
+  .c.Error {
+    color: var(--error);
+  }
+  .c.Warning {
     color: var(--squiggle-warning);
   }
-  .c.i {
+  .c.WeakWarning {
     color: var(--squiggle-weak);
   }
   /* The underline of a reference under Ctrl/Cmd must not be cut off by the one-line field. */
@@ -728,7 +743,7 @@
     cursor: default;
   }
   .pr:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .pr.sel,
   .grp.sel {
@@ -744,7 +759,7 @@
     height: 13px;
   }
   .s-Error {
-    color: var(--squiggle-error);
+    color: var(--error);
   }
   .s-Warning {
     color: var(--squiggle-warning);

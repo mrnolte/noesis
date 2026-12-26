@@ -4,12 +4,15 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { app } from "../actions/platform.svelte";
 import type { Diagnostic, QuickFixPreview, ViewProblem } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import ProblemArea from "./ProblemArea.svelte";
 import ProblemPills from "./ProblemPills.svelte";
 import { TabProblems } from "./problems.svelte";
 import { cleanUp, mountTest } from "../../test/helpers";
+import { reactive } from "../../test/state.svelte";
 
 let ws: Workspace | null = null;
 afterEach(() =>
@@ -41,7 +44,7 @@ function setup(handler: (cmd: string, args: unknown) => unknown): Workspace {
   return ws;
 }
 
-const preview = (): QuickFixPreview => ({ key: "p", files: [], label: "Fix", added: [], removed: [], other: [], confirm: false });
+const preview = (): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], warnings: [], confirm: false });
 
 function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
   return {
@@ -49,11 +52,11 @@ function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): D
     rule: "r",
     severity,
     locations: [],
-    message: [{ type: "Text", value: id }],
-    detail: [],
+    message: foreign(id),
+    detail: null,
     related: [],
     suppressible: true,
-    fixes: [{ title: [{ type: "Text", value: "Fix" }], kind: { type: "Change", components: 1 }, key: "k" }],
+    fixes: [{ title: foreign("Fix"), kind: { type: "Change", components: 1 }, key: "k" }],
   };
 }
 
@@ -175,6 +178,16 @@ describe("problem area of a pinned popup", () => {
     expect(document.activeElement).toBe(box);
   });
 
+  it("shows_beside_the_chosen_fix_what_it_warns_of", async () => {
+    const answers: Record<string, unknown> = {
+      diagnostics_by_id: [diagnostic("d1")],
+      preview_quick_fix: { ...preview(), warnings: [foreign("isPartOf exists already")] },
+    };
+    const space = setup((cmd) => answers[cmd]);
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
+    await vi.waitFor(() => expect(document.querySelector(".warned")?.textContent).toBe("isPartOf exists already"));
+  });
+
   it("leaves_the_focus_where_the_user_went_while_its_diagnostics_came", async () => {
     const found = deferred<Diagnostic[]>();
     const space = setup((cmd) => (cmd === "diagnostics_by_id" ? found.promise : null));
@@ -246,6 +259,68 @@ describe("problem area of a pinned popup", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle();
     expect(calls).toContain("apply_quick_fix");
+  });
+
+  it("the_chosen_fix_stays_chosen_when_another_goes_and_none_takes_its_place", async () => {
+    const applied: string[] = [];
+    let found = [diagnostic("d1"), diagnostic("d2"), diagnostic("d3")];
+    const space = setup((cmd, args) => {
+      if (cmd === "diagnostics_by_id") return found;
+      if (cmd === "apply_quick_fix") applied.push((args as { id: string }).id);
+      return cmd === "preview_quick_fix" ? preview() : null;
+    });
+    vi.spyOn(space, "loadUndo").mockResolvedValue(undefined);
+    const props = reactive({ ws: space, ids: ["d1", "d2", "d3"], revision: 4, pinned: true });
+    mountTest(ProblemArea, { target: document.body, props });
+    await settle();
+    const press = async (name: string) => {
+      document.querySelector(".pa")!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+      await settle();
+    };
+    const chosen = () => document.querySelector(".fix.sel")?.closest(".pd")?.querySelector(".ph")?.textContent ?? "none";
+    await press("ArrowDown");
+    expect(chosen()).toContain("d2");
+    found = found.slice(1);
+    props.revision = 5;
+    await settle();
+    expect(chosen()).toContain("d2");
+    found = found.slice(1);
+    props.revision = 6;
+    await settle();
+    // The third stands now where the chosen one was.
+    expect(chosen()).toBe("none");
+    await press("Enter");
+    expect(applied).toEqual([]);
+    await press("ArrowDown");
+    await press("Enter");
+    expect(applied).toEqual(["d3"]);
+  });
+
+  /** The popup with two problems; the addresses it opened, and its links by their names. */
+  async function links() {
+    const opened: unknown[] = [];
+    const space = setup((cmd, args) => {
+      if (cmd === "diagnostics_by_id") return [{ ...diagnostic("d1"), rule: "import.unused" }, { ...diagnostic("d2"), rule: "owl.deprecated-usage" }];
+      if (cmd === "open_link") opened.push((args as { href: string }).href);
+      return null;
+    });
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1", "d2"], revision: 4, pinned: true } });
+    await settle();
+    expect(document.querySelectorAll(".pd")).toHaveLength(2);
+    return { opened, found: [...document.querySelectorAll<HTMLElement>(".pd [role=link]")] };
+  }
+
+  it("learn_more_opens_the_page_of_the_rule", async () => {
+    app.info = { ...app.info, developer: true };
+    const { opened, found } = await links();
+    expect(found.map((link) => link.getAttribute("aria-label"))).toEqual(["Learn More: d1", "Learn More: d2"]);
+    found[1].click();
+    await settle();
+    expect(opened).toEqual(["http://127.0.0.1:4321/noesis/problems/owl-deprecated-usage/"]);
+  });
+
+  it("learn_more_is_hidden_without_a_website", async () => {
+    expect((await links()).found).toEqual([]);
   });
 });
 

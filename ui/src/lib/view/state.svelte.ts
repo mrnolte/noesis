@@ -4,16 +4,17 @@
 
 import { tick, untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { commands, type AxiomIdDto, type ModelChanged, type ViewRef } from "../api/bindings";
+import { type AxiomIdDto, commands, type Message, type ModelChanged, type NestedAnnotation, type Row, type ViewRef } from "../api/bindings";
 import type { coreActions } from "./context";
-import { call } from "../api/core";
+import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
 import type VirtualList from "../list/VirtualList.svelte";
 import { openFile } from "../popup/links";
 import { TabProblems } from "../problems/problems.svelte";
 import { Selection } from "../select/selection.svelte";
 import { EXTERNAL_CHANGE, type Tab, type Workspace } from "../shell/workspace.svelte";
-import { axiomOfKey, flatten, type Item } from "./flatten";
+import { Editing } from "./editing.svelte";
+import { axiomOfKey, flatten, holds, identify, keepPlace, opened, rowOf, type Item, type Opened } from "./flatten";
 import type { RowInfo } from "./menus";
 import { arrangeEntity, arrangeOntology, axiomKey, countRows, onlyDocuments, onlyRows, patchEntity, patchOntology, pending, rowsOf, withRows, type Arranged } from "./model";
 import { TableScroll } from "./tables.svelte";
@@ -27,6 +28,12 @@ export const STALE_MS = 300;
 const SETTLE_MS = 400;
 /** How many placeholders one request fills; the next ones follow with its answer. */
 export const FILL = 200;
+
+/** How long the view waits at most for a pressed button of the pointer: a row being dragged keeps it down for long. */
+const PRESS_MS = 500;
+
+/** The annotations of `list` and those in them, by their marks, in their order. */
+const marksOf = (list: NestedAnnotation[]): string => list.map((one) => `${one.mark}(${marksOf(one.annotations)})`).join();
 
 /** A row in the DOM that acts on keys and menu entries. */
 export interface RowControl {
@@ -45,11 +52,11 @@ export class ViewState {
   readonly live = $derived.by(() => this.shown === this.tab().key);
   /** The view of the old target showed long enough: the skeleton shows until the new one is there. */
   overdue = $state(false);
-  error = $state("");
+  error = $state.raw<Message | null>(null);
   list: VirtualList<Item> | undefined = $state();
   /** Bumped when the folding changes; the folding sets themselves are not reactive. */
   foldVersion = $state(0);
-  readonly editing = $state({ key: null as string | null, outside: false });
+  readonly editing = new Editing();
   /** The rows in the DOM that act on keys and menu entries, by item key. */
   readonly rows = new Map<string, RowControl>();
   /** The selected rows: rows of axioms, by item key. */
@@ -71,6 +78,8 @@ export class ViewState {
   private readonly asked = new WeakMap<Arranged["rows"], Set<string>>();
   /** The latest change told by an event. */
   private heard = 0;
+  /** The latest change on disk told by an event. */
+  private onDisk = 0;
   /** The changes told that the view does not have yet, with the rows they name: a patch asks for those that came or
    *  changed, so any answer brings the view up to its revision, in whatever order the answers come. */
   private behind: { revision: number; ids: AxiomIdDto[]; removed: AxiomIdDto[] }[] = [];
@@ -80,6 +89,9 @@ export class ViewState {
   private chased = 0;
   private catchingUp: ReturnType<typeof setTimeout> | null = null;
   private filling: ReturnType<typeof setTimeout> | null = null;
+  private again: ReturnType<typeof setTimeout> | null = null;
+  /** The tab closed: an answer still on its way asks for nothing more. */
+  private closed = false;
   /** The parts of a patch's script time while a measurement listens: flattening and the height index. */
   private parts: { flatten: number; index: number } | null = null;
   private waiters: { revision: number; done: () => void }[] = [];
@@ -113,7 +125,7 @@ export class ViewState {
   /** How many axioms the filter leaves out of the view. */
   readonly hidden = $derived(this.view && this.shownView && this.shownView !== this.view ? countRows(this.view) - countRows(this.shownView) : 0);
 
-  readonly items = $derived.by(() => {
+  private readonly flat = $derived.by(() => {
     void this.foldVersion;
     const view = this.view;
     if (!view) return [];
@@ -124,6 +136,18 @@ export class ViewState {
     const out = flatten(this.shownView ?? view, folding, this.ws.compactEmptySections);
     this.parts.flatten += performance.now() - start;
     return this.withoutRemoving(out);
+  });
+
+  /** The annotation of an axiom with the open field, where it stood when the field opened. */
+  private opened: Opened | null = null;
+
+  /** What the view shows, one below the other. The same list as long as nothing of it changes, whatever is edited. */
+  readonly items = $derived.by(() => {
+    const { flat } = this;
+    const { row } = this.editing;
+    if (row !== null && this.opened?.item.key === row) return keepPlace(flat, this.opened, untrack(() => this.current.folding));
+    this.opened = row === null ? null : opened(flat, row);
+    return flat;
   });
 
   /** The place of each item in `items` by its key; keys are unique in the list. */
@@ -202,6 +226,7 @@ export class ViewState {
       .then((answer) => {
         // Another view meanwhile asks for its own placeholders.
         if (!this.view || this.current.key !== key || this.view.rows !== of) return;
+        this.known(answer.rows, answer.revision);
         // Of another revision than the view: asked for again, after the patch if the view is the older one.
         const at = Math.max(this.view.revision, this.through);
         if (answer.revision !== at) {
@@ -216,10 +241,94 @@ export class ViewState {
       .catch(forget);
   };
 
+  /** Whether the view waits for the field being edited, whose row a change on disk took: no other view comes before
+   *  the field is left, which loads it. */
+  private held(): boolean {
+    return this.editing.taken !== null;
+  }
+
+  /** Whether `next`, a later view of the same target, waits for the field being edited: a change on disk, or one not
+   *  told of yet, took what the field is of. */
+  private holdsBack(next: Arranged): boolean {
+    const { row } = this.editing;
+    if (row === null || this.view === null || (next.revision <= this.heard && this.onDisk <= this.view.revision)) return false;
+    if (!holds(this.view, row) || holds(next, row)) return false;
+    this.editing.taken = row;
+    return true;
+  }
+
+  /** `next` with the content of the row being edited, which a load brings for its first rows only: a placeholder has no
+   *  field for the text. `null` if the content did not come, or came of another revision: that view must not be shown. */
+  private async withEdited(next: Arranged): Promise<Arranged | null> {
+    const axiom = axiomOfKey(this.editing.key);
+    const row = axiom === null ? undefined : rowOf(next, axiom);
+    const ref = this.viewRef();
+    if (!row || !pending(row) || ref === null) return next;
+    const answer = await call(commands.viewRows(ref, [row.id])).catch(() => null);
+    // Left meanwhile, it asks for its content like any other.
+    if (axiomOfKey(this.editing.key) !== axiom) return next;
+    if (answer?.revision !== next.revision) return null;
+    this.known(answer.rows, answer.revision);
+    return withRows(next, answer.rows);
+  }
+
+  /** The rows `rows` of `revision` came: which annotations of theirs are the ones of rows shown before. */
+  private known(rows: Iterable<Row>, revision: number) {
+    const { fieldEdits } = this.ws.session;
+    for (const row of rows) {
+      const axiom = axiomKey(row.id);
+      if (row.annotations.length > 0 && fieldEdits.hasNamed(axiom)) identify(row, (mark) => fieldEdits.identity(axiom, mark, revision));
+    }
+  }
+
+  /** Before the rows `rows` of `revision` replace those shown: the answer to an own change of their annotations tells
+   *  which is which, and the view can be here first; and no row moves under a pressed button, whose click would be
+   *  lost or meet another row. */
+  private async ready(rows: Iterable<Row>, revision: number) {
+    const { fieldEdits } = this.ws.session;
+    const list = [...rows];
+    const changed = list.filter((row) => {
+      const axiom = axiomKey(row.id);
+      if (!fieldEdits.awaits(axiom)) return false;
+      const now = this.view?.rows.get(axiom);
+      return now !== undefined && marksOf(now.annotations) !== marksOf(row.annotations);
+    });
+    if (changed.length > 0) await fieldEdits.answered(changed.map((row) => axiomKey(row.id)));
+    this.known(list, revision);
+    if (this.pressing !== null) await this.pressing;
+  }
+
+  /** While a button of the pointer is down in the view, until what its click does is done. */
+  private pressing: Promise<void> | null = null;
+  private release: (() => void) | null = null;
+
+  /** A button of the pointer went down in the view. */
+  readonly pressed = () => {
+    this.release?.();
+    this.pressing = new Promise((resolve) => {
+      const events = ["pointerup", "pointercancel", "dragstart", "blur"] as const;
+      const done = () => {
+        clearTimeout(timer);
+        for (const name of events) window.removeEventListener(name, up, true);
+        if (this.release === done) this.pressing = this.release = null;
+        resolve();
+      };
+      // The click comes after the button is up.
+      const up = (event: Event) => {
+        // The blur of the window, not that of a field the press left.
+        if (event.type !== "blur" || event.target === window) setTimeout(done, 0);
+      };
+      const timer = setTimeout(done, PRESS_MS);
+      for (const name of events) window.addEventListener(name, up, true);
+      this.release = done;
+    });
+  };
+
   /** The loads of the view: an older one brings nothing new to a view as late as its answer. */
   private readonly loads = new Requests();
 
   readonly load = async () => {
+    if (this.closed || this.held()) return;
     const ticket = this.loads.next();
     const current = this.current;
     const key = current.key;
@@ -227,10 +336,18 @@ export class ViewState {
     // A text tab has its own editor.
     if (of.type === "file") return;
     try {
-      const next = of.type === "entity" ? arrangeEntity(await call(commands.viewEntity(of.iri))) : arrangeOntology(await call(commands.viewOntology(of.doc)));
+      const next = await this.withEdited(
+        of.type === "entity" ? arrangeEntity(await call(commands.viewEntity(of.iri))) : arrangeOntology(await call(commands.viewOntology(of.doc))),
+      );
       // Meanwhile the tab shows something else: that load answers.
-      if (key !== current.key) return;
+      if (next !== null) await this.ready(next.rows.values(), next.revision);
+      if (key !== current.key || this.held()) return;
+      if (next === null) {
+        this.loadLater();
+        return;
+      }
       const fresh = this.shown !== key;
+      if (!fresh && this.holdsBack(next)) return;
       if (this.view === null || fresh || next.revision > this.view.revision || (ticket.current && next.revision === this.view.revision)) {
         this.view = next;
         this.viewChanged();
@@ -249,7 +366,7 @@ export class ViewState {
           this.list?.scrollTo(0);
         }
       }
-      this.error = "";
+      this.error = null;
       // A change told while this was on its way, which the answer does not have.
       if (next.revision < this.heard && this.chased < this.heard) {
         this.chased = this.heard;
@@ -269,7 +386,7 @@ export class ViewState {
         openFile(this.ws, wanted.file);
         return;
       }
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = messageOf(err);
     }
   };
 
@@ -280,8 +397,8 @@ export class ViewState {
     this.selection.clear();
     this.selection.focus = null;
     this.editing.key = null;
-    this.editing.outside = false;
-    this.error = "";
+    this.editing.taken = null;
+    this.error = null;
     this.behind = [];
     const key = this.current.key;
     if (this.overdueTimer) clearTimeout(this.overdueTimer);
@@ -314,6 +431,16 @@ export class ViewState {
     this.through = Math.max(this.through, revision);
   }
 
+  /** Loads the view anew after a moment: what it needs besides was not there. */
+  private loadLater() {
+    if (this.closed) return;
+    if (this.again) clearTimeout(this.again);
+    this.again = setTimeout(() => {
+      this.again = null;
+      void this.load();
+    }, SETTLE_MS);
+  }
+
   /** An answer knows the change `revision`, the view not yet: its event brings it, as a rule. Without one, the view
    *  loads anew. */
   private catchUp(revision: number) {
@@ -330,7 +457,7 @@ export class ViewState {
    *  arranged, if it was taken. */
   private readonly advance = async (key: string): Promise<{ data: number; arranged: number } | null> => {
     const target = this.target;
-    if (target.type === "file") return null;
+    if (target.type === "file" || this.held()) return null;
     const asked = new Set(this.behind);
     const ids = [...new Map(this.behind.flatMap((change) => change.ids).map((id) => [axiomKey(id), id])).values()];
     const answer =
@@ -339,15 +466,18 @@ export class ViewState {
         : { of: "ontology" as const, patch: await call(commands.viewOntologyPatch(target.doc, ids)) };
     const data = performance.now();
     const revision = answer.patch.revision;
-    if (!this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision) return null;
+    await this.ready(answer.patch.rows, revision);
+    if (!this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision || this.held()) return null;
     if (revision > Math.max(this.heard, this.view.revision)) {
       this.catchUp(revision);
       return null;
     }
     // A change told since, whose rows this answer does not have: the request made for it brings both.
     if (this.behind.some((change) => change.revision <= revision && !asked.has(change))) return null;
+    const next = answer.of === "entity" ? patchEntity(this.view, answer.patch) : patchOntology(this.view, answer.patch);
+    if (this.holdsBack(next)) return null;
     this.parts = this.ws.onPatched ? { flatten: 0, index: 0 } : null;
-    this.view = answer.of === "entity" ? patchEntity(this.view, answer.patch) : patchOntology(this.view, answer.patch);
+    this.view = next;
     this.reached(revision);
     this.viewChanged();
     const arranged = performance.now();
@@ -360,16 +490,18 @@ export class ViewState {
   readonly patch = async (event: ModelChanged, received: number) => {
     const before = Math.max(this.heard, this.view?.revision ?? 0);
     this.heard = Math.max(this.heard, event.revision);
+    const external = event.label.id === EXTERNAL_CHANGE;
+    if (external) this.onDisk = Math.max(this.onDisk, event.revision);
     if (!this.view) return this.load();
     // The view of the target before is still shown; the load under way brings the current state.
     const current = this.current;
     const key = current.key;
     if (this.shown !== key) return;
     // The row being edited changed on disk: the field keeps its text; the view catches up after editing.
-    if (this.editing.outside) return;
-    const edited = event.label === EXTERNAL_CHANGE ? axiomOfKey(this.editing.key) : null;
+    if (this.held()) return;
+    const edited = external ? axiomOfKey(this.editing.key) : null;
     if (edited !== null && event.axioms.removed.some((id) => axiomKey(id) === edited)) {
-      this.editing.outside = true;
+      this.editing.taken = this.editing.row;
       return;
     }
     const ids: AxiomIdDto[] = [...event.axioms.added, ...event.axioms.replaced];
@@ -479,9 +611,12 @@ export class ViewState {
 
   /** The tab closed: nothing it waited for acts any more. */
   readonly dispose = () => {
+    this.closed = true;
+    this.release?.();
     if (this.filling) clearTimeout(this.filling);
     if (this.overdueTimer) clearTimeout(this.overdueTimer);
     if (this.catchingUp) clearTimeout(this.catchingUp);
+    if (this.again) clearTimeout(this.again);
     for (const waiter of this.waiters) waiter.done();
     this.waiters = [];
   };

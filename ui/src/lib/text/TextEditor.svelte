@@ -7,11 +7,14 @@
   import { Annotation, EditorState, Transaction } from "@codemirror/state";
   import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+  import { fileName } from "../paths";
   import { external } from "../source/input";
   import { applyEditorEdits, breaksFrom, editorText, fileText, lineBreaks, type EditorEdit } from "./lineBreaks";
   import { editorTheme } from "../source/theme";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import Skeleton from "../view/Skeleton.svelte";
+  import type { Message } from "../api/bindings";
+  import { msg, worded } from "../i18n/i18n.svelte";
 
   let { ws, tab }: { ws: Workspace; tab: Tab } = $props();
 
@@ -19,7 +22,7 @@
   let view: EditorView | null = null;
   /** The file the editor shows, once its text is there. */
   let shown: string | null = $state(null);
-  let error = $state("");
+  let error = $state<Message | null>(null);
   /** The buffer text the editor shows, with the file's own line breaks; the editor holds each as a line feed. Always
    *  the buffer's text after the editor's last change or the buffer's last update. */
   let mirrored = "";
@@ -54,6 +57,7 @@
           keymap.of([...historyKeymap, ...defaultKeymap]),
           editorTheme,
           EditorView.lineWrapping,
+          EditorView.contentAttributes.of({ "aria-label": fileName(file) }),
           // Without its buffer (the tab points elsewhere, whose text is not there yet or cannot be read) nothing typed
           // here could be saved.
           EditorState.changeFilter.of(() => ws.texts.get(file) !== undefined),
@@ -88,12 +92,12 @@
   /** Loads the text of the file the tab shows; the old text stays until it is there. */
   async function load() {
     const file = path;
-    error = "";
+    error = null;
     const ok = await ws.texts.open(file, true);
     if (file !== path) return;
     const buffer = ws.texts.get(file);
     if (!ok || !buffer) {
-      error = "Cannot Open the File";
+      error = msg("text-cannot-open");
       return;
     }
     mount(file, buffer.text);
@@ -120,7 +124,7 @@
     const file = path;
     untrack(() => {
       if (shown !== file || ws.texts.get(file) === undefined) void load();
-      else error = "";
+      else error = null;
     });
   });
 
@@ -133,7 +137,7 @@
 </script>
 
 <div class="text">
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}<p class="error" role="alert">{worded(error)}</p>{/if}
   <div class="body">
     <div class="host" bind:this={host}></div>
     {#if shown === null && !error}<div class="wait"><Skeleton shape="text" /></div>{/if}

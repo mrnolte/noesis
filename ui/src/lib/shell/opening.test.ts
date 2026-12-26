@@ -7,6 +7,7 @@ import { ToolLayout } from "../tools/layout.svelte";
 import { keptState } from "./persist.svelte";
 import { Workspace } from "./workspace.svelte";
 import { emitCore, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -18,11 +19,11 @@ afterEach(async () => {
 });
 
 function project(root: string): ProjectInfo {
-  return { revision: 4, root, documents: [{ id: 0, path: shownAt(`${root}/o.ttl`), key: `o.ttl`, name: "", format: "Turtle", origin: { type: "Project" } }], current: 0, name: root.split("/").pop() ?? root, has_settings: true };
+  return { revision: 4, root, documents: [{ id: 0, path: shownAt(`${root}/o.ttl`), key: `o.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } }], current: 0, name: root.split("/").pop() ?? root, has_settings: true };
 }
 
 function error(code: ErrorCode, message: string = code) {
-  return { code, message, rejection: null, field: null, unsaved: null };
+  return { code, message: foreign(message), rejection: null, field: null, unsaved: null };
 }
 
 type Answer = (args: Record<string, unknown>) => unknown;
@@ -187,7 +188,7 @@ describe("opening", () => {
     expect(ws.project?.root).toBe("/a");
     await emitCore("ModelChanged", {
       revision: 5,
-      label: "Close a",
+      label: foreign("Close a"),
       changed_docs: [],
       changed_iris: [],
       headers: [],
@@ -315,7 +316,7 @@ describe("opening", () => {
     const opening = new Opening(ws);
     await opening.start({ path: "/b", data_view_bench: false, origin: "CommandLine" });
     await until(() => names(calls).includes("close_project_window"));
-    expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: "/b: access denied" }]);
+    expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: foreign("/b: access denied") }]);
   });
 
   it("close_project_shows_the_welcome_window", async () => {
@@ -325,6 +326,19 @@ describe("opening", () => {
     await opening.closeProject();
     expect(names(calls)).toEqual(["request_close", "close_project", "close_project_window"]);
     expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: null }]);
+  });
+
+  it("a_closing_window_takes_no_input_until_it_has_to_stay", async () => {
+    let refuse: (reason: unknown) => void = () => {};
+    const calls = bridge({ close_project: () => 9, close_project_window: () => new Promise((_, reject) => (refuse = reject)) });
+    ws = withProject();
+    const closing = new Opening(ws).closeProject();
+    await until(() => names(calls).includes("close_project_window"));
+    expect(document.body.hasAttribute("inert")).toBe(true);
+    refuse(error("Internal", "no welcome window"));
+    await closing;
+    expect(document.body.hasAttribute("inert")).toBe(false);
+    expect(ws.notifications.list.map((n) => n.kind)).toContain("error");
   });
 
   it("close_project_refused_keeps_the_window", async () => {

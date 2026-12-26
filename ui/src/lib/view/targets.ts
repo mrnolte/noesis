@@ -2,6 +2,7 @@
 // what it shows (`MenuView`) and what it can do (`MenuHost`).
 
 import { commands, type EntityKindDto, type Row } from "../api/bindings";
+import { worded } from "../i18n/i18n.svelte";
 import { call } from "../api/core";
 import { followLink, openFile, openTarget } from "../popup/links";
 import type { HoverTarget } from "../popup/hover.svelte";
@@ -118,16 +119,16 @@ export function itemTarget(item: Item, element: Element, v: MenuView): MenuTarge
       const groups = view?.sections.find((s) => s.id === item.id)?.groups;
       const bare =
         groups && groups.length === 1 && groups[0].bare ? groups[0] : item.id === "imports" && ws.compactEmptySections && groups?.every((group) => group.entries.length === 0) ? groups[0] : null;
-      return { type: "title", id: item.id, addId: bare?.id, open: item.open, foldable: item.foldable, add: bare && bare.add !== null && bare.add !== "Characteristic" ? item.title : null };
+      return { type: "title", id: item.id, addId: bare?.id, open: item.open, foldable: item.foldable, add: bare && bare.add !== null && bare.add !== "Characteristic" ? worded(item.title) : null };
     }
     case "group":
-      return { type: "title", id: item.group.id, open: item.open, foldable: item.foldable, add: item.group.add !== null ? item.group.title : null };
+      return { type: "title", id: item.group.id, open: item.open, foldable: item.foldable, add: item.group.add !== null ? worded(item.group.title) : null };
     case "head":
       return view
         ? {
             type: "iri",
             key: item.key,
-            which: "IRI",
+            which: "entity",
             value: view.head.iri,
             editable: false,
             pinned: ws.pinIri,
@@ -171,8 +172,8 @@ export function itemTarget(item: Item, element: Element, v: MenuView): MenuTarge
         const lines = [...(element.closest(".iris")?.querySelectorAll(".iri") ?? [])];
         const line = element.closest(".iri");
         return line !== null && lines.indexOf(line) === 1
-          ? { type: "iri", key: item.key, which: "Version IRI", value: entry.versionIri, editable, pinned: null }
-          : { type: "iri", key: item.key, which: "Ontology IRI", value: entry.ontologyIri, editable, pinned: ws.pinIri };
+          ? { type: "iri", key: item.key, which: "version", value: entry.versionIri, editable, pinned: null }
+          : { type: "iri", key: item.key, which: "ontology", value: entry.ontologyIri, editable, pinned: ws.pinIri };
       }
       return null;
     }

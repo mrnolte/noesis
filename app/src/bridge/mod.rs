@@ -105,7 +105,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             shell::forget_recent,
             shell::ui_settings,
             shell::change_ui_setting,
-            shell::set_user_setting,
             shell::choose_project,
             shell::choose_file,
             shell::open_from_welcome,
@@ -138,6 +137,11 @@ pub fn builder() -> Builder<tauri::Wry> {
             problems::problem_group_of,
             project::undo_followed,
             project::rename_project,
+            project::settings_schema,
+            project::settings_pages,
+            project::check_setting,
+            project::settings_state,
+            project::change_settings,
             project::save,
             project::save_all,
             project::keep_mine,
@@ -200,7 +204,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             problems::problem_summary,
             problems::suppress_diagnostic,
             problems::suppressions,
-            problems::unsuppress,
             problems::problem_page,
             source::source_problem_marks,
             source::source_next_problem,
@@ -208,9 +211,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             problems::view_problem_group,
             files::file_target,
             files::paths_below,
-            problems::diagnostic_rules,
+            files::entries_with_file,
+            problems::rule_catalog,
             problems::set_diagnostic_rule,
-            problems::set_diagnostic_group,
             problems::preview_quick_fix,
             problems::apply_quick_fix,
             views::entity_kinds,
@@ -238,6 +241,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             system_info,
             finish_data_view_bench,
         ])
+        .typ::<api::Message>()
         .events(collect_events![
             crate::stream::CoreEvent,
             crate::close::CloseRequestedEvent,
@@ -275,8 +279,14 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// An error of the app itself, not of the core.
+/// An error inside the app, in the words of the system or of the code: nothing a user can act on.
 pub(crate) fn internal(message: String) -> ErrorDto {
+    refused(api::foreign(message))
+}
+
+/// What the app itself, not the core, tells the user instead of doing it.
+pub(crate) fn refused(message: api::Message) -> ErrorDto {
+    let message = Box::new(message);
     ErrorDto {
         diagnostics: Vec::new(),
         code: ErrorCode::Internal,
@@ -389,16 +399,9 @@ pub fn finish_data_view_bench(
     let Some(path) = &startup.data_view_bench else {
         return Ok(());
     };
-    std::fs::write(path, report).map_err(|err| ErrorDto {
-        diagnostics: Vec::new(),
-        code: ErrorCode::Io,
-        message: format!("{path}: {err}"),
-        rejection: None,
-        field: None,
-        unsaved: None,
-        path: Some(path.as_str().into()),
-        declarations: None,
-        disk: None,
+    std::fs::write(path, report).map_err(|source| api::ApiError::Io {
+        path: path.as_str().into(),
+        source,
     })?;
     app.exit(0);
     Ok(())

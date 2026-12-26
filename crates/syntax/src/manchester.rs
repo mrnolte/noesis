@@ -54,13 +54,13 @@ impl ChangedStub {
     }
 
     /// What the frames that use its entity took it for before.
-    pub(crate) fn used_as(&self) -> &'static str {
+    pub(crate) fn used_as(&self) -> model::EntityKind {
         let datatype = self.line.starts_with(FrameKind::Datatype.keyword());
         match (datatype, self.came) {
-            (true, true) => "a class",
-            (true, false) => "a datatype",
-            (false, true) => "an object property",
-            (false, false) => "a data property",
+            (true, true) => model::EntityKind::Class,
+            (true, false) => model::EntityKind::Datatype,
+            (false, true) => model::EntityKind::ObjectProperty,
+            (false, false) => model::EntityKind::DataProperty,
         }
     }
 }

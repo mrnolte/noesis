@@ -1,6 +1,6 @@
 //! Task groups: caller-led work with weighted children.
 
-use tasks::{Outcome, Priority, Progress, TaskEnd, TaskEvent, TaskKind, TaskState};
+use tasks::{Children, Outcome, Priority, Progress, TaskEnd, TaskEvent, TaskKind, TaskState};
 
 mod common;
 
@@ -24,7 +24,8 @@ fn group_reports_weighted_progress_and_step() {
     assert_eq!(status.state, TaskState::Running);
     assert_eq!(status.progress, Progress::Determinate(0.0));
     // The largest running child supplies the step.
-    assert_eq!(status.step.as_deref(), Some("Load go-base.owl · 0 of 2"));
+    assert_eq!(status.step.as_deref(), Some("Load go-base.owl"));
+    assert_eq!(status.children, Some(Children { ended: 0, count: 2 }));
     assert_eq!(small.status().unwrap().parent, Some(group.id()));
     assert_eq!(large.status().unwrap().parent, Some(group.id()));
 
@@ -32,7 +33,8 @@ fn group_reports_weighted_progress_and_step() {
     small.wait();
     let status = group.status().unwrap();
     assert_eq!(status.progress, Progress::Determinate(0.25));
-    assert_eq!(status.step.as_deref(), Some("Load go-base.owl · 1 of 2"));
+    assert_eq!(status.step.as_deref(), Some("Load go-base.owl"));
+    assert_eq!(status.children, Some(Children { ended: 1, count: 2 }));
 
     large_ctl.finish(2);
     large.wait();
@@ -105,10 +107,9 @@ fn group_step_names_the_largest_running_child() {
     for (_, ctl) in &handles {
         ctl.started();
     }
-    assert_eq!(
-        group.status().unwrap().step.as_deref(),
-        Some("Load b.owl · 0 of 4")
-    );
+    let status = group.status().unwrap();
+    assert_eq!(status.step.as_deref(), Some("Load b.owl"));
+    assert_eq!(status.children, Some(Children { ended: 0, count: 4 }));
     for (handle, ctl) in handles {
         ctl.finish(0);
         handle.wait();
@@ -183,7 +184,7 @@ fn a_failure_stands_when_the_group_is_cancelled_before_its_last_child_ends() {
         event,
         TaskEvent::Finished {
             id,
-            end: TaskEnd::Failed("disk full".to_owned())
+            end: TaskEnd::Failed("disk full".into())
         }
     );
 }

@@ -1,11 +1,14 @@
 // The ranges of the source text the core did not take: marked until it takes them, moved along with further typing.
 
+import type { Message } from "../api/bindings";
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, hoverTooltip, type DecorationSet } from "@codemirror/view";
 import type { Untaken } from "./input";
+import { t, worded } from "../i18n/i18n.svelte";
+import { live } from "../i18n/live.svelte";
 
 /** New ranges not taken and why, or `null`: the core took the input. */
-export const setUntaken = StateEffect.define<{ ranges: Untaken[]; reason: string } | null>();
+export const setUntaken = StateEffect.define<{ ranges: Untaken[]; reason: Message } | null>();
 
 /** Where text was deleted: a thin mark between the characters around it. */
 class Gap extends WidgetType {
@@ -22,16 +25,16 @@ class Gap extends WidgetType {
 const mark = Decoration.mark({ class: "cm-not-taken" });
 const gap = Decoration.widget({ widget: new Gap(), side: 1 });
 
-type Marks = { decorations: DecorationSet; reason: string };
+type Marks = { decorations: DecorationSet; reason: Message | null };
 
 const untakenField = StateField.define<Marks>({
-  create: () => ({ decorations: Decoration.none, reason: "" }),
+  create: () => ({ decorations: Decoration.none, reason: null }),
   update(value, tr) {
     let next: Marks = tr.docChanged ? { ...value, decorations: value.decorations.map(tr.changes) } : value;
     for (const effect of tr.effects) {
       if (!effect.is(setUntaken)) continue;
       if (effect.value === null) {
-        next = { decorations: Decoration.none, reason: "" };
+        next = { decorations: Decoration.none, reason: null };
         continue;
       }
       const length = tr.state.doc.length;
@@ -55,7 +58,8 @@ export function untakenRanges(state: EditorState): Untaken[] {
 
 /** Why the marked text was not taken. */
 export function untakenReason(state: EditorState): string {
-  return state.field(untakenField, false)?.reason ?? "";
+  const reason = state.field(untakenField, false)?.reason;
+  return reason ? worded(reason) : "";
 }
 
 /** The marks and their hover: the reason, as the other problems of the source say theirs. */
@@ -72,8 +76,7 @@ export function untaken(): Extension {
         create: () => {
           const dom = document.createElement("div");
           dom.className = "cm-problem";
-          dom.textContent = `Input Not Taken: ${untakenReason(view.state)}`;
-          return { dom };
+          return { dom, destroy: live(() => (dom.textContent = t("source-not-taken-why", { why: untakenReason(view.state) }))) };
         },
       };
     }),

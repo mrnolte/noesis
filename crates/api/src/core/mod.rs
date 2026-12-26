@@ -28,7 +28,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use commands::merge::{External, MergeRejection, Merged};
+use commands::merge::{External, MergeRejection, Merged, ReadText};
 use commands::save::{FileVersion, SaveJob, SaveOptions, SaveRecord};
 use commands::{
     Applied, ChangeSet, Coalesce, Command, ExternalApplied, ExternalChange, ExternalRejection,
@@ -44,6 +44,7 @@ use crate::keys::{self, KeyCache};
 #[cfg(any(test, feature = "test-hooks"))]
 use crate::mapping::MappingHold;
 use crate::mapping::{Deliver, MapSource, Mapping};
+use crate::message::{Message, msg};
 use crate::task_docs::TaskDocs;
 
 use crate::diagnostic::Diagnostic;
@@ -70,8 +71,8 @@ use crate::project::{
 };
 use crate::reload::{self, ReloadOptions, ReloadReport, Work};
 use crate::save::{
-    AutoSave, Choices, DiskChange, Hold, MergeReport, MergedDocument, OwnWrites, SaveErrorCode,
-    SaveErrorDto, SaveReport, SaveRequest,
+    AutoSave, BothValues, Choices, DiskChange, Hold, MergeLoss, MergeReport, MergedDocument,
+    OwnWrites, SaveErrorCode, SaveErrorDto, SaveReport, SaveRequest,
 };
 use crate::source::{
     DraftDto, EditorId, EntitySourceView, InputDto, InputRef, InputResult, LineOrigin,
@@ -243,11 +244,16 @@ pub(crate) struct Session {
     watcher: Mutex<Option<resolver::watch::Watcher>>,
     /// The settings in effect: the user's and the project's, as last read.
     settings: RwLock<Arc<settings::Settings>>,
+    /// The suppressions in effect, as last read ([`Core::refresh_suppressions`]): what the check hides, and what a
+    /// changed file is compared with.
+    suppressions: RwLock<Arc<Vec<settings::Suppression>>>,
     /// Documents with unsaved changes whose files changed on disk and were not reloaded, with what the files held
     /// when the change was seen. Read and changed through [`Session::disk_versions`].
     externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
     /// The documents the windows show in tabs ([`Core::show_documents`]).
     tabs: Mutex<BTreeSet<DocId>>,
+    /// The documents being saved, each as often as a save of it is under way ([`Session::saving`]).
+    saves: Mutex<Vec<DocId>>,
     /// What the user decided about saving documents.
     choices: Mutex<Choices>,
     /// The last transaction refused for something the user decides about, until they do
@@ -269,7 +275,7 @@ pub(crate) struct Session {
     /// whole result.
     shown: Mutex<Option<Shown>>,
     /// Why the last background build failed, and for what; it is not started again for the same until a retry.
-    index_failed: Mutex<Option<(IndexKey, String)>>,
+    index_failed: Mutex<Option<(IndexKey, Message)>>,
     /// Whether a background build of the diagnostic index is under way, so that the views start at most one (the
     /// Problems window does not wait for it); the builds themselves take turns on `index_build`.
     index_building: AtomicBool,
@@ -286,6 +292,8 @@ pub(crate) struct Session {
     keys: KeyCache,
     /// The steps on files of the undo and redo stacks, by token; freed when the writer drops their entries.
     file_steps: Mutex<HashMap<u64, crate::fileops::FileStep>>,
+    /// Held while a new entity is planned and made, so that two at once never get the same IRI.
+    new_entity: Mutex<()>,
     /// Held while undo or redo moves through the history, or a step on files is made: one at a time.
     history: Mutex<()>,
     /// The settings entries that followed moved files last, or could not, until taken back: a later move replaces
@@ -332,6 +340,37 @@ impl Session {
         Arc::clone(&self.settings.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// The suppressions in effect now.
+    pub(crate) fn suppressions(&self) -> Arc<Vec<settings::Suppression>> {
+        Arc::clone(
+            &self
+                .suppressions
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// Reads the suppressions of the project in `root` again, none without one; whether they changed. A file that does
+    /// not read hides nothing.
+    pub(crate) fn read_suppressions(&self, root: Option<&Utf8Path>) -> bool {
+        // Read under the lock: of two at once, the later one has read the later file.
+        let mut in_effect = self
+            .suppressions
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = root.map_or_else(Vec::new, |root| {
+            settings::read_suppressions(root).unwrap_or_else(|err| {
+                tracing::warn!(%err, "cannot read the suppressions");
+                Vec::new()
+            })
+        });
+        let changed = **in_effect != now;
+        if changed {
+            *in_effect = Arc::new(now);
+        }
+        changed
+    }
+
     fn lock_editors(&self) -> std::sync::MutexGuard<'_, source_editors::SourceEditors> {
         self.editors.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -367,13 +406,16 @@ type CachedImport = (Arc<model::Document>, Arc<ParsedOntology>);
 /// The writer's answer to input: the result and the text of the document after it.
 type InputReply = (Result<Applied, Rejection>, Option<Arc<SourceText>>);
 
+/// Makes the change of a [`Request::External`].
+type BuildExternal = Box<dyn FnOnce(&model::Snapshot, BTreeSet<DocId>) -> ExternalChange + Send>;
+
 /// What the writer thread does for the other threads.
 enum Request {
     Load {
         documents: Vec<resolver::LoadedDocument>,
         /// The file of the document that becomes the current ontology.
         current: Option<Utf8PathBuf>,
-        label: String,
+        label: Message,
         reply: Sender<(Vec<DocumentRecord>, Revision, Vec<Pending>)>,
     },
     /// The source text of a pending document, mapped on its snapshot `version`; the reply says whether
@@ -413,7 +455,7 @@ enum Request {
     /// Records an external step in the history of `session`, while it is the open project's; `false` if not.
     RecordExternal {
         session: Arc<Session>,
-        label: String,
+        label: Message,
         token: u64,
         undoable: bool,
         reply: Sender<bool>,
@@ -421,19 +463,22 @@ enum Request {
     /// Reserves the external step on top of a stack: its token and label.
     ReserveExternal {
         side: commands::Side,
-        reply: Sender<Option<(u64, String)>>,
+        reply: Sender<Option<(u64, commands::Label)>>,
     },
     /// Ends the reservation of an external step; `done` if the core did its work.
     FinishExternal {
         side: commands::Side,
         token: u64,
-        label: String,
+        label: commands::Label,
         done: bool,
         reply: Sender<()>,
     },
-    /// Applies files changed on disk: `build` makes the change on the writer's latest snapshot.
+    /// The documents the steps to redo change.
+    RedoDocuments { reply: Sender<BTreeSet<DocId>> },
+    /// Applies files changed on disk: `build` makes the change on the writer's latest snapshot, knowing the documents
+    /// the steps to redo change.
     External {
-        build: Box<dyn FnOnce(&model::Snapshot) -> ExternalChange + Send>,
+        build: BuildExternal,
         /// With what the writer applied, the snapshot it left.
         reply: Sender<Result<(ExternalApplied, model::Snapshot), ExternalRejection>>,
     },
@@ -450,9 +495,11 @@ enum Request {
         doc: DocId,
         reply: Sender<Option<commands::merge::Base>>,
     },
-    /// Merges a file changed on disk into its document.
+    /// A writer of its own on the latest state, to plan a merge on.
+    Trial(Sender<Writer>),
+    /// Applies a merge of a file changed on disk into its document.
     Merge {
-        external: Box<External>,
+        plan: Box<commands::merge::Plan>,
         reply: Sender<Result<Merged, MergeRejection>>,
     },
     /// Sets how many steps undo reaches back.
@@ -460,7 +507,7 @@ enum Request {
     /// Removes the documents of a closed project; the reply is the revision after it.
     Remove {
         docs: BTreeSet<DocId>,
-        label: String,
+        label: Message,
         /// The project closes: its undo history goes with it.
         new_history: bool,
         reply: Sender<Revision>,
@@ -513,6 +560,9 @@ fn described(
                 format: document
                     .map(|document| document.format().name().to_owned())
                     .unwrap_or_default(),
+                keeps_text: document.is_some_and(|document| {
+                    syntax::SyntaxLanguage::for_format(document.format()).is_some()
+                }),
             }
         })
         .collect()

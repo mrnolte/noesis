@@ -25,6 +25,18 @@ pub enum Value {
     Flags(BTreeMap<String, bool>),
     /// The language targets, in their order.
     Targets(Vec<TargetEntry>),
+    /// What a change sets of the language targets of one file; no option has it.
+    TargetSides(TargetSides),
+}
+
+/// What a change sets of the language targets of a file: a side that is `None` stays as the settings file has it, an
+/// empty one is cleared. A file left without targets has no entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TargetSides {
+    /// The targets of the ontology itself.
+    pub ontology: Option<Vec<String>>,
+    /// The targets of its imports closure.
+    pub closure: Option<Vec<String>>,
 }
 
 /// One language target as written: the file as the entry names it, the targets of the ontology and of its imports

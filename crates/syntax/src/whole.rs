@@ -49,7 +49,8 @@ fn describe(entities: &[(EntityKind, Iri)]) -> String {
 /// the other formats by Horned-OWL; with a byte order mark if `bom`, line breaks `line_end`. With [`ReadBack::Check`]
 /// the bytes are read back as a whole ([`model::read_back`]) with the declarations of `imports`, the documents of the
 /// import closure: the one check that the text holds the document. Declarations the format needs that neither the
-/// document nor `imports` have are added with [`MissingDeclarations::Add`], else the document is not written.
+/// document nor `imports` have are added with [`MissingDeclarations::Add`], else the document is not written. Literals
+/// are written as `format` reads them ([`model::reading::as_read`]).
 pub fn write_whole(
     document: &Document,
     format: Format,
@@ -59,7 +60,8 @@ pub fn write_whole(
     missing: MissingDeclarations,
     check: ReadBack,
 ) -> Result<model::Written, WriteError> {
-    let document = with_declarations(document, format, imports, missing)?;
+    let document = as_read(document, format);
+    let document = with_declarations(document.as_ref(), format, imports, missing)?;
     let document = document.as_ref();
     let bytes = match SyntaxLanguage::for_format(format) {
         Some(_) => write_new(document, format, line_end)?.into_bytes(),
@@ -70,6 +72,26 @@ pub fn write_whole(
         ReadBack::Check => Ok(model::read_back(format, bytes, document, imports)?),
         ReadBack::Skip => Ok(model::Written::unchecked(bytes)),
     }
+}
+
+/// `document` with its literals as `format` reads them; components that are the same there become one.
+fn as_read(document: &Document, format: Format) -> Cow<'_, Document> {
+    let store = document.store();
+    let read: Vec<_> = store
+        .iter()
+        .filter_map(|(key, comp)| Some((key, model::reading::as_read(format, comp)?)))
+        .collect();
+    if read.is_empty() {
+        return Cow::Borrowed(document);
+    }
+    let mut document = document.clone();
+    let store = document.store_mut();
+    for (key, comp) in read {
+        // Neither fails but for an equal component in the store, which is what is wanted.
+        let _ = store.remove(key);
+        let _ = store.insert(comp);
+    }
+    Cow::Owned(document)
 }
 
 /// `document` with the declarations `format` needs that neither it nor `imports` have, as `missing` says.

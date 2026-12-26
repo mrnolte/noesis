@@ -272,6 +272,7 @@ const CASES: &[(&str, &str)] = &[
     ("project.catalog-repeated", "Ontology(<http://e/o>)"),
     ("project.catalog-conflict", "Ontology(<http://e/o>)"),
     ("project.catalog-iri-mismatch", "Ontology(<http://e/o>)"),
+    ("project.target-unusable", "Ontology(<http://e/o>)"),
 ];
 
 const NO_CHANGE: &str = "offers no change, at most a jump to the place";
@@ -289,7 +290,6 @@ const WITHOUT_CASE: &[(&str, &str)] = &[
         "needs a file the system cannot read; its fix excludes a file like that of `project.duplicate-ontology-iri`",
     ),
     ("project.profile-exceeded", NO_CHANGE),
-    ("project.target-unusable", NO_CHANGE),
     ("project.language-check-failed", NO_CHANGE),
     ("settings.invalid", NO_CHANGE),
     ("settings.unknown", NO_CHANGE),
@@ -377,14 +377,18 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
         if text.contains("Import(<http://lib/o>)") {
             std::fs::write(root.join("lib.ofn"), format!("{PREFIXES}Ontology(<http://lib/o> Import(<http://e/o>) Declaration(Class(<http://lib/o#Defined>)) AnnotationAssertion(rdfs:comment :A \"shared\"@en))")).unwrap_or_else(|e| panic!("library: {e:?}"));
         }
-        if *rule == "label.missing-language" {
+        let settings = match *rule {
+            "label.missing-language" => Some("[project]\nlanguages = [\"en\", \"de\"]\n"),
+            "project.target-unusable" => {
+                Some("[[language.target]]\nfile = \"main.ofn\"\nontology = \"ALX\"\n")
+            }
+            _ => None,
+        };
+        if let Some(settings) = settings {
             std::fs::create_dir_all(root.join(".noesis"))
                 .unwrap_or_else(|e| panic!("settings: {e:?}"));
-            std::fs::write(
-                root.join(".noesis/settings.toml"),
-                "[project]\nlanguages = [\"en\", \"de\"]\n",
-            )
-            .unwrap_or_else(|e| panic!("settings: {e:?}"));
+            std::fs::write(root.join(".noesis/settings.toml"), settings)
+                .unwrap_or_else(|e| panic!("settings: {e:?}"));
         }
         let core = Core::with(api::CoreOptions {
             trash: Some(std::sync::Arc::new(api::trash::FolderTrash::new(
@@ -413,12 +417,7 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
         };
         let diagnostic = problem();
         if *rule == "modeling.is-relationship" && text.contains("ObjectSomeValuesFrom") {
-            assert!(
-                diagnostic.fixes[0]
-                    .title
-                    .plain(|p| p.to_string())
-                    .contains("SubClassOf")
-            );
+            assert!(diagnostic.fixes[0].title.english().contains("SubClassOf"));
         }
         let before = state(&core, &root);
         let mut count = 0;
@@ -539,7 +538,7 @@ fn a_fix_that_asks_for_an_iri_reads_it_like_a_field() {
         let fix = problem
             .fixes
             .iter()
-            .find(|f| f.title.plain(|p| p.to_string()) == title)
+            .find(|f| f.title.english() == title)
             .unwrap_or_else(|| panic!("no {title}: {:?}", problem.fixes));
         let preview = core.preview_quick_fix(&problem.id, &fix.key, Some(input));
         let Some(written) = written else {
@@ -598,7 +597,7 @@ fn a_fix_that_asks_for_the_ontology_iri_reads_it_like_the_header() {
         .diagnostics
         .iter()
         .flat_map(|d| d.fixes.iter().map(move |f| (d, f)))
-        .find(|(_, f)| f.title.plain(|p| p.to_string()).contains("Ontology IRI"))
+        .find(|(_, f)| f.title.english().contains("Ontology IRI"))
         .unwrap_or_else(|| panic!("{:#?}", found.diagnostics));
     let refused = core.preview_quick_fix(&problem.id, &fix.key, Some("not an iri"));
     assert!(refused.is_err(), "{refused:?}");
@@ -615,4 +614,89 @@ fn a_fix_that_asks_for_the_ontology_iri_reads_it_like_the_header() {
         .filter_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))
         .collect();
     assert_eq!(iris, ["http://e/named"]);
+}
+
+/// A project with an ontology and `settings`, opened, and its settings file.
+fn with_settings(settings: &str) -> (tempfile::TempDir, Core, Utf8PathBuf) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e:?}"));
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|e| panic!("UTF-8: {e:?}"));
+    let file = root.join(".noesis/settings.toml");
+    std::fs::create_dir_all(root.join(".noesis")).unwrap_or_else(|e| panic!("settings: {e:?}"));
+    std::fs::write(&file, settings).unwrap_or_else(|e| panic!("settings: {e:?}"));
+    std::fs::write(root.join("main.ofn"), "Ontology(<http://e/o>)")
+        .unwrap_or_else(|e| panic!("write: {e:?}"));
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e:?}"));
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(root.join(".cache")),
+        ..OpenOptions::default()
+    };
+    core.open_project(&root, &options)
+        .unwrap_or_else(|e| panic!("open: {e:?}"));
+    core.wait_for_sources()
+        .unwrap_or_else(|e| panic!("sources: {e:?}"));
+    (dir, core, file)
+}
+
+fn unusable_targets(core: &Core) -> Vec<api::Diagnostic> {
+    let mut found = core
+        .check()
+        .unwrap_or_else(|e| panic!("check: {e:?}"))
+        .diagnostics;
+    found.retain(|d| d.rule == "project.target-unusable");
+    found
+}
+
+/// The fix takes the entry of its problem alone, also of a file the project does not have and one with nothing but
+/// values that are no targets.
+#[test]
+fn remove_target_removes_the_entry_and_undoes() {
+    const KEPT: &str = "[[language.target]]\nfile = \"main.ofn\"\nontology = \"EL\" # ours\n";
+    for gone in ["ontology = \"EL\"", "ontology = 5"] {
+        let settings =
+            format!("version = 1\n\n{KEPT}\n[[language.target]]\nfile = \"gone.ofn\"\n{gone}\n");
+        let (_dir, core, file) = with_settings(&settings);
+        let read = || std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+        let found = unusable_targets(&core);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        let fix = &found[0].fixes[0];
+        assert_eq!(fix.title.english(), "Remove Target");
+        let preview = core
+            .preview_quick_fix(&found[0].id, &fix.key, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        core.apply_quick_fix(&found[0].id, &fix.key, None, &preview.key)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read(), format!("version = 1\n\n{KEPT}"));
+        assert!(unusable_targets(&core).is_empty());
+        core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read(), settings);
+        assert_eq!(unusable_targets(&core).len(), 1);
+    }
+}
+
+#[test]
+fn the_preview_shows_the_side_that_was_valid() {
+    let entry = [
+        "[[language.target]]",
+        "file = \"main.ofn\"",
+        "ontology = \"ALX\"",
+        "closure = \"EL\"",
+    ];
+    let (_dir, core, _file) = with_settings(&format!("version = 1\n{}\n", entry.join("\n")));
+    let found = unusable_targets(&core);
+    let preview = core
+        .preview_quick_fix(&found[0].id, &found[0].fixes[0].key, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let removed: Vec<&str> = preview
+        .removed
+        .iter()
+        .flatten()
+        .filter_map(|token| match token {
+            api::view::TokenDto::Keyword { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed, entry);
+    assert!(preview.confirm && preview.added.is_empty());
 }

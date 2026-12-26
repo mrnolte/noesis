@@ -1,3 +1,4 @@
+import { worded } from "../i18n/i18n.svelte";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
@@ -56,10 +57,10 @@ function usageRows(): HTMLElement[] {
 
 describe("tables", () => {
   it("kap9_table_columns_and_min_width", () => {
-    expect(TABLES.usages.map((c) => c.title)).toEqual(["", "Edit In", "Axiom", "Ontology", ""]);
-    expect(TABLES["imports.direct"].map((c) => c.title)).toEqual(["", "Ontology", "Source", "Resolved From", "Referenced", ""]);
-    expect(TABLES["imports.indirect"].map((c) => c.title)).toEqual(["", "Ontology", "Imported Via", "Resolved From", "Referenced", ""]);
-    expect(TABLES.prefixes.map((c) => c.title)).toEqual(["", "Prefix", "Namespace", "Usages", ""]);
+    expect(TABLES.usages.map((c) => c.title && worded(c.title))).toEqual([null, "Edit In", "Axiom", "Ontology", null]);
+    expect(TABLES["imports.direct"].map((c) => c.title && worded(c.title))).toEqual([null, "Ontology", "Source", "Resolved From", "Referenced", null]);
+    expect(TABLES["imports.indirect"].map((c) => c.title && worded(c.title))).toEqual([null, "Ontology", "Imported Via", "Resolved From", "Referenced", null]);
+    expect(TABLES.prefixes.map((c) => c.title && worded(c.title))).toEqual([null, "Prefix", "Namespace", "Usages", null]);
     // The least width: the columns' least widths, the gaps between them, the room at both ends.
     const columns = TABLES.usages;
     expect(minWidth("usages")).toBe(LEAD + GUARD + columns.reduce((n, c) => n + c.min, 0) + GAP * (columns.length - 1));
@@ -69,7 +70,7 @@ describe("tables", () => {
     expect(gridColumns("usages", "Scroll")).toBe("16px minmax(150px, 1fr) minmax(320px, 2.4fr) 96px 70px");
     expect(gridColumns("usages", "Wrap")).toBe("16px minmax(0, 1fr) minmax(0, 2.4fr) 96px 70px");
     // Numbers are right-aligned.
-    expect(TABLES.prefixes.find((c) => c.title === "Usages")?.num).toBe(true);
+    expect(TABLES.prefixes.find((c) => c.title?.id === "column-usages")?.num).toBe(true);
   });
 
   it("kap9_table_scroll_shared_per_table", async () => {

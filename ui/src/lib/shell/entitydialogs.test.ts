@@ -10,6 +10,7 @@ import MoveAxioms from "./MoveAxioms.svelte";
 import NewEntity from "./NewEntity.svelte";
 import { Workspace, type NewEntityContext } from "./workspace.svelte";
 import { cleanUp, mountTest, unmountTest, until as untilEvery } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 const until10 = (check: () => boolean) => untilEvery(check, 10);
 
@@ -33,9 +34,9 @@ function workspace(): Workspace {
     revision: 4,
     root: "/p",
     documents: [
-      { id: 1, path: shownAt("/p/mfg.ttl"), key: "mfg.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 2, path: shownAt("/p/mfg-de.ttl"), key: "mfg-de.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 3, path: shownAt("/p/bfo.owl"), key: "bfo.owl", name: "", format: "RDF/XML", origin: { type: "External" } },
+      { id: 1, path: shownAt("/p/mfg.ttl"), key: "mfg.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 2, path: shownAt("/p/mfg-de.ttl"), key: "mfg-de.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 3, path: shownAt("/p/bfo.owl"), key: "bfo.owl", name: "", format: "RDF/XML", keeps_text: true, origin: { type: "External" } },
     ],
     current: 1,
     name: "p",
@@ -58,14 +59,14 @@ function input(element: HTMLInputElement | null, value: string) {
 }
 
 /** The refusal of a change whose preview is out of date, as the bridge sends it. */
-const previewChanged = { diagnostics: [], code: "PreviewChanged", message: "changed", rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null };
+const previewChanged = { diagnostics: [], code: "PreviewChanged", message: foreign("changed"), rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null };
 
 describe("New Entity", () => {
   function mountNew(context: NewEntityContext) {
     const asked: NewEntityDto[] = [];
     const made: NewEntityDto[] = [];
     /** What the core goes by now; a test changes it as another window or a settings file would. */
-    const now = { revision: 4, namespace: "http://e/mfg#" };
+    const now = { revision: 4, namespace: "http://e/mfg#", targets: {} as Partial<Record<string, number>>, created: null as string | null, held: false };
     /** The keys and revisions `new_entity` was called with, accepted or not. */
     const sent: { key: string; expected: number }[] = [];
     const keyOf = (request: NewEntityDto) => `key:${now.namespace}:${request.name}:${request.iri ?? ""}:${request.doc ?? ""}`;
@@ -77,22 +78,23 @@ describe("New Entity", () => {
         const generated = `${now.namespace}${fragment.charAt(0).toUpperCase()}${fragment.slice(1)}`;
         const preview: NewEntityPreview = {
           revision: now.revision,
-          doc: request.doc ?? 1,
+          doc: request.doc ?? now.targets[request.kind] ?? 1,
           generated,
           generated_shown: generated.replace("http://e/mfg#", "mfg:"),
           iri: request.iri?.replace("mfg:", "http://e/mfg#") ?? generated,
           axioms: [[{ type: "Keyword", text: "Declaration" }]],
-          checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+          created: now.created,
+          checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: foreign("Enter a name") }] : [],
           key: keyOf(request),
         };
-        return preview;
+        return now.held ? new Promise(() => {}) : preview;
       }
       if (cmd === "new_entity") {
         const { request, expected, key } = args as { request: NewEntityDto; expected: number; key: string };
         sent.push({ key, expected });
         if (key !== keyOf(request) || expected !== now.revision) throw previewChanged;
         made.push(request);
-        return { applied: { revision: 5, label: "New Class", effect: true, created: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
+        return { applied: { revision: 5, label: foreign("New Class"), effect: true, created: [], renamed: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
       }
       return null;
     });
@@ -141,7 +143,8 @@ describe("New Entity", () => {
       const iri = doc === 1 ? "http://e/mfg#Drill" : null;
       return {
         revision: 4, doc, generated: iri, generated_shown: iri, iri, axioms: [],
-        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: "No namespace" }], key: `key:${doc}`,
+        created: null,
+        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: foreign("No namespace") }], key: `key:${doc}`,
       };
     });
     component = mountTest(NewEntity, {
@@ -156,7 +159,7 @@ describe("New Entity", () => {
     document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!.click();
     flushSync();
     document.querySelectorAll<HTMLButtonElement>(".mopt")[1].click();
-    await until10(() => document.querySelector(".ne .block")?.textContent === "No namespace");
+    await until10(() => document.querySelector(".ne .note.error")?.textContent?.trim() === "No namespace");
     expect(field().value).toBe("");
     expect(tipOwner(field())?.getAttribute("data-tip")).not.toBe("http://e/mfg#Drill");
   });
@@ -184,6 +187,71 @@ describe("New Entity", () => {
     create?.click();
     await until10(() => made.length === 1);
     expect(made[0].doc).toBe(2);
+  });
+
+  it("the_target_follows_the_kind_until_one_is_chosen", async () => {
+    const { now, asked } = mountNew({ type: "any", kind: "Class" });
+    now.targets = { NamedIndividual: 2, DataProperty: 1 };
+    const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!;
+    const kind = (at: number) => {
+      document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[at].click();
+      flushSync();
+    };
+    input(document.querySelector('input[aria-label="Name"]'), "press");
+    await until10(() => asked.at(-1)?.name === "press");
+    expect(pick().textContent).toContain("Current Ontology");
+    kind(4);
+    await until10(() => pick().textContent!.includes("mfg-de"));
+    expect(pick().textContent).not.toContain("Current Ontology");
+    // The core says where it goes; nothing is chosen.
+    expect(asked.at(-1)).toMatchObject({ kind: "NamedIndividual", doc: null });
+    kind(0);
+    await until10(() => pick().textContent!.includes("Current Ontology"));
+    pick().click();
+    flushSync();
+    document.querySelectorAll<HTMLButtonElement>(".mopt")[1].click();
+    flushSync();
+    kind(1);
+    await until10(() => asked.at(-1)?.kind === "ObjectProperty");
+    expect(asked.at(-1)?.doc).toBe(2);
+    expect(pick().textContent).toContain("mfg-de");
+    // Also for a kind that has another target of its own.
+    kind(2);
+    await until10(() => asked.at(-1)?.kind === "DataProperty");
+    expect(asked.at(-1)?.doc).toBe(2);
+    expect(pick().textContent).toContain("mfg-de");
+  });
+
+  it("the_current_ontology_can_be_chosen_over_a_fixed_target", async () => {
+    const { now, asked, made } = mountNew({ type: "kind", kind: "Class" });
+    now.targets = { Class: 2 };
+    const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!;
+    input(document.querySelector('input[aria-label="Name"]'), "press");
+    await until10(() => pick().textContent!.includes("mfg-de"));
+    pick().click();
+    flushSync();
+    document.querySelectorAll<HTMLButtonElement>(".mopt")[0].click();
+    await until10(() => asked.at(-1)?.doc === 1);
+    expect(pick().textContent).toContain("Current Ontology");
+    const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create")!;
+    await until10(() => !create.disabled);
+    create.click();
+    await until10(() => made.length === 1);
+    expect(made[0].doc).toBe(1);
+  });
+
+  it("the_time_of_the_preview_is_sent_along", async () => {
+    const { now, asked, made } = mountNew({ type: "kind", kind: "Class" });
+    now.created = "2026-01-02T03:04:05Z";
+    input(document.querySelector('input[aria-label="Name"]'), "press");
+    const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create")!;
+    await until10(() => !create.disabled);
+    now.created = "2026-01-02T03:04:06Z";
+    create.click();
+    await until10(() => made.length === 1);
+    expect(made[0].created).toBe("2026-01-02T03:04:05Z");
+    // Each preview is about its own moment.
+    expect(asked.every((request) => request.created === null)).toBe(true);
   });
 
   it("focus_returns_after_esc", async () => {
@@ -258,11 +326,13 @@ describe("New Entity", () => {
     input(document.querySelector('input[aria-label="Name"]'), "drill");
     await until10(() => create()?.disabled === false);
     now.namespace = "http://other/";
+    // However long the answer takes, the preview is the one before.
+    now.held = true;
     create()?.click();
     await until10(() => create()?.textContent === "Create" && create()?.disabled === true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(iri()).toBe("mfg:Drill");
+    await until10(() => asked.length === 2);
     flushSync();
-    expect(asked.length).toBe(1);
     expect(iri()).toBe("mfg:Drill");
     // An IRI written by hand starts from the one shown.
     document.querySelector<HTMLInputElement>('.gen input[type="checkbox"]')?.click();
@@ -366,22 +436,40 @@ describe("Move Axioms", () => {
       unchanged: [],
       axioms: [],
       imports: [],
-      checks: [{ code: "ImportCycle", blocker: false, message }],
+      checks: [{ code: "ImportCycle", blocker: false, message: foreign(message) }],
     });
     pending[2].reply(preview(6, "latest"));
-    await until10(() => document.querySelector(".chk")?.textContent === "latest");
+    await until10(() => document.querySelector(".note")?.textContent?.trim() === "latest");
     // The answer to the first question comes last: it is older and not taken.
     pending[0].reply(preview(4, "oldest"));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(document.querySelector(".chk")?.textContent).toBe("latest");
+    expect(document.querySelector(".note")?.textContent?.trim()).toBe("latest");
     [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Move")?.click();
     await until10(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ to: 1, expected: 6 });
   });
 
+  it("what_blocks_and_what_is_only_warned_of_have_signs_of_their_own", async () => {
+    mockIPC((cmd) =>
+      cmd === "preview_move"
+        ? ({
+            revision: 4, moved: [{ doc: 3, key: 7 }], removed: [], unchanged: [], axioms: [], imports: [],
+            checks: [{ code: "ImportCycle", blocker: true, message: foreign("blocks") }, { code: "ImportCycle", blocker: false, message: foreign("warns") }],
+          } satisfies MovePreview)
+        : null,
+    );
+    component = mountTest(MoveAxioms, { target: document.body, props: { ws: workspace(), ids: [{ doc: 3, key: 7 }], to: 1, onclose: () => {} } });
+    await until10(() => document.querySelectorAll(".note").length >= 2);
+    const signs = ["blocks", "warns"].map((text) => [...document.querySelectorAll(".note")].find((e) => e.textContent?.includes(text))?.querySelector('[role="img"]'));
+    expect(signs.map((sign) => sign?.getAttribute("aria-label"))).toEqual(["Error", "Warning"]);
+    const drawn = signs.map((sign) => sign?.querySelector("svg")?.innerHTML);
+    expect(drawn.every(Boolean)).toBe(true);
+    expect(drawn[0]).not.toBe(drawn[1]);
+  });
+
   /** The writer's refusal: the model changed since the preview. */
   const conflict = () => {
-    throw { code: "Rejected", message: "changed since", diagnostics: [], rejection: { type: "Conflict", expected: 4, current: 5, cause: { type: "HistoryExpired" } } };
+    throw { code: "Rejected", message: foreign("changed since"), diagnostics: [], rejection: { type: "Conflict", expected: 4, current: 5, cause: { type: "HistoryExpired" } } };
   };
 
   it("moving_axioms_changed_since_the_preview_shows_what_it_means_now", async () => {
@@ -389,11 +477,11 @@ describe("Move Axioms", () => {
     const expected: number[] = [];
     mockIPC((cmd, args) => {
       if (cmd === "preview_move") {
-        return { revision, moved: [{ doc: 3, key: 7 }], removed: [], unchanged: [], axioms: [], imports: [], checks: [{ code: "ImportCycle", blocker: false, message: `at ${revision}` }] } satisfies MovePreview;
+        return { revision, moved: [{ doc: 3, key: 7 }], removed: [], unchanged: [], axioms: [], imports: [], checks: [{ code: "ImportCycle", blocker: false, message: foreign(`at ${revision}`) }] } satisfies MovePreview;
       }
       if (cmd !== "move_axioms") return null;
       expected.push((args as { expected: number }).expected);
-      if (expected.length > 1) return { revision: 6, label: "Move Axiom to mfg", effect: true, created: [] };
+      if (expected.length > 1) return { revision: 6, label: foreign("Move Axiom to mfg"), effect: true, created: [], renamed: [] };
       revision = 5;
       return conflict();
     });
@@ -401,7 +489,7 @@ describe("Move Axioms", () => {
     let closed = false;
     component = mountTest(MoveAxioms, { target: document.body, props: { ws: w, ids: [{ doc: 3, key: 7 }], to: 1, onclose: () => (closed = true) } });
     const move = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Move");
-    const says = (text: string) => [...document.querySelectorAll(".chk")].some((e) => e.textContent?.includes(text));
+    const says = (text: string) => [...document.querySelectorAll(".note")].some((e) => e.textContent?.includes(text));
     await until10(() => says("at 4"));
     move()?.click();
     await until10(() => says("at 5"));
@@ -420,7 +508,7 @@ describe("Move Axioms", () => {
       if (cmd === "preview_delete_entities") return { revision, removed: [{ doc: 1, key: 7 }], per_document: [[1, "mfg", revision]], checks: [] };
       if (cmd !== "delete_entities") return null;
       expected.push((args as { expected: number }).expected);
-      if (expected.length > 1) return { revision: 6, label: "Delete Class A", effect: true, created: [] };
+      if (expected.length > 1) return { revision: 6, label: foreign("Delete Class A"), effect: true, created: [], renamed: [] };
       revision = 5;
       return conflict();
     });
@@ -454,7 +542,7 @@ describe("Move Axioms", () => {
       }
       if (cmd === "move_axioms") {
         moved.push(args);
-        return { revision: 5, label: "Move 2 Axioms to mfg-de", effect: true, created: [] };
+        return { revision: 5, label: foreign("Move 2 Axioms to mfg-de"), effect: true, created: [], renamed: [] };
       }
       return null;
     });
@@ -504,7 +592,7 @@ describe("files of the Project tool window", () => {
         return {
           path: `mods/${request.name}.${request.format === "RdfXml" ? "owl" : "ttl"}`,
           suggested_iri: `http://e/${request.name}`,
-          checks: request.name === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+          checks: request.name === "" ? [{ code: "NameMissing", blocker: true, message: foreign("Enter a name") }] : [],
           key: "k",
         };
       }
@@ -512,7 +600,7 @@ describe("files of the Project tool window", () => {
         made.push((args as { request: unknown }).request);
         return { path: "mods/tools.owl", doc: 7, label: "New Ontology tools.owl" };
       }
-      if (cmd === "undo_state") return { revision: 4, undo: "New Ontology tools.owl", redo: null, undo_len: 1, redo_len: 0 };
+      if (cmd === "undo_state") return { revision: 4, undo: foreign("New Ontology tools.owl"), redo: null, undo_len: 1, redo_len: 0 };
       return null;
     });
     const w = workspace();
@@ -618,7 +706,7 @@ describe("files of the Project tool window", () => {
         return {
           path: `mods/${request.name}`,
           suggested_iri: null,
-          checks: taken ? [{ code: "Exists", blocker: true, message: "mods/taken.md exists already" }] : [],
+          checks: taken ? [{ code: "Exists", blocker: true, message: foreign("mods/taken.md exists already") }] : [],
           key: request.name,
         };
       }
@@ -636,9 +724,8 @@ describe("files of the Project tool window", () => {
     input(name, "taken.md");
     expect(create()?.disabled).toBe(true);
     create()?.click();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until10(() => document.querySelector(".note")?.textContent?.trim() === "mods/taken.md exists already");
     expect(create()?.disabled).toBe(true);
-    expect(document.querySelector(".chk")?.textContent).toBe("mods/taken.md exists already");
     expect(made).toEqual([]);
   });
 
@@ -647,7 +734,7 @@ describe("files of the Project tool window", () => {
       mockIPC((cmd) => {
         if (cmd === "preview_new_file") return { path: "mods/x", suggested_iri: null, checks: [], key: "k" };
         if (cmd === "new_file") return { path: "mods/x", doc: null, label: `New ${kind} x` };
-        if (cmd === "undo_state") return { revision: 4, undo: `New ${kind} x`, redo: null, undo_len: 1, redo_len: 0 };
+        if (cmd === "undo_state") return { revision: 4, undo: foreign(`New ${kind} x`), redo: null, undo_len: 1, redo_len: 0 };
         if (cmd === "read_file") return { path: "mods/x", text: "", hash: "h" };
         return null;
       });
@@ -696,7 +783,7 @@ describe("files of the Project tool window", () => {
       if (cmd === "preview_delete_files")
         return {
           revision: 4,
-          files: [{ path: "mfg.ttl", kind: "Ontology", notes: ["mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew."] }],
+          files: [{ path: "mfg.ttl", kind: "Ontology", notes: [foreign("mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew.")] }],
           checks: [],
           trash: true,
           undoable: true,
@@ -706,7 +793,7 @@ describe("files of the Project tool window", () => {
         deleted.push((args as { paths: string[] }).paths);
         return "Delete mfg.ttl";
       }
-      if (cmd === "undo_state") return { revision: 4, undo: "Delete mfg.ttl", redo: null, undo_len: 1, redo_len: 0 };
+      if (cmd === "undo_state") return { revision: 4, undo: foreign("Delete mfg.ttl"), redo: null, undo_len: 1, redo_len: 0 };
       return null;
     });
     const w = workspace();
@@ -719,7 +806,7 @@ describe("files of the Project tool window", () => {
     [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Delete")?.click();
     await until10(() => closed);
     expect(deleted).toEqual([["mfg.ttl"]]);
-    expect(w.undoState?.undo).toBe("Delete mfg.ttl");
+    expect(w.undoState?.undo).toEqual(foreign("Delete mfg.ttl"));
   });
 
   it("delete_files_dialog_shows_the_preview_again_when_it_changed", async () => {
@@ -729,7 +816,7 @@ describe("files of the Project tool window", () => {
       calls.push([cmd, args]);
       if (cmd === "preview_delete_files") {
         previews++;
-        const notes = previews === 1 ? [] : ["Its unsaved changes are lost."];
+        const notes = previews === 1 ? [] : [foreign("Its unsaved changes are lost.")];
         return { revision: 4, files: [{ path: "a.ttl", kind: "Ontology", notes }], checks: [], trash: true, undoable: true, key: `k${previews}` };
       }
       if (cmd === "delete_files")

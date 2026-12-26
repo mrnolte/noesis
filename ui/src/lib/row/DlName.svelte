@@ -5,7 +5,7 @@
   let { name, size = 14 }: { name: string; size?: number } = $props();
 </script>
 
-<span class="dln" style:font-size="{size}px" aria-label={name}
+<span class="dln" style:font-size="{size}px" role="img" aria-label={name}
   >{#each dlName(name) as part, i (i)}{#if part.raised}<sup>{part.text}</sup>{:else}{part.text}{/if}{/each}</span
 >
 

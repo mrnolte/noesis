@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shortcutLetter } from "./keys";
+import { shortcutLetter, tabKey } from "./keys";
 
 const key = (key: string, code: string, init: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, code, ...init });
 
@@ -33,5 +33,29 @@ describe("shortcut letters", () => {
     expect(shortcutLetter(key("F4", "F4"))).toBeNull();
     expect(shortcutLetter(key("1", "Digit1"))).toBeNull();
     expect(shortcutLetter(key("Tab", "Tab"))).toBeNull();
+  });
+});
+
+/** Node's `fs`: the UI has no Node types. */
+const fs = (globalThis as unknown as { process: { getBuiltinModule(id: string): unknown } }).process.getBuiltinModule("node:fs") as {
+  readFileSync(path: string, encoding: "utf8"): string;
+  readdirSync(path: string, options: { recursive: true; encoding: "utf8" }): string[];
+};
+
+describe("tab key", () => {
+  it("shift_tab_is_the_tab_key_under_every_name", () => {
+    expect(tabKey(key("Tab", "Tab"))).toBe(true);
+    expect(tabKey(key("Unidentified", "Tab", { shiftKey: true }))).toBe(true);
+    expect(tabKey(key("Unidentified", "Fn"))).toBe(false);
+    // Another key a layout puts there.
+    expect(tabKey(key("Escape", "Tab"))).toBe(false);
+  });
+
+  it("no_other_file_asks_for_the_tab_key_by_its_name", () => {
+    const files = fs.readdirSync("src", { recursive: true, encoding: "utf8" }).map((path) => path.replaceAll("\\", "/"));
+    const asking = files
+      .filter((path) => /\.(ts|svelte)$/.test(path) && !/\.(test|scene)\.ts$/.test(path))
+      .filter((path) => /\.key\s*[!=]==?\s*["'`]Tab|case\s+["'`]Tab["'`]/.test(fs.readFileSync(`src/${path}`, "utf8")));
+    expect(asking).toEqual(["lib/shell/keys.ts"]);
   });
 });

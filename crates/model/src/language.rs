@@ -27,14 +27,34 @@ pub enum Target {
     Name(Expressivity),
 }
 
+/// What is wrong in a description logic name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NameProblem {
+    /// It is empty.
+    #[error("empty name")]
+    Empty,
+    /// It starts with neither `AL` nor `S`.
+    #[error("a name starts with AL or S")]
+    Start,
+    /// Something else than `(D)` follows in parentheses, or something follows them.
+    #[error("only (D) may follow in parentheses")]
+    Parentheses,
+    /// A letter that stands for no construct, or not in this place.
+    #[error("not a letter of a description logic name")]
+    Letter,
+    /// A construct twice.
+    #[error("a letter appears twice")]
+    Twice,
+}
+
 /// Why a text is not a target.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{reason} (at {at})")]
+#[error("{problem} (at {at})")]
 pub struct TargetError {
     /// The byte offset where it goes wrong.
     pub at: usize,
     /// What is wrong.
-    pub reason: &'static str,
+    pub problem: NameProblem,
 }
 
 impl std::str::FromStr for Target {
@@ -53,10 +73,23 @@ impl std::str::FromStr for Target {
                 text.parse()
                     .map_err(|e: ParseExpressivityError| TargetError {
                         at: e.at,
-                        reason: e.reason,
+                        problem: name_problem(text, e.at),
                     })?,
             ),
         })
+    }
+}
+
+/// What is wrong at byte `at` of `text`, where the parser of description logic names gave up: it says so in words only.
+fn name_problem(text: &str, at: usize) -> NameProblem {
+    let rest = text.get(at..).unwrap_or_default();
+    match rest.chars().next() {
+        _ if text.is_empty() => NameProblem::Empty,
+        _ if at == 0 => NameProblem::Start,
+        Some('(') => NameProblem::Parentheses,
+        Some('C' | 'U' | 'E' | 'R' | 'H' | 'O' | 'I' | 'N' | 'Q' | 'F' | '+') => NameProblem::Twice,
+        Some('D') if rest.len() == 1 => NameProblem::Twice,
+        _ => NameProblem::Letter,
     }
 }
 
@@ -108,170 +141,16 @@ pub fn breach(target: Target, comp: &Comp) -> Option<Breach> {
     }
 }
 
-/// A violation in words: `text` with one `{}` per IRI of `iris`, in order, for the UI to make references of.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Described {
-    /// The sentence, starting with a verb („Uses …“), with `{}` where an IRI goes.
-    pub text: String,
-    /// The IRIs, in the order of the `{}`.
-    pub iris: Vec<crate::Iri>,
-    /// What kind of violation, in a few words („Inverse Property“), as a list shows it beside the sentence.
-    pub category: &'static str,
-}
-
-impl Described {
-    fn plain(text: &str) -> Described {
-        Described {
-            text: text.to_owned(),
-            iris: Vec::new(),
-            category: "",
-        }
-    }
-
-    fn with(text: &str, iri: &crate::Iri) -> Described {
-        Described {
-            text: text.to_owned(),
-            iris: vec![iri.clone()],
-            category: "",
-        }
-    }
-}
-
-/// What kind of violation `violation` is, in a few words in Title Case.
-pub fn violation_category(violation: &Violation) -> &'static str {
-    use horned_profile::Violation as V;
-    match violation {
-        V::UseOfNonAtomicClassExpression { .. } | V::UseOfIllegalClassExpression { .. } => {
-            "Class Expression"
-        }
-        V::UseOfNonSubClassExpression { .. } => "Left of SubClassOf",
-        V::UseOfNonSuperClassExpression { .. } => "Right of SubClassOf",
-        V::UseOfClassExpressionWithTooFewOperands { .. }
-        | V::UseOfDataRangeWithTooFewOperands { .. } => "Too Few Operands",
-        V::UseOfBuiltinDatatypeInDatatypeDefinition { .. } => "Datatype Definition",
-        V::UseOfNonSimplePropertyInObjectHasSelf { .. }
-        | V::UseOfNonSimplePropertyInCardinalityRestriction { .. }
-        | V::UseOfNonSimplePropertyInDisjointPropertiesAxiom { .. }
-        | V::UseOfNonSimplePropertyInIrreflexivePropertyAxiom { .. }
-        | V::UseOfNonSimplePropertyInAsymmetricPropertyAxiom { .. }
-        | V::UseOfNonSimplePropertyInFunctionalPropertyAxiom { .. }
-        | V::UseOfNonSimplePropertyInInverseFunctionalPropertyAxiom { .. } => "Non-Simple Property",
-        V::UseOfPropertyInChainCausingCycle { .. } => "Property Chain Cycle",
-        V::UseOfUndeclaredClass { .. }
-        | V::UseOfUndeclaredObjectProperty { .. }
-        | V::UseOfUndeclaredDataProperty { .. }
-        | V::UseOfUndeclaredAnnotationProperty { .. }
-        | V::UseOfUndeclaredDatatype { .. } => "Undeclared Entity",
-        V::UseOfIllegalPunning { .. } => "Punning",
-        V::UseOfReservedVocabulary { .. } => "Reserved Vocabulary",
-        V::UseOfDataOneOfWithMultipleLiterals { .. } => "Data Enumeration",
-        V::UseOfObjectPropertyInverse { .. } => "Inverse Property",
-        V::UseOfAnonymousIndividual { .. } => "Anonymous Individual",
-        V::UseOfPropertyChainWithoutRangeOnLastProperty { .. } => "Property Chain Range",
-        V::UseOfIllegalAxiomKind { .. } => "Axiom Kind",
-    }
-}
-
-/// What a violation says, in words.
-pub fn describe(violation: &Violation) -> Described {
-    Described {
-        category: violation_category(violation),
-        ..sentence(violation)
-    }
-}
-
-/// The sentence of `violation`, without its category.
-fn sentence(violation: &Violation) -> Described {
+/// The property a violation names, if the axiom has it in a class expression.
+pub fn violation_property(violation: &Violation) -> Option<&crate::Iri> {
     use horned_owl::model::ObjectPropertyExpression as Ope;
     use horned_profile::Violation as V;
-    let property = |ope: &Ope<ArcStr>| match ope {
-        Ope::ObjectProperty(p) | Ope::InverseObjectProperty(p) => p.0.clone(),
-    };
     match violation {
-        V::UseOfNonAtomicClassExpression { .. } => {
-            Described::plain("Uses a class expression where only a class is allowed")
-        }
-        V::UseOfNonSubClassExpression { .. } => Described::plain(
-            "Uses a class expression the profile does not allow on the left of a subclass axiom",
-        ),
-        V::UseOfNonSuperClassExpression { .. } => Described::plain(
-            "Uses a class expression the profile does not allow on the right of a subclass axiom",
-        ),
-        V::UseOfIllegalClassExpression { .. } => {
-            Described::plain("Uses a class expression the profile does not allow")
-        }
-        V::UseOfClassExpressionWithTooFewOperands { .. } => {
-            Described::plain("Uses an intersection or union with fewer than two classes")
-        }
-        V::UseOfDataRangeWithTooFewOperands { .. } => {
-            Described::plain("Uses a data intersection or union with fewer than two ranges")
-        }
-        V::UseOfBuiltinDatatypeInDatatypeDefinition { .. } => {
-            Described::plain("Defines a built-in datatype anew")
-        }
-        V::UseOfNonSimplePropertyInObjectHasSelf { ope, .. } => Described::with(
-            "Uses the non-simple property {} in a self restriction",
-            &property(ope),
-        ),
-        V::UseOfNonSimplePropertyInCardinalityRestriction { ope, .. } => Described::with(
-            "Uses the non-simple property {} in a cardinality restriction",
-            &property(ope),
-        ),
-        V::UseOfNonSimplePropertyInDisjointPropertiesAxiom { .. } => {
-            Described::plain("Makes a non-simple property disjoint")
-        }
-        V::UseOfNonSimplePropertyInIrreflexivePropertyAxiom { .. } => {
-            Described::plain("Makes a non-simple property irreflexive")
-        }
-        V::UseOfNonSimplePropertyInAsymmetricPropertyAxiom { .. } => {
-            Described::plain("Makes a non-simple property asymmetric")
-        }
-        V::UseOfNonSimplePropertyInFunctionalPropertyAxiom { .. } => {
-            Described::plain("Makes a non-simple property functional")
-        }
-        V::UseOfNonSimplePropertyInInverseFunctionalPropertyAxiom { .. } => {
-            Described::plain("Makes a non-simple property inverse functional")
-        }
-        V::UseOfPropertyInChainCausingCycle { cycle } => Described {
-            text: format!(
-                "Makes the property chains cyclic: {}",
-                vec!["{}"; cycle.len()].join(" → ")
-            ),
-            iris: cycle.iter().map(|p| p.0.clone()).collect(),
-            category: "",
+        V::UseOfNonSimplePropertyInObjectHasSelf { ope, .. }
+        | V::UseOfNonSimplePropertyInCardinalityRestriction { ope, .. } => match ope {
+            Ope::ObjectProperty(p) | Ope::InverseObjectProperty(p) => Some(&p.0),
         },
-        V::UseOfUndeclaredClass { iri } => Described::with("Uses the undeclared class {}", iri),
-        V::UseOfUndeclaredObjectProperty { iri } => {
-            Described::with("Uses the undeclared object property {}", iri)
-        }
-        V::UseOfUndeclaredDataProperty { iri } => {
-            Described::with("Uses the undeclared data property {}", iri)
-        }
-        V::UseOfUndeclaredAnnotationProperty { iri } => {
-            Described::with("Uses the undeclared annotation property {}", iri)
-        }
-        V::UseOfUndeclaredDatatype { iri } => {
-            Described::with("Uses the undeclared datatype {}", iri)
-        }
-        V::UseOfIllegalPunning { iri, kinds } => Described {
-            text: format!("Declares {{}} as {}", kinds.join(" and ")),
-            iris: vec![iri.clone()],
-            category: "",
-        },
-        V::UseOfReservedVocabulary { iri } => Described::with("Declares the reserved IRI {}", iri),
-        V::UseOfDataOneOfWithMultipleLiterals { .. } => {
-            Described::plain("Uses an enumeration of more than one literal")
-        }
-        V::UseOfObjectPropertyInverse { .. } => Described::plain("Uses an inverse property"),
-        V::UseOfAnonymousIndividual { .. } => Described::plain("Uses an anonymous individual"),
-        V::UseOfPropertyChainWithoutRangeOnLastProperty { .. } => Described::plain(
-            "Uses a property chain whose super-property has a range the last property lacks",
-        ),
-        V::UseOfIllegalAxiomKind { reason, .. } => Described {
-            text: format!("Is an axiom the profile does not allow ({reason})"),
-            iris: Vec::new(),
-            category: "",
-        },
+        _ => None,
     }
 }
 
@@ -302,26 +181,6 @@ pub fn violation_iri(violation: &Violation) -> Option<&crate::Iri> {
         | V::UseOfReservedVocabulary { iri } => Some(iri),
         V::UseOfPropertyInChainCausingCycle { cycle } => cycle.first().map(|p| &p.0),
         _ => None,
-    }
-}
-
-/// What a construct of a description logic name means, e.g. „complex concept negation“ for `C`.
-pub fn construct_title(construct: Construct) -> &'static str {
-    match construct {
-        Construct::S => "ALC with transitive roles",
-        Construct::AL => "attributive language",
-        Construct::C => "complex concept negation",
-        Construct::U => "concept union",
-        Construct::E => "full existential restrictions",
-        Construct::R => "complex role inclusions and role properties",
-        Construct::H => "role hierarchy",
-        Construct::O => "nominals",
-        Construct::I => "inverse roles",
-        Construct::N => "unqualified cardinality restrictions",
-        Construct::Q => "qualified cardinality restrictions",
-        Construct::F => "functional roles",
-        Construct::Transitive => "transitive roles",
-        Construct::D => "datatypes",
     }
 }
 
@@ -753,5 +612,28 @@ mod tests {
             (DocId::from_raw(0), Arc::clone(&a)),
             (DocId::from_raw(1), a)
         ]));
+    }
+
+    #[test]
+    fn a_bad_name_says_what_the_parser_says() {
+        for (text, problem) in [
+            ("EL2", NameProblem::Start),
+            ("", NameProblem::Empty),
+            ("ALX", NameProblem::Letter),
+            ("ALDC", NameProblem::Letter),
+            ("ALCC", NameProblem::Twice),
+            ("S+", NameProblem::Twice),
+            ("SHIQ(E)", NameProblem::Parentheses),
+            ("SHIQ(D)O", NameProblem::Parentheses),
+        ] {
+            let parser = text.parse::<Expressivity>().err();
+            let ours = text.parse::<Target>().err();
+            assert_eq!(ours.as_ref().map(|e| e.problem), Some(problem), "{text}");
+            assert_eq!(
+                ours.map(|e| (e.problem.to_string(), e.at)),
+                parser.map(|e| (e.reason.to_owned(), e.at)),
+                "{text}"
+            );
+        }
     }
 }

@@ -146,8 +146,10 @@ test("the browser cache is saved where it is restored", () => {
         .map((line, i) => (new RegExp(`uses: actions/cache/${prefix}@`).test(line) ? lines.slice(i + 1, i + 6) : null))
         .filter(Boolean)
         .map((block) => block.filter((l) => /^\s+(path|key):/.test(l)).map((l) => l.trim()));
-    assert.deepEqual(of("save"), of("restore"), name);
-    assert.equal(of("save").length, 1, name);
+    const [saved, ...more] = of("save");
+    assert.deepEqual(more, [], name);
+    assert.ok(of("restore").length > 0, name);
+    for (const restored of of("restore")) assert.deepEqual(restored, saved, name);
   }
 });
 

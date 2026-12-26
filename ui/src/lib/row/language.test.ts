@@ -6,6 +6,7 @@ import { mfgView } from "../fixtures";
 import { Workspace } from "../shell/workspace.svelte";
 import ViewTab from "../view/ViewTab.svelte";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -37,11 +38,11 @@ async function mountMfg(language: () => LanguageDto): Promise<{ asked: number; s
       switch (cmd) {
         case "set_language_targets":
           calls.set.push(args);
-          return { type: "Set", applied: { revision: view.revision, label: "Set Targets", effect: true, changed_docs: [], created: [] } };
+          return { type: "Set", applied: { revision: view.revision, label: foreign("Set Targets"), effect: true, changed_docs: [], created: [], renamed: [] } };
         case "read_language_target": {
           const text = (args as { text: string }).text;
           if (text === "ALC") return "ALC";
-          throw { code: "Invalid", message: "No profile or description logic name: not a letter (at 2)" };
+          throw { code: "Invalid", message: foreign("No profile or description logic name: not a letter (at 2)") };
         }
         case "view_ontology":
           return view;
@@ -90,6 +91,17 @@ describe("dia_10 expressivity and profiles in the metrics", () => {
     expect(document.querySelector(".lang .dl .dln")).not.toBeNull();
     expect(document.querySelector('.lang [aria-label="Incomplete"]')).not.toBeNull();
     expect(document.querySelector(".lang .bone")).toBeNull();
+  });
+
+  it("a_bar_shows_while_the_figures_are_computed_again", async () => {
+    let answer = { ...READY, pending: true };
+    await mountMfg(() => answer);
+    await until(() => document.querySelector(".lang .dl") !== null);
+    // The figures from before stay, a bar says that new ones come.
+    expect(document.querySelector('.lang [role="progressbar"]')?.getAttribute("aria-label")).toBe("Computing");
+    answer = READY;
+    await emitCore("LanguageChanged", { doc: 3 });
+    await until(() => document.querySelector('.lang [role="progressbar"]') === null);
   });
 
   it("ignores LanguageChanged of other documents", async () => {
@@ -146,7 +158,7 @@ describe("the metrics explain themselves and set targets", () => {
     expect(document.querySelector(".lang .tag")?.classList.contains("none")).toBe(true);
     document.querySelector<HTMLButtonElement>(".lang .tag")?.click();
     await until(() => document.querySelector('[role="dialog"] .in') !== null);
-    const profiles = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="menuitemcheckbox"]')];
+    const profiles = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="checkbox"]')];
     expect(profiles().map((p) => p.textContent?.replace("✓", ""))).toEqual(["OWL 2 DL", "OWL 2 EL", "OWL 2 QL", "OWL 2 RL"]);
     profiles()[1].click();
     profiles()[3].click();

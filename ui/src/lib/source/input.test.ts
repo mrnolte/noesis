@@ -1,8 +1,9 @@
 import { ChangeSet, EditorSelection, EditorState, Text } from "@codemirror/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InputDto, InputResult } from "../api/bindings";
+import type { InputDto, InputResult, Message } from "../api/bindings";
 import { editsOf, external, InputQueue, NotTaken, smallestChange, typedDrafts, type Kept, type Untaken } from "./input";
 import { textOf } from "../../test/helpers";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -51,7 +52,7 @@ describe("source input", () => {
     // Typed while the input is out: a word replaced.
     const before = Text.of(["abcd"]);
     queue.push(ChangeSet.of({ from: 0, to: 2, insert: "XYZ" }, 4), before);
-    answer({ diagnostics: [], seq: 1, version: 2, applied: false, resync: "abc", joined: [], drafts: [{ at: 3, text: "d", deleted: "" }], message: "changed" });
+    answer({ diagnostics: [], seq: 1, version: 2, applied: false, resync: "abc", joined: [], drafts: [{ at: 3, text: "d", deleted: "" }], message: foreign("changed") });
     await vi.advanceTimersByTimeAsync(0);
     expect(kept).toHaveLength(1);
     expect(kept[0].drafts).toEqual([{ at: 3, text: "d", deleted: "" }]);
@@ -109,18 +110,18 @@ describe("source input", () => {
 
   it("input_the_core_cannot_place_takes_the_core_text_and_says_so", async () => {
     const taken: [string, number][] = [];
-    const reset: string[] = [];
+    const reset: Message[] = [];
     const queue = new InputQueue(
       3, 1,
       1,
-      async (input) => ({ diagnostics: [], seq: input.seq, version: 5, applied: false, resync: "core text", joined: [], drafts: [], message: "changed" }),
+      async (input) => ({ diagnostics: [], seq: input.seq, version: 5, applied: false, resync: "core text", joined: [], drafts: [], message: foreign("changed") }),
       (text, revision) => (taken.push([text, revision]), false),
       { reset: (message) => reset.push(message) },
     );
     queue.push(insert(3, 0, "z"), textOf(3));
     await vi.advanceTimersByTimeAsync(150);
     expect(taken).toEqual([["core text", 5]]);
-    expect(reset).toEqual(["changed"]);
+    expect(reset).toEqual([foreign("changed")]);
     expect(queue.base).toBe(5);
     expect(queue.holdsUntaken()).toBe(false);
   });
@@ -170,7 +171,7 @@ function queueOf(answer: (input: InputDto) => Promise<InputResult>) {
     (text) => (resynced.push(text), false),
     {
       failed: (err) => failed.push(err),
-      refused: (result, ranges) => refused.push({ reason: result.message ?? "", ranges }),
+      refused: (result, ranges) => refused.push({ reason: result.message ? worded(result.message) : "", ranges }),
       taken: () => takes++,
     },
   );
@@ -181,7 +182,7 @@ const taken = (input: InputDto): Promise<InputResult> =>
   Promise.resolve({ diagnostics: [], seq: input.seq, version: input.base + 1, applied: true, resync: null, joined: [], drafts: [], message: null });
 
 const refusing = (input: InputDto): Promise<InputResult> =>
-  Promise.resolve({ diagnostics: [], seq: input.seq, version: input.base, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" });
+  Promise.resolve({ diagnostics: [], seq: input.seq, version: input.base, applied: false, resync: null, joined: [], drafts: [], message: foreign("Unknown class") });
 
 describe("source input the core refuses for what it says", () => {
   it("refused_input_stays_with_its_reason_and_goes_out_with_the_next_change", async () => {
@@ -218,7 +219,7 @@ describe("source input the core refuses for what it says", () => {
     await vi.advanceTimersByTimeAsync(150);
     // Typed in front while the input is out.
     queue.push(insert(text.length + 1, 0, "\u{1F431}"), textOf(text.length + 1));
-    answer.resolve({ diagnostics: [], seq: 0, version: 1, applied: false, resync: null, joined: [], drafts: [], message: "No" });
+    answer.resolve({ diagnostics: [], seq: 0, version: 1, applied: false, resync: null, joined: [], drafts: [], message: foreign("No") });
     await vi.advanceTimersByTimeAsync(0);
     const after = text.length + 2;
     expect(refused[0].ranges).toEqual([{ from: after, to: after + 1 }]);

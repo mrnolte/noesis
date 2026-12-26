@@ -25,6 +25,7 @@
   import { tabTarget, type GroupGeometry, type TabDrop } from "./tabdrop";
   import { fromScreen, tabOf } from "./transfer";
   import type { Tab, Workspace } from "./workspace.svelte";
+  import { msg, t } from "../i18n/i18n.svelte";
 
   let { ws }: { ws: Workspace } = $props();
 
@@ -159,7 +160,7 @@
         over(remote, point);
       }
       if (remote === null) return target;
-      return { value: { type: "remote", label: remote, x: point.screenX, y: point.screenY } as TabDrop, label: "Move to Window", preview: null };
+      return { value: { type: "remote", label: remote, x: point.screenX, y: point.screenY } as TabDrop, label: t("drop-move-to-window"), preview: null };
     };
     // It stays here (Esc, nowhere to go, or the other window did not take it): it opens again at its place and
     // glides back there.
@@ -223,11 +224,11 @@
           // One surface: what is dropped anywhere on it shows there.
           const whole = rect(area);
           const over = point.x >= whole.x && point.x < whole.x + whole.w && point.y >= whole.y && point.y < whole.y + whole.h;
-          return over ? { value: { type: "move", group: FOCUS_GROUP, index: 0 } as TabDrop, label: "Open Here", preview: whole } : null;
+          return over ? { value: { type: "move", group: FOCUS_GROUP, index: 0 } as TabDrop, label: t("drop-open-here"), preview: whole } : null;
         }
         edgeScroll(point);
         const target = tabTarget(point, geometry(), ws.editors, ROW, { width: window.innerWidth, height: window.innerHeight }, false);
-        return target && target.label === "Move Here" ? { ...target, label: "Open Here" } : target;
+        return target?.value.type === "move" && !target.value.bar ? { ...target, label: t("drop-open-here") } : target;
       },
       drop: (value, rows) => {
         quiet = true;
@@ -323,7 +324,7 @@
         const delivered = await commands.answerTabDrop(payload.id, answer);
         // Too late for the origin, which keeps its tab: nothing is lost, the tab is in both windows.
         if (answer === "Accepted" && !delivered && active()) {
-          ws.notify({ kind: "warning", text: `${title} Also Stays in the Other Window` });
+          ws.notify({ kind: "warning", text: msg("notify-also-stays", { name: title }) });
         }
       }
     } catch (error) {
@@ -352,7 +353,7 @@
       <div
         class="div {n.dir}"
         aria-hidden="true"
-        title="Drag to Resize"
+        title={t("drag-to-resize")}
         onpointerdown={(e) => divide(e, path, n.dir, n.share)}
         ondblclick={() => ws.editors.resize(path, 0.5)}
       ></div>
@@ -407,19 +408,19 @@
 {#snippet hints()}
   <dl class="hints">
     {#if ws.shell}
-      <dt>Entities</dt>
+      <dt>{t("tool-entities")}</dt>
       <dd><kbd>{actionKey(toolAction("entities"))}</kbd></dd>
-      <dt>Project</dt>
+      <dt>{t("tool-project")}</dt>
       <dd><kbd>{actionKey(toolAction("project"))}</kbd></dd>
-      <dt>Filter a Tool Window</dt>
+      <dt>{t("empty-filter")}</dt>
       <dd><kbd>{actionKey(find)}</kbd></dd>
     {/if}
     {#if !ws.focusMode}
-      <dt>Reopen Closed Tab</dt>
+      <dt>{t("action-reopen-tab")}</dt>
       <dd><kbd>{actionKey(reopenClosedTab)}</kbd></dd>
     {/if}
   </dl>
-  <p class="drop">Drag Entities or Files Here to Open Them</p>
+  <p class="drop">{t("empty-drag")}</p>
 {/snippet}
 
 <div class="area" bind:this={area}>

@@ -4,13 +4,15 @@
 -->
 <script lang="ts">
   import { commands, type AxiomIdDto } from "../api/bindings";
-  import { call, conflicting } from "../api/core";
+  import { call, conflicting, messageOf } from "../api/core";
   import Tokens from "../row/Tokens.svelte";
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
+  import Note from "./Note.svelte";
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
+  import { around, GAP, t, worded } from "../i18n/i18n.svelte";
 
   let { ws, ids, to: first = null, onclose }: { ws: Workspace; ids: AxiomIdDto[]; to?: number | null; onclose: () => void } = $props();
 
@@ -47,7 +49,7 @@
     0,
   );
   const preview = $derived(checked.current);
-  const error = $derived(checked.failed === null ? "" : String(checked.failed));
+  const error = $derived(checked.failed === null ? "" : worded(messageOf(checked.failed)));
 
   const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
   const count = $derived(preview ? preview.moved.length + preview.removed.length : ids.length);
@@ -56,10 +58,9 @@
   const summary = $derived.by(() => {
     if (!preview) return "";
     const parts: string[] = [];
-    const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
-    if (preview.moved.length > 0) parts.push(`${n(preview.moved.length, "Axiom", "Axioms")} Moved`);
-    if (preview.removed.length > 0) parts.push(`${preview.removed.length} Already There, Removed`);
-    if (preview.imports.length > 0 && addImports) parts.push(`${n(preview.imports.length, "Import", "Imports")} Added`);
+    if (preview.moved.length > 0) parts.push(t("move-moved", { count: preview.moved.length }));
+    if (preview.removed.length > 0) parts.push(t("move-removed", { count: preview.removed.length }));
+    if (preview.imports.length > 0 && addImports) parts.push(t("move-imports-added", { count: preview.imports.length }));
     return parts.join(" · ");
   });
 
@@ -80,10 +81,10 @@
 
 </script>
 
-<Dialog onsubmit={run} busy={action.busy} submitReady={!blocked && to !== null} title={`Move ${count === 1 ? "Axiom" : `${count} Axioms`}`} {onclose}>
+<Dialog onsubmit={run} busy={action.busy} submitReady={!blocked && to !== null} title={t("move-axioms", { count })} {onclose}>
   <div class="mv">
-    <div class="lab">To Ontology</div>
-    <div class="targets" role="listbox" aria-label="Target Ontology">
+    <div class="lab">{t("move-to-ontology")}</div>
+    <div class="targets" role="listbox" aria-label={t("ontology-target")}>
       {#each targets as info (info.id)}
         <button
           type="button"
@@ -102,32 +103,32 @@
             (e.currentTarget.parentElement?.children[targets.indexOf(next)] as HTMLElement | undefined)?.focus();
           }}
           ><span class="od {ws.tagClass(info.id)}"></span><span class="ont strong">{name(info.id)}</span>{#if info.id === ws.current}<span class="cur"
-              >Current Ontology</span
+              >{t("ontology-current")}</span
             >{/if}<span class="path">{fileName(info.path.path)}</span></button
         >
       {:else}
-        <div class="chk block">No Other Editable Ontology</div>
+        <Note kind="error" small>{t("pick-no-other")}</Note>
       {/each}
     </div>
     {#if preview && preview.imports.length > 0 && to !== null}
+      {@const [before, between, after] = around("move-add-imports", { count: preview.imports.length, imports: GAP, file: GAP })}
       <label class="row check">
         <input type="checkbox" bind:checked={addImports} />
         <span
-          >Add Import{preview.imports.length > 1 ? "s" : ""}
-          {#each preview.imports as imp, i (imp.iri)}{i > 0 ? ", " : ""}<span class="ont strong">{imp.name}</span>{/each}
-          to <span class="ont strong">{name(to)}</span></span
+          >{before}{#each preview.imports as imp, i (imp.iri)}{i > 0 ? ", " : ""}<span class="ont strong">{imp.name}</span
+            >{/each}{between}<span class="ont strong">{name(to)}</span>{after}</span
         >
       </label>
-      <p class="note">Without, the entities the axioms use stay undeclared in {name(to)}.</p>
+      <p class="note">{t("move-without-import", { file: name(to) })}</p>
     {/if}
     {#if preview}
       <div class="sum">{summary}</div>
-      {#if checked.renewed}<div class="chk">Changed since the preview; this is what moving means now.</div>{/if}
+      {#if checked.renewed}<Note kind="warn" small>{t("dialog-move-changed")}</Note>{/if}
       {#each preview.checks as check, i (i)}
-        <div class="chk" class:block={check.blocker}>{check.message}</div>
+        <Note kind={check.blocker ? "error" : "warn"} small>{worded(check.message)}</Note>
       {/each}
       {#if preview.axioms.length > 0}
-        <button type="button" class="more" aria-expanded={details} onclick={() => (details = !details)}>{details ? "Hide Axioms" : "Show Axioms"}</button>
+        <button type="button" class="more" aria-expanded={details} onclick={() => (details = !details)}>{details ? t("move-hide-axioms") : t("move-show-axioms")}</button>
         {#if details}
           <ul class="axioms">
             {#each preview.axioms as tokens, i (i)}
@@ -137,14 +138,14 @@
         {/if}
       {/if}
     {:else if error}
-      <div class="chk block">{error}</div>
+      <Note kind="error" small>{error}</Note>
     {:else}
       <div class="sum muted">…</div>
     {/if}
   </div>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>Move</button>
+    <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>{t("button-move")}</button>
   {/snippet}
 </Dialog>
 
@@ -222,13 +223,6 @@
   }
   .sum.muted {
     color: var(--text-faint);
-  }
-  .chk {
-    font-size: var(--size-small);
-    color: var(--warning-text);
-  }
-  .chk.block {
-    color: var(--error-text);
   }
   .more {
     align-self: flex-start;

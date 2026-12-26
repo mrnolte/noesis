@@ -1,16 +1,17 @@
 // Pure text-reordering helpers for ontology groups. The view owns dragging and command dispatch; the core
 // validates and applies the resulting TextItemDto move.
 
-import type { Reorder, TextItemDto } from "../api/bindings";
+import type { Message, Reorder, TextItemDto } from "../api/bindings";
 import type { Order } from "./menus";
 import type { Entry, VGroup } from "./model";
+import { msg } from "../i18n/i18n.svelte";
 
 /** The groups whose rows move in the text: ontology annotations, direct imports, prefixes, general class axioms. */
 export const ORDERED_GROUPS = new Set(["header.annotations", "imports.direct", "prefixes", "gca"]);
 
 /** Why rows do not move, as the core says it of the document; `null` if they do. */
-export function reorderReason(reorder: Reorder): string | null {
-  return reorder.type === "Keeps" ? null : `Reordering Needs Turtle or RDF/XML: ${reorder.format} Writes in Canonical Order`;
+export function reorderReason(reorder: Reorder): Message | null {
+  return reorder.type === "Keeps" ? null : msg("reorder-format", { format: reorder.format });
 }
 
 /** What the core calls the row of `entry`; `null` for rows that do not move (built-in prefixes, other kinds). */

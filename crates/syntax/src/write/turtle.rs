@@ -21,6 +21,7 @@ use crate::write::layout::{Asides, List, Piece, column, deletion_range, end_colu
 use crate::write::rdf_plan::{NewTriples, deleted_triples, losing_blocks, new_triples};
 use crate::write::serialize::{Graph, Indent, Prefixer, Properties, Serializer, Style, group};
 use crate::write::{FreshLabels, NotWritable, Phase, TextEdit};
+use crate::write::{Mismatch, OnlyPart};
 use model::vocab::{OWL_ANNOTATED_SOURCE, OWL_ONTOLOGY, RDF_TYPE};
 
 /// The edits that write the change of `phase` into the Turtle text of `source`.
@@ -138,9 +139,8 @@ pub(crate) fn plan(
     for &b in &rewrite {
         let block = &blocks[b];
         let Some(node) = nodes.node(block) else {
-            return Err(NotWritable::Check(format!(
-                "no statement at {}..{}",
-                block.range.start, block.range.end
+            return Err(NotWritable::Check(Mismatch::NoStatement(
+                text.line_number(block.range.start),
             )));
         };
         if node.has_error() {
@@ -499,10 +499,7 @@ impl Statement<'_, '_> {
     }
 
     fn partial(&self) -> NotWritable {
-        NotWritable::Partial(format!(
-            "statement in line {}",
-            crate::tree::start_line(self.node)
-        ))
+        NotWritable::Partial(OnlyPart::Line(crate::tree::start_line(self.node)))
     }
 }
 

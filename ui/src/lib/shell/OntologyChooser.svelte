@@ -9,6 +9,7 @@
   import type { Workspace } from "./workspace.svelte";
 
   import type { Chooser } from "./dialogs.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let { ws, chooser, onclose }: { ws: Workspace; chooser: Chooser; onclose: () => void } = $props();
 
@@ -28,7 +29,7 @@
     <button
       type="button"
       class="mi"
-      role="menuitemcheckbox"
+      role="checkbox"
       aria-checked={on}
       title={info.path.path}
       onclick={() => chooser.set(toggled(chooser.get(), info.id))}
@@ -37,7 +38,7 @@
       <span class="lab">{ws.ontologyName(info.id)}</span>
     </button>
   {:else}
-    <div class="pop-head">No Ontologies</div>
+    <div class="pop-head">{t("pick-none")}</div>
   {/each}
 </AnchoredPopup>
 

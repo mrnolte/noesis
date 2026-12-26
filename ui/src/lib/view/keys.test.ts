@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { mfgView } from "../fixtures";
 import { Selection } from "../select/selection.svelte";
+import { Editing } from "./editing.svelte";
 import { flatten, folding } from "./flatten";
 import type { ViewMenuContext } from "../actions/row";
 import { prefixSelectable, ViewKeys, type KeyActions } from "./keys.svelte";
-import { NOUNS, type MenuAction, type MenuTarget } from "./menus";
+import { type MenuAction, type MenuTarget } from "./menus";
 import { arrangeOntology } from "./model";
 import type { ViewState } from "./state.svelte";
+import { worded } from "../i18n/i18n.svelte";
 
 /** The keys of a view of mfg with the row `focus` in focus; `done` collects what they asked for. */
 function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: MenuTarget[]) {
@@ -19,7 +21,7 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: 
     indexOf: (key: string | null) => items.findIndex((it) => it.key === key),
     selection,
     current,
-    editing: { key: null, outside: false },
+    editing: new Editing(),
     rows: new Map([[current.focus, { act: (what: string) => done.push(`act ${what}`) }]]),
     target: { type: "ontology", doc: 3 },
     live: true,
@@ -28,7 +30,7 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: 
     focusAt: async (i: number) => void done.push(`focus ${items[i].key}`),
   } as unknown as ViewState;
   const act: KeyActions = {
-    run: async (label) => (done.push(`run ${label}`), true),
+    run: async (label) => (done.push(`run ${worded(label)}`), true),
     openMenu: () => done.push("menu"),
     toggleFold: (id) => done.push(`fold ${id}`),
     // The focused prefix as one that can move and change; a title has no action with a key.
@@ -78,8 +80,8 @@ describe("keys of a view", () => {
 
   it("a_selection_that_cannot_go_keeps_delete_from_the_row_in_focus", () => {
     const info = { canEdit: true, canAnnotate: false, canDelete: true, canCopyTo: false, canMove: true, text: "t", value: null, canChangeType: false };
-    const row: MenuTarget = { type: "row", key: "r", info, order: { up: true, down: true, reason: null }, noun: NOUNS.axiom };
-    const mixed: MenuTarget = { type: "selection", keys: ["r", "s"], count: 2, editable: 1, noun: NOUNS.axiom };
+    const row: MenuTarget = { type: "row", key: "r", info, order: { up: true, down: true, reason: null }, noun: "axiom" };
+    const mixed: MenuTarget = { type: "selection", keys: ["r", "s"], count: 2, editable: 1, noun: "axiom" };
     const { done, press } = keysAt((items) => items.find(prefixSelectable)?.key ?? "", [mixed, row]);
     expect(press("Delete")).toBe(true);
     expect(done).toEqual([]);

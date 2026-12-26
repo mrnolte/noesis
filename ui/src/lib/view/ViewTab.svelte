@@ -9,7 +9,7 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import type { Place } from "../actions/context";
   import { enterPlace, leavePlace } from "../actions/place.svelte";
-  import { commands } from "../api/bindings";
+  import { commands, type FieldTarget } from "../api/bindings";
   import { call } from "../api/core";
   import VirtualList from "../list/VirtualList.svelte";
   import Characteristics from "../row/Characteristics.svelte";
@@ -22,6 +22,7 @@
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { coreActions, setTab } from "./context";
+  import { FieldEdit } from "./fieldedits.svelte";
   import { estimate, reachable, type Item } from "./flatten";
   import { badgeLetter } from "../kinds";
   import { pending, TYPE_MIN, type Arranged } from "./model";
@@ -38,6 +39,7 @@
   import { popupContext } from "../popup/side.svelte";
   import { targetEntries, viewMenuContext } from "../actions/row";
   import type { MenuAction } from "./menus";
+  import { FocusKeeper } from "./editing.svelte";
   import { STALE_MS, ViewState } from "./state.svelte";
   import { ViewFolding } from "./folding.svelte";
   import { ProblemNav } from "./problemnav.svelte";
@@ -45,6 +47,7 @@
   import { RowMoves } from "./rowmove.svelte";
   import { EMPTY_TARGET, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
   import type { VGroup } from "./model";
+  import { msg, t, worded } from "../i18n/i18n.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
 
@@ -54,16 +57,20 @@
   const s = new ViewState(ws, () => current);
   const folds = new ViewFolding(s);
   const nav = new ProblemNav(s, popups);
-  const core = coreActions(() => ws, s.revision, s.settled);
+  const core = coreActions(() => ws, s.revision);
   const running = s.running(core.run);
   // What changes the model goes to the target of the view shown; while another one is on its way, nothing goes.
   const actions: typeof core = {
-    edit: async (target, value) => (s.live ? core.edit(target, value) : { message: "Another View Is Loading", range: null, part: "Field" }),
     run: async (label, list) => s.live && running(label, list),
     copy: async (row) => {
       if (s.live) await core.copy(row);
     },
   };
+  /** An edit begins in the view as it is now; it goes to its target also when the tab shows another one by then. */
+  function open(of: FieldTarget): FieldEdit {
+    const { shown, live, revision, settled } = s;
+    return new FieldEdit(ws.session.fieldEdits, of, { live, revision, here: () => s.live && s.shown === shown, settled });
+  }
   const keys = new ViewKeys(s, {
     run: actions.run,
     openMenu: (element, point) => openMenu(element, point),
@@ -71,6 +78,18 @@
     keyContexts: (element) => (s.live ? keyTargets(element, menuView).map((t) => viewMenuContext(ws, current, t, runMenu)) : []),
   });
   const moves = new RowMoves(s, keys, (action) => runMenu(action));
+
+  // Fields that close and rows that go hand the focus on.
+  const keeper = new FocusKeeper(s.editing, {
+    list: () => s.list?.element(),
+    focus: (key) => void s.focusAt(s.indexOf(key)),
+  });
+  $effect.pre(() => {
+    const items = s.items;
+    const target = s.live ? s.shown : null;
+    void s.editing.key;
+    untrack(() => keeper.changing(items, target));
+  });
 
   // What the template reads, by the names it reads them.
   const { rows, selection, tables, problems, editing } = s;
@@ -93,7 +112,7 @@
   const stripe = $derived(nav.stripe);
   const { onpress, onkeydown } = keys;
   const { orderFor, grip, dragRow, pickPill } = moves;
-  const pill = $derived(moves.pill);
+  const pill = $derived(moves.pillShown);
 
   /** The height of the bar above the content, with its line. */
   const FLOAT = 30;
@@ -122,7 +141,7 @@
     restick();
   });
 
-  /** The bar fades in and out, unless the system asks for reduced motion. */
+  /** The bar fades in and out, unless nothing is to move. */
   function fade(_node: HTMLElement) {
     const duration = motion() > 0 ? 120 : 0;
     return duration === 0 ? { duration } : { duration, css: (t: number) => `opacity:${t}` };
@@ -178,6 +197,9 @@
     revision: s.revision,
     editing,
     ...actions,
+    open,
+    edit: (target, value) => open(target).send(value),
+    refused: (field, text, error) => ws.notify({ kind: "warning", text: msg("field-refused", { field, text, why: error.message }) }),
     valueTypes: (doc) => ws.session.valueTypes.get(doc, s.revision()),
     reload: () => void s.load(),
     toggle: folds.toggleRow,
@@ -203,13 +225,13 @@
         label: ws.ontologyName(info.id),
         checked: has ? "✓" : "",
         disabled: has || !editable,
-        title: has ? "Declares It Already" : editable ? undefined : "Read-Only",
+        title: has ? t("view-declares-already") : editable ? undefined : t("read-only"),
         run: () => {
           if (current.key === key) void call(commands.declareEntity(iri, info.id, s.revision())).catch((err) => ws.report(err));
         },
       };
     });
-    menu = { entries, ...menuAt({ x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement), label: "Declare in Ontology" };
+    menu = { entries, ...menuAt({ x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement), label: t("view-declare-in") };
   }
 
   // The marks along the scroll bar follow the items, the problems and the height of the list, once it has settled.
@@ -339,7 +361,7 @@
     const targets = element ? menuTargets(element, menuView) : [];
     const parts = (targets.length > 0 ? targets : [EMPTY_TARGET]).map((t) => targetEntries(viewMenuContext(ws, current, t, runMenu)));
     const entries = parts.flatMap((part, i) => (i === 0 ? part : [{ kind: "separator" as const }, ...part]));
-    menu = { entries, ...menuAt(point, element), label: "Context Menu" };
+    menu = { entries, ...menuAt(point, element), label: t("menu-context") };
   }
 
   function runMenu(action: MenuAction) {
@@ -403,15 +425,16 @@
 
   onMount(() => {
     void s.load();
+    const { id } = current;
     const stop = ws.subscribe((event) => {
       void s.patch(event, performance.now());
-    });
-    const stopIndex = ws.onIndexReady(() => void s.renamed());
+    }, id);
+    const stopIndex = ws.onIndexReady(() => void s.renamed(), id);
     // Every row can hold a name.
-    const stopNames = ws.onNames(() => !editing.outside && void s.load());
-    const stopProblems = ws.onDiagnostics(() => problems.changed());
-    ws.steppers.set(current.id, (forward) => void nav.step(forward));
-    ws.views.set(current.id, {
+    const stopNames = ws.onNames(() => void s.load(), id);
+    const stopProblems = ws.onDiagnostics(() => problems.changed(), id);
+    ws.steppers.set(id, (forward) => void nav.step(forward));
+    ws.views.set(id, {
       list: () => s.list,
       items: () => s.items,
       view: () => s.view,
@@ -422,10 +445,10 @@
       stopIndex();
       stopNames();
       stopProblems();
-      ws.steppers.delete(current.id);
+      ws.steppers.delete(id);
       problems.dispose();
       s.dispose();
-      ws.views.delete(current.id);
+      ws.views.delete(id);
     };
   });
 
@@ -433,27 +456,28 @@
     if (list && current.scrollTop > 0) list.scrollTo(current.scrollTop);
   });
 
-  // Editing ended after a change on disk held the view back: it shows what is on disk now.
+  // The field whose row a change on disk took is left, for no field or for another one: the view shows what is on disk
+  // now.
   $effect(() => {
-    if (editing.key === null && editing.outside) {
-      editing.outside = false;
+    if (editing.taken !== null && editing.row !== editing.taken) {
+      editing.taken = null;
       void s.load();
     }
   });
 </script>
 
-<div class="editor" role="presentation" {onkeydown} {onfocusin} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
+<div class="editor" role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
   {#if view && !error && !overdue && floating}
     {@const head = view.head}
     <div class="float" class:stuck transition:fade>
       {#if offBar}
         <!-- svelte-ignore a11y_no_static_element_interactions (the tab itself is the keyboard's way) -->
         <span class="who" ondblclick={() => ws.revealTab(current.id)}>
-          <span class="kb kb-{head.kind}" title={head.kindLabel}>{badgeLetter(head.kind)}</span>
+          <span class="kb kb-{head.kind}" title={head.kindLabel()}>{badgeLetter(head.kind)}</span>
           <span
             class="ft"
             class:mono={head.kind !== "Ontology"}
-            title={[head.iri, head.titleSource].filter(Boolean).join("\n")}>{head.title}</span
+            title={[head.iri, head.titleSource()].filter(Boolean).join("\n")}>{head.title}</span
           >
         </span>
       {/if}
@@ -461,7 +485,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions (the line in the list is the keyboard's way) -->
         <span class="fiw" ondblclick={(e) => !(e.target as HTMLElement).closest("button") && void toIri()}>
           <IriLine
-            label={head.kind === "Ontology" ? "Ontology IRI" : "IRI"}
+            label={head.kind === "Ontology" ? t("ontology-iri") : t("iri")}
             value={head.iri}
             editable={false}
             entity={head.kind !== "Ontology"}
@@ -479,10 +503,10 @@
     <div class="vtools"><ViewTools {ws} tab={current} {hidden} {problems} onjump={(id) => void jumpTo(id)} onstep={(forward) => void step(forward)} /></div>
   {/if}
   {#if progress !== undefined && !error && !overdue}
-    <div class="progress" transition:fade><ProgressBar value={progress} label="Mapping Source Texts" track={false} /></div>
+    <div class="progress" transition:fade><ProgressBar value={progress} label={t("view-mapping")} track={false} /></div>
   {/if}
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert">{worded(error)}</p>
   {:else if !view || overdue}
     <!-- A new target waited `STALE_MS` with the old view already: the skeleton shows at once. -->
     <Skeleton shape={target.type === "ontology" ? "ontology" : "entity"} delay={overdue ? 0 : STALE_MS} />
@@ -491,6 +515,7 @@
       bind:this={s.list}
       {items}
       key={(it) => it.key}
+      keep={editing.row}
       {estimate}
       onindexed={s.indexed}
       label={view.head.title}
@@ -530,7 +555,7 @@
           {#if it.type === "head" && view}
             <div class="ind head">
               <IriLine
-                label="IRI"
+                label={t("iri")}
                 value={view.head.iri}
                 editable={false}
                 entity
@@ -546,48 +571,48 @@
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the title button is the keyboard's way) -->
             <div class="sec-h" class:open={it.open} class:static={!it.foldable} onclick={(e) => { if (it.foldable) fromRow(e, it.id); }}>
               <button type="button" class="sec-t" aria-expanded={it.foldable ? it.open : undefined} onclick={() => { if (it.foldable) toggleFold(it.id); }}>
-                <span class="car" class:ghost={!it.foldable} class:rot={it.open && !shutting.has(it.id)}>{@html icons.caretRight}</span><span class="tt">{it.title}</span>
+                <span class="car" class:ghost={!it.foldable} class:rot={it.open && !shutting.has(it.id)}>{@html icons.caretRight}</span><span class="tt">{worded(it.title)}</span>
                 {#if it.count !== null}<span class="cnt">{it.count}</span>{/if}
               </button>
               {#if bare && bare.add !== null && bare.add !== "Characteristic"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title="Add {it.title}" aria-label="Add {it.title}" onclick={() => addTo(bare.id)}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title={t("action-add-something", { what: worded(it.title) })} aria-label={t("action-add-something", { what: worded(it.title) })} onclick={() => addTo(bare.id)}><Plus /></button>
               {:else if bare && bare.id === "declarations" && target.type === "entity"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title="Declare in Another Ontology" aria-label="Declare in Another Ontology" onclick={declareMenu}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title={t("view-declare")} aria-label={t("view-declare")} onclick={declareMenu}><Plus /></button>
               {/if}
             </div>
           {:else if it.type === "group"}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the title button is the keyboard's way) -->
             <div class="grp-h" class:open={it.open} class:static={!it.foldable} onclick={(e) => { if (it.foldable) fromRow(e, it.group.id); }}>
               <button type="button" class="grp-t" aria-expanded={it.foldable ? it.open : undefined} onclick={() => { if (it.foldable) toggleFold(it.group.id); }}>
-                <span class="car" class:ghost={!it.foldable} class:rot={it.open && !shutting.has(it.group.id)}>{@html icons.caretRight}</span><span class="tt">{it.group.title}</span>
+                <span class="car" class:ghost={!it.foldable} class:rot={it.open && !shutting.has(it.group.id)}>{@html icons.caretRight}</span><span class="tt">{worded(it.group.title)}</span>
                 {#if it.count !== null}<span class="cnt">{it.count}</span>{/if}
               </button>
               {#if it.group.add !== null}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title="Add {it.group.title}" aria-label="Add {it.group.title}" onclick={() => addTo(it.group.id)}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title={t("action-add-something", { what: worded(it.group.title) })} aria-label={t("action-add-something", { what: worded(it.group.title) })} onclick={() => addTo(it.group.id)}><Plus /></button>
               {:else if it.group.id === "declarations" && target.type === "entity"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title="Declare in Another Ontology" aria-label="Declare in Another Ontology" onclick={declareMenu}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title={t("view-declare")} aria-label={t("view-declare")} onclick={declareMenu}><Plus /></button>
               {/if}
             </div>
           {:else if it.type === "annotationHead"}
-            <div class="ann-head" role="row" aria-label="Annotation Columns">
-              {#each [{ title: "Property", key: PROPERTY_COLUMN, min: COLUMN_MIN }, { title: "Type", key: TYPE_COLUMN, min: TYPE_MIN }] as column (column.key)}
-                <span class="ann-th" role="columnheader">{column.title}<span class="cgrip" role="separator" aria-orientation="vertical" aria-label="Resize {column.title}" title="Drag to Resize · Double-Click to Reset"
+            <div class="ann-head" role="row" aria-label={t("view-annotation-columns")}>
+              {#each [{ title: t("row-property"), key: PROPERTY_COLUMN, min: COLUMN_MIN }, { title: t("row-type"), key: TYPE_COLUMN, min: TYPE_MIN }] as column (column.key)}
+                <span class="ann-th" role="columnheader">{column.title}<span class="cgrip" role="separator" aria-orientation="vertical" aria-label={t("view-resize", { name: column.title })} title={t("view-resize-tip")}
                   onpointerdown={(e) => dragColumn(e, (e.currentTarget.parentElement as HTMLElement).offsetWidth, column.min, (w) => (ws.columns[column.key] = w))}
                   ondblclick={() => delete ws.columns[column.key]}></span></span>
               {/each}
-              <span role="columnheader">Value</span>
+              <span role="columnheader">{t("row-value")}</span>
             </div>
           {:else if it.type === "thead"}
-            <TableRow table={it.group.id} head label="{it.group.title} Columns">
+            <TableRow table={it.group.id} head label={t("view-columns", { name: worded(it.group.title) })}>
               {#each TABLES[it.group.id] ?? [] as column, c (c)}
                 {@const key = columnKey(it.group.id, c)}
                 <span class="td th-cell" class:num={column.num} role="columnheader"
-                  >{column.title}{#if column.title !== ""}<!-- The border at its right: drag to resize, double click resets. --><span
+                  >{#if column.title !== null}{worded(column.title)}<!-- The border at its right: drag to resize, double click resets. --><span
                       class="cgrip"
                       role="separator"
                       aria-orientation="vertical"
-                      aria-label="Resize {column.title}"
-                      title="Drag to Resize · Double-Click to Reset"
+                      aria-label={t("view-resize", { name: column.title })}
+                      title={t("view-resize-tip")}
                       onpointerdown={(e) => dragColumn(e, (e.currentTarget.parentElement as HTMLElement).offsetWidth, COLUMN_MIN, (w) => (ws.columns[key] = w))}
                       ondblclick={() => delete ws.columns[key]}
                     ></span>{/if}</span
@@ -597,7 +622,7 @@
           {:else if it.type === "entry"}
             {#if grip(it) === "drag" || (grip(it) === "why" && it.group.id === "imports.direct")}
               <!-- Drag to reorder in the text. -->
-              <span class="rgrip" role="presentation" title="Drag to Reorder · Alt+↑ / Alt+↓" onpointerdown={(e) => dragRow(e, it)}>{@html icons.grip}</span>
+              <span class="rgrip" role="presentation" title={t("view-reorder-tip")} onpointerdown={(e) => dragRow(e, it)}>{@html icons.grip}</span>
             {/if}
             {#if it.entry.type === "row" && pending(it.entry.row)}
               <!-- Its content is on the way. -->
@@ -676,12 +701,12 @@
               {/if}
             </div>
           {:else if it.type === "addNested"}
-            <div class="ind"><StatementRow mode="addNested" row={it.row} path={it.path} depth={it.depth} /></div>
+            <div class="ind"><StatementRow mode="addNested" row={it.row} to={it.to} depth={it.depth} /></div>
           {:else if it.type === "gap"}
             <div class="gap"></div>
           {:else if it.type === "empty"}
             <button type="button" class="none-add" onclick={() => addTo(it.group.id)}>
-              <Plus /> Add {it.group.title}
+              <Plus /> {t("action-add-something", { what: worded(it.group.title) })}
             </button>
           {/if}
         </div>
@@ -815,6 +840,8 @@
   }
   /* Rows of a selection of several. */
   .cell.selected {
+    /* A chosen row keeps its color under the pointer; its buttons take the tint. */
+    --row-tint: transparent;
     background: var(--bg-select);
   }
   /* The grip of a row that moves in the text: at the left, on hover. */
@@ -843,7 +870,7 @@
   /* Title rows have no focus color, only hover; the keyboard's focus shows as a bar at the left. */
   .cell:focus-visible :global(.sec-h),
   .cell:focus-visible :global(.grp-h) {
-    box-shadow: inset 2px 0 0 var(--accent);
+    box-shadow: inset 2px 0 0 var(--focus);
   }
   /* No line under the last row of a group or section: the next title row follows; none at the top of the
      list. A little room before the next section shows where the groups belong. */
@@ -915,7 +942,7 @@
   }
   .sec-h:hover,
   .grp-h:hover {
-    background-image: linear-gradient(var(--hover-tint), var(--hover-tint));
+    background-image: linear-gradient(var(--row-tint, var(--hover-tint)), var(--row-tint, var(--hover-tint)));
   }
   .static, .static button { cursor: default; }
   /* Without a caret the title stays where it is: the caret keeps its room. */

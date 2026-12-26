@@ -15,8 +15,10 @@ const diffs = (root: string) => resolve(root, "../target/ui-scenes", os, "compon
 export default defineConfig(({ mode }) => ({
   // `buildInputs`: the files the build read, for `scripts/build-if-changed.mjs`.
   plugins: [svelte(), buildInputs()],
-  // The logo comes from the app icons (`Logo.svelte`).
-  server: { fs: { allow: [".", "../app/icons"] } },
+  // The logo comes from the app icons (`Logo.svelte`), the words from `locales/`.
+  // Vitest writes the images of a failed scene only to a folder allowed here; the scenes of the settings show the
+  // options as the core exports them.
+  server: { fs: { allow: [".", "../app/icons", "../locales", ...(mode === "test" ? [diffs(import.meta.dirname), "../crates/api/tests/snapshots"] : [])] } },
   // Five pages: project windows, the welcome window, the start window, tool
   // windows and editor windows in windows of their own; relative to the root.
   build: {
@@ -32,7 +34,11 @@ export default defineConfig(({ mode }) => ({
   test: {
     projects: [
       // The unit tests, and the self-test of the image comparison of the app scenes (`e2e/support/compare.test.ts`).
-      { extends: true, test: { name: "unit", include: ["src/**/*.test.ts", "e2e/support/**/*.test.ts"], environment: "jsdom" } },
+      {
+        extends: true,
+        // A test that reads all sources takes seconds on a machine that builds beside it.
+        test: { name: "unit", include: ["src/**/*.test.ts", "e2e/support/**/*.test.ts"], environment: "jsdom", testTimeout: 30_000 },
+      },
       {
         extends: true,
         test: {

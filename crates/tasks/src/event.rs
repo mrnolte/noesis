@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::task::{Priority, TaskId, TaskKind};
+use crate::words::Words;
 
 /// Progress of a task.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -33,7 +34,7 @@ pub struct TaskStatus {
     /// only tasks without one.
     pub parent: Option<TaskId>,
     /// Title, e.g. "Classify acme-mfg".
-    pub title: String,
+    pub title: Words,
     /// Kind of the task.
     pub kind: TaskKind,
     /// Current priority.
@@ -45,10 +46,21 @@ pub struct TaskStatus {
     /// Progress as last reported.
     pub progress: Progress,
     /// Current step, e.g. "Load bfo-2020.owl".
-    pub step: Option<String>,
+    pub step: Option<Words>,
+    /// For a group whose step names one of its several children: how many of them there are.
+    pub children: Option<Children>,
     /// Estimated remaining time: linear from the active time so far, once the task has done at least 5 % and run
     /// for at least 1 s. Pauses do not count.
     pub eta: Option<Duration>,
+}
+
+/// How far a group is with its children.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Children {
+    /// How many ended.
+    pub ended: usize,
+    /// How many there are so far.
+    pub count: usize,
 }
 
 /// How a task ended.
@@ -59,7 +71,7 @@ pub enum TaskEnd {
     /// Cancelled before it had a result.
     Cancelled,
     /// Failed or panicked, with a message.
-    Failed(String),
+    Failed(Words),
 }
 
 /// What subscribers of the manager receive. Every task sends `Queued` first and `Finished` last.

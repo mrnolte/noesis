@@ -1,8 +1,9 @@
 <!--
   A panel anchored to an element, the one way for such panels. It lies in the layer of its kind, placed by its
-  measured size within the window and again when the window or the panel changes size. Escape closes it, also while
+  measured size within the window and again when the window or the panel changes size or the anchor moves (a row that
+  changes its place): it never points at what took the place of its anchor. Escape closes it, also while
   the focus is still on the anchor, and so does a press beside it; the focus then goes back to the anchor if it was in
-  the panel and the anchor still stands. Opened, its `data-autofocus` element or else its first control takes the
+  the panel and the anchor still stands. Tab goes round in a dialog the rest of the window waits for. Opened, its `data-autofocus` element or else its first control takes the
   focus, unless `focus` is off (a menu opened with the pointer keeps the focus on its button).
 -->
 <script lang="ts" module>
@@ -13,6 +14,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, type Snippet } from "svelte";
   import { composing } from "../shell/keys";
+  import { trapTab } from "../shell/modal";
   import { CONTEXT, inside, place, placeSide, type Box, type Placed } from "./layout";
   import { portal } from "./portal";
 
@@ -102,6 +104,10 @@
     onclose();
   }
 
+  function onkeydown(event: KeyboardEvent) {
+    if (role === "dialog" && !outside && panel && !event.defaultPrevented) trapTab(panel, event);
+  }
+
   // Registered when created, not when mounted: a popup within another one's content mounts first but opens last.
   const token = {};
   opened.push(token);
@@ -139,11 +145,22 @@
     };
     const grown = new (globalThis.ResizeObserver ?? class { observe() {} disconnect() {} })(() => measure());
     if (panel) grown.observe(panel);
+    let stood = own?.getBoundingClientRect();
+    let frame = 0;
+    const follow = () => {
+      frame = requestAnimationFrame(follow);
+      const now = own?.isConnected ? own.getBoundingClientRect() : undefined;
+      if (!now || !stood || (now.top === stood.top && now.left === stood.left)) return;
+      stood = now;
+      measure();
+    };
+    if (own) frame = requestAnimationFrame(follow);
     window.addEventListener("keydown", onkey, true);
     window.addEventListener("resize", resized);
     if (outside) document.addEventListener("pointerdown", onpress, true);
     return () => {
       grown.disconnect();
+      cancelAnimationFrame(frame);
       window.removeEventListener("keydown", onkey, true);
       window.removeEventListener("resize", resized);
       document.removeEventListener("pointerdown", onpress, true);
@@ -163,6 +180,7 @@
     aria-label={label}
     tabindex="-1"
     bind:this={panel}
+    {onkeydown}
     style:left={at ? `${at.left}px` : null}
     style:top={at ? `${at.top}px` : null}
     style:min-width={at ? `${at.minWidth}px` : null}

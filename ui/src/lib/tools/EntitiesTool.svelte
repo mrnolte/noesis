@@ -10,7 +10,7 @@
   import { icons } from "../icons";
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import type { Selection, Workspace } from "../shell/workspace.svelte";
-  import { badgeLetter, KINDS } from "../kinds";
+  import { badgeLetter, pluralOf } from "../kinds";
   import { shownName } from "../view/model";
   import { TOOLS, type ToolId, type ToolLayout } from "./layout.svelte";
   import Hit from "./Hit.svelte";
@@ -25,6 +25,7 @@
   import { startDrag, type DropTarget, type Point } from "../drag/drag.svelte";
   import type { TabDrop } from "../shell/tabdrop";
   import { treeDrop, type DraggedEntity, type TreeDrop, type TreeOver } from "./treedrop";
+  import { msg, t, worded } from "../i18n/i18n.svelte";
 
   let {
     ws,
@@ -50,17 +51,17 @@
 
   /** The kind of a tool window of one kind; `null` for Entities. */
   const only: EntityKindDto | null = TOOLS.find((t) => t.id === id)?.kind ?? null;
-  const title = TOOLS.find((t) => t.id === id)?.title ?? "Entities";
+  const title = $derived(worded(TOOLS.find((t) => t.id === id)?.title ?? msg("tool-entities")));
 
   /** What the tree lists: the filter of this tool window or the global one. */
   const setting = $derived(ws.treeScope(id));
   const scope = $derived(entityScope(setting, ws.current));
   const filterMenu = $derived(
     scopeMenu(
-      "Filter Entities by Ontology",
+      t("tree-filter-ontology"),
       setting,
       (next) => ws.setToolScope(id, next),
-      () => ws.chooseOntologies("Show Entities Declared In", () => ws.treeScope(id), (next) => ws.setToolScope(id, next)),
+      () => ws.chooseOntologies(t("tree-choose-declared"), () => ws.treeScope(id), (next) => ws.setToolScope(id, next)),
       ws.infos().length === 0,
     ),
   );
@@ -70,7 +71,7 @@
     filters(setting)
       ? {
           label: scopeLabel(setting, (doc) => ws.ontologyName(doc)),
-          title: `Only Entities Declared in ${scopeLabel(setting, (doc) => ws.ontologyName(doc))}`,
+          title: t("tree-only-declared", { what: scopeLabel(setting, (doc) => ws.ontologyName(doc)) }),
           onclear: () => ws.setToolScope(id, everything()),
         }
       : null,
@@ -108,7 +109,7 @@
   });
   /** The focused row, if it can open: what „Expand Selected“ opens. */
   const expandable = $derived(model.rows.some((r) => r.key === model.selected && r.expandable));
-  const found = $derived(model.filtered ? `${model.filtered.total} found` : "");
+  const found = $derived(model.filtered ? t("found-count", { count: model.filtered.total }) : "");
 
   function activate(row: TreeRow<Item>) {
     const item = row.node;
@@ -148,7 +149,7 @@
     const item = row.node;
     if (!item) return;
     const list = item.type === "kind" ? entries(KIND_MENU, { ws, kind: item.kind }) : entries(ENTITY_MENU, treeContext());
-    menu = { entries: list, ...menuAt(point, element), label: "Entities" };
+    menu = { entries: list, ...menuAt(point, element), label: t("tool-entities") };
   }
 
   /** The others of a selection of several that `row` is part of, for a drag of all of them. */
@@ -314,20 +315,20 @@
     <button
       type="button"
       class="ib sm"
-      aria-label="Locate Current Entity"
-      title="Locate Current Entity"
+      aria-label={t("tree-locate-entity")}
+      title={t("tree-locate-entity")}
       disabled={locatable === null}
       onclick={() => locatable !== null && void reveal(locatable).catch(report)}>{@html icons.locate}</button
     >
     <button
       type="button"
       class="ib sm"
-      aria-label="Expand Selected"
-      title="Expand Selected"
+      aria-label={t("tree-expand-selected")}
+      title={t("tree-expand-selected")}
       disabled={!expandable}
       onclick={() => model.selected !== null && void model.expandAll(model.selected).catch(report)}>{@html icons.expandAll}</button
     >
-    <button type="button" class="ib sm" aria-label="Collapse All" title="Collapse All" onclick={() => model.collapseAll()}
+    <button type="button" class="ib sm" aria-label={t("action-collapse-all")} title={t("action-collapse-all")} onclick={() => model.collapseAll()}
       >{@html icons.collapseAll}</button
     >
   {/snippet}
@@ -335,7 +336,7 @@
     bind:this={treeView}
     {model}
     label={title}
-    empty={filters(setting) ? "No Entities Match the Filter" : ""}
+    empty={filters(setting) ? t("tree-no-match") : ""}
     onactivate={activate}
     onselect={(row) => {
       const shown = opened(row);
@@ -349,7 +350,7 @@
   >
     {#snippet content(item)}
       {#if item.type === "kind"}
-        <span class="tt grp">{KINDS[item.kind].plural}</span>
+        <span class="tt grp">{worded(pluralOf(item.kind))}</span>
         <span class="tright"><span class="n">{item.count}</span></span>
       {:else}
         <span class="kb kb-{item.node.kind}" aria-hidden="true">{badgeLetter(item.node.kind)}</span>
@@ -357,7 +358,7 @@
           ><Hit text={shownName(item.node)} query={model.filtered?.text} /></span
         >
         {#if item.node.imported}<span class="tright"
-            ><span class="lk" title="Imported, Read-Only" aria-label="Imported, Read-Only">{@html icons.lock}</span></span
+            ><span class="lk" title={t("read-only-imported")} role="img" aria-label={t("read-only-imported")}>{@html icons.lock}</span></span
           >{/if}
       {/if}
     {/snippet}

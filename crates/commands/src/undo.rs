@@ -4,11 +4,14 @@
 //! it, whoever sent it. Undo and redo move entries between the undo and the redo stack.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use model::DocId;
+use model::{DocId, Document, FileState, Revision};
 use syntax::{StaleMarks, TextEdit};
 
+use crate::Label;
+use crate::save::SavedText;
 use crate::{Command, Transaction};
 
 /// How many steps undo reaches back unless set otherwise.
@@ -36,9 +39,9 @@ pub struct Coalesce {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UndoState {
     /// The label of the step undo would undo next.
-    pub undo: Option<String>,
+    pub undo: Option<Label>,
     /// The label of the step redo would redo next.
-    pub redo: Option<String>,
+    pub redo: Option<Label>,
     /// How many steps are on the undo stack, including steps without effect that undo will skip.
     pub undo_len: usize,
     /// How many steps are on the redo stack.
@@ -83,6 +86,27 @@ pub(crate) struct TextStep {
     pub(crate) edits: Vec<TextEdit>,
 }
 
+/// What a document was last read or written as: the version, its text and the state of its file.
+#[derive(Clone, Debug)]
+pub(crate) struct SavedBase {
+    pub(crate) version: Arc<Document>,
+    pub(crate) text: Option<SavedText>,
+    pub(crate) file: FileState,
+}
+
+/// The base of a document a step brings back. A merge makes the file on disk the base; undone, the document does not
+/// hold what the file has any more, so the base from before it counts again and the file is one changed by others.
+#[derive(Clone, Debug)]
+pub(crate) struct BaseStep {
+    /// The document.
+    pub(crate) doc: DocId,
+    /// The base to bring back.
+    pub(crate) base: SavedBase,
+    /// If set, it comes back only while the base is still the one that began at this revision: a document saved or
+    /// read since the merge was undone keeps that base when the merge is redone.
+    pub(crate) unless_newer: Option<Revision>,
+}
+
 /// What an undo or redo step restores beyond its commands.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Restore {
@@ -90,6 +114,11 @@ pub(crate) struct Restore {
     pub(crate) text: Vec<TextStep>,
     /// The stale components of the documents with input, in the state the step restores.
     pub(crate) stale: Vec<(DocId, StaleMarks)>,
+    /// Whether the texts must become exactly what `text` makes them. Otherwise a text it does not fit is written anew
+    /// from the commands.
+    pub(crate) exact: bool,
+    /// The base of the document of a merge.
+    pub(crate) base: Option<Box<BaseStep>>,
 }
 
 /// One undo or redo step.
@@ -99,7 +128,7 @@ pub(crate) struct Entry {
     pub(crate) inverse: Transaction,
     /// What the step restores beyond its commands.
     pub(crate) restore: Restore,
-    /// The documents `inverse` changes.
+    /// The documents the step changes.
     documents: BTreeSet<DocId>,
     /// The token of an external step; its `inverse` has no commands.
     pub(crate) external: Option<u64>,
@@ -115,6 +144,8 @@ impl Entry {
             .commands
             .iter()
             .flat_map(Command::written_documents)
+            // A step may change a text and leave the model as it was.
+            .chain(restore.text.iter().map(|step| step.doc))
             .collect();
         Entry {
             inverse,
@@ -125,7 +156,7 @@ impl Entry {
     }
 
     /// An external step named `label`.
-    pub(crate) fn external(label: String, token: u64) -> Entry {
+    pub(crate) fn external(label: Label, token: u64) -> Entry {
         Entry {
             inverse: Transaction {
                 label,
@@ -261,7 +292,7 @@ impl UndoStack {
     }
 
     /// Reserves the top entry of `side` if it is an external step and none is reserved: its token and label.
-    pub(crate) fn reserve_external(&mut self, side: Side) -> Option<(u64, String)> {
+    pub(crate) fn reserve_external(&mut self, side: Side) -> Option<(u64, Label)> {
         if self.reserved.is_some() {
             return None;
         }
@@ -281,7 +312,7 @@ impl UndoStack {
     /// the other side, only from the top: below a newer step it goes, for that step came after its work. Gone from
     /// the redo side (a new step cleared it while its work was redone), it goes onto the undo side as `label`: its
     /// work is done and can be undone. Not done, it stays where it is; dropped meanwhile, it goes now.
-    pub(crate) fn finish_external(&mut self, side: Side, token: u64, label: &str, done: bool) {
+    pub(crate) fn finish_external(&mut self, side: Side, token: u64, label: &Label, done: bool) {
         // A history started anew meanwhile has nothing of it.
         if self.reserved != Some(token) {
             self.dropped.push(token);
@@ -311,7 +342,7 @@ impl UndoStack {
                 }
             }
             None if side == Side::Redo => {
-                self.push(Side::Undo, Entry::external(label.to_owned(), token));
+                self.push(Side::Undo, Entry::external(label.clone(), token));
             }
             None => self.dropped.push(token),
         }
@@ -364,6 +395,12 @@ impl UndoStack {
             *stack = kept;
         }
         (removed, touched)
+    }
+
+    /// The documents the steps to redo change.
+    pub(crate) fn redo_documents(&self) -> BTreeSet<DocId> {
+        let documents = self.redo.iter().flat_map(|entry| &entry.documents);
+        documents.copied().collect()
     }
 
     /// The top undo entry.

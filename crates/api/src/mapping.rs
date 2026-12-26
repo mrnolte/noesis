@@ -13,9 +13,7 @@ use syntax::{Boundaries, PendingSource, Provisional, SourceText, SyntaxLanguage,
 use tasks::{Priority, Task, TaskCtx, TaskError, TaskHandle, TaskKind};
 
 use crate::error::ApiError;
-
-/// Title of the group of the mapping tasks.
-pub(crate) const GROUP_TITLE: &str = "Map Source Texts";
+use crate::message::{Message, msg};
 
 /// Hands the text of a mapping (document, its number) to the writer; `false` if the writer did not take it.
 pub(crate) type Deliver = Box<dyn FnOnce(DocId, u64, Arc<Document>, SourceText) -> bool + Send>;
@@ -93,8 +91,8 @@ pub(crate) struct ScanTask {
 impl Task for ScanTask {
     type Output = ();
 
-    fn title(&self) -> String {
-        "Find Blocks for Colors".to_owned()
+    fn title(&self) -> tasks::Words {
+        msg!("task-find-blocks").into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -130,7 +128,7 @@ struct State {
     /// Pending documents whose task is not submitted until they are raised: nobody needs their text yet.
     deferred: HashMap<DocId, MapSource>,
     /// Documents whose mapping failed, with the reason.
-    failed: HashMap<DocId, String>,
+    failed: HashMap<DocId, Message>,
     /// The core is shutting down: mappings stop, waiting ends.
     closing: bool,
     /// Documents removed (closing a project, deleting files): their mappings stop, their texts are dropped, a late
@@ -349,7 +347,7 @@ impl Mapping {
                 Some(handle) => self.set_task(doc, generation, handle),
                 None => {
                     self.lock().raised.remove(&doc);
-                    self.failed(doc, generation, "the core shut down".to_owned());
+                    self.failed(doc, generation, msg!("error-core-shut-down"));
                 }
             }
         }
@@ -417,7 +415,7 @@ impl Mapping {
 
     /// The mapping `generation` of `doc` failed; the document keeps no source text and commands on it fail. A
     /// newer mapping of `doc` is not touched: it decides for itself.
-    pub(crate) fn failed(&self, doc: DocId, generation: u64, message: String) {
+    pub(crate) fn failed(&self, doc: DocId, generation: u64, message: Message) {
         let mut state = self.lock();
         if is_superseded(&state, doc, generation) {
             return;
@@ -539,7 +537,7 @@ impl Drop for MappingHold {
 
 /// Maps the source text of one document on its snapshot and hands it to the writer.
 pub(crate) struct MapSource {
-    pub(crate) title: String,
+    pub(crate) title: Message,
     pub(crate) doc: DocId,
     pub(crate) source: PendingSource,
     /// The components as loaded; the store of `version` holds them.
@@ -555,8 +553,8 @@ pub(crate) struct MapSource {
 impl Task for MapSource {
     type Output = ();
 
-    fn title(&self) -> String {
-        self.title.clone()
+    fn title(&self) -> tasks::Words {
+        self.title.clone().into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -597,15 +595,15 @@ impl Task for MapSource {
                 if deliver(doc, generation, version, text) || mapping.is_dropped(doc, generation) {
                     return Ok(());
                 }
-                "the writer did not take the source text".to_owned()
+                msg!("error-source-not-taken")
             }
-            Ok(None) if mapping.is_stopped(doc, generation) => "the core shut down".to_owned(),
-            Ok(None) => "the source text does not parse".to_owned(),
-            Err(_) => "the mapping panicked".to_owned(),
+            Ok(None) if mapping.is_stopped(doc, generation) => msg!("error-core-shut-down"),
+            Ok(None) => msg!("error-source-unparsed"),
+            Err(_) => msg!("error-mapping-panicked"),
         };
         tracing::warn!(%doc, %failure, "no source text");
         mapping.failed(doc, generation, failure.clone());
-        Err(TaskError::Failed(failure))
+        Err(TaskError::Failed(failure.into()))
     }
 }
 
@@ -640,7 +638,7 @@ mod tests {
         assert!(mapping.register(doc, generation, (source.text().clone(), source.language())));
         mapping.raise(&BTreeSet::from([doc]));
         mapping.defer(MapSource {
-            title: "Map a.ofn".into(),
+            title: crate::message::foreign("Map a.ofn"),
             doc,
             source,
             components,
@@ -673,7 +671,7 @@ mod tests {
         let doc = DocId::from_raw(1);
         let generation = 1;
         assert!(mapping.register(doc, generation, text("source")));
-        mapping.failed(doc, generation, "failed".into());
+        mapping.failed(doc, generation, crate::message::foreign("failed"));
         assert!(matches!(
             mapping.wait(&BTreeSet::from([doc])),
             Err(ApiError::SourceMapping { .. })
@@ -692,11 +690,7 @@ mod tests {
         assert!(mapping.register(doc, old, text("old")));
         // A reload registers the document again before the old mapping reports its failure.
         assert!(mapping.register(doc, new, text("new")));
-        mapping.failed(
-            doc,
-            old,
-            "the writer did not take the source text".to_owned(),
-        );
+        mapping.failed(doc, old, msg!("error-source-not-taken"));
         assert!(mapping.any_pending([doc]));
         assert_eq!(
             mapping

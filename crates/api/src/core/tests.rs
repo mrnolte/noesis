@@ -9,6 +9,7 @@ use camino::Utf8PathBuf;
 
 use super::*;
 use crate::dto::TaskEventDto;
+use crate::view::EntityKindDto;
 
 /// Upper bound for every wait; reached only if a test hangs.
 const GUARD: Duration = Duration::from_secs(20);
@@ -69,7 +70,7 @@ fn fast_finished_task_leaves_no_documents() {
     };
     let child = task_event(&events, |event| match event {
         TaskEventDto::Queued { status }
-            if status.parent.is_some() && status.title.starts_with("Map ") =>
+            if status.parent.is_some() && status.title.english().starts_with("Map ") =>
         {
             Some(status.id)
         }
@@ -172,7 +173,10 @@ fn input_planned_before_a_lock_comes_back_as_a_draft() {
         .unwrap_or_else(|_| panic!("joins"))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!result.applied, "{result:?}");
-    assert_eq!(result.message.as_deref(), Some("The document is read-only"));
+    assert_eq!(
+        result.message.map(|m| m.english()).as_deref(),
+        Some("The document is read-only")
+    );
     assert_eq!(result.drafts.map(|d| d.len()), Some(1));
 }
 
@@ -562,19 +566,14 @@ fn fixes_shown_and_applied_come_from_one_place() {
                 } => root.join("a.ttl").to_string(),
                 _ => "http://example.org/x".to_owned(),
             };
-            let applied = core.plan_quick_fix(&d.id, &fix.key, Some(&input));
+            let applied = core.plan_quick_fix(&d.id, &fix.key, Some(&input), None);
             match &fix.kind {
                 crate::diagnostic::QuickFixKind::Navigate { .. } => {
                     assert!(applied.is_err(), "{}: {index}", d.rule);
                 }
                 _ => {
                     let fixed = applied.unwrap_or_else(|e| panic!("{}: {index}: {e}", d.rule));
-                    assert_eq!(
-                        fixed.title,
-                        fix.title.plain(|p| p.to_string()),
-                        "{}",
-                        d.rule
-                    );
+                    assert_eq!(fixed.title, fix.title, "{}", d.rule);
                     planned += 1;
                 }
             }
@@ -582,7 +581,7 @@ fn fixes_shown_and_applied_come_from_one_place() {
         // A fix that was not shown is none.
         assert!(
             matches!(
-                core.plan_quick_fix(&d.id, "another", None),
+                core.plan_quick_fix(&d.id, "another", None, None),
                 Err(ApiError::PreviewChanged)
             ),
             "{}",
@@ -604,4 +603,196 @@ fn handed_out_fixes_hold_no_spare_room() {
     for d in &all {
         assert_eq!(d.fixes.capacity(), d.fixes.len(), "{}", d.rule);
     }
+}
+
+/// Two windows that show the same IRI: while one makes its entity, the other waits, and is asked again.
+#[test]
+fn two_new_entities_at_once_never_share_an_iri() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    fs::create_dir(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    // Of two kinds and with two labels, nothing else would tell them apart.
+    let settings =
+        "[new_entities]\nlabel_case = \"as_typed\"\nname_case = { individual = \"upper\" }\n";
+    fs::write(root.join(".noesis/settings.toml"), settings).unwrap_or_else(|e| panic!("{e}"));
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = core
+        .open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let make = |kind, name: &str| {
+        let request = crate::refactor::NewEntityDto {
+            kind,
+            name: name.to_owned(),
+            iri: None,
+            parent: None,
+            doc: Some(info.documents[0].id.into()),
+            created: None,
+        };
+        let shown = core
+            .preview_new_entity(&request)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            shown.iri.as_deref(),
+            Some("http://example.org/a#CuttingTool")
+        );
+        let core = core.clone();
+        move || core.new_entity(&request, shown.revision, &shown.key)
+    };
+    let one = make(EntityKindDto::Class, "cutting tool");
+    let two = make(EntityKindDto::NamedIndividual, "cuttingTool");
+    let hold = tasks::pause::hold("new_entity.planned");
+    let one = thread::spawn(one);
+    assert!(hold.reached(GUARD));
+    let two = thread::spawn(two);
+    // Time for the second to get ahead of the first, if nothing keeps it.
+    let until = Instant::now() + Duration::from_millis(300);
+    while !two.is_finished() && Instant::now() < until {
+        thread::yield_now();
+    }
+    hold.release();
+    let one = one.join().unwrap_or_else(|_| panic!("joins"));
+    let two = two.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(one.is_ok(), "{one:?}");
+    assert!(matches!(two, Err(ApiError::PreviewChanged)), "{two:?}");
+}
+
+/// Whether all problems were told as changed before another file of the project was, or right after it: what was
+/// written earlier has been seen by then. The file stays: one that is gone might have been a folder and is looked for.
+fn rechecked(root: &Utf8Path, events: &Receiver<Event>) -> bool {
+    fs::write(root.join("seen.md"), "seen").unwrap_or_else(|e| panic!("{e}"));
+    let mut all = false;
+    let mut end = Instant::now() + GUARD;
+    let mut seen = false;
+    while Instant::now() < end {
+        match events.recv_timeout(Duration::from_millis(50)) {
+            Ok(Event::DiagnosticsChanged(changed)) => all |= changed.all,
+            Ok(Event::FilesChanged(_)) if !seen => {
+                seen = true;
+                end = Instant::now() + Duration::from_millis(700);
+            }
+            _ => {}
+        }
+    }
+    assert!(seen, "the watcher told nothing");
+    all
+}
+
+#[test]
+fn only_a_changed_suppression_checks_again() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let suppressions = root.join(settings::SUPPRESSIONS);
+    fs::create_dir_all(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    let hidden = |rule: &str| format!("[[suppress]]\nrule = \"{rule}\"\nfile = \"a.ttl\"\n");
+    fs::write(&suppressions, hidden("prefix.unused")).unwrap_or_else(|e| panic!("{e}"));
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let watched = OpenOptions {
+        watch: true,
+        ..options(&root)
+    };
+    core.open_project(&root, &watched)
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let session = Arc::clone(&core.project().unwrap_or_else(|e| panic!("{e}")).session);
+    let builds = || {
+        core.diagnostic_index().unwrap_or_else(|e| panic!("{e}"));
+        session.index_builds.load(Ordering::SeqCst)
+    };
+    let events = core.subscribe();
+    let before = builds();
+    // What the opening and the build itself still tell.
+    rechecked(&root, &events);
+    assert!(!rechecked(&root, &events), "nothing was written");
+    assert_eq!(builds(), before);
+
+    // The state of the window goes into the same folder, whose change some systems report as well.
+    let workspace = root.join(crate::workspace::WORKSPACE_FILE);
+    for text in ["{\"version\":1}", "{\"version\":2}"] {
+        crate::workspace::write_workspace(&workspace, text).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!rechecked(&root, &events), "checked again for {text}");
+    }
+    // Written again with the same entries.
+    fs::write(
+        &suppressions,
+        format!("# hidden\n{}", hidden("prefix.unused")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!rechecked(&root, &events), "checked again for a comment");
+    assert_eq!(builds(), before);
+
+    fs::write(&suppressions, hidden("import.unused")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(rechecked(&root, &events), "a changed entry counts");
+    assert_eq!(builds(), before + 1);
+}
+
+/// What is deleted might have been a folder with ontologies, so the project is resolved again; also for a program that
+/// saves over a file of its own.
+#[test]
+fn a_deleted_file_checks_again_only_if_the_project_needed_it() {
+    let catalog = r#"<?xml version="1.0"?>
+<catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+  <uri name="http://example.org/b" uri="b.ttl"/>
+  <uri name="http://example.org/c" uri="c.dat"/>
+</catalog>
+"#;
+    let importing = A_TTL.replace(
+        "a owl:Ontology",
+        "a owl:Ontology ; owl:imports <http://example.org/b>",
+    );
+    assert_ne!(importing, A_TTL);
+    let (_dir, root) = folder(&[
+        ("a.ttl", &importing),
+        (
+            "b.ttl",
+            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://example.org/b> a owl:Ontology .\n",
+        ),
+        ("catalog-v001.xml", catalog),
+        ("notes.md", "notes"),
+        ("old.md", "old"),
+        ("c.dat", "no ontology"),
+    ]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let watched = OpenOptions {
+        watch: true,
+        ..options(&root)
+    };
+    core.open_project(&root, &watched)
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let session = Arc::clone(&core.project().unwrap_or_else(|e| panic!("{e}")).session);
+    let builds = || {
+        core.diagnostic_index().unwrap_or_else(|e| panic!("{e}"));
+        session.index_builds.load(Ordering::SeqCst)
+    };
+    let events = core.subscribe();
+    let before = builds();
+    rechecked(&root, &events);
+    assert!(!rechecked(&root, &events), "nothing was written");
+    assert_eq!(builds(), before);
+
+    fs::remove_file(root.join("old.md")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !rechecked(&root, &events),
+        "checked again for a deleted note"
+    );
+    let saved = root.join("notes.md~");
+    fs::write(&saved, "notes, saved").unwrap_or_else(|e| panic!("{e}"));
+    fs::rename(&saved, root.join("notes.md")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!rechecked(&root, &events), "checked again for a saved note");
+    // An ontology saved as it was.
+    let saved = root.join("a.ttl~");
+    fs::write(&saved, &importing).unwrap_or_else(|e| panic!("{e}"));
+    fs::rename(&saved, root.join("a.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !rechecked(&root, &events),
+        "checked again for the same text"
+    );
+    assert_eq!(builds(), before);
+
+    // The catalog names a file that is gone: a problem, though no document changed.
+    fs::remove_file(root.join("c.dat")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(rechecked(&root, &events), "a missing target counts");
+    assert_eq!(builds(), before + 1);
+    fs::remove_file(root.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(rechecked(&root, &events), "a deleted import counts");
+    assert_eq!(builds(), before + 2);
 }

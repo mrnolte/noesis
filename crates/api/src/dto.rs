@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize, Serializer};
 use specta::Type;
 use tasks::{Priority, Progress, TaskEnd, TaskEvent, TaskId, TaskKind, TaskState, TaskStatus};
 
+use crate::edit::Renamed;
 use crate::error::ApiError;
+use crate::message::{Message, msg};
 
 /// A document of the session ([`DocId`]).
 #[derive(
@@ -108,7 +110,7 @@ impl From<TaskIdDto> for TaskId {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct TransactionDto {
     /// What it does, for the undo menu.
-    pub label: String,
+    pub label: Message,
     /// The commands, applied in order.
     pub commands: Vec<CommandDto>,
     /// The revision the UI planned it on.
@@ -118,7 +120,7 @@ pub struct TransactionDto {
 impl From<TransactionDto> for Transaction {
     fn from(tx: TransactionDto) -> Transaction {
         Transaction {
-            label: tx.label,
+            label: tx.label.into(),
             commands: tx.commands.into_iter().map(Command::from).collect(),
             expected: tx.expected.into(),
         }
@@ -220,14 +222,17 @@ impl From<CommandDto> for Command {
 pub struct AppliedDto {
     /// The revision after it; the current one if it had no effect.
     pub revision: RevisionDto,
-    /// Its label.
-    pub label: String,
+    /// Its label; `None` if there was nothing to do.
+    pub label: Option<Message>,
     /// Whether it changed anything; one without effect sends no event.
     pub effect: bool,
     /// The documents with changed content.
     pub changed_docs: Vec<DocIdDto>,
     /// The ids of the components it added, in command order.
     pub created: Vec<AxiomIdDto>,
+    /// Of the edit of a field, and of undoing or redoing one: what has another mark or name now. What is typed on is
+    /// for it, and its row stays the same one.
+    pub renamed: Vec<Renamed>,
 }
 
 impl AppliedDto {
@@ -235,10 +240,11 @@ impl AppliedDto {
     pub fn none(revision: Revision) -> AppliedDto {
         AppliedDto {
             revision: revision.into(),
-            label: String::new(),
+            label: None,
             effect: false,
             changed_docs: Vec::new(),
             created: Vec::new(),
+            renamed: Vec::new(),
         }
     }
 
@@ -246,7 +252,7 @@ impl AppliedDto {
     pub fn of(applied: &Applied) -> AppliedDto {
         AppliedDto {
             revision: applied.revision.into(),
-            label: applied.inverse.label.clone(),
+            label: Some((&applied.inverse.label).into()),
             effect: !applied.changed.is_empty(),
             changed_docs: applied
                 .changed
@@ -260,6 +266,7 @@ impl AppliedDto {
                 .copied()
                 .map(AxiomIdDto::from)
                 .collect(),
+            renamed: Vec::new(),
         }
     }
 }
@@ -327,7 +334,7 @@ impl From<&Rejection> for RejectionDto {
                     .map(|violation| ViolationDto {
                         command: violation.command,
                         kind: (&violation.kind).into(),
-                        message: violation.kind.to_string(),
+                        message: crate::refusal::violation(&violation.kind),
                     })
                     .collect(),
             },
@@ -448,7 +455,7 @@ pub struct ViolationDto {
     /// What is wrong.
     pub kind: ViolationKindDto,
     /// What is wrong, in one sentence.
-    pub message: String,
+    pub message: Message,
 }
 
 /// What is wrong with a command ([`ViolationKind`]); response-only diagnostics can add locations and rule ids.
@@ -483,7 +490,7 @@ pub enum ViolationKindDto {
     /// An OWL 2 structural rule is violated.
     Malformed {
         /// Which and how.
-        reason: String,
+        reason: Message,
     },
     /// The document would get a second ontology id.
     SeveralOntologyIds {
@@ -515,7 +522,7 @@ pub enum ViolationKindDto {
         /// The document.
         doc: DocIdDto,
         /// Why.
-        reason: String,
+        reason: Message,
     },
     /// The document has no source text.
     NoSourceText {
@@ -534,7 +541,7 @@ pub enum ViolationKindDto {
         /// The document.
         doc: DocIdDto,
         /// Why.
-        reason: String,
+        reason: Message,
     },
     /// The document declares no such prefix.
     UnknownPrefix {
@@ -571,7 +578,7 @@ impl From<&ViolationKind> for ViolationKindDto {
                 existing: (*existing).into(),
             },
             ViolationKind::Malformed(malformed) => D::Malformed {
-                reason: malformed.to_string(),
+                reason: crate::refusal::malformed(malformed),
             },
             ViolationKind::SeveralOntologyIds { existing } => D::SeveralOntologyIds {
                 existing: (*existing).into(),
@@ -586,7 +593,7 @@ impl From<&ViolationKind> for ViolationKindDto {
             },
             ViolationKind::NotWritable { doc, reason } => D::NotWritable {
                 doc: (*doc).into(),
-                reason: reason.to_string(),
+                reason: crate::refusal::not_writable(reason),
             },
             ViolationKind::NoSourceText(doc) => D::NoSourceText { doc: (*doc).into() },
             ViolationKind::InputNotSupported { doc, language } => D::InputNotSupported {
@@ -595,7 +602,7 @@ impl From<&ViolationKind> for ViolationKindDto {
             },
             ViolationKind::InvalidTextEdits { doc, reason } => D::InvalidTextEdits {
                 doc: (*doc).into(),
-                reason: reason.clone(),
+                reason: crate::refusal::edits(reason),
             },
             ViolationKind::UnknownPrefix { doc, prefix } => D::UnknownPrefix {
                 doc: (*doc).into(),
@@ -619,9 +626,9 @@ pub struct UndoStateDto {
     /// The revision it describes.
     pub revision: RevisionDto,
     /// The label of the next undo step.
-    pub undo: Option<String>,
+    pub undo: Option<Message>,
     /// The label of the next redo step.
-    pub redo: Option<String>,
+    pub redo: Option<Message>,
     /// Steps on the undo stack.
     pub undo_len: usize,
     /// Steps on the redo stack.
@@ -633,8 +640,8 @@ impl UndoStateDto {
     pub fn of(state: UndoState, revision: Revision) -> UndoStateDto {
         UndoStateDto {
             revision: revision.into(),
-            undo: state.undo,
-            redo: state.redo,
+            undo: state.undo.as_ref().map(Message::from),
+            redo: state.redo.as_ref().map(Message::from),
             undo_len: state.undo_len,
             redo_len: state.redo_len,
         }
@@ -650,7 +657,7 @@ pub struct TaskStatusDto {
     /// one.
     pub parent: Option<TaskIdDto>,
     /// Its title, e.g. „Load bfo-core.owl“.
-    pub title: String,
+    pub title: Message,
     /// Its kind.
     pub kind: TaskKindDto,
     /// Its priority.
@@ -662,7 +669,7 @@ pub struct TaskStatusDto {
     /// The fraction done, from 0 to 1; `None` if the task cannot tell.
     pub progress: Option<f32>,
     /// The current step.
-    pub step: Option<String>,
+    pub step: Option<Message>,
     /// The estimated remaining time in milliseconds.
     pub eta_ms: Option<u64>,
     /// The documents it works on; a view that reads one of them shows its progress. Empty: it concerns no
@@ -675,7 +682,7 @@ impl From<&TaskStatus> for TaskStatusDto {
         TaskStatusDto {
             id: status.id.into(),
             parent: status.parent.map(Into::into),
-            title: status.title.clone(),
+            title: (&status.title).into(),
             kind: status.kind.into(),
             priority: status.priority.into(),
             cancellable: status.cancellable,
@@ -684,7 +691,15 @@ impl From<&TaskStatus> for TaskStatusDto {
                 Progress::Indeterminate => None,
                 Progress::Determinate(fraction) => Some(fraction),
             },
-            step: status.step.clone(),
+            step: status.step.as_ref().map(|step| match status.children {
+                Some(children) => msg!(
+                    "task-step-of",
+                    step = message(step.into()),
+                    ended = number(children.ended),
+                    count = number(children.count)
+                ),
+                None => step.into(),
+            }),
             eta_ms: status
                 .eta
                 .map(|eta| u64::try_from(eta.as_millis()).unwrap_or(u64::MAX)),
@@ -825,7 +840,7 @@ pub enum TaskEndDto {
     /// Failed.
     Failed {
         /// Why.
-        message: String,
+        message: Message,
     },
 }
 
@@ -835,7 +850,7 @@ impl From<&TaskEnd> for TaskEndDto {
             TaskEnd::Done => TaskEndDto::Done,
             TaskEnd::Cancelled => TaskEndDto::Cancelled,
             TaskEnd::Failed(message) => TaskEndDto::Failed {
-                message: message.clone(),
+                message: message.into(),
             },
         }
     }
@@ -850,7 +865,7 @@ pub struct ErrorDto {
     /// What kind of error.
     pub code: ErrorCode,
     /// What went wrong, in one sentence.
-    pub message: String,
+    pub message: Box<Message>,
     /// Why the writer refused, for [`ErrorCode::Rejected`].
     pub rejection: Option<Box<RejectionDto>>,
     /// What is wrong with the field, for [`ErrorCode::Field`].
@@ -980,7 +995,7 @@ impl From<&ApiError> for ErrorDto {
                 _ => Vec::new(),
             },
             code,
-            message: error.to_string(),
+            message: Box::new(error.message()),
             rejection: match error {
                 ApiError::Rejected(refused) => Some(Box::new(refused.rejection().into())),
                 _ => None,

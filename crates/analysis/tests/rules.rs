@@ -618,10 +618,7 @@ Import(<http://e/three>)",
 fn every_oops_rule_says_why_it_is_a_problem() {
     for rule in analysis::RULES {
         if rule.pitfall.is_some() {
-            let why = rule
-                .why
-                .unwrap_or_else(|| panic!("{} has no reason", rule.id));
-            assert!(why.len() > 40 && why.ends_with('.'), "{}: {why}", rule.id);
+            assert!(rule.reason, "{} has no reason", rule.id);
         }
     }
 }

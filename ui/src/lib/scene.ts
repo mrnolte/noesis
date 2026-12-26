@@ -1,18 +1,21 @@
 // Helpers of the component scenes: a component mounted in Chromium under fixed conditions,
 // photographed in the dark and the light theme and compared with the reference image of this system
 // (`ui/e2e/references/<os>/components/`, not versioned). Without a reference the first local run creates it; in the CI
-// of every push, which loads none, the scene only has to render; where references are required it fails
-// (`e2e/support/mode.ts`).
+// of every push, which loads none, the scene only has to render and its text to be readable; where references are
+// required it fails (`e2e/support/mode.ts`).
 
 import "./theme/tokens.css";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { type Component, mount, tick, unmount } from "svelte";
 import { expect } from "vitest";
 import { commands, type Locator, page } from "vitest/browser";
-import type { EntityNode, ProjectInfo, Theme } from "./api/bindings";
+import type { EntityNode, LanguageChoice, ProjectInfo, Theme } from "./api/bindings";
 import { machineView, mfgView, shownAt } from "./fixtures";
+import { inaccessible } from "./accessible";
+import { unreadable } from "./readable";
 import { uiSettings } from "./settings.svelte";
 import { uiSettingsOf } from "../test/helpers";
+import { language, msg } from "./i18n/i18n.svelte";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
@@ -23,6 +26,26 @@ declare module "vitest/browser" {
 
 export const THEMES = ["dark", "light"] as const;
 export type SceneTheme = (typeof THEMES)[number];
+
+/** A theme and a language: a scene with words of the app is taken in each. `name` ends the name of its pictures. */
+export interface Look {
+  theme: SceneTheme;
+  language: LanguageChoice;
+  name: string;
+}
+export const LOOKS: readonly Look[] = THEMES.flatMap((theme): Look[] => [
+  { theme, language: "English", name: theme },
+  { theme, language: "German", name: `${theme}-de` },
+]);
+
+/** Sets theme and language as the app does. */
+export function setLook({ theme, language }: Look) {
+  setTheme(theme);
+  uiSettings.current = uiSettingsOf({ theme: themeOf(theme), language });
+}
+
+/** Words a scene makes up, in the language of the page. */
+export const made = (en: string, de: string): string => (language() === "de" ? de : en);
 
 /** Fixed conditions: no transitions, animations or caret; the body as the pages have it. */
 function fix() {
@@ -44,8 +67,11 @@ export function setTheme(theme: SceneTheme) {
 /** The app's name of `theme`, for the mocked settings of a page. */
 export const themeOf = (theme: SceneTheme): Theme => (theme === "dark" ? "Dark" : "Light");
 
-/** Compares `locator` (or the whole page) with the reference `name`. */
+/** Checks that the text of the page can be read and the page be used without seeing it, with or without a reference, then compares `what` (or the whole page)
+ *  with the reference `name`. */
 export async function shoot(what: Locator | typeof page, name: string) {
+  expect(await unreadable(name), `text of the scene ${name}`).toEqual([]);
+  expect(await inaccessible(name), `rules of accessibility in the scene ${name}`).toEqual([]);
   const picture = await commands.pictureOf(name);
   if (picture === "render") return;
   if (picture === "fail") throw new Error(`no reference for the scene ${name}; run \`just ui-accept\` after looking at it`);
@@ -85,8 +111,8 @@ export async function mounted<P extends Record<string, any>>(component: Componen
   }
 }
 
-/** `mockIPC` with `handler`, and the user's settings of the page with the theme `theme`; unknown commands answer `null`. */
-export function mockApp(theme: SceneTheme, handler: (cmd: string, args: Record<string, unknown>) => unknown, window = "main") {
+/** `mockIPC` with `handler`, and the user's settings of the page with `look`; unknown commands answer `null`. */
+export function mockApp(look: Look, handler: (cmd: string, args: Record<string, unknown>) => unknown, window = "main") {
   mockIPC(
     (cmd, args) => {
       const answer = handler(cmd, (args ?? {}) as Record<string, unknown>);
@@ -95,7 +121,7 @@ export function mockApp(theme: SceneTheme, handler: (cmd: string, args: Record<s
     { shouldMockEvents: true },
   );
   mockWindows(window);
-  uiSettings.current = uiSettingsOf({ theme: themeOf(theme) });
+  setLook(look);
 }
 
 /** The project of the page scenes: acme-mfg with its current ontology `mfg`. */
@@ -104,8 +130,8 @@ export function projectInfo(): ProjectInfo {
     revision: 4,
     root: "/p/acme-mfg",
     documents: [
-      { id: 0, path: shownAt("/p/acme-mfg/imports/bfo-2020.owl"), key: "imports/bfo-2020.owl", format: "RDF/XML", origin: { type: "Project" }, name: "bfo-2020" },
-      { id: 3, path: shownAt("/p/acme-mfg/ontologies/mfg.ttl"), key: "ontologies/mfg.ttl", format: "Turtle", origin: { type: "Project" }, name: "mfg" },
+      { id: 0, path: shownAt("/p/acme-mfg/imports/bfo-2020.owl"), key: "imports/bfo-2020.owl", format: "RDF/XML", keeps_text: true, origin: { type: "Project" }, name: "bfo-2020" },
+      { id: 3, path: shownAt("/p/acme-mfg/ontologies/mfg.ttl"), key: "ontologies/mfg.ttl", format: "Turtle", keeps_text: true, origin: { type: "Project" }, name: "mfg" },
     ],
     current: 3,
     name: "Acme Manufacturing",
@@ -114,7 +140,7 @@ export function projectInfo(): ProjectInfo {
 }
 
 function node(name: string, imported = false, children = 0): EntityNode {
-  return { iri: `${MFG}${name}`, name, shown: { text: name, source: "From the IRI Fragment", ambiguous: null }, kind: "Class", imported, origin: imported ? "Outside" : "Current", children };
+  return { iri: `${MFG}${name}`, name, shown: { text: name, source: msg("name-from-fragment"), ambiguous: null }, kind: "Class", imported, origin: imported ? "Outside" : "Current", children };
 }
 
 export const MFG = "https://w3id.org/acme/mfg#";

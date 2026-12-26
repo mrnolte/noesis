@@ -8,6 +8,7 @@
   import Dialog from "../shell/Dialog.svelte";
   import { app } from "./platform.svelte";
   import { ALL_ACTIONS, shortcutList } from "./registry";
+  import { t } from "../i18n/i18n.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -18,23 +19,23 @@
   onMount(() => input?.focus());
 </script>
 
-<Dialog title="Keyboard Shortcuts" {onclose}>
-  <input class="in" bind:this={input} bind:value={filter} spellcheck="false" placeholder="Filter by name or key" aria-label="Filter" />
-  <div class="list" role="list" aria-label="Keyboard Shortcuts" use:overlayScroll>
+<Dialog title={t("action-shortcuts")} {onclose}>
+  <input class="in" bind:this={input} bind:value={filter} spellcheck="false" placeholder={t("shortcuts-filter")} aria-label={t("filter-list")} />
+  <div class="list" role="list" aria-label={t("action-shortcuts")} use:overlayScroll>
     {#each groups as { group, rows } (group)}
       <h3>{group}</h3>
       {#each rows as row (row.id)}
         <div class="row" role="listitem">
           <span class="name">{row.name}</span>
-          <span class="keys">{#each row.keys as key, i (key)}{#if i > 0}<span class="or">or</span>{/if}<kbd>{key}</kbd>{/each}</span>
+          <span class="keys">{#each row.keys as key, i (key)}{#if i > 0}<span class="or">{t("shortcuts-or")}</span>{/if}<kbd>{key}</kbd>{/each}</span>
         </div>
       {/each}
     {:else}
-      <p class="none">No Shortcut Found</p>
+      <p class="none">{t("shortcuts-none")}</p>
     {/each}
   </div>
   {#snippet footer()}
-    <button type="button" class="btn pri" onclick={onclose}>Close</button>
+    <button type="button" class="btn pri" onclick={onclose}>{t("button-close")}</button>
   {/snippet}
 </Dialog>
 

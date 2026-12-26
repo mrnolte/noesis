@@ -6,13 +6,16 @@ import {
   commands,
   type CommandDto,
   type FieldError,
+  type Message,
   type FieldTarget,
   type FieldValueDto,
   type Row,
   type ValueTypes,
 } from "../api/bindings";
-import { call, CoreError } from "../api/core";
+import { call, CoreError, messageOf } from "../api/core";
 import type { Workspace } from "../shell/workspace.svelte";
+import type { Editing } from "./editing.svelte";
+import type { FieldEdit } from "./fieldedits.svelte";
 import type { Folding } from "./flatten";
 import type { TableScroll } from "./tables.svelte";
 import type { TabProblems } from "../problems/problems.svelte";
@@ -32,14 +35,16 @@ interface TabContext {
   readonly focus: string | null;
   /** The revision of the shown view. */
   revision(): number;
-  /**
-   * The key of the field being edited: `<item key>#<field>`; `outside` when a change on disk removed its row
-   *: the field keeps its text and says so.
-   */
-  editing: { key: string | null; outside: boolean };
+  /** The field being edited. */
+  editing: Editing;
+  /** The edit of a field that begins now: what is typed later goes to `target`, whatever the view shows then. */
+  open(target: FieldTarget): FieldEdit;
+  /** Sends `value` for `target` at once. */
   edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null>;
+  /** Tells the user that the core refused `text` for the field `field`, which is not there any more to show it. */
+  refused(field: string, text: string, error: FieldError): void;
   /** Runs the commands as one transaction; whether the core took them. */
-  run(label: string, list: CommandDto[]): Promise<boolean>;
+  run(label: Message, list: CommandDto[]): Promise<boolean>;
   copy(row: Row): Promise<void>;
   /** The menu of the ontology pill of an editable row: „Move to“ the other editable ontologies. */
   pillMenu(row: Row, element: HTMLElement): void;
@@ -57,12 +62,26 @@ interface TabContext {
   reload(): void;
 }
 
+/** What a field does with its text, fixed when it opens: the row around it may be of something else by the time the text
+ *  goes out. */
+export interface FieldText {
+  /** The document the text is for. */
+  doc: number | null;
+  /** The text alone is no edit: the row asks for more, another field of it sends both. */
+  part?: boolean;
+  /** The row holds such a part already, which goes with this field. */
+  begun?: boolean;
+  /** Commits `text`; `moved` says whether the field holds another text by now, which an owner must not close. */
+  commit(text: string, moved: () => boolean): Promise<FieldError | null>;
+}
+
 const KEY = Symbol("tab");
 
 export function setTab(context: TabContext) {
   setContext(KEY, context);
 }
 
+/** The tab a component is in; every row is in one. */
 export function tab(): TabContext {
   return getContext<TabContext>(KEY);
 }
@@ -72,24 +91,13 @@ export function fieldError(err: unknown): FieldError {
   if (err instanceof CoreError) {
     return err.error.field ?? { message: err.error.message, range: null, part: "Field" };
   }
-  return { message: String(err), range: null, part: "Field" };
+  return { message: messageOf(err), range: null, part: "Field" };
 }
 
 /** The context functions that only call the core. */
-export function coreActions(workspace: () => Workspace, revision: () => number, settled: (revision: number) => Promise<void> = () => Promise.resolve()) {
+export function coreActions(workspace: () => Workspace, revision: () => number) {
   return {
-    async edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null> {
-      try {
-        const before = revision();
-        await call(commands.editField({ target, value, expected: before }));
-        // The field stays as typed until the view shows the new row: no gap between the two.
-        await settled(before);
-        return null;
-      } catch (err) {
-        return fieldError(err);
-      }
-    },
-    async run(label: string, list: CommandDto[]): Promise<boolean> {
+    async run(label: Message, list: CommandDto[]): Promise<boolean> {
       try {
         await call(commands.execute({ label, commands: list, expected: revision() }));
         return true;

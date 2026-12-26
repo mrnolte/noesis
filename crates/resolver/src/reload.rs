@@ -4,7 +4,8 @@
 //! project files and files that failed before are read, and catalogs are read again; then every import is resolved
 //! anew, which costs no parse. Ontologies an import now reaches are loaded, those nothing reaches any more go. A
 //! file whose bytes are as before is not read again; a deleted file and a new one with its bytes are a
-//! move, also when only the new one was reported. A file loaded before that fails to read again keeps its document and is
+//! move, also when only the new one was reported, and so is a file whose name changed in letter case alone where the
+//! volume ignores case, whatever its bytes. A file loaded before that fails to read again keeps its document and is
 //! reported; a deleted one the user has open keeps it too, whether or not an import still leads to it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -23,6 +24,7 @@ use crate::project::{
     Before, Import, LoadedDocument, Loader, OpenError, Origin, ProjectOptions, Resolution, State,
     cache_folder, editable, loaded_document, setup, sort_documents, sort_problems,
 };
+use crate::spelling::{Disk, Spelling, covers};
 
 /// A document loaded before.
 #[derive(Clone, Debug)]
@@ -58,16 +60,19 @@ pub struct Previous {
     /// Files of documents read again even if their bytes are as before: their unsaved changes are discarded
     /// (the user took the external changes).
     pub reread: BTreeSet<Utf8PathBuf>,
-    /// Files of documents kept as they are although they changed, or are gone under another name: documents with unsaved
-    /// changes. Their imports resolve as before.
+    /// Files of documents whose content is kept as it is although they changed, or are gone under another name: documents
+    /// with unsaved changes. Their imports resolve as before. One renamed in letter case alone still moves.
     pub keep: BTreeSet<Utf8PathBuf>,
+    /// Files of documents of the project that stay in it, also where the project leaves their files out by now:
+    /// whatever their files hold, so that what is unsaved can still be saved or undone.
+    pub held: BTreeSet<Utf8PathBuf>,
     /// Files of documents kept as they are when their files are gone: documents the user has open. One whose bytes are
     /// in a new file moved there all the same.
     pub open: BTreeSet<Utf8PathBuf>,
 }
 
-/// A file renamed with its bytes kept, or one whose role changed where it is: the document stays, with the place and
-/// role of its path now.
+/// A file renamed with its bytes kept or in letter case alone, or one whose role changed where it is: the document stays,
+/// with the place and role of its path now. One renamed in case alone may be in [`Reload::changed`] too, by its new path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     /// The file before.
@@ -90,7 +95,7 @@ pub struct Reload {
     pub added: Vec<LoadedDocument>,
     /// Files of documents loaded before that are gone or that nothing imports any more, sorted.
     pub removed: Vec<Utf8PathBuf>,
-    /// Files renamed with their bytes kept, and files whose role changed in place (`from` is `to`), sorted.
+    /// Files renamed, and files whose role changed in place (`from` is `to`), sorted.
     pub moved: Vec<Moved>,
     /// Every import of every loaded document and how it resolved, as after opening.
     pub imports: Vec<Import>,
@@ -115,10 +120,16 @@ pub fn reload(
         .chain(previous.refreshed.values().map(|(entry, _)| &entry.content))
         .map(|path| absolute(path).unwrap_or_else(|_| path.clone()))
         .collect();
-    let (reread, keep, open) = (previous.reread, previous.keep, previous.open);
+    let (reread, keep, held, open) = (previous.reread, previous.keep, previous.held, previous.open);
+    let mut spelling = Spelling::new(&root, Disk);
+    let files = || {
+        let known = previous.known.iter();
+        known.filter(|known| !matches!(known.origin, Origin::Web(_)))
+    };
+    let respelt = spelling.concerned(files().map(|known| known.path.as_path()), &changed);
     let affected = |path: &Utf8Path| {
         !keep.contains(path)
-            && (reread.contains(path) || changed.iter().any(|c| path.starts_with(c)))
+            && (reread.contains(path) || respelt.contains(path) || covers(&changed, path))
     };
     // What lies under the changed paths; a single file is the project whatever else changed.
     let mut candidates: BTreeSet<Utf8PathBuf> = BTreeSet::new();
@@ -142,12 +153,40 @@ pub fn reload(
             catalog_files.insert(path.clone());
         }
     }
+    // One name for each new file and catalog: the one it has.
+    let aliases = {
+        let names = files().map(|known| &known.path).chain(&candidates);
+        let names = names.chain(&catalog_files).chain(&previous.failed);
+        spelling.aliases(names.map(Utf8PathBuf::as_path))
+    };
+    let real = |path: Utf8PathBuf| aliases.get(&path).cloned().unwrap_or(path);
+    candidates = candidates.into_iter().map(real).collect();
+    let catalog_files: BTreeSet<Utf8PathBuf> = catalog_files.into_iter().map(real).collect();
     let (web, mut loader) = setup(
         options,
-        root,
+        root.clone(),
         previous.single_file.is_some(),
         &catalog_files,
     )?;
+
+    // A document goes along to the name its file has now, also one whose content is kept: written by its old name, the
+    // file would get that back. Not if the project does not take the file by that name, or another document has it already
+    // (a catalog may spell a file in its own way). It then answers for the file, which is no new one.
+    let mut renames: BTreeMap<Utf8PathBuf, Utf8PathBuf> = BTreeMap::new();
+    let mut answered: BTreeSet<Utf8PathBuf> = BTreeSet::new();
+    {
+        let known: BTreeSet<&Utf8Path> = previous.known.iter().map(|k| k.path.as_path()).collect();
+        for path in files().map(|known| &known.path) {
+            let Some(now) = aliases.get(path) else {
+                continue;
+            };
+            if !known.contains(now.as_path()) && answered.insert(now.clone()) && loader.admits(now)
+            {
+                renames.insert(path.clone(), now.clone());
+            }
+        }
+    }
+    candidates.retain(|path| !answered.contains(path));
 
     // A renamed file may be reported under its new name first. The old one is gone then, whether reported or not. Only
     // files of the project's folder are looked for: elsewhere a missing one may be out of reach (a network folder).
@@ -184,16 +223,25 @@ pub fn reload(
     let mut resolve = Vec::new();
     let mut moved = Vec::new();
     for mut known in previous.known {
-        if (affected(&known.path) || renamed.contains(&known.path)) && !known.path.is_file() {
+        let read_again = affected(&known.path);
+        if (read_again || renamed.contains(&known.path)) && !known.path.is_file() {
             gone.push(known);
             continue;
         }
-        // The role of a file follows from its place now, not from what it was (an exclusion changed).
+        let forced = reread.contains(&known.path);
+        let from = known.path.clone();
+        let now = renames.remove(&from);
+        let read_again = read_again || (now.is_some() && !keep.contains(&from));
+        known.path = now.unwrap_or(known.path);
+        // The role of a file follows from its place now, not from what it was (an exclusion changed), unless it is held.
         if !matches!(known.origin, Origin::Web(_)) {
-            let origin = loader.origin_of(&known.path);
-            if origin != known.origin {
+            let origin = match &known.origin {
+                Origin::Project if held.contains(&from) => Origin::Project,
+                _ => loader.origin_of(&known.path),
+            };
+            if origin != known.origin || known.path != from {
                 moved.push(Moved {
-                    from: known.path.clone(),
+                    from: from.clone(),
                     to: known.path.clone(),
                     editable: editable(&known.path, &origin).unwrap_or_default(),
                     origin: origin.clone(),
@@ -201,9 +249,7 @@ pub fn reload(
                 known.origin = origin;
             }
         }
-        let read_again = affected(&known.path);
-        let forced = reread.contains(&known.path);
-        let unit = loader.known(known);
+        let unit = loader.known(known, from);
         loader.units[unit].reread = forced;
         if read_again {
             pending.push(unit);
@@ -213,46 +259,49 @@ pub fn reload(
     }
 
     // New project files: under a changed path, or failed before.
-    candidates.extend(previous.failed.into_iter().filter(|path| path.is_file()));
+    let failed = previous.failed.into_iter().map(real);
+    candidates.extend(failed.filter(|path| path.is_file() && !answered.contains(path)));
     candidates.retain(|path| !loader.by_path.contains_key(path) && loader.admits(path));
 
     // A gone file whose bytes are in a new one moved there.
     if !gone.is_empty() {
-        let mut hashes = by_hash(&candidates);
-        gone.retain(|known| match hashes.remove(&known.parsed.file.hash) {
-            Some(path) => {
-                candidates.remove(&path);
-                let origin = match &known.origin {
-                    Origin::Web(web) => Origin::Web(web.clone()),
-                    _ => loader.origin_of(&path),
-                };
-                moved.push(Moved {
-                    from: known.path.clone(),
-                    editable: editable(&path, &origin).unwrap_or_default(),
-                    to: path.clone(),
-                    origin: origin.clone(),
-                });
-                // Its role follows from its new place.
-                let unit = loader.known(Known {
-                    path,
-                    origin,
-                    parsed: Arc::clone(&known.parsed),
-                });
-                if let Some(before) = &mut loader.units[unit].before {
-                    before.path = known.path.clone();
-                }
-                resolve.push(unit);
-                false
-            }
-            None => true,
-        });
+        let places = places_alike(&gone, by_hash(&candidates));
+        let mut left = Vec::new();
+        for (known, place) in gone.into_iter().zip(places) {
+            let Some(path) = place else {
+                left.push(known);
+                continue;
+            };
+            candidates.remove(&path);
+            let origin = match &known.origin {
+                Origin::Web(web) => Origin::Web(web.clone()),
+                _ => loader.origin_of(&path),
+            };
+            moved.push(Moved {
+                from: known.path.clone(),
+                editable: editable(&path, &origin).unwrap_or_default(),
+                to: path.clone(),
+                origin: origin.clone(),
+            });
+            // Its role follows from its new place.
+            let from = known.path;
+            let now = Known {
+                path,
+                origin,
+                parsed: known.parsed,
+            };
+            let unit = loader.known(now, from);
+            resolve.push(unit);
+        }
+        gone = left;
     }
     // What is open stays, and imports still lead to it; without one its tab holds the only copy.
     let (stay, gone): (Vec<Known>, Vec<Known>) = gone
         .into_iter()
         .partition(|known| open.contains(&known.path));
     for known in stay {
-        let unit = loader.known(known);
+        let from = known.path.clone();
+        let unit = loader.known(known, from);
         loader.kept.insert(unit);
         resolve.push(unit);
     }
@@ -333,29 +382,62 @@ pub fn reload(
     Ok(out)
 }
 
-/// The files `paths` that can be read by their bytes, the first of those alike.
+/// The files `paths` that can be read by their bytes, those alike in the order given.
 fn by_hash<'a>(
     paths: impl IntoIterator<Item = &'a Utf8PathBuf>,
-) -> HashMap<ContentHash, Utf8PathBuf> {
-    let mut hashes = HashMap::new();
+) -> HashMap<ContentHash, Vec<Utf8PathBuf>> {
+    let mut hashes: HashMap<ContentHash, Vec<Utf8PathBuf>> = HashMap::new();
     for path in paths {
         if let Ok(bytes) = fs::read(path) {
-            hashes
-                .entry(ContentHash::of(&bytes))
-                .or_insert_with(|| path.clone());
+            let alike = hashes.entry(ContentHash::of(&bytes)).or_default();
+            alike.push(path.clone());
         }
     }
     hashes
 }
 
+/// For each of `gone` the file of `hashes` with its bytes, each file for one: first to those whose name and folders
+/// above it are the same the furthest up, as in a folder that was renamed, then what is left in its order.
+fn places_alike(
+    gone: &[Known],
+    mut hashes: HashMap<ContentHash, Vec<Utf8PathBuf>>,
+) -> Vec<Option<Utf8PathBuf>> {
+    let mut places = vec![None; gone.len()];
+    let depth = |known: &Known| match hashes.contains_key(&known.parsed.file.hash) {
+        true => known.path.components().count(),
+        false => 0,
+    };
+    let deepest = gone.iter().map(depth).max().unwrap_or(0);
+    for same in (0..=deepest).rev() {
+        for (known, place) in gone.iter().zip(&mut places) {
+            if place.is_some() {
+                continue;
+            }
+            let alike = hashes.get_mut(&known.parsed.file.hash);
+            *place = alike.and_then(|alike| {
+                let mut paths = alike.iter();
+                let at = paths.position(|path| same_end(&known.path, path) >= same)?;
+                Some(alike.remove(at))
+            });
+        }
+    }
+    places
+}
+
+/// How many names at the end of `a` and `b` are the same.
+fn same_end(a: &Utf8Path, b: &Utf8Path) -> usize {
+    let (a, b) = (a.components().rev(), b.components().rev());
+    a.zip(b).take_while(|(a, b)| a == b).count()
+}
+
 impl Loader {
-    /// The unit of the document `known` loaded before, at its path.
-    fn known(&mut self, known: Known) -> usize {
+    /// The unit of the document `known` loaded before, at its path now; `from` was its path then.
+    fn known(&mut self, known: Known, from: Utf8PathBuf) -> usize {
         let (unit, _) = self.unit(known.path.clone(), known.origin);
         let u = &mut self.units[unit];
         u.state = State::Known(Arc::clone(&known.parsed));
         u.before = Some(Before {
-            path: known.path,
+            path: from,
             parsed: known.parsed,
         });
         unit

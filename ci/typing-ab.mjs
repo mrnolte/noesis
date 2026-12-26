@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isEntry } from "../ui/scripts/entry.mjs";
 
 const budget = 20;
 /** The nextest profiles of this checkout: a comparison checkout may predate the profile that never stops a test. */
@@ -148,7 +149,7 @@ function main(basePath, baseSha) {
   return report.some(({ regression }) => regression) ? 1 : 0;
 }
 
-if (fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntry(import.meta.url)) {
   try {
     process.exitCode = main(process.argv[2], process.argv[3]);
   } catch (error) {

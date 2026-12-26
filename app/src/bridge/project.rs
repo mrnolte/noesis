@@ -96,7 +96,7 @@ pub async fn open_project(
                 })
             });
             if let Err(err) = closed.await {
-                tracing::debug!(message = err.message, "the project was closed before");
+                tracing::debug!(message = %err.message, "the project was closed before");
             }
             result = Err(ErrorDto::from(ApiError::Cancelled));
             workspaces.forget(&label);
@@ -188,7 +188,7 @@ pub async fn close_project(
 #[tauri::command]
 #[specta::specta]
 pub async fn open_in_new_window(app: AppHandle, path: String) -> Result<String, ErrorDto> {
-    shell::open_window(&app, path, WindowOrigin::NewWindow)
+    shell::open_window(&app, path, WindowOrigin::NewWindow).await
 }
 
 /// Saves the documents `docs`; each that fails is in the report with the reason.
@@ -226,16 +226,21 @@ pub async fn keep_mine(
     blocking(&windows, &window, move |core| core.keep_mine(&seen)).await
 }
 
-/// „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts.
+/// „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts. `agreed`: the text
+/// the user agreed to lose, as an earlier report named it.
 #[tauri::command]
 #[specta::specta]
 pub async fn merge_external(
     window: WebviewWindow,
     windows: State<'_, Windows>,
     docs: Vec<DocIdDto>,
+    agreed: Vec<api::MergeLoss>,
 ) -> Result<MergeReport, ErrorDto> {
     let docs: Vec<api::DocId> = docs.into_iter().map(Into::into).collect();
-    blocking(&windows, &window, move |core| core.merge_external(&docs)).await
+    blocking(&windows, &window, move |core| {
+        core.merge_external(&docs, &agreed)
+    })
+    .await
 }
 
 /// Fetches the web imports fetched at `address` anew into the cache and reloads them („Refresh“).
@@ -349,6 +354,57 @@ pub async fn rename_project(
 ) -> Result<String, ErrorDto> {
     blocking(&windows, &window, move |core| {
         core.rename_project(name.as_deref())
+    })
+    .await
+}
+
+/// Every option of the settings.
+#[tauri::command]
+#[specta::specta]
+pub fn settings_schema() -> Vec<api::SettingSpecDto> {
+    api::settings_schema()
+}
+
+/// The pages of the settings, each with its options.
+#[tauri::command]
+#[specta::specta]
+pub fn settings_pages() -> Vec<api::SettingsPageDto> {
+    api::settings_pages()
+}
+
+/// What setting the option `key` to `value` would come to: the value as the settings then give it, or what does not
+/// fit, for every entry.
+#[tauri::command]
+#[specta::specta]
+pub fn check_setting(key: String, value: api::SettingValueDto) -> api::SettingCheckDto {
+    api::check_setting(&key, value)
+}
+
+/// What the settings files of the user and of the project of this window say.
+#[tauri::command]
+#[specta::specta]
+pub async fn settings_state(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+) -> Result<api::SettingsStateDto, ErrorDto> {
+    blocking(&windows, &window, |core| Ok(core.settings_state())).await
+}
+
+/// Changes options of the user's and the project's settings and removes the entries `unsuppress` of the project's
+/// suppressions, all or, if one is not valid, none; `project` is the folder of the project they were shown for. Every
+/// window and core follows.
+#[tauri::command]
+#[specta::specta]
+pub async fn change_settings(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    project: Option<String>,
+    changes: Vec<api::SettingChangeDto>,
+    unsuppress: Vec<api::SuppressionDto>,
+) -> Result<AppliedDto, ErrorDto> {
+    blocking(&windows, &window, move |core| {
+        let project = project.as_deref().map(camino::Utf8Path::new);
+        core.change_settings(project, changes, &unsuppress)
     })
     .await
 }

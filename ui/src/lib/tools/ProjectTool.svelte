@@ -29,6 +29,7 @@
   import { entries } from "../actions/menus";
   import { FILE_MENU, NEW_FILE_MENU, type TreeContext } from "../actions/tree";
   import { filesContext } from "./treecontext";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     ws,
@@ -105,7 +106,7 @@
   });
 
   const active = $derived(ws.tab(ws.active)?.target);
-  const found = $derived(model.filtered ? `${model.filtered.total} found` : "");
+  const found = $derived(model.filtered ? t("found-count", { count: model.filtered.total }) : "");
 
   function activate(row: TreeRow<Item>) {
     const item = row.node;
@@ -208,7 +209,7 @@
 
   function openMenu(_row: TreeRow<Item>, point: { x: number; y: number } | null, element: HTMLElement) {
     const list = entries(FILE_MENU, treeContext());
-    if (list.length > 0) menu = { entries: list, ...menuAt(point, element), label: "Project" };
+    if (list.length > 0) menu = { entries: list, ...menuAt(point, element), label: t("tool-project") };
   }
 
   /** The others of a selection of several that `row` is part of, for a drag of all of them. */
@@ -286,37 +287,37 @@
   let treeView: { element(): HTMLElement | undefined } | undefined = $state();
 </script>
 
-<ToolWindow id="project" title="Project" {layout} filterable focus={() => treeView?.element()} {found} query={model.filtered?.text ?? ""} onfilter={(text) => void model.filter(text).catch(report)}>
+<ToolWindow id="project" title={t("tool-project")} {layout} filterable focus={() => treeView?.element()} {found} query={model.filtered?.text ?? ""} onfilter={(text) => void model.filter(text).catch(report)}>
   {#snippet tools()}
     <!-- „+“: what to make, in the selected folder. -->
     <button
       type="button"
       class="ib sm"
-      aria-label="New…"
-      title="New…"
+      aria-label={t("project-new")}
+      title={t("project-new")}
       aria-haspopup="menu"
       disabled={!hasProjectSettings(ws)}
       onclick={(e) => {
         const at = e.currentTarget;
-        menu = { entries: entries(NEW_FILE_MENU, newFileContext()), ...menuAt(null, at), label: "New" };
+        menu = { entries: entries(NEW_FILE_MENU, newFileContext()), ...menuAt(null, at), label: t("action-new") };
       }}>{@html icons.plus}</button
     >
     <button
       type="button"
       class="ib sm"
-      aria-label="Locate Current File"
-      title="Locate Current File"
+      aria-label={t("project-locate")}
+      title={t("project-locate")}
       disabled={!locatable}
       onclick={() => void locate().catch(report)}>{@html icons.locate}</button
     >
-    <button type="button" class="ib sm" aria-label="Collapse All" title="Collapse All" onclick={() => model.collapseAll()}
+    <button type="button" class="ib sm" aria-label={t("action-collapse-all")} title={t("action-collapse-all")} onclick={() => model.collapseAll()}
       >{@html icons.collapseAll}</button
     >
   {/snippet}
   <TreeView
     bind:this={treeView}
     {model}
-    label="Project"
+    label={t("tool-project")}
     onactivate={activate}
     onselect={(row) => {
       const shown = opened(row);
@@ -345,21 +346,21 @@
         <span class="tpath" title={item.root}>{item.root}</span>
       {:else if item.type === "group"}
         <span class="fi group" aria-hidden="true">{@html item.group === "web" ? icons.globe : icons.hardDrives}</span>
-        <span class="tt strong">{item.group === "web" ? "Online Resources" : "External Files"}</span>
+        <span class="tt strong">{item.group === "web" ? t("project-online") : t("project-external")}</span>
         <span class="tpath">{item.entries.length}</span>
       {:else if item.type === "external"}
         {@const e = item.entry}
         <span class="kb kb-Ontology" aria-hidden="true"></span>
         <span class="tt mono ro" data-doc-id={e.doc} title={e.iri ?? e.path}>{e.name}</span>
         <span class="tpath" title={e.path}
-          >{#if item.web}{e.fetched !== null ? `Cached ${ago(e.fetched)}` : ""}{:else}{parentOf(e.path)}{#if e.via}{" "}· via {e.via}{/if}{/if}</span
+          >{#if item.web}{e.fetched !== null ? t("import-cached", { when: ago(e.fetched) }) : ""}{:else}{parentOf(e.path)}{#if e.via}{" "}{t("project-via", { name: e.via })}{/if}{/if}</span
         >
         {#if item.web && e.address && e.fetched !== null}
           {@const address = e.address}
-          <button type="button" class="ib sm" aria-label="Refresh {e.iri ?? address}" title="Refresh: Fetch Again from the Web"
+          <button type="button" class="ib sm" aria-label={t("refresh-something", { name: e.iri ?? address })} title={t("refresh-web")}
             disabled={refreshing.includes(address)} onclick={(event) => { event.stopPropagation(); void refreshWeb(address); }}>{@html icons.refresh}</button>
         {/if}
-        <span class="tright"><span class="lk" title="Read-Only" aria-label="Read-Only">{@html icons.lock}</span></span>
+        <span class="tright"><span class="lk" title={t("read-only")} role="img" aria-label={t("read-only")}>{@html icons.lock}</span></span>
       {:else}
         {@const e = item.entry}
         {#if e.kind === "Folder"}
@@ -378,11 +379,11 @@
           data-doc-id={e.doc ?? undefined}
           data-file={e.path}
           data-kind={e.kind}
-          title={e.kind === "Ontology" && e.doc === null ? `${e.path} (Not Loaded)` : e.path}><Hit text={model.filtered ? e.path : e.name} query={model.filtered?.text} /></span
+          title={e.kind === "Ontology" && e.doc === null ? t("project-not-loaded", { path: e.path }) : e.path}><Hit text={model.filtered ? e.path : e.name} query={model.filtered?.text} /></span
         >
         <span class="tright">
-          {#if e.doc !== null && !e.editable}<span class="lk" title="Read-Only" aria-label="Read-Only">{@html icons.lock}</span>{/if}
-          {#if e.current}<span class="chip">Current</span>{/if}
+          {#if e.doc !== null && !e.editable}<span class="lk" title={t("read-only")} role="img" aria-label={t("read-only")}>{@html icons.lock}</span>{/if}
+          {#if e.current}<span class="chip">{t("project-current")}</span>{/if}
         </span>
       {/if}
     {/snippet}
@@ -407,7 +408,9 @@
     font-style: italic;
     color: var(--text-soft);
   }
-  .tt.off,
+  .tt.off {
+    color: var(--text-faint);
+  }
   .kb.off {
     opacity: 0.55;
   }

@@ -2,6 +2,7 @@
 // shortcuts and drags over the WebDriver actions, files on disk.
 
 import { existsSync, readFileSync } from "node:fs";
+import { say } from "./words";
 
 type Browser = WebdriverIO.Browser;
 
@@ -131,7 +132,7 @@ export async function textOf(element: WebdriverIO.Element): Promise<string> {
  *  that still shows after `ms` hangs, or the status bar kept one that ended: that fails, naming the task. */
 export async function idle(browser: Browser, ms = 60_000) {
   const start = Date.now();
-  const button = browser.$('button[title="Running Tasks"]');
+  const button = browser.$(`button[title="${say("status-running")}"]`);
   try {
     await until(browser, async () => !(await button.isExisting()), "no running tasks", ms);
   } catch (cause) {
@@ -143,6 +144,81 @@ export async function idle(browser: Browser, ms = 60_000) {
   }
   const waited = Date.now() - start;
   if (waited > 5_000) console.log(`waited ${Math.round(waited / 1000)} s until no task ran`);
+}
+
+/** Waits until the counted problems of the open view are complete. The view takes the last results a moment after the
+ *  task that found them has ended, so `idle` alone comes too early. */
+export async function checked(browser: Browser, ms = 60_000) {
+  await until(browser, async () => !(await checking(browser)), "the view is still being checked", ms);
+}
+
+/** The marks of a view that is still being checked. */
+const CHECKING = () => [say("problems-checking"), say("problems-still-checking")].map((name) => `[aria-label="${name}"]`).join(", ");
+
+function checking(browser: Browser): Promise<boolean> {
+  return browser.$(CHECKING()).isExisting();
+}
+
+/** What the page keeps while it is watched. */
+type Watched = Window & { watchedMarks?: { seen: Set<string>; stop: () => void } };
+
+/** What `whileChecked` calls a view that is checked. */
+const A_CHECK = "a check";
+
+/** How often `whileChecked` takes again after a task. */
+const AGAIN = 2;
+
+/** What `take` gives of a view that is checked and while no task runs, also none that began and ended: its mark may be in
+ *  what was taken. A check fails at once, as nothing may start one here; a task comes by itself (a file to look at, an
+ *  answer of the web), so after one alone it takes again, says so, and fails if tasks keep coming. */
+export async function whileChecked<T>(browser: Browser, take: () => Promise<T>): Promise<T> {
+  for (let again = 0; ; again++) {
+    const { taken, seen } = await watched(browser, take);
+    if (seen.length === 0) return taken;
+    if (seen.includes(A_CHECK) || again === AGAIN) throw new Error(`${seen.includes(A_CHECK) ? A_CHECK : seen[0]} ran while the picture was taken`);
+    console.warn(`a task ran while the picture was taken; it is taken again (${again + 1} of ${AGAIN})`);
+    await idle(browser);
+    await checked(browser);
+  }
+}
+
+/** What `take` gives, and whether a check, a task or both showed meanwhile. */
+async function watched<T>(browser: Browser, take: () => Promise<T>): Promise<{ taken: T; seen: string[] }> {
+  const running = say("status-running");
+  await browser.execute(
+    (marks: { selector: string; what: string }[]) => {
+      const page = window as Watched;
+      page.watchedMarks?.stop();
+      const watched = { seen: new Set<string>(), stop: () => observer.disconnect() };
+      const look = () => {
+        for (const { selector, what } of marks) if (document.querySelector(selector) !== null) watched.seen.add(what);
+      };
+      const observer = new MutationObserver(look);
+      observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label", "title", "data-tip"] });
+      look();
+      page.watchedMarks = watched;
+    },
+    [
+      { selector: CHECKING(), what: A_CHECK },
+      { selector: `button[title="${running}"], button[data-tip="${running}"]`, what: "a task" },
+    ],
+  );
+  /** Ends the watch and says what showed; `undefined` if the page that was watched is gone. */
+  const ended = () =>
+    browser.execute(() => {
+      const page = window as Watched;
+      const watched = page.watchedMarks;
+      watched?.stop();
+      delete page.watchedMarks;
+      return watched && { seen: [...watched.seen] };
+    });
+  const taken = await take().catch(async (error: unknown) => {
+    await ended().catch(() => undefined);
+    throw error;
+  });
+  const watch = await ended();
+  if (!watch) throw new Error("the page changed while the picture was taken");
+  return { taken, seen: watch.seen };
 }
 
 /** A menu item (also a submenu or a radio item) of an open menu, by its label. */
@@ -173,9 +249,9 @@ export async function chooseIn(browser: Browser, id: string, label: string) {
 }
 
 /** Opens the menu `menu` of the main menu and follows the actions `ids`, e.g. `("File", "file.saveAll")`. The menus of
- *  the main menu are no actions: they go by their name. */
+ *  the main menu are no actions: they go by their name in the language of the app. */
 export async function mainMenu(browser: Browser, menu: string, ...ids: string[]) {
-  await (await byLabel(browser, "Main Menu")).click();
+  await (await byLabel(browser, say("menu-main"))).click();
   await (await menuItem(browser, menu)).click();
   await choose(browser, ...ids);
 }
@@ -263,7 +339,26 @@ export async function dialogButton(browser: Browser, text: string, ms = 30_000) 
 
 /** Waits until no dialog shows; a click while one is still closing would land on it. */
 export async function dialogClosed(browser: Browser, ms = 5_000) {
-  await until(browser, async () => !(await browser.$('[role="dialog"]').isExisting()), "dialog closed", ms);
+  const dialog = browser.$('[role="dialog"]');
+  try {
+    await until(browser, async () => !(await dialog.isExisting()), "dialog closed", ms);
+  } catch (cause) {
+    if (!String(cause).includes("dialog closed")) throw cause;
+    // Why it stays: its message, or its buttons while it waits for an answer.
+    const shown = await browser.execute(() => {
+      const box = document.querySelector<HTMLElement>('[role="dialog"]');
+      const buttons = [...(box?.querySelectorAll("button") ?? [])].filter((button) => button.disabled).map((button) => button.innerText.trim());
+      return `${box?.innerText.replace(/\s+/g, " ").trim()}; disabled: ${buttons.join(", ") || "nothing"}`;
+    }).catch(() => "?");
+    throw new Error(`a dialog still shows after ${ms / 1000} s: ${shown}`, { cause });
+  }
+}
+
+/** Clicks `element` as the last thing its window, or the app, does: from the page, a moment after the driver has its
+ *  answer. WebKitWebDriver ends its session with the last window, and a click of its own that closes that one fails. */
+export async function clickLast(browser: Browser, element: WebdriverIO.Element) {
+  await element.waitForClickable({ timeout: 10_000, timeoutMsg: "what ends the window takes no click" });
+  await browser.execute((of: HTMLElement) => void setTimeout(() => of.click(), 100), element as unknown as HTMLElement);
 }
 
 /** Drags `from` onto `to` with the pointer, in steps (the app's drags start after a few pixels). */

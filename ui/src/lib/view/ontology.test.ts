@@ -5,14 +5,16 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, mount, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
-import type { FieldEditDto, OntologyView, Row } from "../api/bindings";
+import type { FieldEditDto, ModelChanged, OntologyView, Row } from "../api/bindings";
 import { mfgView, row, shownAt } from "../fixtures";
 import IriLine from "../row/IriLine.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { flatten, folding } from "./flatten";
 import { arrangeOntology, typeColumn } from "./model";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
+import { foreign, msg } from "../i18n/i18n.svelte";
+import { knownGap } from "../../test/known";
 
 let component: ReturnType<typeof mount> | null = null;
 let ws: Workspace | null = null;
@@ -68,7 +70,7 @@ async function mountMfg(view: OntologyView = annotated(), edit?: (edit: FieldEdi
           calls.edits.push(value);
           const answer = edit?.(value);
           if (answer !== undefined) return answer;
-          return { revision: view.revision, label: "", effect: false, changed_docs: [], created: [] };
+          return { revision: view.revision, label: foreign(""), effect: false, changed_docs: [], created: [], renamed: [] };
         }
         case "value_types":
           return { revision: view.revision, languages: ["de", "en", "x-unknown"], datatypes: [] };
@@ -95,6 +97,15 @@ async function mountMfg(view: OntologyView = annotated(), edit?: (edit: FieldEdi
   component = mountTest(ViewTab, { target: document.body, props: { ws: w, tab } });
   await until(() => document.querySelector('.tr[data-table="imports.direct"]:not(.th)') !== null);
   return calls;
+}
+
+/** The event of a change of the head or the prefixes on disk, which names no row. */
+function changedOnDisk(revision: number): ModelChanged {
+  return {
+    revision, label: msg("undo-external-change"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+    current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [3],
+    axioms: { added: [], removed: [], replaced: [] }, rerender: true, input: null,
+  };
 }
 
 function fieldError(message: string, part: "Text" | "Name") {
@@ -314,6 +325,40 @@ describe("ontology view polish", () => {
     expect(calls.edits[0].value).toEqual({ type: "Annotation", property: "rdfs:comment", value: "", value_type: { type: "Plain" } });
   });
 
+  it("the_field_of_a_new_import_says_what_it_takes", async () => {
+    await mountMfg();
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h")].find((h) => h.textContent?.includes("Direct"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => document.querySelector('[contenteditable="plaintext-only"]') !== null);
+    const label = document.querySelector('[contenteditable="plaintext-only"]')?.getAttribute("aria-label");
+    await knownGap("the name of the field", () => expect(label, "the name of the field").toContain("Import"));
+  });
+
+  it("escape_in_the_property_of_a_new_annotation_ends_it", async () => {
+    await mountMfg();
+    const property = () => document.querySelector<HTMLElement>('[aria-label="Annotation Property"][contenteditable]');
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h")].find((h) => h.textContent?.includes("Annotations"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => property() !== null);
+    property()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    for (let i = 0; i < 5; i++) await tick();
+    expect(property()).toBeNull();
+  });
+
+  it("another_field_takes_the_focus_from_a_new_annotation", async () => {
+    await mountMfg();
+    const property = () => document.querySelector<HTMLElement>('[aria-label="Annotation Property"][contenteditable]');
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h")].find((h) => h.textContent?.includes("Annotations"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => property() !== null);
+    const other = document.body.appendChild(document.createElement("input"));
+    other.focus();
+    for (let i = 0; i < 5; i++) await tick();
+    const focused = document.activeElement;
+    other.remove();
+    expect(focused === other).toBe(true);
+  });
+
   it("annotation_columns_property_type_value", async () => {
     await mountMfg();
     const annb = document.querySelector('[data-row="r:3:5"] .annb');
@@ -338,7 +383,7 @@ describe("ontology view polish", () => {
 
   it("value_type_change_while_error", async () => {
     await mountMfg(annotated(), (edit) => {
-      if (edit.value.type === "Annotation" && edit.value.value_type.type === "Iri") throw fieldError("`About mfg.` is no valid IRI", "Text");
+      if (edit.value.type === "Annotation" && edit.value.value_type?.type === "Iri") throw fieldError("`About mfg.` is no valid IRI", "Text");
       return undefined;
     });
     const tag = () => document.querySelector<HTMLButtonElement>('[data-row="r:3:5"] .tag');
@@ -401,7 +446,7 @@ describe("ontology view polish", () => {
       resolved: null,
       source: { type: "Unresolved" as const, catalog: null },
     };
-    unresolved.info = { ...unresolved.info, reason: "Offline and not in the cache", path: null };
+    unresolved.info = { ...unresolved.info, reason: foreign("Offline and not in the cache"), path: null };
     const refreshed: unknown[] = [];
     const calls = await mountMfg({ ...view, imports: [...view.imports, web, unresolved] }, undefined, (cmd, args) => {
       if (cmd !== "refresh_import") return undefined;
@@ -468,6 +513,140 @@ describe("ontology view polish", () => {
     await until(() => calls.edits.length === 2);
     expect(calls.edits[1].value).toEqual({ type: "Prefix", name: "bla", namespace: "http://bla.example/" });
     await until(() => document.querySelector(".tr.add") === null);
+  });
+
+  it("what_is_typed_for_a_prefix_goes_to_it_under_its_new_name", async () => {
+    const answers: (() => void)[] = [];
+    const calls = await mountMfg(annotated(), (edit) => {
+      const { target, value } = edit;
+      const renamed = target.type === "Prefix" && value.type === "Prefix" && target.name && value.name ? [{ before: target.name, after: value.name }] : [];
+      const revision = 4 + calls.edits.length;
+      return new Promise((resolve) => answers.push(() => resolve({ revision, label: foreign(""), effect: true, changed_docs: [3], created: [], renamed })));
+    });
+    const open = async (part: string) => {
+      document.querySelector<HTMLElement>(`.cell[data-key="p:bfo"] [aria-label="Edit Prefix ${part}"]`)?.click();
+      await until(() => document.querySelector(`[contenteditable][aria-label="Prefix ${part}"]`) !== null);
+      return document.querySelector<HTMLElement>("[contenteditable]")!;
+    };
+    const box = await open("Name");
+    box.textContent = "b:";
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => calls.edits.length === 1);
+    box.textContent = "bf:";
+    // The namespace takes the field before either is answered.
+    const namespace = await open("Namespace");
+    namespace.textContent = "http://bfo.example/";
+    namespace.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    answers[0]();
+    await until(() => calls.edits.length === 2);
+    answers[1]();
+    await until(() => calls.edits.length === 3);
+    answers[2]();
+    const sent = calls.edits.map(({ target, value }) => [target.type === "Prefix" && target.name, value]);
+    expect(sent[0]).toEqual(["bfo", { type: "Prefix", name: "b", namespace: null }]);
+    // Each under the name the prefix has by then, and neither brings the part of the other as the view still shows it.
+    expect(sent.slice(1).map(([, value]) => value)).toEqual(
+      expect.arrayContaining([
+        { type: "Prefix", name: "bf", namespace: null },
+        { type: "Prefix", name: null, namespace: "http://bfo.example/" },
+      ]),
+    );
+    expect(sent[1][0]).toBe("b");
+    expect(["b", "bf"]).toContain(sent[2][0]);
+    expect(sent[2][0]).toBe((sent[1][1] as { name: string | null }).name ?? "b");
+  });
+
+  /** Opens the row to add of the group `title` and gives its fields `texts`, each with Enter. The core takes the last
+   *  one, which makes the view `after`. */
+  async function add(title: string, texts: string[], after: OntologyView) {
+    let view = annotated();
+    await mountMfg(view, undefined, (cmd) => {
+      if (cmd === "view_ontology") return view;
+      if (cmd !== "edit_field") return undefined;
+      view = after;
+      void emitCore("ModelChanged", { ...changedOnDisk(after.revision), label: foreign("Add"), undo_forgotten: [] });
+      return { revision: after.revision, label: foreign(""), effect: true, changed_docs: [3], created: [], renamed: [] };
+    });
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h, .sec-h")].find((h) => h.textContent?.includes(title));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    let last: Element | null = null;
+    for (const text of texts) {
+      await until(() => document.activeElement?.hasAttribute("contenteditable") === true && document.activeElement !== last);
+      last = document.activeElement;
+      last!.textContent = text;
+      last!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }
+    await until(() => document.querySelector("[contenteditable]") === null);
+    await until(() => document.activeElement !== document.body);
+  }
+
+  it("a_new_prefix_has_the_focus_once_it_is_there", async () => {
+    const view = { ...annotated(), revision: 5 };
+    view.prefixes = [{ name: "ab", namespace: "http://ab.example/", usages: 0, built_in: false }, ...view.prefixes];
+    await add("Prefixes", ["ab", "http://ab.example/"], view);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("p:ab");
+  });
+
+  it("a_new_import_has_the_focus_once_it_is_there", async () => {
+    const view = { ...annotated(), revision: 5 };
+    const [first] = view.imports;
+    view.imports = [...view.imports, { ...first, iri: "http://example.org/new", row: { ...first.row, id: { doc: 3, key: 902 } } }];
+    await add("Direct", ["http://example.org/new"], view);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("i:3:902");
+  });
+
+  const prefixes = '.tr[data-table="prefixes"]';
+  const direct = '.tr[data-table="imports.direct"]';
+  const withoutBfo = (view: OntologyView) => ({ ...view, prefixes: view.prefixes.filter((prefix) => prefix.name !== "bfo") });
+  const VERSION = "http://example.org/version/typed-over";
+  /** The button for a new prefix. */
+  const adder = () =>
+    [...document.querySelectorAll<HTMLElement>(".sec-h .add")].find((button) => button.closest(".sec-h")?.textContent?.includes("Prefixes"));
+  it.each<[string, string, (view: OntologyView) => OntologyView, "ModelChanged" | "NamesChanged", (() => boolean)?]>([
+    ["name_of_a_prefix", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]`, withoutBfo, "ModelChanged"],
+    ["namespace_of_a_prefix", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Namespace"]`, withoutBfo, "ModelChanged"],
+    ["prefix_whose_view_comes_before_the_change_is_told", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]`, withoutBfo, "NamesChanged"],
+    ["new_prefix_of_an_ontology_that_became_read_only", ".sec-h .add", (view) => ({ ...view, doc: { ...view.doc, editable: false } }), "ModelChanged", () => adder() === undefined],
+    ["version_iri", '[aria-label="Edit Version IRI"]', (view) => ({ ...view, header: { ...view.header, version_iri: null } }), "ModelChanged", () => !document.body.textContent?.includes(VERSION)],
+    ["import_whose_view_comes_before_the_change_is_told", `${direct}:not(.th) [aria-label="Edit Import"]`, (view) => ({ ...view, imports: [] }), "NamesChanged"],
+  ])("a_text_being_typed_stays_when_its_field_goes_on_disk: %s", async (_name, field, after, told, gone = () => document.querySelector(field) === null) => {
+    const first = annotated();
+    first.header = { ...first.header, version_iri: VERSION };
+    const [imp] = first.imports;
+    first.imports = [{ ...imp, row: { ...imp.row, fields: [{ kind: "Iri", text: imp.iri }] } }];
+    let view = first;
+    await mountMfg(view, undefined, (cmd) => (cmd === "view_ontology" ? view : undefined));
+    expect(gone()).toBe(false);
+    (field === ".sec-h .add" ? adder() : document.querySelector<HTMLElement>(field))!.click();
+    await until(() => document.activeElement?.hasAttribute("contenteditable") === true);
+    const typed = () => document.querySelector("[contenteditable]")?.textContent;
+    document.activeElement!.textContent = "typed";
+
+    view = { ...after(first), revision: 5 };
+    if (told === "NamesChanged") await emitCore("NamesChanged", { revision: 5 });
+    else await emitCore("ModelChanged", changedOnDisk(5));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(typed()).toBe("typed");
+    expect(document.querySelector(".edhint")?.textContent).toMatch(/^\s*Changed (on Disk|elsewhere)/);
+
+    // Escape takes what the file says.
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => document.querySelector("[contenteditable]") === null);
+    await until(gone);
+  });
+
+  it("escape_in_a_new_prefix_leaves_the_focus_in_the_view", async () => {
+    await mountMfg();
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h, .sec-h")].find((h) => h.textContent?.includes("Prefixes"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => document.activeElement?.hasAttribute("contenteditable") === true);
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => document.querySelector(".tr.add") === null);
+    await until(() => document.activeElement !== document.body);
+    expect(document.activeElement?.getAttribute("data-focus")).toMatch(/^p:/);
+    // Again, the row opens at its field.
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => document.activeElement?.hasAttribute("contenteditable") === true);
   });
 
   it("list_tail_room", async () => {

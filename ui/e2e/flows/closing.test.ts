@@ -6,9 +6,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type App, startApp, withApp } from "../support/app";
+import { type App, focusProjectWindow, startApp, withApp } from "../support/app";
 import { leaveFocusMode, openFromProject } from "../support/project";
-import { byLabel, byText, choose, chooseIn, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
+import { byLabel, byText, choose, chooseIn, clickLast, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
 
 const QUESTION = '[role="dialog"][aria-label$="Has Unsaved Changes"]';
 
@@ -56,8 +56,10 @@ async function question(b: WebdriverIO.Browser, page: "main" | "editor") {
 
 /** Answers the question showing with `label`; with `last`, the app ends on it and nothing is left to wait for. */
 async function answer(b: WebdriverIO.Browser, label: string, last = false) {
-  await (await byText(b, `${QUESTION} button`, label)).click();
-  if (!last) await dialogClosed(b);
+  const button = await byText(b, `${QUESTION} button`, label);
+  if (last) return clickLast(b, button);
+  await button.click();
+  await dialogClosed(b);
 }
 
 /** No window shows a question, and both windows are still there. */
@@ -144,12 +146,9 @@ test("an_editor_window_saves_its_text_file_when_it_loses_the_focus", async () =>
     await switchToShowing(b, "editor", ".cm-content");
     await append(b, " Editor window.");
     // The project window takes the focus as the system gives it.
-    await b.execute(() => {
-      const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<void> } }).__TAURI_INTERNALS__;
-      window.addEventListener("blur", () => (document.body.dataset.left = "yes"));
-      void invoke("plugin:window|set_focus", { label: "main" });
-    });
-    await until(b, () => b.execute(() => document.body.dataset.left === "yes"), "the editor window lost the focus");
+    await b.execute(() => window.addEventListener("blur", () => (document.body.dataset.left = "yes")));
+    await focusProjectWindow(app);
+    await until(b, () => b.execute(() => document.body.dataset.left === "yes"), "the editor window lost the focus (is another program in the foreground?)");
     await fileHolds(b, file(app, "glossary.md"), (text) => text.includes(" Editor window."), "the editor window's text");
   });
 });

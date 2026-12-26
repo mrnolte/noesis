@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { applyFirstFix, quickFixes } from "../actions/edit";
 import type { ModelChanged, SourceView } from "../api/bindings";
+import { foreign, msg } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
@@ -27,14 +28,14 @@ function source(partial: boolean): SourceView {
     language: "turtle",
     text: TEXT,
     editable: !partial,
-    reason: partial ? "The source text is being mapped; you can edit it once that is done" : null,
+    reason: partial ? msg("source-mapping") : null,
   };
 }
 
 function mapped(): ModelChanged {
   return {
     revision: 5,
-    label: "Map Source Text",
+    label: foreign("Map Source Text"),
     changed_docs: [],
     changed_iris: [],
     headers: [],
@@ -121,6 +122,7 @@ describe("source editor", () => {
     if (!tab) throw new Error("no tab");
     tab.mode = "source";
     const other = { ...tab, id: `${tab.id}-right` };
+    ws.tabs = [...ws.tabs, other];
     const left = document.createElement("div");
     const right = document.createElement("div");
     document.body.append(left, right);
@@ -208,10 +210,10 @@ describe("source editor", () => {
     rule: "owl.undeclared-entity",
     severity: "Warning",
     locations: [],
-    message: [{ type: "Text", value: "A is not declared" }],
-    detail: [],
+    message: foreign("A is not declared"),
+    detail: null,
     related: [],
-    fixes: [{ title: [{ type: "Text", value: fix }], kind: { type: "Change", components: 1 }, key: "k" }],
+    fixes: [{ title: foreign(fix), kind: { type: "Change", components: 1 }, key: "k" }],
     suppressible: true,
   });
 
@@ -223,11 +225,12 @@ describe("source editor", () => {
     await until(() => (document.body.textContent ?? "").includes("Declare A"));
     expect(document.body.textContent).toContain("Suppress Here");
     expect(document.body.textContent).toContain("Disable Rule owl.undeclared-entity");
+    expect(document.body.textContent).toContain("Edit Rule Settings…");
 
     // The caret where there is no problem: Show Quick Fixes is off and says why, Alt+Enter does nothing.
     const content = document.querySelector<HTMLElement>(".cm-content")!;
     content.focus();
-    expect(quickFixes.enabled?.(null)).toBe("No Problems Here");
+    expect(quickFixes.enabled?.(null)).toEqual(msg("problems-none-here"));
     content.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true, cancelable: true }));
     await tick();
     expect(ws?.notifications.balloons ?? []).toEqual([]);
@@ -238,7 +241,7 @@ describe("source editor", () => {
     await markedSource(
       () => [declare("Declare A")],
       (cmd, args) => {
-        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: "Fix", added: [], removed: [], other: [], confirm: false };
+        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: foreign("Fix"), added: [], removed: [], other: [], confirm: false };
         if (cmd === "apply_quick_fix") applied.push(args);
         return null;
       },

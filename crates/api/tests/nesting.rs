@@ -94,7 +94,7 @@ fn nested_case() {
     let result = core.edit_field(FieldEditDto {
         target: FieldTarget::Row {
             id,
-            path: Vec::new(),
+            annotation: None,
             subject: Some(format!("{MAIN}A")),
         },
         value: FieldValueDto::Text { text: typed },

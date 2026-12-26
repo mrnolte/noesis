@@ -5,7 +5,7 @@
 import type { Place } from "./context";
 
 /** Where a focus keeps the place: the menus (the main menu, its button, popups). */
-const MENUS = '.menu-pop, [role="menu"], [aria-label="Main Menu"]';
+const MENUS = '.menu-pop, [role="menu"], [data-menu-button="main"]';
 
 /** Raw: compared by identity with the place that leaves. */
 let last: { place: Place; element: Element } | null = $state.raw(null);

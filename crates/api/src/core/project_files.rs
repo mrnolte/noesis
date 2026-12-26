@@ -53,6 +53,34 @@ impl Core {
             .collect())
     }
 
+    /// For each of `entries` of the option `key`, a list that names files, whether it names an ontology file of the
+    /// project. One that does not is valid all the same: the file may come.
+    pub fn entries_with_file(&self, key: &str, entries: &[String]) -> Result<Vec<bool>, ApiError> {
+        let state = self.project()?;
+        let cache = crate::project::web_options(&state.options, &state.settings()).cache;
+        // A cache folder the user does not have leaves nothing out.
+        let aside = cache.unwrap_or_else(|| state.root.join(".noesis"));
+        let (files, _) =
+            resolver::project_files(&state.root, &aside).map_err(|source| ApiError::Io {
+                path: state.root.clone(),
+                source,
+            })?;
+        // A document may be loaded by an import from a file that is no ontology by its name.
+        let loaded = state.documents.iter().map(|info| info.path.as_path());
+        let files: BTreeSet<_> = files
+            .iter()
+            .map(Utf8PathBuf::as_path)
+            .chain(loaded)
+            .map(|file| settings::FileKey::of(&state.root, file))
+            .collect();
+        Ok(settings::entries_with_file(
+            key,
+            &state.root,
+            entries,
+            &files,
+        ))
+    }
+
     /// The loaded files outside the project folder, on disk and from the web.
     pub fn project_external(&self) -> Result<files::ExternalFiles, ApiError> {
         let state = self.project()?;
@@ -145,13 +173,16 @@ impl Core {
     pub fn refresh_import(&self, address: &str) -> Result<ReloadReport, ApiError> {
         let state = self.project()?;
         if !state.imports.fetches(address) {
-            return Err(ApiError::TaskFailed(format!("{address} is no web import")));
+            return Err(ApiError::TaskFailed(msg!(
+                "error-no-web-import",
+                address = text(address.to_owned())
+            )));
         }
         let options = project::web_options(&state.options, &state.settings());
         let cache = options
             .cache
             .clone()
-            .ok_or_else(|| ApiError::TaskFailed("no cache folder".to_owned()))?;
+            .ok_or_else(|| ApiError::TaskFailed(msg!("error-no-cache-folder")))?;
         let handle = self.inner.tasks.submit(Refreshing {
             address: address.to_owned(),
             web: resolver::Web::new(resolver::Cache::new(cache), &options.web),
@@ -183,7 +214,7 @@ impl Core {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&token)
-            .ok_or_else(|| ApiError::Invalid("The step on files is gone".to_owned()))?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-file-step-gone")))?;
         let turn = self
             .inner
             .turns
@@ -223,10 +254,10 @@ impl Core {
                 .filter(|path| path.starts_with(&change.path));
             for path in inside.chain([&change.path]) {
                 if crate::fileops::still_open(&snapshot, &tabs, path) {
-                    return Err(ApiError::Invalid(crate::fileops::still_open_message(
-                        path.file_name().unwrap_or_default(),
-                        // Saved, its file would be in the way of the step for good.
-                        "close its tab",
+                    // Saved, its file would be in the way of the step for good.
+                    return Err(ApiError::Invalid(msg!(
+                        "error-still-open",
+                        file = text(path.file_name().unwrap_or_default().to_owned())
                     )));
                 }
             }
@@ -249,7 +280,7 @@ impl Core {
         // The suppressions change what is shown, not what is loaded.
         let suppressions = state.settings_file(settings::SUPPRESSIONS);
         if paths.iter().all(|p| suppressions.as_ref() == Some(p)) {
-            self.diagnostics_reset();
+            self.refresh_suppressions(&state);
             self.step_changed_files(done);
             return Ok(());
         }
@@ -291,27 +322,33 @@ impl Core {
             self.refresh_settings(true);
         }
         if paths.iter().any(|p| suppressions.as_ref() == Some(p)) {
-            self.diagnostics_reset();
+            self.refresh_suppressions(&state);
         }
         self.step_changed_files(done);
         reloaded
     }
 
-    /// Carries out `step` forwards, reloads and records it on the undo stack. If the project closes meanwhile, the
-    /// files stay changed, the step goes into no history and the error says so.
-    pub(super) fn run_file_step(&self, step: crate::fileops::FileStep) -> Result<String, ApiError> {
-        self.run_promised_file_step(step, None)
+    /// Carries out `step`, planned for the project opening `session`, forwards, reloads and records it on the undo
+    /// stack. Refused before anything happens if that project is not open any more; if it closes meanwhile, the files
+    /// stay changed, the step goes into no history and the error says so.
+    pub(super) fn run_file_step(
+        &self,
+        session: &Arc<Session>,
+        step: crate::fileops::FileStep,
+    ) -> Result<Message, ApiError> {
+        self.run_promised_file_step(session, step, None)
     }
 
     /// [`run_file_step`](Core::run_file_step) for a step whose preview said it can (`Some(true)`) or cannot be undone:
     /// [`ApiError::PreviewChanged`] once undo was turned on or off since, before anything happens.
     fn run_promised_file_step(
         &self,
+        session: &Arc<Session>,
         mut step: crate::fileops::FileStep,
         undoable: Option<bool>,
-    ) -> Result<String, ApiError> {
-        let session = Arc::clone(&self.project()?.session);
+    ) -> Result<Message, ApiError> {
         let _one = session.history_turn();
+        self.still_open(session)?;
         // With undo off, the step is dropped once recorded: what it takes is kept only to put it back on failure.
         let keep = self.undo_on()?;
         if undoable.is_some_and(|promised| promised != keep) {
@@ -322,7 +359,7 @@ impl Core {
             .inner
             .turns
             .take(step.changes.iter().map(|c| c.path.as_path()));
-        self.leaves_open_ontologies(&session, &step, false)?;
+        self.leaves_open_ontologies(session, &step, false)?;
         let done = step.apply(false, trash.as_deref(), keep)?;
         drop(turn);
         let label = step.label.clone();
@@ -334,7 +371,7 @@ impl Core {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(token, step);
         let recorded = self.request(|reply| Request::RecordExternal {
-            session: Arc::clone(&session),
+            session: Arc::clone(session),
             label: label.clone(),
             token,
             undoable: keep,
@@ -344,10 +381,13 @@ impl Core {
             session.forget_file_steps(&[token]);
         }
         // The step is done on disk: the project follows it either way.
-        let reloaded = self.after_files(&session, &done);
+        let reloaded = self.after_files(session, &done);
+        // The step took the place of those to redo.
+        self.let_go();
         if !recorded? {
-            return Err(ApiError::TaskFailed(format!(
-                "{label} was done, but its project closed meanwhile: it cannot be undone"
+            return Err(ApiError::TaskFailed(msg!(
+                "error-done-not-undoable",
+                step = message(label)
             )));
         }
         reloaded?;
@@ -380,8 +420,9 @@ impl Core {
         let (step, rel) =
             crate::fileops::plan_new_file(&state, &self.inner.snapshots.latest(), request, key)?;
         let path = step.changes.first().map(|c| c.path.clone());
+        let session = Arc::clone(&state.session);
         drop(state);
-        let label = self.run_file_step(step)?;
+        let label = self.run_file_step(&session, step)?;
         let doc = self
             .project()?
             .documents
@@ -389,7 +430,7 @@ impl Core {
             .find_map(|info| (Some(&info.path) == path.as_ref()).then_some(info.id));
         if let (Some(doc), true) = (doc, request.set_current) {
             self.execute(TransactionDto {
-                label: "Set Current Ontology".to_owned(),
+                label: msg!("undo-set-current"),
                 commands: vec![crate::dto::CommandDto::SetCurrentOntology {
                     doc: Some(doc.into()),
                 }],
@@ -435,7 +476,7 @@ impl Core {
     /// project, unsaved changes of them are lost; undo takes them back and loads them again. Only as the preview
     /// with `key` said: if what deleting means changed since (a document got unsaved changes, a folder more files),
     /// nothing is deleted ([`ApiError::PreviewChanged`]).
-    pub fn delete_files(&self, paths: &[String], key: &str) -> Result<String, ApiError> {
+    pub fn delete_files(&self, paths: &[String], key: &str) -> Result<Message, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let undoable = self.undo_on()?;
@@ -447,8 +488,9 @@ impl Core {
             undoable,
             key,
         )?;
+        let session = Arc::clone(&state.session);
         drop(state);
-        self.run_promised_file_step(step, Some(undoable))
+        self.run_promised_file_step(&session, step, Some(undoable))
     }
 
     /// Whether undo is on: what a step on files keeps to undo it with, and what a preview promises.
@@ -469,15 +511,9 @@ impl Core {
         let import = state
             .imports
             .web_leading_to(document.path())
-            .ok_or_else(|| {
-                ApiError::Invalid("Only an ontology from the web can be copied".to_owned())
-            })?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-copy-only-web")))?;
         let catalog = crate::diagnostic::external::mapping_catalog(&state, Some(import))
-            .ok_or_else(|| {
-                ApiError::Invalid(
-                    "A catalog outside the project sends the import to the web".to_owned(),
-                )
-            })?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-catalog-outside")))?;
         let resolver::Resolution::Web { file, source, .. } = &import.resolution else {
             return Err(ApiError::NotFound(document.path().to_owned()));
         };
@@ -487,16 +523,20 @@ impl Core {
             address: source.iri.clone(),
             cached: file.clone(),
         };
-        let title = format!("Copy {} to Project", crate::view::document_name(document));
+        let title = msg!(
+            "undo-copy-to-project",
+            name = text(crate::view::document_name(document))
+        );
         let step = crate::diagnostic::external::plan(&state, &operation, None, title)?;
-        let label = self.run_file_step(step)?;
+        let label = self.run_file_step(&state.session, step)?;
         self.diagnostics_reset();
         Ok(AppliedDto {
             revision: self.inner.snapshots.latest().revision().into(),
-            label,
+            label: Some(label),
             effect: true,
             changed_docs: Vec::new(),
             created: Vec::new(),
+            renamed: Vec::new(),
         })
     }
 }
@@ -524,8 +564,8 @@ struct Refreshing {
 impl Task for Refreshing {
     type Output = (resolver::CacheEntry, resolver::WebSource);
 
-    fn title(&self) -> String {
-        format!("Refresh {}", self.address)
+    fn title(&self) -> tasks::Words {
+        msg!("task-refresh", address = text(self.address.clone())).into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -539,8 +579,8 @@ impl Task for Refreshing {
         ctx.checkpoint()?;
         fetched.map_err(|attempt| {
             TaskError::Failed(match attempt {
-                resolver::Attempt::Offline => "Offline; the cached copy stays".to_owned(),
-                other => crate::view::attempt(&other),
+                resolver::Attempt::Offline => msg!("error-offline-cached").into(),
+                other => crate::view::attempt(&other).into(),
             })
         })
     }
@@ -556,14 +596,19 @@ struct Copying {
 impl Task for Copying {
     type Output = Vec<AddedFile>;
 
-    fn title(&self) -> String {
+    fn title(&self) -> tasks::Words {
         // Folders are read on the task: until then their files are not counted.
-        match (self.plan.source_count(), self.plan.has_folders()) {
-            (1, false) => "Copy 1 File".to_owned(),
-            (n, false) => format!("Copy {n} Files"),
-            (1, true) => "Copy 1 Item".to_owned(),
-            (n, true) => format!("Copy {n} Items"),
-        }
+        let what = if self.plan.has_folders() {
+            "Items"
+        } else {
+            "Files"
+        };
+        msg!(
+            "task-copy",
+            count = number(self.plan.source_count()),
+            what = case(what)
+        )
+        .into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -579,7 +624,14 @@ impl Task for Copying {
         // Before anything is written: cancelled now, the project stays as it was.
         plan.collect(&mut || ctx.checkpoint())?;
         let failed = |path: &Utf8Path, err: &dyn std::fmt::Display| {
-            TaskError::Failed(format!("{path}: {err}"))
+            TaskError::Failed(
+                msg!(
+                    "error-io",
+                    file = file(path.to_owned()),
+                    why = text(err.to_string())
+                )
+                .into(),
+            )
         };
         let mut added = plan.added;
         let skip = |added: &mut Vec<AddedFile>,

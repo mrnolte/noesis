@@ -137,7 +137,7 @@ impl Unmapped {
 }
 
 /// Why a document could not be loaded.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LoadError {
     /// Neither the content nor the extension tells the format.
     #[error("cannot tell the ontology format from the content or the file extension")]
@@ -354,9 +354,9 @@ fn horned_term(interner: &mut Interner, term: rdf::Term) -> Term<ArcStr> {
                 language,
             } = *literal;
             Term::Literal(match language {
-                // As oxrdfio gives them to Horned-OWL when it reads the text (RDF 1.1: tags compare without case).
+                // As oxrdfio gives them to Horned-OWL when it reads the text.
                 Some(mut lang) => {
-                    lang.make_ascii_lowercase();
+                    crate::reading::rdf_tag(&mut lang);
                     Literal::Language {
                         literal: value,
                         lang,

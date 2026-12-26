@@ -1,9 +1,11 @@
 // Tab destinations from measured CSS-pixel geometry: bar insertion, center move, edge split or a new window.
 // Local application delegates group invariants (including pinned ordering) to EditorGroups.
 
+import type { Message } from "../api/bindings";
 import { outside, type DropTarget, type Point, type Rect } from "../drag/drag.svelte";
 import type { EditorGroups, Side } from "./groups.svelte";
 import { gapIndex, TAB_GAP } from "./tabbar";
+import { msg, t, worded } from "../i18n/i18n.svelte";
 
 export type TabDrop =
   /** Into `group` before `index` of its tabs without the dragged one; `bar` on its tab bar, where a gap shows. */
@@ -28,7 +30,7 @@ export interface GroupGeometry {
 /** Half the size of the box in the middle of another group that moves the tab into it, as a share of its content;
  *  the rest splits, by the side the pointer is nearest to. */
 const MOVE_BOX = 0.1;
-const SPLIT_LABEL: Record<Side, string> = { left: "Split Left", right: "Split Right", top: "Split Up", bottom: "Split Down" };
+const SPLIT_LABEL: Record<Side, Message> = { left: msg("action-split-left"), right: msg("action-split-right"), top: msg("action-split-up"), bottom: msg("action-split-down") };
 
 function inside(rect: Rect, p: { x: number; y: number }): boolean {
   return p.x >= rect.x && p.x < rect.x + rect.w && p.y >= rect.y && p.y < rect.y + rect.h;
@@ -59,7 +61,7 @@ export function tabTarget(
   windows = true,
 ): DropTarget<TabDrop> | null {
   if (outside(point, size.width, size.height)) {
-    return windows ? { value: { type: "window", x: point.screenX, y: point.screenY }, label: "Open in New Window", preview: null } : null;
+    return windows ? { value: { type: "window", x: point.screenX, y: point.screenY }, label: t("drop-new-window"), preview: null } : null;
   }
   for (const g of groups) {
     if (inside(g.bar, point)) {
@@ -74,14 +76,14 @@ export function tabTarget(
     const own = editors.groupOf(tab)?.id === g.id;
     // An empty group (no bar): into it, wherever the pointer is.
     if (!own && g.widths.length === 0 && g.bar.h === 0) {
-      return { value: { type: "move", group: g.id, index: 0 }, label: "Move Here", preview: g.whole };
+      return { value: { type: "move", group: g.id, index: 0 }, label: t("move-here"), preview: g.whole };
     }
     if (!own && Math.abs(dx) < MOVE_BOX && Math.abs(dy) < MOVE_BOX) {
-      return { value: { type: "move", group: g.id, index: g.widths.length }, label: "Move Here", preview: g.whole };
+      return { value: { type: "move", group: g.id, index: g.widths.length }, label: t("move-here"), preview: g.whole };
     }
     const side: Side = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? "left" : "right") : dy < 0 ? "top" : "bottom";
     if (!editors.canSplit(tab, g.id)) return null;
-    return { value: { type: "split", group: g.id, side }, label: SPLIT_LABEL[side], preview: half(g.whole, side) };
+    return { value: { type: "split", group: g.id, side }, label: worded(SPLIT_LABEL[side]), preview: half(g.whole, side) };
   }
   return null;
 }

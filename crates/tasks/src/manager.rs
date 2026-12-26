@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 
 use crate::clock::{Clock, SystemClock};
 use crate::context::TaskCtx;
-use crate::event::{Progress, TaskEnd, TaskEvent, TaskState, TaskStatus};
+use crate::event::{Children, Progress, TaskEnd, TaskEvent, TaskState, TaskStatus};
 use crate::group::TaskGroup;
 use crate::handle::{Outcome, Slot, TaskHandle};
 use crate::task::{Pool, Priority, Task, TaskError, TaskId, TaskKind};
+use crate::words::Words;
 
 /// How long after the last user input low-priority tasks stay paused, unless configured otherwise.
 pub const DEFAULT_IDLE: Duration = Duration::from_millis(500);
@@ -142,13 +143,10 @@ impl TaskManager {
         Inner::submit(&self.inner, task, None, before)
     }
 
-    /// Starts a group titled `title`: a task without a thread of its own that the caller leads and that the tasks
-    /// submitted into it belong to, e.g. "Open go" with one child per file. Its progress follows the
-    /// weights of its ended children, its step names the running ones, the largest first, and how many ended
-    /// („Load go-base.owl, ro.owl +3 · 7 of 17“). Cancelling it cancels its
-    /// children; its priority, `kind`'s at first, applies to them. A group that is not `cancellable` has children
-    /// that are not either.
-    pub fn group(&self, title: impl Into<String>, kind: TaskKind, cancellable: bool) -> TaskGroup {
+    /// Starts a group titled `title`: a task without a thread of its own, led by the caller, that the tasks submitted
+    /// into it belong to. Its progress and step come from them ([`Children`]). Cancelling it, its priority and
+    /// not being `cancellable` apply to them too.
+    pub fn group(&self, title: impl Into<Words>, kind: TaskKind, cancellable: bool) -> TaskGroup {
         let title = title.into();
         let mut state = lock(&self.inner.state);
         let id = TaskId(state.next_id);
@@ -311,7 +309,7 @@ struct State {
 }
 
 struct Record {
-    title: String,
+    title: Words,
     kind: TaskKind,
     /// The group the task belongs to, and its weight there.
     parent: Option<(TaskId, u64)>,
@@ -321,7 +319,8 @@ struct Record {
     cancellable: bool,
     state: TaskState,
     progress: Progress,
-    step: Option<String>,
+    step: Option<Words>,
+    children: Option<Children>,
     started: Option<Instant>,
     paused_since: Option<Instant>,
     paused_total: Duration,
@@ -339,7 +338,7 @@ struct Group {
     /// The fraction shown, which never goes back when children join.
     shown: f64,
     /// The running children with weight and title.
-    running: BTreeMap<TaskId, (u64, String)>,
+    running: BTreeMap<TaskId, (u64, Words)>,
     /// The number of children so far.
     count: usize,
     /// The number of ended children.
@@ -347,7 +346,7 @@ struct Group {
     /// Children that have not ended.
     live: usize,
     /// The step the caller reported.
-    own_step: Option<String>,
+    own_step: Option<Words>,
     /// Set once the caller is done with the group; it ends with its last child.
     closed: Option<Closing>,
 }
@@ -359,7 +358,7 @@ pub(crate) enum Closing {
     /// With all its work done.
     Finished,
     /// With an error that stands whether or not the group was cancelled.
-    Failed(String),
+    Failed(Words),
     /// Dropped without being finished, e.g. by an early return on an error.
     Abandoned,
 }
@@ -370,7 +369,7 @@ impl Closing {
             Closing::Failed(message) => TaskEnd::Failed(message),
             _ if cancelled => TaskEnd::Cancelled,
             Closing::Finished => TaskEnd::Done,
-            Closing::Abandoned => TaskEnd::Failed("stopped before it was finished".to_owned()),
+            Closing::Abandoned => TaskEnd::Failed("stopped before it was finished".into()),
         }
     }
 }
@@ -396,20 +395,20 @@ impl Group {
     }
 }
 
-/// Names the largest running child and, for multiple children, the completed count.
-/// Returns `None` when no child runs, allowing the caller's step to show.
-fn running_step(group: &Group) -> Option<String> {
+/// The title of the largest running child, and the counts if there are several children. `None` when no child runs,
+/// allowing the caller's step to show.
+fn running_step(group: &Group) -> Option<(Words, Option<Children>)> {
     let (_, title) = group.running.values().max_by_key(|(weight, _)| *weight)?;
-    let mut step = title.clone();
-    if group.count > 1 {
-        step.push_str(&format!(" · {} of {}", group.ended, group.count));
-    }
-    Some(step)
+    let children = (group.count > 1).then_some(Children {
+        ended: group.ended,
+        count: group.count,
+    });
+    Some((title.clone(), children))
 }
 
 impl Record {
     fn new(
-        title: String,
+        title: Words,
         kind: TaskKind,
         priority: Priority,
         cancellable: bool,
@@ -425,6 +424,7 @@ impl Record {
             state: TaskState::Queued,
             progress: Progress::Indeterminate,
             step: None,
+            children: None,
             started: None,
             paused_since: None,
             paused_total: Duration::ZERO,
@@ -444,6 +444,7 @@ impl Record {
             state: self.state,
             progress: self.progress,
             step: self.step.clone(),
+            children: self.children,
             eta: self.eta(now),
         }
     }
@@ -458,7 +459,10 @@ impl Record {
             let shown = group.shown as f32;
             self.progress = Progress::Determinate(shown.clamp(0.0, GROUP_CEILING));
         }
-        self.step = running_step(group).or_else(|| group.own_step.clone());
+        (self.step, self.children) = match running_step(group) {
+            Some((step, children)) => (Some(step), children),
+            None => (group.own_step.clone(), None),
+        };
     }
 
     /// Linear estimate from the active time so far.
@@ -817,7 +821,7 @@ impl Inner {
         }
     }
 
-    pub(crate) fn step(&self, id: TaskId, step: String) {
+    pub(crate) fn step(&self, id: TaskId, step: Words) {
         let mut state = lock(&self.state);
         let now = self.clock.now();
         let Some(record) = state.records.get_mut(&id) else {
@@ -934,7 +938,7 @@ impl<T: Task> Job for Run<T> {
             Ok(Ok(value)) => Outcome::Done(Arc::new(value)),
             Ok(Err(TaskError::Cancelled)) => Outcome::Cancelled,
             Ok(Err(TaskError::Failed(message))) => Outcome::Failed(message),
-            Err(payload) => Outcome::Failed(panic_message(payload.as_ref())),
+            Err(payload) => Outcome::Failed(panic_message(payload.as_ref()).into()),
         };
         ctx.finish(outcome);
     }

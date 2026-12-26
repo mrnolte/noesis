@@ -2,10 +2,12 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LanguageDetails, LanguagePage } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
+import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, noticeText, pressAt, uiSettingsOf, until, windowKeys } from "../../test/helpers";
 
 
 afterEach(() => cleanUp());
@@ -30,9 +32,9 @@ function details(doc: number, filtered: boolean): LanguageDetails {
     expressivity: "ALI",
     targets: [{ text: "ALC", exceeded: true }],
     groups: [
-      { key: { type: "Construct", letter: "I" }, title: "I · Inverse Roles", detail: "", met: null, count: filtered ? 0 : 1, total: 1 },
-      { key: { type: "Profile", profile: "DL" }, title: "OWL 2 DL", detail: "Met", met: true, count: 0, total: 0 },
-      { key: { type: "Profile", profile: "EL" }, title: "OWL 2 EL", detail: "Not Met", met: false, count: filtered ? 0 : 2, total: 2 },
+      { key: { type: "Construct", letter: "I" }, title: foreign("Inverse Roles"), detail: null, met: null, count: filtered ? 0 : 1, total: 1 },
+      { key: { type: "Profile", profile: "DL" }, title: foreign("OWL 2 DL"), detail: foreign("Met"), met: true, count: 0, total: 0 },
+      { key: { type: "Profile", profile: "EL" }, title: foreign("OWL 2 EL"), detail: foreign("Not Met"), met: false, count: filtered ? 0 : 2, total: 2 },
     ],
     filtered,
   };
@@ -43,19 +45,19 @@ const PAGE: LanguagePage = {
   pending: false,
   total: 2,
   items: [
-    { message: [{ type: "Text", value: "Uses an inverse property" }], row: null, location: LOCATION, category: "Inverse Property" },
-    { message: [{ type: "Text", value: "Is an axiom the profile does not allow" }], row: null, location: LOCATION, category: "Axiom Kind" },
+    { message: foreign("Uses an inverse property"), row: null, location: LOCATION, category: foreign("Inverse Property") },
+    { message: foreign("Is an axiom the profile does not allow"), row: null, location: LOCATION, category: foreign("Axiom Kind") },
   ],
 };
 
-function mountTool(ui: Partial<Workspace["languageUi"]> = {}): { ws: Workspace; asked: { doc: unknown; filter: unknown }[]; paged: { n: number } } {
+function mountTool(ui: Partial<Workspace["languageUi"]> = {}, pending = false): { ws: Workspace; asked: { doc: unknown; filter: unknown }[]; paged: { n: number } } {
   const asked: { doc: unknown; filter: unknown }[] = [];
   const paged = { n: 0 };
   mockIPC((cmd, args) => {
     const a = args as Record<string, unknown>;
     if (cmd === "language_details") {
       asked.push({ doc: a.doc, filter: a.filter });
-      return details(a.doc as number, (a.filter as { views: unknown[] | null }).views !== null);
+      return { ...details(a.doc as number, (a.filter as { views: unknown[] | null }).views !== null), pending };
     }
     if (cmd === "language_page") {
       paged.n++;
@@ -85,6 +87,16 @@ describe("language tool window", () => {
     expect(asked[0].doc).toBe(5);
     expect(tabs()).toEqual(["name", "DL", "EL"]);
     expect(q(".empty")).toBeNull();
+  });
+
+  it("another_language_without_a_search_is_no_new_question", async () => {
+    uiSettings.current = uiSettingsOf({ language: "English" });
+    const { asked } = mountTool({ doc: 3 });
+    await until(() => tabs().length === 3);
+    const before = asked.length;
+    uiSettings.current = uiSettingsOf({ language: "German" });
+    await tick();
+    expect(asked.length).toBe(before);
   });
 
   it("tabs_for_the_name_and_each_profile", async () => {
@@ -227,17 +239,17 @@ describe("pages of the language window as the model changes", () => {
   }
 
   const item = (text: string, line = 5) => ({
-    message: [{ type: "Text" as const, value: text }],
+    message: foreign(text),
     row: null,
     location: { ...LOCATION, line },
-    category: "Axiom Kind",
+    category: foreign("Axiom Kind"),
   });
 
   /** The EL tab of a document with one violation; `core` says what the core answers now. */
   function mountLanguage(core: { revision: number; pending?: boolean; page: () => unknown }) {
     mockIPC((cmd, args) => {
       const a = args as Record<string, unknown>;
-      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, pending: core.pending ?? false, groups: [{ key: { type: "Profile", profile: "EL" }, title: "OWL 2 EL", detail: "Not Met", met: false, count: 1, total: 1 }] };
+      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, pending: core.pending ?? false, groups: [{ key: { type: "Profile", profile: "EL" }, title: foreign("OWL 2 EL"), detail: foreign("Not Met"), met: false, count: 1, total: 1 }] };
       if (cmd === "language_page") return core.page();
       return null;
     }, { shouldMockEvents: true });
@@ -398,7 +410,21 @@ describe("pages of the language window as the model changes", () => {
     await tick();
     expect(ws.tabs.length).toBe(0);
     later.resolve({ revision: 5, pending: false, total: 1, items: [item("elsewhere", 9)] });
-    await until(() => ws.notice?.text === "Item No Longer Exists");
+    await until(() => noticeText(ws) === "Item No Longer Exists");
     expect(ws.tabs.length).toBe(0);
+  });
+});
+
+describe("figures that are computed again", () => {
+  it("a_bar_shows_while_the_explanation_is_computed_again", async () => {
+    mountTool({ doc: 3 }, true);
+    await until(() => document.querySelector(".grp") !== null);
+    expect(document.querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toBe("Computing");
+  });
+
+  it("no_bar_once_the_explanation_stands", async () => {
+    mountTool({ doc: 3 });
+    await until(() => document.querySelector(".grp") !== null);
+    expect(document.querySelector('[role="progressbar"]')).toBeNull();
   });
 });

@@ -1,0 +1,5 @@
+overrides:
+  # Changes images while building; the website shows them as they are. Its binary packages are under the LGPL.
+  sharp: "-"
+  # Later versions want a newer Markdown processor than the one Starlight brings.
+  "@astrojs/mdx": 8.1.6

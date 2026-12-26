@@ -6,6 +6,7 @@
   import Popup from "./Popup.svelte";
   import ViewToggle from "./ViewToggle.svelte";
   import type { Workspace } from "./workspace.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let { ws }: { ws: Workspace } = $props();
 
@@ -14,24 +15,24 @@
 </script>
 
 {#if (tab && tab.target.type !== "file") || entries.length > 0 || ws.focusBack.length > 0 || ws.focusForward.length > 0}
-  <div class="fbar" role="toolbar" aria-label="Focus Mode">
+  <div class="fbar" role="toolbar" aria-label={t("action-focus-mode")}>
     {#if ws.focusBack.length > 0}
-      <button type="button" class="ib sm" title="Go Back" aria-label="Go Back" onclick={() => ws.focusGoBack()}>{@html icons.arrowLeft}</button>
+      <button type="button" class="ib sm" title={t("focus-back")} aria-label={t("focus-back")} onclick={() => ws.focusGoBack()}>{@html icons.arrowLeft}</button>
     {/if}
     {#if ws.focusForward.length > 0}
-      <button type="button" class="ib sm" title="Go Forward" aria-label="Go Forward" onclick={() => ws.focusGoForward()}>{@html icons.arrowRight}</button>
+      <button type="button" class="ib sm" title={t("focus-forward")} aria-label={t("focus-forward")} onclick={() => ws.focusGoForward()}>{@html icons.arrowRight}</button>
     {/if}
     <!-- A text tab has one view only. -->
     {#if tab && tab.target.type !== "file"}<ViewToggle {tab} />{/if}
     {#if entries.length > 0}
-      <Popup {entries} label="Focus Mode Actions">
+      <Popup {entries} label={t("focus-actions")}>
         {#snippet button({ open, toggle })}
           <button
             type="button"
             class="ib sm"
             class:on={open}
-            title="Focus Mode Actions"
-            aria-label="Focus Mode Actions"
+            title={t("focus-actions")}
+            aria-label={t("focus-actions")}
             aria-haspopup="menu"
             aria-expanded={open}
             onclick={toggle}>{@html icons.dotsVertical}</button

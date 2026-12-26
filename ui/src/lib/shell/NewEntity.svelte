@@ -1,6 +1,6 @@
 <!--
-  Creates an entity in the current or explicitly chosen editable ontology. Context can fix
-  its kind and parent. The core previews generated/custom IRIs, axioms and checks; creation opens its tab.
+  Creates an entity in the ontology the settings name for its kind, else the current one, or in the one chosen
+  here. Context can fix its kind and parent. The core previews generated/custom IRIs, axioms and checks; creation opens its tab.
 -->
 <script lang="ts" module>
   /** Preview expansion is shared by dialog instances for this session. */
@@ -14,13 +14,15 @@
   import { call, previewChanged } from "../api/core";
   import { icons } from "../icons";
   import Tokens from "../row/Tokens.svelte";
-  import { badgeLetter, KIND_ORDER, KINDS, subName } from "../kinds";
+  import { badgeLetter, KIND_ORDER, kindLabel } from "../kinds";
   import { newEntityTitle } from "../tools/menus";
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
+  import Note from "./Note.svelte";
   import PickPopup from "./PickPopup.svelte";
   import type { NewEntityContext, Workspace } from "./workspace.svelte";
+  import { around, GAP, oneOf, t, worded } from "../i18n/i18n.svelte";
 
   let { ws, context, onclose }: { ws: Workspace; context: NewEntityContext; onclose: () => void } = $props();
 
@@ -34,14 +36,14 @@
 
   const parent = $derived(context.type === "below" ? context.parent : null);
   const title = $derived(newEntityTitle(context.type === "below" ? context : { type: "kind", kind }));
-  /** An explicit target ontology; `null` follows the current one. */
+  /** The ontology chosen; `null` for the one the core takes: that of the settings for the kind, else the current one. */
   let chosen = $state<number | null>(null);
   let choosing = $state(false);
   let pickAnchor: HTMLButtonElement | undefined = $state();
   /** The editable ontologies it can go to. */
   const ontologies = $derived(ws.infos().filter((info) => ws.documents.get(info.id)?.editable ?? info.origin.type === "Project"));
   const docName = (doc: number) => ws.documents.get(doc)?.name ?? ws.fileName(doc);
-  const request = $derived<NewEntityDto>({ kind, name, iri: edited, parent, doc: chosen });
+  const request = $derived<NewEntityDto>({ kind, name, iri: edited, parent, doc: chosen, created: null });
 
   onMount(() => input?.focus());
 
@@ -85,7 +87,8 @@
   const shownBlockers = $derived(name.trim() === "" && edited === null ? blockers.filter((b) => b.code !== "NameMissing") : blockers);
   /** Only a preview of the fields as they are now lets it be created. */
   const ready = $derived(checked.current !== null && checked.current.checks.every((c) => !c.blocker));
-  const target = $derived(chosen ?? preview?.doc ?? ws.current);
+  /** Where it goes; `null` if that is to be chosen. */
+  const target = $derived(chosen ?? (preview ? preview.doc : ws.current));
 
   async function create() {
     if (!ready) return;
@@ -99,7 +102,8 @@
       if (shown === null) return;
       let made;
       try {
-        made = await call(commands.newEntity(asked, shown.revision, shown.key));
+        // The time shown is the one written.
+        made = await call(commands.newEntity({ ...asked, created: shown.created }, shown.revision, shown.key));
       } catch (err) {
         if (!previewChanged(err)) throw err;
         // Nothing was made: the user looks at what these fields mean now.
@@ -121,29 +125,33 @@
 <Dialog onsubmit={create} busy={action.busy} submitReady={ready} {title} {onclose}>
   {#snippet head()}
     {#if context.type === "below"}
-      New <span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span>
-      {subName(kind)} of
-      <span class="ref k-{kind}" data-ref={context.parent} data-kind={kind}>{context.name}</span>
+      {@const [before, between, after] = around("kind-new-below-badged", { kind: oneOf(kind), badge: GAP, name: GAP })}
+      {before}<span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span>{between}<span
+        class="ref k-{kind}"
+        data-ref={context.parent}
+        data-kind={kind}>{context.name}</span
+      >{after}
     {:else}
-      New <span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span> {KINDS[kind].name}
+      {@const [before, after] = around("kind-new-badged", { kind: oneOf(kind), badge: GAP })}
+      {before}<span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span>{after}
     {/if}
   {/snippet}
   <div class="ne">
     {#if context.type === "any"}
-      <div class="kinds" role="radiogroup" aria-label="Kind">
+      <div class="kinds" role="radiogroup" aria-label={t("new-kind")}>
         {#each KIND_ORDER as k (k)}
-          <button type="button" class="kind" role="radio" aria-checked={kind === k} class:on={kind === k} title={KINDS[k].name} onclick={() => (kind = k)}
-            ><span class="kb kb-{k}" aria-hidden="true">{badgeLetter(k)}</span>{KINDS[k].name}</button
+          <button type="button" class="kind" role="radio" aria-checked={kind === k} class:on={kind === k} title={kindLabel(k)} onclick={() => (kind = k)}
+            ><span class="kb kb-{k}" aria-hidden="true">{badgeLetter(k)}</span>{kindLabel(k)}</button
           >
         {/each}
       </div>
     {/if}
     <label class="field">
-      <span class="lab">Name</span>
-      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" placeholder="e.g. cutting tool" aria-label="Name" />
+      <span class="lab">{t("new-name")}</span>
+      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" placeholder={t("new-name-hint")} aria-label={t("new-name")} />
     </label>
     <div class="field">
-      <span class="lab">IRI</span>
+      <span class="lab">{t("iri")}</span>
       <input
         class="in iri-in"
         class:fixed={generate}
@@ -151,44 +159,43 @@
         readonly={generate}
         tabindex={generate ? -1 : 0}
         spellcheck="false"
-        aria-label="IRI"
+        aria-label={t("iri")}
         data-tip={checked.current?.iri || undefined}
         oninput={(e) => (edited = (e.currentTarget as HTMLInputElement).value)}
       />
-      <label class="gen"><input type="checkbox" checked={generate} onchange={(e) => setGenerate((e.currentTarget as HTMLInputElement).checked)} /> Generate IRI from Name</label>
+      <label class="gen"><input type="checkbox" checked={generate} onchange={(e) => setGenerate((e.currentTarget as HTMLInputElement).checked)} /> {t("new-generate")}</label>
     </div>
-    <!-- A null choice follows the current ontology; the popup offers editable targets. -->
     <div class="into">
-      In
+      {t("new-in")}
       <button
         type="button"
         class="pick"
         aria-expanded={choosing}
         aria-haspopup="listbox"
-        aria-label="Target Ontology"
+        aria-label={t("ontology-target")}
         bind:this={pickAnchor}
-        title="Choose the Ontology"
+        title={t("new-choose")}
         disabled={ontologies.length === 0}
         onclick={() => (choosing = !choosing)}
         >{#if target !== null && target !== undefined}<span class="od {ws.tagClass(target)}"></span><span class="ont strong">{docName(target)}</span>
-          {#if target === ws.current}<span class="muted">(Current Ontology)</span>{/if}{:else}<span class="muted">No Current Ontology</span>{/if}<span class="car"
+          {#if target === ws.current}<span class="muted">{t("new-current")}</span>{/if}{:else}<span class="muted">{t(ws.current === null ? "new-no-current" : "new-choose")}</span>{/if}<span class="car"
           >{@html icons.caretDown}</span
         ></button
       >
     </div>
     {#if choosing && pickAnchor}
       <PickPopup
-        heading="Create In"
+        heading={t("new-create-in")}
         targets={ontologies.map((info) => ({
           id: info.id,
           name: docName(info.id),
           tag: ws.tagClass(info.id),
           on: target === info.id,
-          note: info.id === ws.current ? "Current Ontology" : undefined,
+          note: info.id === ws.current ? t("ontology-current") : undefined,
         }))}
         extra={[]}
         anchor={pickAnchor}
-        onpick={(item) => (chosen = item.id === ws.current ? null : item.id)}
+        onpick={(item) => (chosen = item.id)}
         onclose={() => {
           choosing = false;
           pickAnchor?.focus();
@@ -198,11 +205,10 @@
     {#if preview && preview.axioms.length > 0 && name.trim() !== ""}
       <div class="ax">
         <button type="button" class="fold" aria-expanded={axiomsOpen} onclick={() => (axiomsOpen = !axiomsOpen)}
-          ><span class="car" class:rot={axiomsOpen}>{@html icons.caretRight}</span>{preview.axioms.length}
-          {preview.axioms.length === 1 ? "Axiom" : "Axioms"}</button
+          ><span class="car" class:rot={axiomsOpen}>{@html icons.caretRight}</span>{t("axioms-count", { count: preview.axioms.length })}</button
         >
         {#if axiomsOpen}
-          <ul class="axioms" aria-label="Axioms">
+          <ul class="axioms" aria-label={t("axioms")}>
             {#each preview.axioms as tokens, i (i)}
               <li><Tokens {tokens} /></li>
             {/each}
@@ -210,13 +216,13 @@
         {/if}
       </div>
     {/if}
-    {#if checked.renewed}<div class="chk">Changed since the preview; this is what it makes now.</div>{/if}
-    {#each shownBlockers as check, i (i)}<div class="chk block">{check.message}</div>{/each}
-    {#each warnings as check, i (i)}<div class="chk">{check.message}</div>{/each}
+    {#if checked.renewed}<Note kind="warn" small>{t("dialog-make-changed")}</Note>{/if}
+    {#each shownBlockers as check, i (i)}<Note kind="error" small>{worded(check.message)}</Note>{/each}
+    {#each warnings as check, i (i)}<Note kind="warn" small>{worded(check.message)}</Note>{/each}
   </div>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn pri" disabled={!ready || action.busy} onclick={() => void create()}>Create</button>
+    <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+    <button type="button" class="btn pri" disabled={!ready || action.busy} onclick={() => void create()}>{t("button-create")}</button>
   {/snippet}
 </Dialog>
 
@@ -342,7 +348,7 @@
     cursor: pointer;
   }
   .pick:hover:not(:disabled) {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .pick .car {
     color: var(--text-faint);
@@ -361,12 +367,5 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-  }
-  .chk {
-    font-size: var(--size-small);
-    color: var(--warning-text);
-  }
-  .chk.block {
-    color: var(--error-text);
   }
 </style>

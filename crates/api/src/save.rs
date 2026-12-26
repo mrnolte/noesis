@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use commands::merge::ReplacedTwice;
 use commands::save::{FileVersion, SaveError};
 use model::{ContentHash, DocId};
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,7 @@ use specta::Type;
 
 use crate::dto::{DocIdDto, RevisionDto};
 use crate::error::ApiError;
+use crate::message::{Message, msg};
 
 /// Confirmations for saving, as the UI gives them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Type)]
@@ -49,7 +51,7 @@ impl FileVersionDto {
             None => Ok(FileVersion::Missing),
             Some(hash) => ContentHash::parse(hash)
                 .map(FileVersion::Content)
-                .ok_or_else(|| ApiError::Invalid(format!("{hash} is no hash of a file"))),
+                .ok_or_else(|| ApiError::Invalid(msg!("error-no-hash", hash = text(hash.clone())))),
         }
     }
 }
@@ -85,7 +87,7 @@ pub struct SaveErrorDto {
     /// What kind of error.
     pub code: SaveErrorCode,
     /// What went wrong, in one sentence.
-    pub message: String,
+    pub message: Message,
     /// What the file holds now, for [`SaveErrorCode::ExternallyChanged`] and [`SaveErrorCode::ExternallyDeleted`]:
     /// the version a „Keep Mine“ is for.
     pub disk: Option<FileVersionDto>,
@@ -132,7 +134,7 @@ impl SaveErrorDto {
             doc: doc.into(),
             path: path.to_string(),
             code,
-            message: error.to_string(),
+            message: crate::refusal::save(error),
             disk: error.disk().map(Into::into),
         }
     }
@@ -143,7 +145,7 @@ impl SaveErrorDto {
             doc: doc.into(),
             path: path.to_string(),
             code: SaveErrorCode::Io,
-            message: error.to_string(),
+            message: error.message(),
             disk: None,
         }
     }
@@ -158,6 +160,18 @@ pub struct MergeReport {
     pub merged: Vec<MergedDocument>,
     /// The documents not merged, each with the reason; their files are still to be decided about.
     pub failed: Vec<SaveErrorDto>,
+    /// What merging further documents would lose; they are not merged until the user agrees.
+    pub losses: Vec<MergeLoss>,
+}
+
+/// The text a merge of a document would lose, as no axiom holds it: comments and statements that state none. The user
+/// agrees to exactly this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct MergeLoss {
+    /// The document.
+    pub doc: DocIdDto,
+    /// Each comment or statement, as its text has it.
+    pub texts: Vec<String>,
 }
 
 /// One merged document.
@@ -167,6 +181,42 @@ pub struct MergedDocument {
     pub doc: DocIdDto,
     /// The changes of the file that the document's own changes overrode.
     pub conflicts: u32,
+    /// The annotations that the document and its file gave another value each: it has both now.
+    pub both: Vec<BothValues>,
+}
+
+/// An annotation replaced in the document and in its file, each by another value, as it is shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct BothValues {
+    /// The short name of what it is said of; `None` for the ontology.
+    pub subject: Option<String>,
+    /// The short name of the property.
+    pub property: String,
+    /// The new values of the document.
+    pub mine: Vec<String>,
+    /// The new values of the file.
+    pub theirs: Vec<String>,
+}
+
+impl BothValues {
+    /// `replaced` with the prefixes of the document.
+    pub(crate) fn of(replaced: &ReplacedTwice, prefixes: &model::Prefixes) -> BothValues {
+        let values = |annotations: &[model::Annotation]| {
+            let value = |annotation| model::tokens::annotation_value(annotation, prefixes);
+            annotations.iter().map(value).collect()
+        };
+        let name = |iri: &str| model::tokens::short_name(iri, prefixes);
+        let property = replaced
+            .mine
+            .first()
+            .map(|annotation| name(&annotation.ap.0));
+        BothValues {
+            subject: replaced.subject.as_deref().map(name),
+            property: property.unwrap_or_default(),
+            mine: values(&replaced.mine),
+            theirs: values(&replaced.theirs),
+        }
+    }
 }
 
 /// When the core saves by itself, as the settings `save.*` say; either, both or neither.
@@ -461,9 +511,10 @@ mod tests {
             assert_eq!(dto.code, code, "{error}");
             assert_eq!(dto.doc, doc.into());
             assert_eq!(dto.path, "o.ttl");
-            assert_eq!(dto.message, error.to_string());
+            let message = dto.message.english();
+            assert!(!message.is_empty(), "{error}");
             if code == SaveErrorCode::NotWritable {
-                assert!(dto.message.starts_with(not_writable), "{}", dto.message);
+                assert!(message.starts_with(not_writable), "{message}");
             }
         }
     }

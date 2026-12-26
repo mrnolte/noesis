@@ -27,7 +27,7 @@ const referenceDir = (kind: string, root: string) => join(root, "ui", "e2e", "re
 /** Where the current picture and the difference image of a scene go. */
 export const outputDir = (kind = "app", root = ROOT) => join(root, "target", "ui-scenes", OS, kind);
 
-type Verdict =
+export type Verdict =
   /** The reference was written (first run, or accepted). */
   | { kind: "written"; reference: string }
   /** The picture matches the reference within the tolerance. */

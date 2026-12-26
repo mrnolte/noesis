@@ -2,8 +2,10 @@
 // External text uses one replacement between the common prefix and suffix to preserve selection.
 
 import { ChangeSet, type EditorState, type Text } from "@codemirror/state";
-import type { DraftDto, InputDto, InputResult, TextEditDto } from "../api/bindings";
+import { Refused } from "../api/core";
+import type { DraftDto, InputDto, InputResult, Message, TextEditDto } from "../api/bindings";
 import { editorText } from "../text/lineBreaks";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 const DEBOUNCE = 150;
 
@@ -67,9 +69,9 @@ export function typedDrafts(undo: ChangeSet, text: Text): { at: number; text: st
 export type Untaken = { from: number; to: number };
 
 /** `settle` ends with input the core did not take: it is still the editor's only. */
-export class NotTaken extends Error {
+export class NotTaken extends Refused {
   constructor() {
-    super("Input Not Taken");
+    super(msg("source-not-taken"));
   }
 }
 
@@ -86,11 +88,11 @@ interface InputHooks {
   /** The core took the input and joined line breaks at these positions ([`InputQueue.joinChange`]). */
   joined?: (positions: number[]) => void;
   /** The editor kept input as drafts when it took the core's text, for this reason. */
-  kept?: (message: string) => void;
+  kept?: (message: Message) => void;
   /** The core took the input, with all that was not taken before; what it returned as drafts stays. */
   taken?: () => void;
   /** The core's text replaced what was typed (it no longer fits the core's text), for `message`. */
-  reset?: (message: string) => void;
+  reset?: (message: Message) => void;
 }
 
 /** The ranges `changes` wrote, in the text after them and then after `later`. */
@@ -264,8 +266,9 @@ export class InputQueue {
             : this.resync(result.resync, result.version, kept);
           if (this.released && keeps) this.lost = true;
           if (result.applied) this.hooks.taken?.();
-          if (keeps) this.hooks.kept?.(result.message ?? "");
-          else this.hooks.reset?.(result.message ?? "");
+          const said = result.message ?? foreign("");
+          if (keeps) this.hooks.kept?.(said);
+          else this.hooks.reset?.(said);
         } else if (!result.applied) {
           // Refused for what it says: the base stays, the text stays the editor's.
           this.notTaken = changes;

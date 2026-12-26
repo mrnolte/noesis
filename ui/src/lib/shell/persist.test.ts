@@ -6,6 +6,8 @@ import { ToolLayout } from "../tools/layout.svelte";
 import { EditorGroups } from "./groups.svelte";
 import { AxiomKeys, Persister, restoreLook, restoreTabs, windowPart } from "./persist.svelte";
 import { FOCUS, Workspace } from "./workspace.svelte";
+import { foreign } from "../i18n/i18n.svelte";
+import { knownGap } from "../../test/known";
 
 afterEach(() => {
   clearMocks();
@@ -16,8 +18,8 @@ function project(): ProjectInfo {
     revision: 4,
     root: "C:\\p",
     documents: [
-      { id: 3, path: shownAt("C:\\p\\onto\\a.ttl"), key: "onto/a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 5, path: shownAt("C:\\p\\b.owl"), key: "b.owl", name: "", format: "RDF/XML", origin: { type: "Project" } },
+      { id: 3, path: shownAt("C:\\p\\onto\\a.ttl"), key: "onto/a.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 5, path: shownAt("C:\\p\\b.owl"), key: "b.owl", name: "", format: "RDF/XML", keeps_text: true, origin: { type: "Project" } },
     ],
     current: 3,
     name: "p",
@@ -40,7 +42,7 @@ function core(unknown: string[] = [], files: string[] = ["notes.md"]) {
           return match ? { doc: Number(match[1]), key: Number(match[2]) } : null;
         });
       case "read_file":
-        if (!files.includes(a.path as string)) throw { code: "Io", message: "gone", rejection: null, field: null, unsaved: null };
+        if (!files.includes(a.path as string)) throw { code: "Io", message: foreign("gone"), rejection: null, field: null, unsaved: null };
         return { path: a.path, text: "notes", hash: "h" };
       default:
         return null;
@@ -220,6 +222,20 @@ describe("persistence after failures and changes", () => {
     await persister.flush();
     await persister.flush();
     expect(sends).toBe(2);
+  });
+
+  it("what_changed_right_before_a_window_closes_is_kept", async () => {
+    mockWindows("main");
+    const kept: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "set_workspace_part") kept.push((args as { part: unknown }).part);
+      return null;
+    });
+    const persister = new Persister(async () => ({ tabs: [] }) as unknown as WindowPart);
+    persister.start(60_000);
+    persister.stop();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await knownGap("states kept", () => expect(kept.length, "states kept").toBe(1));
   });
 
   it("stable_keys_are_asked_again_after_the_model_changed", async () => {

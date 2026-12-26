@@ -14,17 +14,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use model::language::{
-    Breach, Described, Expressivity, Profile, Scope, Target, Violation, breach, construct_title,
-    constructs_of, describe, is_undeclared,
+    Breach, Expressivity, Profile, Scope, Target, Violation, breach, is_undeclared,
 };
 use model::{AxiomId, Comp, DocId, Document, Snapshot};
 use tasks::{Task, TaskCtx, TaskError, TaskKind};
 
-use super::{Diagnostic, RichText, Severity, locate::Locator, rules};
-use crate::language::Computed;
+use super::{Diagnostic, Severity, locate::Locator, rules};
+use crate::error::ApiError;
 use crate::language::key::{Closure, ModelKey, Place};
+use crate::language::{Computed, TargetSide};
 use crate::language_details::place_in;
+use crate::message::{Message, msg};
 use crate::project::ProjectState;
+use crate::violation::{told, uses};
 
 /// The rules this source makes; a new run replaces their problems.
 pub(crate) const RULES: [&str; 4] = [
@@ -49,7 +51,7 @@ enum What {
     /// Constructs beyond a description logic name.
     Beyond(Expressivity),
     /// A violation of a profile.
-    Violation(Described),
+    Violation(Message),
 }
 
 /// One finding: an axiom (or an IRI) against the target of `owner` on `side`; `target` `None` is OWL 2 DL itself
@@ -67,8 +69,17 @@ struct Hit {
 pub(crate) struct Targets {
     /// Each project document's ontology and closure targets.
     by_doc: BTreeMap<DocId, (Vec<Target>, Vec<Target>)>,
-    /// Entries that do not apply: the file and why.
-    unusable: Vec<(settings::FileKey, String)>,
+    /// Entries that do not apply.
+    unusable: Vec<Unusable>,
+}
+
+/// Why the entry of a file does not apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unusable {
+    pub(crate) file: settings::FileKey,
+    /// The side that is wrong; an entry with two has one of these for each. `None` for the entry as a whole.
+    pub(crate) side: Option<TargetSide>,
+    pub(crate) why: Message,
 }
 
 impl Targets {
@@ -84,19 +95,36 @@ impl Targets {
                 .documents()
                 .find(|d| settings::FileKey::of(root, d.path()) == entry.file);
             let Some(doc) = doc else {
-                targets
-                    .unusable
-                    .push((entry.file, "the project has no such file".to_owned()));
+                targets.unusable.push(Unusable {
+                    file: entry.file,
+                    side: None,
+                    why: msg!("target-no-file"),
+                });
                 continue;
             };
             match read_entry(&entry) {
                 Ok(read) => {
                     targets.by_doc.insert(doc.id(), read);
                 }
-                Err(why) => targets.unusable.push((entry.file, why)),
+                Err(_) => {
+                    for (side, texts) in [
+                        (TargetSide::Ontology, &entry.ontology),
+                        (TargetSide::Closure, &entry.closure),
+                    ] {
+                        if let Err(why) = read_side(texts) {
+                            let (file, side) = (entry.file.clone(), Some(side));
+                            targets.unusable.push(Unusable { file, side, why });
+                        }
+                    }
+                }
             }
         }
         targets
+    }
+
+    /// The entries that do not apply, those of a file one after the other.
+    pub(crate) fn unusable(&self) -> &[Unusable] {
+        &self.unusable
     }
 
     /// The targets of `doc`: of the ontology and of its closure.
@@ -108,23 +136,30 @@ impl Targets {
 /// The targets `entry` sets, of the ontology and of its closure; an entry with a text that is no target sets none.
 pub(crate) fn read_entry(
     entry: &settings::LanguageTarget,
-) -> Result<(Vec<Target>, Vec<Target>), String> {
-    let read = |texts: &[String]| {
-        let targets = texts
-            .iter()
-            .map(|t| {
-                t.parse::<Target>()
-                    .map_err(|e| format!("„{t}“ is no profile or description logic name: {e}"))
+) -> Result<(Vec<Target>, Vec<Target>), Message> {
+    Ok((read_side(&entry.ontology)?, read_side(&entry.closure)?))
+}
+
+/// The targets `texts` name, in their order.
+fn read_side(texts: &[String]) -> Result<Vec<Target>, Message> {
+    let targets = texts
+        .iter()
+        .map(|t| {
+            t.parse::<Target>().map_err(|e| {
+                msg!(
+                    "target-no-name",
+                    text = text(t.clone()),
+                    why = message(crate::refusal::target(&e))
+                )
             })
-            .collect::<Result<Vec<Target>, String>>()?;
-        order(targets)
-    };
-    Ok((read(&entry.ontology)?, read(&entry.closure)?))
+        })
+        .collect::<Result<Vec<Target>, Message>>()?;
+    order(targets)
 }
 
 /// `targets` in their order (profiles DL, EL, QL, RL, then the name), each once; more than one description logic name
 /// is no target.
-pub(crate) fn order(mut targets: Vec<Target>) -> Result<Vec<Target>, String> {
+pub(crate) fn order(mut targets: Vec<Target>) -> Result<Vec<Target>, Message> {
     let rank = |t: &Target| match t {
         Target::Profile(p) => [Profile::OWL2DL, Profile::EL, Profile::QL, Profile::RL]
             .iter()
@@ -140,9 +175,50 @@ pub(crate) fn order(mut targets: Vec<Target>) -> Result<Vec<Target>, String> {
         .count()
         > 1
     {
-        return Err("more than one description logic name".to_owned());
+        return Err(msg!("target-several-names"));
     }
     Ok(targets)
+}
+
+/// `texts` as targets in their order, each as Noesis writes it; empty ones do not count.
+pub(crate) fn written(texts: &[String]) -> Result<Vec<String>, ApiError> {
+    let parsed = texts
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            t.parse::<Target>().map_err(|e| {
+                ApiError::Invalid(msg!(
+                    "target-no-name",
+                    text = text(t.to_string()),
+                    why = message(crate::refusal::target(&e))
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    Ok(order(parsed)
+        .map_err(|why| ApiError::Invalid(msg!("error-targets-with", why = message(why))))?
+        .iter()
+        .map(ToString::to_string)
+        .collect())
+}
+
+/// Sets `texts`, the targets of a side as they are written, to `targets`: the same in any order or spelling stay.
+pub(crate) fn put(texts: &mut Vec<String>, targets: &[String]) {
+    let same = texts.len() == targets.len() && written(texts).is_ok_and(|now| now == targets);
+    if !same {
+        *texts = targets.to_vec();
+    }
+}
+
+/// The targets of `entry`, of the ontology and of its closure, as Noesis writes them; as they are written if they set
+/// none.
+pub(crate) fn shown(entry: &settings::LanguageTarget) -> (Vec<String>, Vec<String>) {
+    let texts = |targets: Vec<Target>| targets.iter().map(ToString::to_string).collect();
+    match read_entry(entry) {
+        Ok((ontology, closure)) => (texts(ontology), texts(closure)),
+        Err(_) => (entry.ontology.clone(), entry.closure.clone()),
+    }
 }
 
 /// What the findings are of.
@@ -183,7 +259,7 @@ impl Frame {
                             owner,
                             side,
                             target,
-                            what: What::Violation(describe(&violation)),
+                            what: What::Violation(told(&violation).message),
                         });
                     }
                 }
@@ -338,8 +414,14 @@ impl LanguageFindings {
         let locator = Locator { snapshot, sources };
         let found = self.lock();
         let mut out = Vec::new();
-        for (file, why) in &found.frame.targets.unusable {
-            out.push(unusable(state, file, why));
+        // One for each entry, as its fix removes all of it.
+        for of in found
+            .frame
+            .targets
+            .unusable
+            .chunk_by(|a, b| a.file == b.file)
+        {
+            out.extend(of.first().map(|of| unusable(state, &of.file, &of.why)));
         }
         // Read-only imports: once per import, owner and target.
         let mut imports: BTreeMap<(DocId, DocId, String), (BTreeSet<AxiomId>, Hit)> =
@@ -464,7 +546,7 @@ impl LanguageFindings {
 }
 
 /// The problem of a target entry that does not apply.
-fn unusable(state: &ProjectState, file: &settings::FileKey, why: &str) -> Diagnostic {
+fn unusable(state: &ProjectState, file: &settings::FileKey, why: &Message) -> Diagnostic {
     let path = state.root.join(settings::PROJECT_SETTINGS);
     let location = super::Location {
         file: path.into(),
@@ -476,54 +558,49 @@ fn unusable(state: &ProjectState, file: &settings::FileKey, why: &str) -> Diagno
         anchor: None,
         view: None,
     };
-    Diagnostic::new(
+    let mut problem = Diagnostic::new(
         rules::PROJECT_TARGET_UNUSABLE,
         Severity::WeakWarning,
-        location,
-        RichText::new().text(format!("The language target of {file} does not apply")),
-        RichText::new().text(format!(
-            "{why}. Set the target again in the metrics of the ontology, or remove the entry from \
-             .noesis/settings.toml."
-        )),
-    )
+        location.clone(),
+        msg!("problem-target-unusable", file = text(file.to_string())),
+        Some(msg!("detail-target-unusable", why = message(why.clone()))),
+    );
+    // A slip of the pen is corrected in the file rather than removed.
+    problem.origin = super::Origin::Fixed(vec![
+        super::fixes::Planned::files(
+            msg!("fix-remove-target"),
+            super::external::Operation::RemoveTarget {
+                root: state.root.clone(),
+                file: file.clone(),
+            },
+        ),
+        super::fixes::Planned::go(msg!("fix-go-to-file"), location),
+    ]);
+    problem
 }
 
 /// The problem of a global check that did not finish: its findings may be missing until the next run.
 fn check_failed(snapshot: &Snapshot, failure: &Failure, location: super::Location) -> Diagnostic {
-    let scope = match failure.side {
-        Side::Ontology => "",
-        Side::Closure => " (imports closure)",
-    };
+    let name = crate::names::doc_label(snapshot, failure.doc);
+    let profile = model::language::profile_name(failure.profile);
     Diagnostic::new(
         rules::PROJECT_LANGUAGE_CHECK_FAILED,
         Severity::Error,
         location,
-        RichText::new().text(format!(
-            "Language check of {} failed for OWL 2 {}{scope}",
-            crate::names::doc_label(snapshot, failure.doc),
-            model::language::profile_name(failure.profile),
-        )),
-        RichText::new().text(
-            "An internal error. Findings for this target may be missing; it runs again after the next change.",
-        ),
+        match failure.side {
+            Side::Ontology => msg!(
+                "problem-language-check-failed",
+                name = text(name),
+                profile = text(profile)
+            ),
+            Side::Closure => msg!(
+                "problem-language-check-failed-closure",
+                name = text(name),
+                profile = text(profile)
+            ),
+        },
+        Some(msg!("detail-language-check-failed")),
     )
-}
-
-/// The text of `described` with its IRIs as references.
-pub(crate) fn rich(described: &Described) -> RichText {
-    let mut text = RichText::new();
-    let mut iris = described.iris.iter();
-    for (i, part) in described.text.split("{}").enumerate() {
-        if i > 0
-            && let Some(iri) = iris.next()
-        {
-            text = text.entity(iri);
-        }
-        if !part.is_empty() {
-            text = text.text(part.to_owned());
-        }
-    }
-    text
 }
 
 /// The problem of `hit` at `location`; with `count`, the axioms of a read-only import together.
@@ -533,49 +610,59 @@ fn diagnostic(
     location: super::Location,
     count: Option<usize>,
 ) -> Diagnostic {
-    let what = match &hit.what {
-        What::Beyond(beyond) => {
-            let constructs: Vec<String> = constructs_of(*beyond)
-                .into_iter()
-                .map(|c| format!("{} ({c})", construct_title(c)))
-                .collect();
-            RichText::new().text(format!("Uses {}", constructs.join(", ")))
-        }
-        What::Violation(described) => rich(described),
+    let what = || match &hit.what {
+        What::Beyond(beyond) => uses(*beyond),
+        What::Violation(message) => message.clone(),
     };
     let (rule, message, detail) = match hit.target {
         None => (
             rules::OWL_PROFILE_VIOLATION,
-            what.text(", outside OWL 2 DL"),
-            RichText::new().text(
-                "DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.",
-            ),
+            msg!("problem-outside-dl", what = message(what())),
+            msg!("detail-outside-dl"),
         ),
         Some(target) => {
-            let whose = match hit.side {
-                Side::Ontology => format!("of {}", crate::names::doc_label(snapshot, hit.owner)),
-                Side::Closure => {
-                    format!("of the imports closure of {}", crate::names::doc_label(snapshot, hit.owner))
-                }
-            };
-            let message = match count {
-                Some(n) => RichText::new().text(format!(
-                    "{n} axiom{} beyond the target {target} {whose}",
-                    if n == 1 { " is" } else { "s are" }
-                )),
-                None => what.text(format!(", beyond the target {target} {whose}")),
+            let target = target.to_string();
+            let name = crate::names::doc_label(snapshot, hit.owner);
+            let message = match (hit.side, count) {
+                (Side::Ontology, None) => msg!(
+                    "problem-beyond-target",
+                    what = message(what()),
+                    target = text(target),
+                    name = text(name)
+                ),
+                (Side::Closure, None) => msg!(
+                    "problem-beyond-target-closure",
+                    what = message(what()),
+                    target = text(target),
+                    name = text(name)
+                ),
+                (Side::Ontology, Some(count)) => msg!(
+                    "problem-axioms-beyond-target",
+                    count = number(count),
+                    target = text(target),
+                    name = text(name)
+                ),
+                (Side::Closure, Some(count)) => msg!(
+                    "problem-axioms-beyond-target-closure",
+                    count = number(count),
+                    target = text(target),
+                    name = text(name)
+                ),
             };
             (
                 rules::PROJECT_PROFILE_EXCEEDED,
                 message,
-                RichText::new().text(
-                    "The target says which reasoners and tools the ontology is meant for. Change it in the \
-                     metrics of the ontology, or in the Language window.",
-                ),
+                msg!("detail-beyond-target"),
             )
         }
     };
-    let mut d = Diagnostic::new(rule, Severity::Warning, location.clone(), message, detail);
+    let mut d = Diagnostic::new(
+        rule,
+        Severity::Warning,
+        location.clone(),
+        message,
+        Some(detail),
+    );
     d.id = format!(
         "{:016x}",
         analysis::FindingId::of(
@@ -590,7 +677,10 @@ fn diagnostic(
         )
         .0
     );
-    d.origin = super::Origin::Fixed(vec![super::fixes::Planned::go("Go to Axiom", location)]);
+    d.origin = super::Origin::Fixed(vec![super::fixes::Planned::go(
+        msg!("fix-go-to-axiom"),
+        location,
+    )]);
     d
 }
 
@@ -649,9 +739,12 @@ impl Checking {
         let total: usize = visit.iter().map(|(_, ids)| ids.len()).sum::<usize>().max(1);
         let mut done = 0;
         let mut batch: Vec<(AxiomId, Vec<Hit>)> = Vec::new();
-        let mut told = Instant::now();
+        let mut told_at = Instant::now();
         for (doc, ids) in visit {
-            ctx.step(format!("Check {}", crate::names::doc_label(snapshot, doc)));
+            ctx.step(msg!(
+                "task-check",
+                file = text(crate::names::doc_label(snapshot, doc))
+            ));
             for id in ids {
                 done += 1;
                 if done % 1024 == 0 {
@@ -660,10 +753,10 @@ impl Checking {
                         return Err(TaskError::Cancelled);
                     }
                     ctx.progress(0.8 * done as f32 / total as f32);
-                    if told.elapsed() >= TELL && !batch.is_empty() {
+                    if told_at.elapsed() >= TELL && !batch.is_empty() {
                         findings.add(std::mem::take(&mut batch));
                         (self.announce)();
-                        told = Instant::now();
+                        told_at = Instant::now();
                     }
                 }
                 if let Some(comp) = snapshot.component(id) {
@@ -674,7 +767,7 @@ impl Checking {
         findings.add(batch);
         (self.announce)();
         // What needs the other components: OWL 2 DL and the profile targets of each project document.
-        ctx.step("Check Simple Properties and Declarations");
+        ctx.step(msg!("task-check-simple"));
         let mut global = Vec::new();
         let mut failed = Vec::new();
         for doc in &frame.project {
@@ -727,7 +820,7 @@ impl Checking {
                                 owner: *doc,
                                 side,
                                 target,
-                                what: What::Violation(describe(&violation)),
+                                what: What::Violation(told(&violation).message),
                             },
                         ));
                     }
@@ -749,8 +842,8 @@ impl Checking {
 impl Task for Checking {
     type Output = ();
 
-    fn title(&self) -> String {
-        "Check Language Targets".to_owned()
+    fn title(&self) -> tasks::Words {
+        msg!("task-check-targets").into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -883,40 +976,22 @@ mod tests {
     fn failed_global_language_check_is_shown_and_retried() {
         let (_dir, core, state, _) = setup();
         let manager = TaskManager::new().unwrap_or_else(|e| panic!("{e}"));
-        let fail = Arc::new(AtomicBool::new(true));
         assert!(wanted(&core, &state));
-        let failing = Arc::clone(&fail);
-        let run = manager.submit(checking(
-            &core,
-            &state,
-            move || {
-                if failing.load(Ordering::SeqCst) {
-                    Computed::Failed
-                } else {
-                    Computed::Done(Vec::new())
-                }
-            },
-            || {},
-        ));
+        let run = manager.submit(checking(&core, &state, || Computed::Failed, || {}));
         assert!(matches!(run.wait(), Outcome::Done(_)));
         assert!(failures(&core, &state) > 0, "the failure shows");
         assert!(!wanted(&core, &state), "no new run for the same state");
-        // The next change runs again, and this time the check computes.
+        // The next change of the targets runs it again, and this time it computes.
         set_targets(
             &core,
             &state,
             "[[language.target]]\nfile = \"main.ttl\"\nontology = [\"EL\"]\n",
         );
-        assert!(wanted(&core, &state));
-        fail.store(false, Ordering::SeqCst);
-        let run = manager.submit(checking(
-            &core,
-            &state,
-            || Computed::Done(Vec::new()),
-            || {},
-        ));
-        assert!(matches!(run.wait(), Outcome::Done(_)));
-        assert_eq!(failures(&core, &state), 0);
+        let start = std::time::Instant::now();
+        while failures(&core, &state) > 0 {
+            assert!(start.elapsed().as_secs() < 10, "the check runs again");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]

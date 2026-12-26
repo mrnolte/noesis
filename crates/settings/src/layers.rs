@@ -18,6 +18,7 @@ use crate::options::{self, SCHEMA};
 use crate::project::{LOCAL_SETTINGS, PROJECT_SETTINGS};
 use crate::schema::{Kind, Layer, Setting, Spec};
 use crate::value::{SettingValue, TargetEntry, Value};
+use crate::wrong::{Form, Wrong};
 
 /// What is wrong with a settings file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,8 +38,10 @@ pub struct Problem {
     pub kind: ProblemKind,
     /// The option, if the problem belongs to one.
     pub key: Option<String>,
-    /// What is wrong, in English.
-    pub message: String,
+    /// What is wrong.
+    pub wrong: Wrong,
+    /// Where in the value of the option, as far as it is read.
+    pub at: At,
     /// The byte range in the file; `None` for the file as a whole.
     pub range: Option<Range<usize>>,
     /// The line, counted from 1.
@@ -60,11 +63,21 @@ pub enum At {
 
 /// A check of the values of one option beyond its kind, by a part that knows more (the names of rules, the grammar
 /// of name sources): the places that do not fit, with what is wrong.
-pub type Check = fn(&Value) -> Vec<(At, String)>;
+pub type Check = fn(&Value) -> Vec<(At, Wrong)>;
 
 /// The checks of options, by key.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Checks(pub &'static [(&'static str, Check)]);
+
+impl Checks {
+    /// What does not fit in the value `value` of the option `key`, and where.
+    pub fn of(self, key: &str, value: &Value) -> impl Iterator<Item = (At, Wrong)> {
+        self.0
+            .iter()
+            .filter(move |(option, _)| *option == key)
+            .flat_map(|(_, check)| check(value))
+    }
+}
 
 /// One value of a file, with where it and its entries are written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,27 +125,24 @@ impl LayerFile {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return file,
             Err(err) => {
-                file.whole(format!("The settings file does not read: {err}."));
+                file.whole(Wrong::Unreadable(err.to_string()));
                 return file;
             }
         };
         let Ok(text) = String::from_utf8(text) else {
-            file.whole("The settings file is no UTF-8 text; its values do not count.".to_owned());
+            file.whole(Wrong::NoUtf8);
             return file;
         };
         file.version = Some(1);
         let doc = match toml_edit::Document::parse(text.as_str()) {
             Ok(doc) => doc,
             Err(err) => {
-                let message = err.message().trim().to_owned();
-                let message = format!(
-                    "The settings file is no valid TOML ({message}); its values do not count."
-                );
+                let wrong = Wrong::NoToml(err.message().trim().to_owned());
                 match err.span() {
                     Some(range) => {
-                        file.problem(&text, ProblemKind::Invalid, None, message, Some(range))
+                        file.problem(&text, ProblemKind::Invalid, None, wrong, Some(range))
                     }
-                    None => file.whole(message),
+                    None => file.whole(wrong),
                 }
                 return file;
             }
@@ -166,12 +176,33 @@ impl LayerFile {
         self.version.is_some_and(|v| v > CURRENT_VERSION)
     }
 
-    fn whole(&mut self, message: String) {
+    /// Why Noesis does not change the file: it does not read, or it is of a newer version.
+    pub fn locked_by(&self) -> Option<&Wrong> {
+        self.problems
+            .iter()
+            .map(|problem| &problem.wrong)
+            .find(|wrong| {
+                matches!(
+                    wrong,
+                    Wrong::Unreadable(_) | Wrong::NoUtf8 | Wrong::NoToml(_) | Wrong::Newer(_)
+                )
+            })
+    }
+
+    /// What is wrong with the option `key`, in the order of the file.
+    pub fn problems_of(&self, key: &str) -> impl Iterator<Item = &Problem> {
+        self.problems
+            .iter()
+            .filter(move |problem| problem.key.as_deref() == Some(key))
+    }
+
+    fn whole(&mut self, wrong: Wrong) {
         self.problems.push(Problem {
             file: self.path.clone(),
             kind: ProblemKind::Invalid,
             key: None,
-            message,
+            wrong,
+            at: At::Whole,
             range: None,
             line: None,
             column: None,
@@ -183,7 +214,18 @@ impl LayerFile {
         text: &str,
         kind: ProblemKind,
         key: Option<&str>,
-        message: String,
+        wrong: Wrong,
+        range: Option<Range<usize>>,
+    ) {
+        self.problem_at(text, kind, key, (At::Whole, wrong), range);
+    }
+
+    fn problem_at(
+        &mut self,
+        text: &str,
+        kind: ProblemKind,
+        key: Option<&str>,
+        (at, wrong): (At, Wrong),
         range: Option<Range<usize>>,
     ) {
         let (line, column) = match &range {
@@ -197,7 +239,8 @@ impl LayerFile {
             file: self.path.clone(),
             kind,
             key: key.map(str::to_owned),
-            message,
+            wrong,
+            at,
             range,
             line,
             column,
@@ -213,6 +256,9 @@ fn position(text: &str, offset: usize) -> (usize, usize) {
     let column = before.get(start..).unwrap_or_default().chars().count() + 1;
     (line, column)
 }
+
+/// What does not fit in a value, with its place in the text and in the value.
+type Bad = (Option<Range<usize>>, At, Wrong);
 
 /// Reads the values of one file.
 struct Reader<'a> {
@@ -232,10 +278,7 @@ impl Reader<'_> {
                             self.text,
                             ProblemKind::Unknown,
                             None,
-                            format!(
-                                "The settings file is of version {version}, written by a newer Noesis; what this one \
-                                 knows counts, and it does not change the file."
-                            ),
+                            Wrong::Newer(version),
                             item.span().or_else(|| key.span()),
                         );
                     }
@@ -244,7 +287,7 @@ impl Reader<'_> {
                     self.text,
                     ProblemKind::Invalid,
                     None,
-                    "`version` must be a whole number from 1.".to_owned(),
+                    Wrong::Version,
                     item.span().or_else(|| key.span()),
                 ),
             }
@@ -264,7 +307,7 @@ impl Reader<'_> {
                                 self.text,
                                 ProblemKind::Invalid,
                                 None,
-                                format!("The entry of the document `{name}` must be a table."),
+                                Wrong::Document(name.to_owned()),
                                 item.span().or_else(|| entry.and_then(|k| k.span())),
                             );
                             continue;
@@ -282,7 +325,7 @@ impl Reader<'_> {
                     self.text,
                     ProblemKind::Invalid,
                     None,
-                    "`documents` must be a table of documents.".to_owned(),
+                    Wrong::Documents,
                     item.span().or_else(|| key.span()),
                 ),
             }
@@ -318,7 +361,10 @@ impl Reader<'_> {
                         self.text,
                         ProblemKind::Invalid,
                         Some(spec.key),
-                        format!("`{}` cannot be set {}.", spec.key, where_(layer)),
+                        Wrong::Level {
+                            key: spec.key.to_owned(),
+                            layer,
+                        },
                         key_span.or(place),
                     );
                     continue;
@@ -337,7 +383,7 @@ impl Reader<'_> {
                     self.text,
                     ProblemKind::Unknown,
                     Some(&full),
-                    format!("Noesis has no setting `{full}`."),
+                    Wrong::NoSetting(full.clone()),
                     key_span.or(place),
                 ),
             }
@@ -347,35 +393,30 @@ impl Reader<'_> {
     /// The value of `spec` in `item`, checked; `None` if it does not count (a problem says why).
     fn value(&self, file: &mut LayerFile, spec: &Spec, item: &Item) -> Option<Entry> {
         let mut parts = Vec::new();
-        let mut bad: Vec<(Option<Range<usize>>, String)> = Vec::new();
+        let mut bad: Vec<Bad> = Vec::new();
+        let mut checked = Vec::new();
         let key = spec.key;
+        let form = |form| Wrong::Form {
+            key: key.to_owned(),
+            form,
+        };
         let value = match spec.kind {
             Kind::Bool => item.as_bool().map(Value::Bool).or_else(|| {
-                bad.push((item.span(), format!("`{key}` must be true or false.")));
+                bad.push((item.span(), At::Whole, form(Form::Bool)));
                 None
             }),
             Kind::Int { min, max } | Kind::Millis { min, max } => match item.as_integer() {
                 Some(n) if (min..=max).contains(&n) => Some(Value::Int(n)),
                 _ => {
-                    let unit = if matches!(spec.kind, Kind::Millis { .. }) {
-                        " (milliseconds)"
-                    } else {
-                        ""
-                    };
-                    bad.push((
-                        item.span(),
-                        format!("`{key}` must be a whole number from {min} to {max}{unit}."),
-                    ));
+                    let millis = matches!(spec.kind, Kind::Millis { .. });
+                    bad.push((item.span(), At::Whole, form(Form::Int { min, max, millis })));
                     None
                 }
             },
             Kind::Choice(names) => match item.as_str().map(str::trim) {
                 Some(name) if names.contains(&name) => Some(Value::Text(name.to_owned())),
                 _ => {
-                    bad.push((
-                        item.span(),
-                        format!("`{key}` must be one of {}.", quoted(names)),
-                    ));
+                    bad.push((item.span(), At::Whole, form(Form::Choice(names))));
                     None
                 }
             },
@@ -385,7 +426,7 @@ impl Reader<'_> {
                     (!text.is_empty()).then(|| Value::Text(text.to_owned()))
                 }
                 None => {
-                    bad.push((item.span(), format!("`{key}` must be a text.")));
+                    bad.push((item.span(), At::Whole, form(Form::Text)));
                     None
                 }
             },
@@ -403,21 +444,22 @@ impl Reader<'_> {
                             Some(_) => {}
                             None => bad.push((
                                 element.span(),
-                                format!("The entries of `{key}` must be texts."),
+                                At::Whole,
+                                Wrong::Entries(key.to_owned()),
                             )),
                         }
                     }
                     Some(Value::List(list))
                 }
                 None => {
-                    bad.push((item.span(), format!("`{key}` must be a list of texts.")));
+                    bad.push((item.span(), At::Whole, form(Form::TextList)));
                     None
                 }
             },
             Kind::TextMap | Kind::Rules | Kind::Flags => match item.as_table_like() {
                 Some(table) => Some(self.table(spec, table, &mut parts, &mut bad)),
                 None => {
-                    bad.push((item.span(), format!("`{key}` must be a table.")));
+                    bad.push((item.span(), At::Whole, form(Form::Table)));
                     None
                 }
             },
@@ -429,26 +471,25 @@ impl Reader<'_> {
             parts,
         });
         if let Some(entry) = &entry {
-            for (option, check) in self.checks.0 {
-                if *option != key {
-                    continue;
-                }
-                for (at, message) in check(&entry.value) {
-                    let range = match &at {
-                        At::Whole => entry.range.clone(),
-                        at => entry
-                            .parts
-                            .iter()
-                            .find(|(part, _)| part == at)
-                            .map(|(_, range)| range.clone())
-                            .or_else(|| entry.range.clone()),
-                    };
-                    bad.push((range, message));
-                }
+            for (at, wrong) in self.checks.of(key, &entry.value) {
+                let range = match &at {
+                    At::Whole => entry.range.clone(),
+                    at => entry
+                        .parts
+                        .iter()
+                        .find(|(part, _)| part == at)
+                        .map(|(_, range)| range.clone())
+                        .or_else(|| entry.range.clone()),
+                };
+                checked.push(((at, wrong), range));
             }
         }
-        for (range, message) in bad {
-            file.problem(self.text, ProblemKind::Invalid, Some(key), message, range);
+        for (range, at, wrong) in bad {
+            let found = (at, wrong);
+            file.problem_at(self.text, ProblemKind::Invalid, Some(key), found, range);
+        }
+        for (found, range) in checked {
+            file.problem_at(self.text, ProblemKind::Invalid, Some(key), found, range);
         }
         entry
     }
@@ -459,7 +500,7 @@ impl Reader<'_> {
         spec: &Spec,
         table: &dyn TableLike,
         parts: &mut Vec<(At, Range<usize>)>,
-        bad: &mut Vec<(Option<Range<usize>>, String)>,
+        bad: &mut Vec<Bad>,
     ) -> Value {
         let key = spec.key;
         let mut map = Vec::new();
@@ -500,14 +541,14 @@ impl Reader<'_> {
                     }
                 }
                 None => {
-                    let what = match spec.kind {
-                        Kind::TextMap => "a text".to_owned(),
-                        Kind::Rules => {
-                            format!("false, true or a severity ({})", quoted(SEVERITIES))
-                        }
-                        _ => "true or false".to_owned(),
+                    let form = match spec.kind {
+                        Kind::TextMap => Form::Text,
+                        Kind::Rules => Form::Rule(SEVERITIES),
+                        _ => Form::Bool,
                     };
-                    bad.push((span, format!("`{name}` in `{key}` must be {what}.")));
+                    let key = key.to_owned();
+                    let at = At::Key(name.clone());
+                    bad.push((span, at, Wrong::Entry { key, name, form }));
                 }
             }
         }
@@ -524,13 +565,20 @@ impl Reader<'_> {
         key: &str,
         item: &Item,
         parts: &mut Vec<(At, Range<usize>)>,
-        bad: &mut Vec<(Option<Range<usize>>, String)>,
+        bad: &mut Vec<Bad>,
     ) -> Value {
         let mut out: Vec<TargetEntry> = Vec::new();
         let mut files: Vec<FileKey> = Vec::new();
         let entries = tables(Some(item));
         if entries.is_empty() && !is_empty_array(item) {
-            bad.push((item.span(), format!("`{key}` must be an array of tables.")));
+            bad.push((
+                item.span(),
+                At::Whole,
+                Wrong::Form {
+                    key: key.to_owned(),
+                    form: Form::Tables,
+                },
+            ));
         }
         for table in entries {
             let file = table
@@ -546,10 +594,7 @@ impl Reader<'_> {
                     .next()
                     .and_then(|(name, _)| table.get_key_value(name))
                     .and_then(|(key, _)| key.span());
-                bad.push((
-                    span.or(first),
-                    format!("An entry of `{key}` needs a `file`."),
-                ));
+                bad.push((span.or(first), At::Whole, Wrong::NoFile(key.to_owned())));
                 continue;
             };
             let file_key = match self.root {
@@ -559,13 +604,20 @@ impl Reader<'_> {
             if files.contains(&file_key) {
                 bad.push((
                     span,
-                    format!("A second entry of `{key}` for `{file}` does not count."),
+                    At::Whole,
+                    Wrong::SecondFile {
+                        key: key.to_owned(),
+                        file: file.to_owned(),
+                    },
                 ));
                 continue;
             }
             let mut texts = |name: &str| -> Vec<String> {
                 crate::language::target_texts(table.get(name), |value| {
-                    bad.push((value.span(), format!("`{name}` in `{key}` must be texts.")));
+                    let (key, name) = (key.to_owned(), name.to_owned());
+                    let form = Form::Texts;
+                    let at = At::Key(file_key.to_string());
+                    bad.push((value.span(), at, Wrong::Entry { key, name, form }));
                 })
             };
             let entry = TargetEntry {
@@ -588,27 +640,6 @@ fn is_empty_array(item: &Item) -> bool {
         || item
             .as_array_of_tables()
             .is_some_and(toml_edit::ArrayOfTables::is_empty)
-}
-
-/// `names` as `` `a`, `b` or `c` ``.
-fn quoted(names: &[&str]) -> String {
-    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
-    match quoted.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
-        None => String::new(),
-    }
-}
-
-/// Where a layer is, for a message: „in the user settings“.
-fn where_(layer: Layer) -> &'static str {
-    match layer {
-        Layer::Default => "by default",
-        Layer::User => "in the user settings",
-        Layer::Project => "in the project settings",
-        Layer::ProjectLocal => "in the local project settings",
-        Layer::Document => "for a single document",
-    }
 }
 
 /// The settings files of a project folder.
@@ -690,11 +721,14 @@ impl Settings {
         out
     }
 
-    /// The problems of every file.
+    /// The problems of every file, but for those with what the user says of rules where the project leaves that out.
     pub fn problems(&self) -> impl Iterator<Item = &Problem> {
-        self.files()
-            .into_iter()
-            .flat_map(|file| file.problems.iter())
+        self.files().into_iter().flat_map(|file| {
+            file.problems.iter().filter(|problem| {
+                let key = problem.key.as_deref();
+                key.is_none_or(|key| self.counts(key, file.layer))
+            })
+        })
     }
 
     /// The value of `setting`.
@@ -721,11 +755,38 @@ impl Settings {
 
     /// The value the layer `layer` gives the option `key`, if it sets one.
     pub fn value_at(&self, key: &str, layer: Layer) -> Option<Value> {
-        self.files()
-            .into_iter()
-            .find(|file| file.layer == layer)
+        self.file(layer)
             .and_then(|file| file.values.get(key))
             .map(|entry| entry.value.clone())
+    }
+
+    /// The file of the layer `layer`, if it has one.
+    pub fn file(&self, layer: Layer) -> Option<&LayerFile> {
+        self.files().into_iter().find(|file| file.layer == layer)
+    }
+
+    /// The keys of the options that differ from `before` on a layer they may be set on: in the value the layer gives,
+    /// in what is wrong with it, or in whether its file can be changed. The value in effect may be the same.
+    pub fn changed_on_layers(&self, before: &Settings) -> Vec<&'static str> {
+        let differs = |spec: &Spec, layer: Layer| {
+            let (now, then) = (self.file(layer), before.file(layer));
+            self.value_at(spec.key, layer) != before.value_at(spec.key, layer)
+                || now.and_then(LayerFile::locked_by) != then.and_then(LayerFile::locked_by)
+                || !now
+                    .into_iter()
+                    .flat_map(|file| file.problems_of(spec.key))
+                    .eq(then.into_iter().flat_map(|file| file.problems_of(spec.key)))
+        };
+        SCHEMA
+            .iter()
+            .filter(|spec| {
+                spec.levels
+                    .layers()
+                    .into_iter()
+                    .any(|layer| differs(spec, layer))
+            })
+            .map(|spec| spec.key)
+            .collect()
     }
 
     /// The keys of the options whose value differs from that in `before`, for the project or for one of its
@@ -750,6 +811,31 @@ impl Settings {
             .collect()
     }
 
+    /// Whether the user's settings say something of the rule `rule` that counts unless the project does.
+    pub fn of_the_user(&self, rule: &str) -> bool {
+        let key = options::DIAGNOSTICS_RULES.key();
+        self.counts(key, Layer::User)
+            && matches!(self.value_at(key, Layer::User), Some(Value::Rules(rules)) if rules.contains_key(rule))
+    }
+
+    /// Whether the settings of this computer say something of the rule `rule`.
+    pub fn of_this_computer(&self, rule: &str) -> bool {
+        matches!(
+            self.value_at(options::DIAGNOSTICS_RULES.key(), Layer::ProjectLocal),
+            Some(Value::Rules(rules)) if rules.contains_key(rule)
+        )
+    }
+
+    /// Whether what `layer` says of the option `key` counts: the project may leave out what its user says of rules.
+    fn counts(&self, key: &str, layer: Layer) -> bool {
+        let of_rules = [
+            options::DIAGNOSTICS_RULES.key(),
+            options::DIAGNOSTICS_GROUPS.key(),
+        ]
+        .contains(&key);
+        layer != Layer::User || !of_rules || self.get(&options::DIAGNOSTICS_USER_RULES)
+    }
+
     fn effective(&self, spec: &Spec, document: Option<&FileKey>) -> (Value, Layer) {
         let mut value = (spec.default)();
         let mut origin = Layer::Default;
@@ -757,6 +843,7 @@ impl Settings {
             .files()
             .into_iter()
             .filter_map(|file| file.values.get(spec.key).map(|entry| (entry, file.layer)))
+            .filter(|(_, layer)| self.counts(spec.key, *layer))
             .collect();
         if let (Some(file), Some(project)) = (document, &self.project) {
             layers.extend(

@@ -12,6 +12,7 @@ mod command;
 mod external;
 mod history;
 mod input;
+mod label;
 pub mod merge;
 mod rejection;
 pub mod save;
@@ -27,6 +28,7 @@ pub use external::{
 };
 pub use history::HISTORY;
 pub use input::{InputError, PlannedInput, plan_input, plan_input_planned};
+pub use label::Label;
 pub use rejection::{Accept, ConflictCause, ReadBack, Rejection, Touch, Violation, ViolationKind};
 pub use transaction::{Applied, ChangeSet, Transaction};
 pub use undo::{COALESCE_PAUSE, Coalesce, DEFAULT_UNDO_DEPTH, Side, UndoState};

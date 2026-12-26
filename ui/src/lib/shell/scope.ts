@@ -1,8 +1,9 @@
 // Taxonomy and axiom scope settings, menus, and persistence mapping.
 // The core lists entities; the UI maps document IDs to persisted paths.
 
-import type { DocumentInfo, EntityScope, ScopeMode, ScopePart } from "../api/bindings";
+import type { DocumentInfo, EntityScope, Message, ScopeMode, ScopePart } from "../api/bindings";
 import type { MenuEntry } from "./menu";
+import { msg, t, worded } from "../i18n/i18n.svelte";
 
 /** What a tree or an editor shows: everything, or by ontology; `chosen` holds document ids. */
 export interface ScopeSetting {
@@ -12,10 +13,10 @@ export interface ScopeSetting {
 
 export const everything = (): ScopeSetting => ({ mode: "All", chosen: [] });
 
-const MODES: [ScopeMode, string, string][] = [
-  ["All", "Show Everything", "Everything that occurs anywhere"],
-  ["Closure", "Import Closure of Current Ontology", "Only what the current ontology and its imports declare"],
-  ["Current", "Current Ontology Only", "Only what the current ontology declares itself"],
+const MODES: [ScopeMode, Message, Message][] = [
+  ["All", msg("show-everything"), msg("scope-everything-tip")],
+  ["Closure", msg("scope-closure"), msg("scope-closure-tip")],
+  ["Current", msg("scope-current"), msg("scope-current-tip")],
 ];
 
 /** The core's scope for `setting` with `current` as the current ontology. */
@@ -54,15 +55,15 @@ export function scopeMenu(heading: string, setting: ScopeSetting, set: (next: Sc
     { kind: "heading", label: heading },
     ...MODES.map(([mode, label, title]): MenuEntry => ({
       kind: "item",
-      label,
-      title,
+      label: worded(label),
+      title: worded(title),
       checked: setting.mode === mode ? "●" : "",
       run: () => set({ mode, chosen: setting.chosen }),
     })),
     {
       kind: "item",
-      label: "Choose Ontologies…",
-      title: "Only what the ontologies you choose declare",
+      label: t("scope-choose"),
+      title: t("scope-choose-tip"),
       checked: setting.mode === "Chosen" ? "●" : "",
       disabled,
       keepOpen: true,
@@ -78,10 +79,10 @@ export function filters(setting: ScopeSetting): boolean {
 
 /** What a filter shows, in a few words, for the indicator. */
 export function scopeLabel(setting: ScopeSetting, name: (doc: number) => string): string {
-  if (setting.mode === "Current") return "Current Ontology";
-  if (setting.mode === "Closure") return "Import Closure";
-  if (setting.mode === "Chosen") return setting.chosen.length === 1 ? name(setting.chosen[0]) : `${setting.chosen.length} Ontologies`;
-  return "Everything";
+  if (setting.mode === "Current") return t("ontology-current");
+  if (setting.mode === "Closure") return t("scope-is-closure");
+  if (setting.mode === "Chosen") return setting.chosen.length === 1 ? name(setting.chosen[0]) : t("scope-is-chosen", { count: setting.chosen.length });
+  return t("scope-is-everything");
 }
 
 const MODE_NAMES: ScopeMode[] = ["All", "Closure", "Current", "Chosen"];

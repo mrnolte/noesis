@@ -1,6 +1,7 @@
 //! Quick fixes: planning, preview and applying them.
 
 use super::*;
+use crate::message::Message;
 
 /// How often applying a fix plans it again after a change that came in between planning and the writer: each time
 /// the change must still be the one previewed.
@@ -8,27 +9,48 @@ const APPLY_ATTEMPTS: usize = 3;
 
 /// A quick fix planned on one revision.
 pub(super) struct PlannedFix {
-    pub(super) title: String,
+    pub(super) title: Message,
     snapshot: model::Snapshot,
     change: Change,
+    /// When the entity it makes says it was made, if it does.
+    created: Option<String>,
+    /// What the user should know before applying it.
+    warnings: Vec<Message>,
 }
 
 /// What a planned fix changes.
 enum Change {
     Model(Vec<Command>),
-    Files(crate::fileops::FileStep),
+    /// A step on files, with the opening of the project it was planned for.
+    Files(Arc<super::Session>, crate::fileops::FileStep),
 }
 
 impl PlannedFix {
-    /// The key of the preview of this change.
+    /// The key of the preview of this change and what it warns of, with the time it writes: applying plans it anew,
+    /// later, and must write what the preview showed ([`created_in`]).
     fn key(&self) -> String {
-        match &self.change {
+        let key = match &self.change {
             Change::Model(commands) => {
                 crate::diagnostic::fixes::change_key(&self.snapshot, &self.title, commands)
             }
-            Change::Files(step) => crate::diagnostic::external::step_key(step),
+            Change::Files(_, step) => crate::diagnostic::external::step_key(step, &self.title),
+        };
+        let key = match &self.warnings[..] {
+            [] => key,
+            warnings => crate::refactor::preview_key(&format!("{key}{warnings:?}")),
+        };
+        match &self.created {
+            Some(created) => format!("{key} {created}"),
+            None => key,
         }
     }
+}
+
+/// The time in the preview key `key`, if the change writes one.
+fn created_in(key: &str) -> Option<&str> {
+    key.split_once(' ')
+        .map(|(_, created)| created)
+        .filter(|created| crate::new_entity::is_time(created))
 }
 
 /// The one problem of `found` that has the id: none if it went, refused if the id names several, as then no one
@@ -37,7 +59,10 @@ fn only(found: Vec<Diagnostic>, id: &str) -> Result<Option<Diagnostic>, ApiError
     let mut found = found.into_iter().filter(|d| d.id == id);
     let first = found.next();
     if found.next().is_some() {
-        return Err(ApiError::Invalid(format!("{id} names several problems")));
+        return Err(ApiError::Invalid(msg!(
+            "error-several-problems",
+            id = text(id.to_owned())
+        )));
     }
     Ok(first)
 }
@@ -54,13 +79,14 @@ impl Core {
     }
 
     /// The quick fix with the key `fix` of the diagnostic `id`, planned on the latest revision, with `input` for a
-    /// fix that asks for one. [`ApiError::PreviewChanged`] if the problem has no such fix now: it went, or its fix
-    /// would do something else.
+    /// fix that asks for one; an entity it makes is made at `created`, else now. [`ApiError::PreviewChanged`] if the
+    /// problem has no such fix now: it went, or its fix would do something else.
     pub(super) fn plan_quick_fix(
         &self,
         id: &str,
         fix: &str,
         input: Option<&str>,
+        created: Option<&str>,
     ) -> Result<PlannedFix, ApiError> {
         self.resolve_diagnostic_imports()?;
         let state = self.project()?;
@@ -81,9 +107,10 @@ impl Core {
             .plan(&diagnostic)
             .into_iter()
             .find(|p| p.fix.key == fix)
-            .map(|p| (p.fix.title.plain(|p| p.to_string()), p.action)))
+            .map(|p| (p.fix.title, p.action)))
         })??;
         let (title, action) = planned.ok_or(ApiError::PreviewChanged)?;
+        let (mut made, mut warnings) = (None, Vec::new());
         let commands = match action {
             crate::diagnostic::fixes::Action::External(operation) => {
                 let step =
@@ -91,29 +118,44 @@ impl Core {
                 return Ok(PlannedFix {
                     title,
                     snapshot,
-                    change: Change::Files(step),
+                    change: Change::Files(Arc::clone(&state.session), step),
+                    created: None,
+                    warnings,
                 });
             }
             crate::diagnostic::fixes::Action::Commands(commands) => commands,
+            crate::diagnostic::fixes::Action::Inverse {
+                doc,
+                property,
+                name,
+            } => {
+                let inverse = crate::diagnostic::fixes::plan_inverse(
+                    &state,
+                    &snapshot,
+                    &sources,
+                    (doc, &property, name),
+                    created.map(str::to_owned),
+                )?;
+                (made, warnings) = (inverse.created, inverse.warnings);
+                inverse.commands
+            }
             crate::diagnostic::fixes::Action::Input { then, .. } => {
                 crate::diagnostic::fixes::plan_input(&snapshot, &then, input.unwrap_or_default())?
             }
             crate::diagnostic::fixes::Action::Navigate(_)
             | crate::diagnostic::fixes::Action::Go(_) => {
-                return Err(ApiError::Invalid(
-                    "the quick fix only jumps to a place".to_owned(),
-                ));
+                return Err(ApiError::Invalid(msg!("error-fix-only-jumps")));
             }
         };
         if commands.is_empty() {
-            return Err(ApiError::Invalid(
-                "the quick fix changes nothing".to_owned(),
-            ));
+            return Err(ApiError::Invalid(msg!("error-fix-changes-nothing")));
         }
         Ok(PlannedFix {
             title,
             snapshot,
             change: Change::Model(commands),
+            created: made,
+            warnings,
         })
     }
 
@@ -124,12 +166,19 @@ impl Core {
         fix: &str,
         input: Option<&str>,
     ) -> Result<crate::diagnostic::QuickFixPreview, ApiError> {
-        let planned = self.plan_quick_fix(id, fix, input)?;
-        Ok(match &planned.change {
-            Change::Files(step) => crate::diagnostic::external::preview(step),
+        let planned = self.plan_quick_fix(id, fix, input, None)?;
+        let key = planned.key();
+        let preview = match &planned.change {
+            Change::Files(_, step) => crate::diagnostic::external::preview(step, planned.title),
             Change::Model(commands) => {
                 crate::diagnostic::fixes::preview(&planned.snapshot, planned.title, commands)
             }
+        };
+        Ok(crate::diagnostic::QuickFixPreview {
+            key,
+            confirm: preview.confirm || !planned.warnings.is_empty(),
+            warnings: planned.warnings,
+            ..preview
         })
     }
 
@@ -145,33 +194,40 @@ impl Core {
         preview: &str,
     ) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
+        // A fix may make an entity: planned and applied in turn with the others, no two get the same number.
+        let session = Arc::clone(&self.project()?.session);
+        let _one = session
+            .new_entity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let planned = self.plan_quick_fix(id, fix, input)?;
+            let planned = self.plan_quick_fix(id, fix, input, created_in(preview))?;
             if planned.key() != preview {
                 return Err(ApiError::PreviewChanged);
             }
             tasks::pause::point("quick_fix.planned");
             let commands = match planned.change {
-                Change::Files(step) => {
+                Change::Files(session, step) => {
                     // A file the step rewrites must still hold what it held when planned, and a path it makes must
                     // still be free; else it is refused. Quick fixes delete nothing.
-                    self.run_file_step(step)?;
+                    self.run_file_step(&session, step)?;
                     self.diagnostics_reset();
                     return Ok(AppliedDto {
                         revision: self.inner.snapshots.latest().revision().into(),
-                        label: planned.title,
+                        label: Some(planned.title),
                         effect: true,
                         changed_docs: Vec::new(),
                         created: Vec::new(),
+                        renamed: Vec::new(),
                     });
                 }
                 Change::Model(commands) => commands,
             };
             // Planned on this revision: a change since that touches what the commands touch is a conflict.
             let result = self.apply(Transaction {
-                label: planned.title,
+                label: planned.title.into(),
                 commands,
                 expected: planned.snapshot.revision(),
             });
@@ -196,8 +252,8 @@ mod tests {
             "r",
             crate::diagnostic::Severity::Warning,
             location,
-            crate::diagnostic::RichText::new(),
-            crate::diagnostic::RichText::new(),
+            crate::message::msg!("problem-not-owl"),
+            None,
         );
         d.id = id.to_owned();
         d

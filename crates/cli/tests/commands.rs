@@ -702,6 +702,36 @@ fn profile(toml: &str) -> Folder {
     profile
 }
 
+/// A rule the user turned off is off, unless the project decides otherwise or leaves the rules of its users out.
+#[test]
+fn check_follows_the_rules_of_the_user_as_far_as_the_project_does() {
+    let project = folder();
+    let ontology = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix x: <http://e/x#> .\n<http://e/o> a owl:Ontology .\n";
+    fs::write(project.path.join("o.ttl"), ontology).unwrap_or_else(|e| panic!("{e}"));
+    let picky = profile("[diagnostics.rules]\n\"prefix.unused\" = false\n");
+    let shown = |settings: Option<&str>| {
+        if let Some(text) = settings {
+            fs::create_dir_all(project.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+            fs::write(project.path.join(".noesis/settings.toml"), text)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        noesis_in(&picky.path, &["check", project.path.as_str()])
+            .stdout
+            .contains("prefix.unused")
+    };
+    assert!(
+        noesis(&["check", project.path.as_str()])
+            .stdout
+            .contains("prefix.unused")
+    );
+    assert!(!shown(None));
+    assert!(shown(Some(
+        "[diagnostics.rules]\n\"prefix.unused\" = \"Warning\"\n"
+    )));
+    assert!(shown(Some("[diagnostics]\nuser_rules = false\n")));
+    assert!(!shown(Some("[diagnostics]\nuser_rules = true\n")));
+}
+
 /// Every command reads the user settings of its profile: offline there, none fetches, the diff on both sides.
 #[test]
 fn offline_user_setting_keeps_every_command_off_the_network() {

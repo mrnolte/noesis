@@ -13,7 +13,7 @@ use std::time::Duration;
 use api::paths::shown;
 use api::{
     ApiError, Counts, Diagnostic, DiffReport, DiffVerdict, Format, FormatOutcome, FormatRequest,
-    Location, MissingDeclarations, OpenOptions, Project, ReadBack, RichText, Segment, Severity,
+    Location, Message, MissingDeclarations, OpenOptions, Project, ReadBack, Segment, Severity,
 };
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, Parser, Subcommand};
@@ -253,9 +253,14 @@ fn render_check(root: &Utf8Path, diagnostics: &[Diagnostic]) -> String {
             place(main),
             d.severity.name(),
             d.rule,
-            d.message.plain(file)
+            api::message::plain(&d.message.english_segments(), file)
         ));
-        for line in detail(&d.detail, file).lines() {
+        for line in d.detail.iter().flat_map(|d| {
+            detail(d, file)
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        }) {
             out.push_str(&format!("{:<52}{}\n", "", line.trim_end()));
         }
         // Additional locations share the main file name unless they name another file.
@@ -280,12 +285,13 @@ fn render_check(root: &Utf8Path, diagnostics: &[Diagnostic]) -> String {
 }
 
 /// A detail as plain text; a code block (a reader's drawing of the place) without backticks.
-fn detail(text: &RichText, file: impl Fn(&Utf8Path) -> String) -> String {
-    text.0
-        .iter()
+fn detail(detail: &Message, file: impl Fn(&Utf8Path) -> String) -> String {
+    detail
+        .english_segments()
+        .into_iter()
         .map(|segment| match segment {
             Segment::Code(code) if code.contains('\n') => code.to_string(),
-            other => RichText(vec![other.clone()]).plain(&file),
+            other => api::message::plain(&[other], &file),
         })
         .collect()
 }

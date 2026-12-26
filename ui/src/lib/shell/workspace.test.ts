@@ -2,10 +2,12 @@ import { shownAt } from "../fixtures";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { knownGap } from "../../test/known";
 import type { ModelChanged, ProjectInfo, StreamState, TaskStatusDto, UndoStateDto } from "../api/bindings";
 import { uniqueNames, Workspace } from "./workspace.svelte";
-import { emitCore, until } from "../../test/helpers";
+import { emitCore, noticeText, until } from "../../test/helpers";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -20,7 +22,7 @@ function project(revision: number, root: string, docs: number[]): ProjectInfo {
   return {
     revision,
     root,
-    documents: docs.map((id) => ({ id, path: shownAt(`${root}/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: docs.map((id) => ({ id, path: shownAt(`${root}/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } })),
     current: docs[0] ?? null,
     name: root.split("/").pop() ?? root,
     has_settings: true,
@@ -28,14 +30,14 @@ function project(revision: number, root: string, docs: number[]): ProjectInfo {
 }
 
 function undoState(revision: number, undo: string | null): UndoStateDto {
-  return { revision, undo, redo: null, undo_len: undo ? 1 : 0, redo_len: 0 };
+  return { revision, undo: undo === null ? null : foreign(undo), redo: null, undo_len: undo ? 1 : 0, redo_len: 0 };
 }
 
 /** An external change at `revision` with `parts` set. */
 function externalChange(revision: number, parts: Partial<ModelChanged>): ModelChanged {
   return {
     revision,
-    label: "External Change",
+    label: msg("undo-external-change"),
     changed_docs: [],
     changed_iris: [],
     headers: [],
@@ -69,6 +71,53 @@ function opened(): Workspace {
 }
 
 describe("workspace", () => {
+  it("one_listener_that_fails_keeps_no_other_from_hearing", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    mockWindows("main");
+    const w = (ws = opened());
+    w.listen();
+    const errors: string[] = [];
+    vi.stubGlobal("reportError", (error: Error) => errors.push(error.message));
+    const heard: string[] = [];
+    const both = (name: string, on: (listener: () => void) => () => void) => {
+      on(() => {
+        throw new Error(name);
+      });
+      on(() => heard.push(name));
+    };
+    both("model", (l) => w.subscribe(l));
+    both("names", (l) => w.onNames(l));
+    both("index", (l) => w.onIndexReady(l));
+    both("diagnostics", (l) => w.onDiagnostics(l));
+    await emitCore("ModelChanged", externalChange(7, { current_ontology: true, current: 1 }));
+    await emitCore("NamesChanged", { revision: 7 });
+    await emitCore("EntityIndexReady", { revision: 7 });
+    await emitCore("DiagnosticsChanged", { revision: 7, added: [], removed: [], changed: [], all: true });
+    await until(() => heard.length === 4);
+    vi.unstubAllGlobals();
+    expect(heard).toEqual(["model", "names", "index", "diagnostics"]);
+    // What the window does after telling them is done too, and the errors reach the log of the app.
+    expect(w.current).toBe(1);
+    expect(errors).toEqual(heard);
+  });
+
+  it("a_view_hears_nothing_once_its_tab_is_closed", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    mockWindows("main");
+    const w = (ws = opened());
+    w.listen();
+    const [gone, stays] = w.tabs.map((tab) => tab.id);
+    const heard: string[] = [];
+    w.subscribe(() => heard.push("gone"), gone);
+    w.subscribe(() => heard.push("stays"), stays);
+    await emitCore("ModelChanged", externalChange(7, { changed_docs: [0] }));
+    await until(() => heard.length === 2);
+    // The tab closes with its document; its view is still in the page when the change is told.
+    await emitCore("ModelChanged", externalChange(8, { documents_removed: [0] }));
+    await until(() => heard.length > 2);
+    expect(heard).toEqual(["gone", "stays", "stays"]);
+  });
+
   it("close_resets_the_window_and_keeps_the_revision", async () => {
     const calls: unknown[] = [];
     mockIPC((cmd, args) => {
@@ -157,7 +206,7 @@ describe("workspace", () => {
     // The close event of the old project, late too: the new project stays.
     const close: ModelChanged = {
       revision: 7,
-      label: "Close a",
+      label: foreign("Close a"),
       changed_docs: [0, 1],
       changed_iris: [],
       headers: [],
@@ -183,7 +232,7 @@ describe("workspace", () => {
 
   it("undo_of_a_file_without_an_ontology_offers_redo", async () => {
     const made: UndoStateDto = undoState(6, "New File notes.md");
-    const undone: UndoStateDto = { revision: 6, undo: null, redo: "New File notes.md", undo_len: 0, redo_len: 1 };
+    const undone: UndoStateDto = { revision: 6, undo: null, redo: foreign("New File notes.md"), undo_len: 0, redo_len: 1 };
     let state = made;
     mockIPC(
       async (cmd) => {
@@ -201,7 +250,7 @@ describe("workspace", () => {
     ws.listen();
     ws.undoState = made;
     await ws.step("undo");
-    await until(() => ws?.undoState?.redo === "New File notes.md");
+    await until(() => ws?.undoState?.redo?.id === "foreign");
     expect(ws.undoState?.undo).toBeNull();
   });
 
@@ -229,12 +278,12 @@ describe("workspace", () => {
             return true;
           case "open_project":
             // The core closed the old project: its close event comes first, then the new project.
-            await emitCore("ModelChanged", externalChange(7, { label: "Close a", documents_removed: [0, 1], current_ontology: true }));
+            await emitCore("ModelChanged", externalChange(7, { label: foreign("Close a"), documents_removed: [0, 1], current_ontology: true }));
             await new Promise((resolve) => setTimeout(resolve, 20));
             switched = true;
             return project(12, "/b", [5]);
           case "undo_state":
-            if (!switched) throw { code: "NoProject", message: "no project is open", rejection: null, field: null, unsaved: null };
+            if (!switched) throw { code: "NoProject", message: foreign("no project is open"), rejection: null, field: null, unsaved: null };
             return undoState(12, null);
           default:
             return null;
@@ -348,8 +397,8 @@ describe("workspace", () => {
     await emit("core-event", { seq: 3, event: { type: "EntriesFollowed", payload: moved } });
     await until(() => ws?.resyncs === 1);
     await emit("core-event", { seq: 3, event: { type: "EntriesFollowed", payload: moved } });
-    const offered = ws.notifications.list.filter((n) => n.text.startsWith("Settings Follow Moved"));
-    expect(offered.map((n) => [n.text, n.count])).toEqual([["Settings Follow Moved File: b.ttl → c.ttl", 1]]);
+    const offered = ws.notifications.list.filter((n) => worded(n.text).startsWith("Settings Follow Moved"));
+    expect(offered.map((n) => [worded(n.text), n.count])).toEqual([["Settings Follow Moved File: b.ttl → c.ttl", 1]]);
     offered[0]?.actions[0]?.run();
     await until(() => undone.length === 1);
     expect(undone).toEqual([{ token: 8 }]);
@@ -382,7 +431,7 @@ describe("workspace", () => {
     mockWindows("main");
     ws = opened();
     await ws.listen();
-    await emitCore("ModelChanged", { ...externalChange(7, { current_ontology: true, current: 1 }), label: "Set Current Ontology" });
+    await emitCore("ModelChanged", { ...externalChange(7, { current_ontology: true, current: 1 }), label: foreign("Set Current Ontology") });
     const w = ws;
     await until(() => w.current === 1 && requested.includes(1));
     expect(requested).not.toContain(0);
@@ -403,7 +452,7 @@ describe("workspace", () => {
     await ws.listen();
     const choosing = ws.setCurrent(0);
     // Another window chose document 1 meanwhile; its event comes before this answer.
-    await emitCore("ModelChanged", { ...externalChange(8, { current_ontology: true, current: 1 }), label: "Set Current Ontology" });
+    await emitCore("ModelChanged", { ...externalChange(8, { current_ontology: true, current: 1 }), label: foreign("Set Current Ontology") });
     const w = ws;
     await until(() => w.current === 1);
     answer({ revision: 7 });
@@ -418,7 +467,7 @@ describe("workspace", () => {
     ws.listen();
     await emitCore("ModelChanged", {
       revision: 8,
-      label: "Close a",
+      label: foreign("Close a"),
       changed_docs: [0, 1],
       changed_iris: [],
       headers: [],
@@ -460,6 +509,17 @@ describe("workspace", () => {
     expect(w.undoForgotten).toEqual([]);
   });
 
+  it("steps_that_went_with_another_ontology_are_noted_with_whose_they_were", async () => {
+    mockIPC((cmd) => (cmd === "undo_state" ? undoState(7, null) : null), { shouldMockEvents: true });
+    mockWindows("main");
+    ws = opened();
+    ws.listen();
+    await emitCore("ModelChanged", externalChange(7, { documents_removed: [1], undo_forgotten: [0] }));
+    const w = ws;
+    await until(() => w.notice !== null);
+    expect(noticeText(w)).toBe("Undo Steps Removed: o0.ttl");
+  });
+
   it("silent_external_change_is_noted_in_the_status_bar", async () => {
     mockIPC((cmd) => (cmd === "undo_state" ? undoState(7, "Edit") : null), { shouldMockEvents: true });
     mockWindows("main");
@@ -469,7 +529,7 @@ describe("workspace", () => {
     const w = ws;
     await until(() => w.notice !== null);
     expect(w.notice?.kind).toBe("info");
-    expect(w.notice?.text).toBe("External Changes Applied: o0.ttl");
+    expect(noticeText(w)).toBe("External Changes Applied: o0.ttl");
     w.dismissNotice();
     expect(w.notice).toBeNull();
   });
@@ -490,7 +550,7 @@ describe("workspace", () => {
     await emitCore("ModelChanged", externalChange(7, { changed_docs: [6], documents_added: [6] }));
     const w = ws;
     await until(() => w.notice !== null);
-    expect(w.notice?.text).toBe("External Changes Applied: o6.ttl");
+    expect(noticeText(w)).toBe("External Changes Applied: o6.ttl");
   });
 
   it("a_change_of_the_rights_alone_is_no_external_change_of_the_file", async () => {
@@ -516,7 +576,7 @@ describe("workspace", () => {
     now.documents[0].path = shownAt("/a/renamed.ttl");
     await emitCore("ModelChanged", externalChange(8, { documents_moved: [0] }));
     await until(() => w.notice !== null);
-    expect(w.notifications.list.map((n) => n.text)).toEqual(["External Changes Applied: renamed.ttl"]);
+    expect(w.notifications.list.map((n) => worded(n.text))).toEqual(["External Changes Applied: renamed.ttl"]);
   });
 
   it("cleared_undo_history_is_noted_in_the_status_bar", async () => {
@@ -527,7 +587,7 @@ describe("workspace", () => {
     await emitCore("ModelChanged", externalChange(7, { changed_docs: [0], undo_forgotten: [0] }));
     const w = ws;
     await until(() => w.notice !== null);
-    expect(w.notice?.text).toBe("External Changes Applied: o0.ttl; Undo History Cleared");
+    expect(noticeText(w)).toBe("External Changes Applied: o0.ttl; Undo History Cleared");
   });
 
   it("a_changed_undo_depth_shows_in_the_undo_menu", async () => {
@@ -537,10 +597,10 @@ describe("workspace", () => {
     ws = opened();
     ws.listen();
     await ws.loadUndo();
-    expect(ws.undoState?.undo).toBe("Edit");
+    expect(ws.undoState?.undo).toEqual(foreign("Edit"));
     // Undo turned off: the history goes without a change of the model.
     state = { revision: 7, undo: null, redo: null, undo_len: 0, redo_len: 0 };
-    await emitCore("SettingsChanged", { keys: ["editor.undo_depth"] });
+    await emitCore("SettingsChanged", { keys: ["editor.undo_depth"], layers: ["editor.undo_depth"] });
     const w = ws;
     await until(() => w.undoState?.undo === null);
   });
@@ -605,6 +665,16 @@ describe("names of documents", () => {
     expect([...names.values()]).toEqual(["bfo (bfo-core)", "bfo (bfo-2020)", "mfg", "content (a1/content)", "content (b2/content)"]);
   });
 
+  it("files_of_one_name_in_two_formats_are_told_apart", async () => {
+    const names = uniqueNames(
+      new Map([
+        [1, { name: "pizza", path: "/home/me/p/pizza.omn" }],
+        [2, { name: "pizza", path: "/home/me/p/pizza.ttl" }],
+      ]),
+    );
+    await knownGap("told apart", () => expect(new Set(names.values()).size, "told apart").toBe(2));
+  });
+
   it("documents_in_alike_folders_get_as_many_folders_as_tell_them_apart", () => {
     const names = uniqueNames(
       new Map([
@@ -634,8 +704,8 @@ describe("names of documents", () => {
       revision: 1,
       root: "/p",
       documents: [
-        { id: 1, path: shownAt("/cache/a1/content"), key: "/cache/a1/content", name: "time", format: "RDF/XML", origin: { type: "Project" } },
-        { id: 2, path: shownAt("/cache/b2/content"), key: "/cache/b2/content", name: "prov", format: "RDF/XML", origin: { type: "Project" } },
+        { id: 1, path: shownAt("/cache/a1/content"), key: "/cache/a1/content", name: "time", format: "RDF/XML", keeps_text: true, origin: { type: "Project" } },
+        { id: 2, path: shownAt("/cache/b2/content"), key: "/cache/b2/content", name: "prov", format: "RDF/XML", keeps_text: true, origin: { type: "Project" } },
       ],
       current: null,
       name: "p",

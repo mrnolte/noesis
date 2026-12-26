@@ -2,7 +2,8 @@
 // command, which validates descendants, declarations and editable axioms.
 
 import type { EntityKindDto } from "../api/bindings";
-import { belowLabel } from "../kinds";
+import { hasBelow } from "../kinds";
+import { t } from "../i18n/i18n.svelte";
 
 /** An entity being dragged, with the parent it is shown under (`null`: the top level). */
 export interface DraggedEntity {
@@ -26,12 +27,12 @@ export interface TreeDrop {
 export function treeDrop(dragged: DraggedEntity[], over: TreeOver | null, copy: boolean): TreeDrop | null {
   if (over === null || dragged.length === 0) return null;
   const kind = dragged[0].kind;
-  if (belowLabel(kind) === null || dragged.some((d) => d.kind !== kind) || over.kind !== kind) return null;
+  if (!hasBelow(kind) || dragged.some((d) => d.kind !== kind) || over.kind !== kind) return null;
   if (over.type === "top") {
     if (copy || dragged.every((d) => d.from === null)) return null;
-    return { to: null, copy: false, label: "Move to Top Level" };
+    return { to: null, copy: false, label: t("tree-top-level") };
   }
   if (dragged.some((d) => d.iri === over.iri)) return null;
   if (dragged.every((d) => d.from === over.iri)) return null;
-  return { to: over.iri, copy, label: `${copy ? "Add" : "Move"} under ${over.name}` };
+  return { to: over.iri, copy, label: t(copy ? "tree-add-under" : "tree-move-under", { name: over.name }) };
 }

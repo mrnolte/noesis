@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tasks::{Outcome, TaskHandle};
 
 use crate::ApiError;
+use crate::message::msg;
 
 /// The result of an ended task: cancelled and failed tasks are errors. The outcome of `wait()` is final, so a pending
 /// or partial one is a failure of the task manager.
@@ -12,9 +13,9 @@ pub(crate) fn done<T>(outcome: Outcome<T>) -> Result<Arc<T>, ApiError> {
     match outcome {
         Outcome::Done(value) => Ok(value),
         Outcome::Cancelled => Err(ApiError::Cancelled),
-        Outcome::Failed(message) => Err(ApiError::TaskFailed(message)),
+        Outcome::Failed(message) => Err(ApiError::TaskFailed((&message).into())),
         Outcome::Pending | Outcome::Partial(_) => {
-            Err(ApiError::TaskFailed("the task did not end".to_owned()))
+            Err(ApiError::TaskFailed(msg!("error-task-not-ended")))
         }
     }
 }
@@ -28,8 +29,7 @@ pub(crate) fn settled<T>(
     let outcome = handle.wait();
     match slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
         Some(result) => result,
-        None => done(outcome)
-            .and_then(|_| Err(ApiError::TaskFailed("the task gave no result".to_owned()))),
+        None => done(outcome).and_then(|_| Err(ApiError::TaskFailed(msg!("error-task-no-result")))),
     }
 }
 
@@ -39,7 +39,7 @@ pub(crate) fn taken<T>(handle: &TaskHandle<Mutex<Option<T>>>) -> Result<T, ApiEr
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take()
-        .ok_or_else(|| ApiError::TaskFailed("the task result was taken".to_owned()))
+        .ok_or_else(|| ApiError::TaskFailed(msg!("error-task-result-taken")))
 }
 
 #[cfg(test)]
@@ -56,8 +56,8 @@ mod tests {
             Err(ApiError::Cancelled)
         ));
         assert!(matches!(
-            done::<()>(Outcome::Failed("broken".to_owned())),
-            Err(ApiError::TaskFailed(message)) if message == "broken"
+            done::<()>(Outcome::Failed("broken".into())),
+            Err(ApiError::TaskFailed(message)) if message.english() == "broken"
         ));
         assert!(matches!(
             done::<()>(Outcome::Pending),
@@ -74,8 +74,8 @@ mod tests {
     impl Task for Handing {
         type Output = Mutex<Option<u32>>;
 
-        fn title(&self) -> String {
-            "Hand over".to_owned()
+        fn title(&self) -> tasks::Words {
+            "Hand over".into()
         }
 
         fn kind(&self) -> TaskKind {

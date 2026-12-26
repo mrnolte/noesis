@@ -12,10 +12,8 @@ use tasks::{Task, TaskCtx, TaskError, TaskGroup, TaskKind};
 
 use crate::dto::RevisionDto;
 use crate::error::ApiError;
+use crate::message::{Message, msg};
 use crate::project::{DocumentRecord, Origin, Pending, ProjectState};
-
-/// The label of the change a reload makes.
-pub(crate) const LABEL: &str = "External Change";
 
 /// How to reload.
 #[derive(Clone, Debug, Default)]
@@ -41,6 +39,7 @@ pub(crate) fn previous(
     snapshot: &Snapshot,
     reread: BTreeSet<Utf8PathBuf>,
     keep: BTreeSet<Utf8PathBuf>,
+    held: BTreeSet<Utf8PathBuf>,
     open: BTreeSet<Utf8PathBuf>,
 ) -> resolver::Previous {
     let known = state
@@ -82,6 +81,7 @@ pub(crate) fn previous(
             .collect(),
         reread,
         keep,
+        held,
         open,
     }
 }
@@ -209,7 +209,8 @@ impl Plan {
         };
         for loaded in found.changed {
             let parsed = with_prefixes(loaded.parsed, &loaded.source);
-            match id(&loaded.path) {
+            let before = found.moved.iter().find(|moved| moved.to == loaded.path);
+            match id(before.map_or(&loaded.path, |moved| &moved.from)) {
                 Some(doc)
                     if snapshot
                         .document(doc)
@@ -345,6 +346,18 @@ impl Plan {
         }
     }
 
+    /// Forgets the new places of `docs`, which the writer left as they were ([`holding`]).
+    pub(crate) fn hold(&mut self, docs: &BTreeSet<DocId>) {
+        self.moved.retain(|(moved, _)| !docs.contains(&moved.doc));
+    }
+
+    /// The file of the new document that takes the place of `doc`, which had another format.
+    pub(crate) fn replaced_at(&self, doc: DocId) -> Option<&Utf8Path> {
+        let mut added = self.added.iter();
+        let new = added.find(|new| new.replaces == Some(doc))?;
+        Some(&new.path)
+    }
+
     /// The origin of the renamed document `doc` at its new place.
     pub(crate) fn moved_origin(&self, doc: DocId) -> Option<&Origin> {
         self.moved
@@ -463,7 +476,7 @@ impl Attempt {
                 let (parsed, pending) = (parsed.clone(), *pending);
                 Some(group.submit(
                     Work {
-                        title: format!("Compare {name}"),
+                        title: msg!("task-compare", file = text(name)),
                         kind: TaskKind::Load,
                         work: Box::new(move || Reloaded::new(version, parsed, pending)),
                     },
@@ -532,10 +545,26 @@ pub(crate) fn discarding(
     change
 }
 
+/// `change` without what makes the documents `docs` leave the project: they stay in `snapshot`, with the rights they
+/// have there.
+pub(crate) fn holding(
+    mut change: ExternalChange,
+    snapshot: &Snapshot,
+    docs: &BTreeSet<DocId>,
+) -> ExternalChange {
+    change.removed.retain(|doc| !docs.contains(doc));
+    for moved in change.moved.iter_mut().filter(|m| docs.contains(&m.doc)) {
+        if let Some(document) = snapshot.document(moved.doc) {
+            moved.editable = document.editable();
+        }
+    }
+    change
+}
+
 /// Work that may fail, done as a task of a group: an error ends the task as failed, with its message, and the error
 /// itself goes to whoever waits ([`crate::task::settled`]), as a result would.
 pub(crate) struct Fallible<T> {
-    pub(crate) title: String,
+    pub(crate) title: Message,
     pub(crate) kind: TaskKind,
     pub(crate) work: Box<dyn FnOnce() -> Result<T, ApiError> + Send>,
     pub(crate) slot: Arc<Mutex<Option<Result<T, ApiError>>>>,
@@ -544,8 +573,8 @@ pub(crate) struct Fallible<T> {
 impl<T: Send + 'static> Task for Fallible<T> {
     type Output = ();
 
-    fn title(&self) -> String {
-        self.title.clone()
+    fn title(&self) -> tasks::Words {
+        self.title.clone().into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -556,10 +585,10 @@ impl<T: Send + 'static> Task for Fallible<T> {
         ctx.checkpoint()?;
         ctx.indeterminate();
         let result = (self.work)();
-        let failed = result.as_ref().err().map(ToString::to_string);
+        let failed = result.as_ref().err().map(ApiError::message);
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
         match failed {
-            Some(message) => Err(TaskError::Failed(message)),
+            Some(message) => Err(TaskError::Failed(message.into())),
             None => Ok(()),
         }
     }
@@ -567,7 +596,7 @@ impl<T: Send + 'static> Task for Fallible<T> {
 
 /// Work done as a task of a group: comparing a file read again, saving a document.
 pub(crate) struct Work<T> {
-    pub(crate) title: String,
+    pub(crate) title: Message,
     pub(crate) kind: TaskKind,
     pub(crate) work: Box<dyn FnOnce() -> T + Send>,
 }
@@ -575,8 +604,8 @@ pub(crate) struct Work<T> {
 impl<T: Send + 'static> Task for Work<T> {
     type Output = Mutex<Option<T>>;
 
-    fn title(&self) -> String {
-        self.title.clone()
+    fn title(&self) -> tasks::Words {
+        self.title.clone().into()
     }
 
     fn kind(&self) -> TaskKind {

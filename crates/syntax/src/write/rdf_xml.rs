@@ -31,6 +31,7 @@ use crate::write::serialize_xml::{
     IriStyle, Names, NodeIds, XmlStyle, XmlWriter, attribute, is_pretty_type,
 };
 use crate::write::{FreshLabels, NotWritable, Phase, PrefixChange, TextEdit};
+use crate::write::{Mismatch, NoForm, OnlyPart};
 use crate::xml::{
     Element, RDF, Scope, XmlBlockRef, XmlContext, XmlIndex, parse_element, parse_tag, unescape,
 };
@@ -53,7 +54,7 @@ pub(crate) struct Planned {
 /// The XML index of `tree`, if it can be written: well-formed, with `rdf:RDF` as root.
 fn writable_index(tree: &SyntaxTree) -> Result<&XmlIndex, NotWritable> {
     let Some(index) = tree.xml() else {
-        return Err(NotWritable::Check("not an RDF/XML text".to_owned()));
+        return Err(NotWritable::Check(Mismatch::NotRdfXml));
     };
     if let Some(error) = tree.unreadable() {
         return Err(NotWritable::SyntaxError {
@@ -64,9 +65,7 @@ fn writable_index(tree: &SyntaxTree) -> Result<&XmlIndex, NotWritable> {
         Some(root) if root.rdf && index.end.as_ref().is_some_and(|end| !end.is_empty()) => {
             Ok(index)
         }
-        _ => Err(NotWritable::NoForm(
-            "the document has no rdf:RDF element with content".to_owned(),
-        )),
+        _ => Err(NotWritable::NoForm(NoForm::NoRdfElement)),
     }
 }
 
@@ -226,9 +225,8 @@ pub(crate) fn plan(
                 line: text.line_number(block.range.start),
             })?;
         let Some(subject) = index.subjects.get(&b).cloned() else {
-            return Err(NotWritable::Partial(format!(
-                "node element in line {}",
-                text.line_number(block.range.start)
+            return Err(NotWritable::Partial(OnlyPart::Line(
+                text.line_number(block.range.start),
             )));
         };
         // New text inside the node element is written for the namespaces, base and language its attributes put in
@@ -436,7 +434,7 @@ fn declare(
     prefixes: &[(String, String)],
 ) -> Result<TextEdit, NotWritable> {
     let Some(root) = &xml.root else {
-        return Err(NotWritable::NoForm("no root element".to_owned()));
+        return Err(NotWritable::NoForm(NoForm::NoRdfElement));
     };
     let text = &text.window(root.tag.clone());
     let attrs = &root.attrs;
@@ -1135,10 +1133,7 @@ enum Fate {
 
 impl Rewriter<'_> {
     fn partial(&self, element: &Element) -> NotWritable {
-        NotWritable::Partial(format!(
-            "node element in line {}",
-            self.text.line_number(element.range.start)
-        ))
+        NotWritable::Partial(OnlyPart::Line(self.text.line_number(element.range.start)))
     }
 
     /// The new text of node element `b` without the triples to delete and with `adds`; `None` if nothing of it
@@ -1466,7 +1461,7 @@ pub(crate) fn plan_prefixes(
     let text = tree.text();
     let xml = writable_index(tree)?;
     let Some(root) = &xml.root else {
-        return Err(NotWritable::NoForm("no root element".to_owned()));
+        return Err(NotWritable::NoForm(NoForm::NoRdfElement));
     };
     let root_tag = text.window(root.tag.clone());
     let declarations: Vec<(String, usize)> = root

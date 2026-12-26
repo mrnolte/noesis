@@ -16,6 +16,7 @@ import SidePopup from "./SidePopup.svelte";
 import { cleanUp, mountTest, uiSettingsOf } from "../../test/helpers";
 import { reactive } from "../../test/state.svelte";
 import { uiSettings } from "../settings.svelte";
+import { foreign } from "../i18n/i18n.svelte";
 
 /** The user's settings of these tests, with times of their own. */
 const OPEN_DELAY = 300;
@@ -31,7 +32,7 @@ function reference(iri: string, name: string): ReferenceView {
     partial: false,
     iri,
     name,
-    shown: { text: name, source: "", ambiguous: null },
+    shown: { text: name, source: foreign(""), ambiguous: null },
     kinds: ["Class"],
     declared_in: null,
     editable: false,

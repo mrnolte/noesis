@@ -33,6 +33,7 @@ vi.mock("./api/bindings", () => ({
 
 afterEach(() => {
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.motion;
   uiSettings.current = null;
   vi.clearAllMocks();
 });
@@ -62,6 +63,26 @@ describe("following the user's settings", () => {
     await first;
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(uiSettings.current).toEqual(kept);
+  });
+
+  it("the_page_names_its_language", async () => {
+    const { first } = followUiSettings();
+    await listening();
+    shell.answer?.(uiSettingsOf({ language: "German" }));
+    await first;
+    expect(document.documentElement.lang).toBe("de");
+    shell.heard?.({ payload: uiSettingsOf({ language: "English" }) });
+    expect(document.documentElement.lang).toBe("en");
+  });
+
+  it("the_page_moves_only_while_animations_are_on", async () => {
+    const { first } = followUiSettings();
+    await listening();
+    shell.answer?.(uiSettingsOf({ animations: false }));
+    await first;
+    expect(document.documentElement.dataset.motion).toBe("off");
+    shell.heard?.({ payload: uiSettingsOf({ animations: true }) });
+    expect(document.documentElement.dataset.motion).toBeUndefined();
   });
 
   it("an_answer_after_stopping_does_nothing", async () => {

@@ -3,6 +3,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ProjectInfo, SaveReport } from "../api/bindings";
 import { type TabTarget, Workspace } from "./workspace.svelte";
+import { foreign } from "../i18n/i18n.svelte";
 
 const workspaces: Workspace[] = [];
 
@@ -19,7 +20,7 @@ const project: ProjectInfo = {
   revision: 1,
   current: 0,
   has_settings: true,
-  documents: [{ id: 0, path: shownAt("/a/a.ttl"), key: "a.ttl", name: "a", format: "Turtle", origin: { type: "Project" } }],
+  documents: [{ id: 0, path: shownAt("/a/a.ttl"), key: "a.ttl", name: "a", format: "Turtle", keeps_text: true, origin: { type: "Project" } }],
 };
 
 function opened(): Workspace {
@@ -91,7 +92,7 @@ describe("project session", () => {
     const ended = w.session;
     const saving = ended.saving.saveAll();
     await w.close();
-    report.resolve({ saved: [], failed: [{ doc: 0, code: "ExternallyChanged", message: "changed" }] } as unknown as SaveReport);
+    report.resolve({ saved: [], failed: [{ doc: 0, code: "ExternallyChanged", message: foreign("changed") }] } as unknown as SaveReport);
     await saving;
     expect(ended.saving.dialog).toBeNull();
     expect(ended.externallyChanged).toEqual([]);

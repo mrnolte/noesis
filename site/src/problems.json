@@ -1,0 +1,123 @@
+[
+  {
+    "items": [
+      "problems/syntax-parse-error",
+      "problems/syntax-duplicate-statement"
+    ],
+    "label": "Syntax"
+  },
+  {
+    "items": [
+      "problems/import-unresolved",
+      "problems/import-unused"
+    ],
+    "label": "Imports"
+  },
+  {
+    "items": [
+      "problems/prefix-unused",
+      "problems/prefix-duplicate-namespace",
+      "problems/prefix-from-unresolved-import"
+    ],
+    "label": "Prefixes"
+  },
+  {
+    "items": [
+      "problems/literal-no-language",
+      "problems/label-missing-language"
+    ],
+    "label": "Literals"
+  },
+  {
+    "items": [
+      "problems/owl-undeclared-entity",
+      "problems/owl-deprecated-usage",
+      "problems/owl-punning"
+    ],
+    "label": "Entities"
+  },
+  {
+    "items": [
+      "problems/meta-version-mismatch",
+      "problems/meta-no-license",
+      "problems/annotation-missing-label",
+      "problems/annotation-missing-comment"
+    ],
+    "label": "Metadata"
+  },
+  {
+    "items": [
+      "problems/catalog-target-missing",
+      "problems/catalog-rewrite-target-missing",
+      "problems/catalog-no-local-copy",
+      "problems/catalog-shadowed"
+    ],
+    "label": "Catalogs"
+  },
+  {
+    "items": [
+      "problems/project-duplicate-ontology-iri",
+      "problems/project-duplicate-version-iri",
+      "problems/project-catalog-duplicate",
+      "problems/project-catalog-repeated",
+      "problems/project-catalog-conflict",
+      "problems/project-catalog-iri-mismatch",
+      "problems/project-import-cycle",
+      "problems/project-missing-ontology-iri",
+      "problems/project-unreadable",
+      "problems/settings-invalid",
+      "problems/settings-unknown",
+      "problems/project-duplicate-annotation",
+      "problems/project-functional-annotation"
+    ],
+    "label": "Project"
+  },
+  {
+    "items": [
+      "problems/command-invalid",
+      "problems/command-read-only",
+      "problems/command-conflict"
+    ],
+    "label": "Commands"
+  },
+  {
+    "items": [
+      "problems/modeling-synonym-classes",
+      "problems/modeling-is-relationship",
+      "problems/modeling-unconnected",
+      "problems/modeling-wrong-inverse",
+      "problems/modeling-class-cycle",
+      "problems/modeling-merged-concepts",
+      "problems/modeling-missing-disjointness",
+      "problems/modeling-missing-domain-range",
+      "problems/modeling-equivalent-properties-missing",
+      "problems/modeling-missing-inverse",
+      "problems/modeling-multiple-domains",
+      "problems/modeling-misused-annotation",
+      "problems/modeling-miscellaneous-class",
+      "problems/modeling-naming-convention",
+      "problems/modeling-recursive-definition",
+      "problems/modeling-self-inverse",
+      "problems/modeling-inverse-of-symmetric",
+      "problems/modeling-wrong-equivalent-properties",
+      "problems/modeling-wrong-symmetric",
+      "problems/modeling-wrong-transitive",
+      "problems/modeling-equivalent-classes-missing",
+      "problems/modeling-same-label",
+      "problems/modeling-single-property-chain",
+      "problems/modeling-iri-file-extension",
+      "problems/modeling-not-on-web",
+      "problems/modeling-namespace-hijacking"
+    ],
+    "label": "Modeling (OOPS!)"
+  },
+  {
+    "items": [
+      "problems/project-profile-exceeded",
+      "problems/owl-profile-violation",
+      "problems/project-target-unusable",
+      "problems/project-language-check-failed"
+    ],
+    "label": "Language"
+  }
+]

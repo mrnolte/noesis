@@ -1,8 +1,8 @@
 // The actions of the trees of the tool windows (Entities, Project) and of the ⋮ menu of every tool window. A tree
 // hands over its selection as a context (`TreeContext`): what opens, what goes, which file or entities it is.
 
-import type { EntityKindDto } from "../api/bindings";
-import { KINDS, belowLabel } from "../kinds";
+import type { EntityKindDto, Message } from "../api/bindings";
+import { hasBelow } from "../kinds";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
 import { MODES, SLOTS, type ToolId, type ToolLayout } from "../tools/layout.svelte";
@@ -11,20 +11,15 @@ import * as files from "./file";
 import { type MenuLayout, layoutActions } from "./menus";
 import * as tab from "./tab";
 import type { ShowsContext } from "./tab";
+import { msg, oneOf, worded } from "../i18n/i18n.svelte";
 
-/** Selected rows an action takes all at once: how many, what they are (in the plural), and what it does. */
+/** Selected rows an action takes all at once: how many, what they are, and what it does. */
 export interface Batch {
   count: number;
-  /** `Entities`, `Files`. */
-  noun: string;
+  noun: "entity" | "file";
   /** Why it cannot, where it cannot. */
-  blocked?: string;
+  blocked?: Message;
   run(): void;
-}
-
-/** `verb` with the count and the noun of `batch`; for one row the verb alone. */
-function counted(verb: string, batch: Batch, suffix = ""): string {
-  return batch.count === 1 ? `${verb}${suffix}` : `${verb} ${batch.count} ${batch.noun}${suffix}`;
 }
 
 /** An entity below which New Subclass (or Subproperty) makes one. */
@@ -43,11 +38,11 @@ export interface BelowContext {
 /** New Subclass… or New Subproperty… below an entity: in a tree, at a reference and at the IRI of an entity view. */
 export const newBelow = defineAction<BelowContext>({
   id: "entity.newBelow",
-  name: "New Subclass or Subproperty…",
-  title: (c) => (c.below && belowLabel(c.below.kind)) || "New Subclass or Subproperty…",
-  group: "File",
+  name: msg("action-new-below"),
+  title: (c) => (c.below ? msg("kind-new-below-asking", { kind: oneOf(c.below.kind) }) : msg("action-new-below")),
+  group: msg("menu-file"),
   scope: "app",
-  shown: (c) => c.below !== null && belowLabel(c.below.kind) !== null,
+  shown: (c) => c.below !== null && hasBelow(c.below.kind),
   run: (c) => {
     if (c.below) c.ws.requestNewEntity({ type: "below", kind: c.below.kind, parent: c.below.iri, name: c.below.name });
   },
@@ -60,8 +55,8 @@ export interface OpenRightContext {
 
 export const openToTheRight = defineAction<OpenRightContext>({
   id: "entity.openRight",
-  name: "Open to the Right",
-  group: "Navigate",
+  name: msg("action-open-right"),
+  group: msg("menu-navigate"),
   scope: "app",
   shown: (c) => c.openRight !== null,
   run: (c) => c.openRight?.(),
@@ -79,9 +74,9 @@ export interface TreeContext extends ShowsContext, BelowContext, OpenRightContex
 
 export const open = defineAction<TreeContext>({
   id: "tree.open",
-  name: "Open",
-  title: (c) => (c.opening ? counted("Open", c.opening) : "Open"),
-  group: "Navigate",
+  name: msg("action-open"),
+  title: (c) => (c.opening ? msg("action-open-count", { count: c.opening.count, noun: oneOf(c.opening.noun) }) : msg("action-open")),
+  group: msg("menu-navigate"),
   scope: "tree",
   shown: (c) => c.opening !== null,
   enabled: (c) => c.opening?.blocked ?? true,
@@ -92,9 +87,9 @@ export const open = defineAction<TreeContext>({
  *  ontology of a document. */
 export const copyIris = defineAction<TreeContext>({
   id: "tree.copyIris",
-  name: "Copy IRI",
-  title: (c) => ((c.iris?.length ?? 0) > 1 ? `Copy ${c.iris?.length} IRIs` : "Copy IRI"),
-  group: "Editor",
+  name: msg("action-copy-iri"),
+  title: (c) => (c.iris && c.iris.length > 1 ? msg("action-copy-iris", { count: c.iris.length }) : msg("action-copy-iri")),
+  group: msg("menu-editor"),
   scope: "tree",
   shown: (c) => (c.iris?.length ?? 0) > 0,
   run: (c) => void c.ws.copyText((c.iris ?? []).join("\n")),
@@ -102,9 +97,9 @@ export const copyIris = defineAction<TreeContext>({
 
 export const remove = defineAction<TreeContext>({
   id: "tree.delete",
-  name: "Delete…",
-  title: (c) => (c.deleting ? counted("Delete", c.deleting, "…") : "Delete…"),
-  group: "Editor",
+  name: msg("action-delete-asking"),
+  title: (c) => (c.deleting ? msg("action-delete-count", { count: c.deleting.count, noun: oneOf(c.deleting.noun) }) : msg("action-delete-asking")),
+  group: msg("menu-editor"),
   keys: ["Delete"],
   scope: "tree",
   inText: "skip",
@@ -121,9 +116,9 @@ export interface KindContext {
 
 export const newOfKind = defineAction<KindContext>({
   id: "entity.newOfKind",
-  name: "New Entity of a Kind…",
-  title: (c) => `New ${KINDS[c.kind].name}…`,
-  group: "File",
+  name: msg("action-new-of-kind"),
+  title: (c) => msg("kind-new-asking", { kind: oneOf(c.kind) }),
+  group: msg("menu-file"),
   scope: "tree",
   run: (c) => c.ws.requestNewEntity({ type: "kind", kind: c.kind }),
 });
@@ -157,13 +152,13 @@ export interface ToolContext {
 
 export const viewMode = defineAction<ToolContext>({
   id: "tool.viewMode",
-  name: "View Mode",
-  group: "Tool Windows",
+  name: msg("action-view-mode"),
+  group: msg("menu-tool-windows"),
   scope: "tool",
   items: (c) =>
     MODES.map(([mode, label]): MenuEntry => ({
       kind: "item",
-      label,
+      label: worded(label),
       checked: c.layout.tools[c.id].mode === mode ? "●" : "",
       run: () => c.layout.setMode(c.id, mode),
     })),
@@ -171,14 +166,14 @@ export const viewMode = defineAction<ToolContext>({
 
 export const moveTo = defineAction<ToolContext>({
   id: "tool.moveTo",
-  name: "Move To",
-  group: "Tool Windows",
+  name: msg("action-move-to"),
+  group: msg("menu-tool-windows"),
   scope: "tool",
   items: (c) => {
     const placed = c.layout.tools[c.id];
     return SLOTS.map(([slot, label]): MenuEntry => ({
       kind: "item",
-      label,
+      label: worded(label),
       checked: placed.slot === slot && placed.mode !== "float" && placed.mode !== "window" ? "●" : "",
       run: () => c.layout.moveTo(c.id, slot),
     }));
@@ -187,8 +182,8 @@ export const moveTo = defineAction<ToolContext>({
 
 export const hide = defineAction<ToolContext>({
   id: "tool.hide",
-  name: "Hide",
-  group: "Tool Windows",
+  name: msg("action-hide"),
+  group: msg("menu-tool-windows"),
   keys: ["Shift+Escape"],
   scope: "tool",
   run: (c) => c.layout.hide(c.id),
@@ -197,7 +192,7 @@ export const hide = defineAction<ToolContext>({
 /** The ⋮ menu of a tool window, after its own entries. */
 export const TOOL_MENU: MenuLayout<ToolContext> = {
   keys: ["tool"],
-  items: [{ inline: viewMode, heading: "View Mode" }, "-", { inline: moveTo, heading: "Move To" }, "-", hide],
+  items: [{ inline: viewMode, heading: msg("action-view-mode") }, "-", { inline: moveTo, heading: msg("action-move-to") }, "-", hide],
 };
 
 /** The actions of `layouts` whose keys work in `scope`. */

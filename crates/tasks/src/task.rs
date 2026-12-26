@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::context::TaskCtx;
+use crate::words::Words;
 
 /// Background work run by the [`TaskManager`](crate::TaskManager).
 ///
@@ -13,7 +14,7 @@ pub trait Task: Send + 'static {
     type Output: Send + Sync + 'static;
 
     /// Title shown to the user, e.g. "Classify acme-mfg".
-    fn title(&self) -> String;
+    fn title(&self) -> Words;
 
     /// Kind of the task; gives its default priority, cancellability and pool.
     fn kind(&self) -> TaskKind;
@@ -139,5 +140,5 @@ pub enum TaskError {
     Cancelled,
     /// The task failed with this message.
     #[error("task failed: {0}")]
-    Failed(String),
+    Failed(Words),
 }

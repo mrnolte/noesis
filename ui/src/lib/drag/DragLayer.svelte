@@ -93,9 +93,4 @@
     font-size: var(--size-small);
     font-weight: 600;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .preview {
-      transition: none;
-    }
-  }
 </style>

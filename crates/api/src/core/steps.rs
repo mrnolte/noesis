@@ -28,12 +28,20 @@ impl Core {
 
     /// Undoes the latest step; without one, the answer has no effect and names the current revision.
     pub fn undo(&self) -> Result<AppliedDto, ApiError> {
-        self.history_step(Side::Undo)
+        self.moved_through(Side::Undo)
     }
 
     /// Redoes the latest undone step, with the same ids.
     pub fn redo(&self) -> Result<AppliedDto, ApiError> {
-        self.history_step(Side::Redo)
+        self.moved_through(Side::Redo)
+    }
+
+    /// [`history_step`](Core::history_step); then the documents nothing keeps any more go
+    /// ([`let_go`](Core::let_go)), also without an effect: steps may have been dropped on the way.
+    fn moved_through(&self, side: Side) -> Result<AppliedDto, ApiError> {
+        let result = self.history_step(side);
+        self.let_go();
+        result
     }
 
     /// Undoes or redoes the latest step. A step on files is reserved, does its work on the files, and the writer
@@ -55,10 +63,20 @@ impl Core {
         let session = Arc::clone(&state.session);
         drop(state);
         let _one = session.history_turn();
+        // It may have waited while another project opened, whose steps are not meant.
+        self.still_open(&session)?;
+        let before = self.inner.snapshots.latest();
         let reserve = || self.request(|reply| Request::ReserveExternal { side, reply });
         let (token, label) = match reserve()? {
             Some(reserved) => reserved,
             None => match plain()? {
+                (Ok(Some(applied)), revision) => {
+                    let bases = applied.changed.saved.clone();
+                    let renamed = self.renamed_by(&applied, &before);
+                    let answer = self.step(Some(applied), revision);
+                    self.files_against_bases(&session, &bases);
+                    return answer.map(|answer| AppliedDto { renamed, ..answer });
+                }
                 // Nothing applied: the steps dropped on the way may have left a step on files on top.
                 (Ok(None), revision) => match reserve()? {
                     Some(reserved) => reserved,
@@ -81,9 +99,44 @@ impl Core {
         reservation.end(done.is_ok())?;
         self.after_files(&session, &done?)?;
         Ok(AppliedDto {
-            label: reservation.label.clone(),
+            label: Some((&reservation.label).into()),
             ..AppliedDto::none(self.inner.snapshots.latest().revision())
         })
+    }
+
+    /// What the step `applied` right after `before` gave another name; nothing if other changes came before or after it,
+    /// which cannot be told from it.
+    fn renamed_by(&self, applied: &Applied, before: &model::Snapshot) -> Vec<crate::edit::Renamed> {
+        let after = self.inner.snapshots.latest();
+        let alone = before.revision().raw() + 1 == applied.revision.raw()
+            && after.revision() == applied.revision;
+        if alone {
+            crate::edit::renamed_between(before, &after, &applied.changed.replaced)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Undoing or redoing a merge gave `docs` another base: whether their files hold it is seen now, not when the
+    /// next save finds out. After an undo the file is to be decided about again; after a redo no longer.
+    fn files_against_bases(&self, session: &Arc<Session>, docs: &BTreeSet<DocId>) {
+        if docs.is_empty() {
+            return;
+        }
+        let Ok(state) = self.project() else { return };
+        if !Arc::ptr_eq(&state.session, session) {
+            return;
+        }
+        let again = self.report_external(&state, docs, BTreeMap::new());
+        drop(state);
+        if again.is_empty() {
+            return;
+        }
+        let paths: Vec<Utf8PathBuf> = again.into_values().collect();
+        if let Err(err) = self.reload(&paths, &ReloadOptions::default()) {
+            // The step is done; the watcher or the next save finds the files.
+            tracing::warn!(%err, "cannot read the files after a merge was undone or redone");
+        }
     }
 
     /// Applies the transaction that was refused for missing declarations under `token`, with the declarations
@@ -204,7 +257,7 @@ impl Core {
                     let token = self.keep(Waiting::read_back(tx, shown))?;
                     // Without a place to offer it, nobody can decide: the change does not wait.
                     if !refused.offer(crate::diagnostic::QuickFix::new(
-                        crate::diagnostic::RichText::new().text("Keep What RDF Reads"),
+                        crate::message::msg!("fix-keep-what-rdf-reads"),
                         crate::diagnostic::QuickFixKind::AcceptReadBack { token },
                     )) {
                         self.discard_declarations(token);
@@ -214,6 +267,7 @@ impl Core {
             }
         };
         self.applied(&applied);
+        self.let_go();
         Ok(AppliedDto::of(&applied))
     }
 
@@ -288,14 +342,21 @@ impl Core {
         doc: DocId,
         edits: Vec<syntax::TextEdit>,
         imports: Vec<Arc<ParsedOntology>>,
-    ) -> Result<Result<PlannedInput, String>, ApiError> {
+    ) -> Result<Result<PlannedInput, Message>, ApiError> {
         let name = crate::names::doc_label(&snapshot, doc);
         let handle = self.inner.tasks.submit(Planning {
-            title: format!("Read Input in {name}"),
+            title: msg!("task-read-input", file = text(name)),
             work: Box::new(move || {
                 let imports: Vec<&ParsedOntology> = imports.iter().map(|p| &**p).collect();
-                commands::plan_input_planned(&snapshot, &sources, doc, edits, &imports, "Typing")
-                    .map_err(|err| err.to_string())
+                commands::plan_input_planned(
+                    &snapshot,
+                    &sources,
+                    doc,
+                    edits,
+                    &imports,
+                    msg!("undo-typing"),
+                )
+                .map_err(|err| crate::refusal::input(&err))
             }),
         });
         // The planning read the input and found it wrong: an answer. The task failing or stopping is none.
@@ -330,6 +391,7 @@ impl Core {
         )))
     }
 
+    /// The answer to an undo or a redo that `applied` something or nothing, at `revision`.
     pub(super) fn step(
         &self,
         applied: Option<Applied>,
@@ -351,7 +413,7 @@ struct Reservation<'a> {
     core: &'a Core,
     side: Side,
     token: u64,
-    label: String,
+    label: commands::Label,
     ended: bool,
 }
 
@@ -378,15 +440,15 @@ impl Drop for Reservation<'_> {
 
 /// Planning input as a task.
 struct Planning {
-    title: String,
-    work: Box<dyn FnOnce() -> Result<PlannedInput, String> + Send>,
+    title: Message,
+    work: Box<dyn FnOnce() -> Result<PlannedInput, Message> + Send>,
 }
 
 impl Task for Planning {
-    type Output = Mutex<Option<Result<PlannedInput, String>>>;
+    type Output = Mutex<Option<Result<PlannedInput, Message>>>;
 
-    fn title(&self) -> String {
-        self.title.clone()
+    fn title(&self) -> tasks::Words {
+        self.title.clone().into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -409,7 +471,7 @@ static NEXT_PENDING: AtomicU64 = AtomicU64::new(1);
 
 /// The answer when the change a decision is for no longer waits.
 fn gone() -> ApiError {
-    ApiError::Invalid("The change waiting for a decision is gone".into())
+    ApiError::Invalid(msg!("error-decision-gone"))
 }
 
 /// A transaction the writer refused, kept until the user decides about it. One waits at a time, in the session of the

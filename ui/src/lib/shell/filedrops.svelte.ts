@@ -1,15 +1,7 @@
 // Native file drops use the core's path classification, never filename extensions.
 // Project-tool drops copy into the pointed folder; editor drops open tabs or ask how to handle external ontologies.
 
-import {
-  commands,
-  type AddedFile,
-  type AddSource,
-  type CopyPolicy,
-  type ExternalDrop,
-  type PathInfo,
-  type SkipReason,
-} from "../api/bindings";
+import { type AddedFile, type AddSource, commands, type CopyPolicy, type ExternalDrop, type Message, type PathInfo, type SkipReason } from "../api/bindings";
 import { call } from "../api/core";
 import { dragging, type Point } from "../drag/drag.svelte";
 import { icons } from "../icons";
@@ -18,6 +10,7 @@ import { fileName, parentOf } from "../paths";
 import type { ProjectSession } from "./session.svelte";
 import type { TabDrop } from "./tabdrop";
 import type { TabTarget, Workspace } from "./workspace.svelte";
+import { msg, t } from "../i18n/i18n.svelte";
 
 /** How long a copied ontology may take until the watcher loaded it; then it opens as text. */
 const LOAD_WAIT_MS = 15000;
@@ -115,7 +108,7 @@ export class FileDrops {
       this.clearPreview();
       return;
     }
-    const title = this.names.length > 1 ? `${this.names.length} Files` : (this.names[0] ?? "");
+    const title = this.names.length > 1 ? t("files-count", { count: this.names.length }) : (this.names[0] ?? "");
     dragging.item = { title, icon: icons.fileText };
     dragging.x = point.x;
     dragging.y = point.y;
@@ -197,15 +190,17 @@ export class FileDrops {
     if (!this.alive()) return [];
     const skipped = added.flatMap((a) => a.skipped);
     if (skipped.length > 0) {
-      const why: Record<SkipReason, string> = {
-        FolderLink: "Link to a Folder",
-        Unreadable: "Unreadable",
-        TargetExists: "Already There",
-        TargetChanged: "Changed Meanwhile",
-        LinkedTarget: "Behind a Link",
+      const why: Record<SkipReason, Message> = {
+        FolderLink: msg("drop-link"),
+        Unreadable: msg("drop-unreadable"),
+        TargetExists: msg("drop-there"),
+        TargetChanged: msg("drop-changed"),
+        LinkedTarget: msg("drop-behind-link"),
       };
-      const list = skipped.map((s) => `${fileName(s.path)} (${why[s.reason]})`).join(", ");
-      this.ws.notify({ kind: "warning", text: `Not Copied: ${list}` });
+      const files = skipped
+        .map((s) => ({ file: fileName(s.path), why: why[s.reason] }))
+        .reduce<Message | null>((files, one) => (files ? msg("drop-file-next", { files, ...one }) : msg("drop-file-why", one)), null);
+      this.ws.notify({ kind: "warning", text: msg("drop-not-copied", { files: files ?? "" }) });
     }
     return added;
   }

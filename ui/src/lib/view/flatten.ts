@@ -1,13 +1,14 @@
 // Flattens a view for virtualization and keyboard navigation. Collapsed content is omitted; group segments
 // are cached by group identity and folding stamps so local patches and folds rebuild only affected segments.
 
-import type { NestedAnnotation, Row } from "../api/bindings";
-import { axiomKey, typeColumn, type Arranged, type Entry, type VGroup } from "./model";
+import type { Message, NestedAnnotation, Row } from "../api/bindings";
+import { msg, sameMessage } from "../i18n/i18n.svelte";
+import { axiomKey, rowsOf, typeColumn, type Arranged, type Entry, type VGroup } from "./model";
 import { isTable } from "./tables.svelte";
 
 export type Item =
   | { type: "head"; key: string }
-  | { type: "section"; key: string; id: string; title: string; count: number | null; open: boolean; foldable: boolean }
+  | { type: "section"; key: string; id: string; title: Message; count: number | null; open: boolean; foldable: boolean }
   | { type: "group"; key: string; group: VGroup; count: number | null; open: boolean; foldable: boolean }
   /** The header row of a table. */
   | { type: "thead"; key: string; group: VGroup }
@@ -15,7 +16,8 @@ export type Item =
   | { type: "entry"; key: string; entry: Entry; group: VGroup }
   | { type: "nested"; key: string; row: Row; annotation: NestedAnnotation; depth: number; group: VGroup }
   | { type: "add"; key: string; group: VGroup }
-  | { type: "addNested"; key: string; row: Row; path: number[]; depth: number; group: VGroup }
+  /** The row to add an annotation to `to`, or to the axiom itself. */
+  | { type: "addNested"; key: string; row: Row; to: NestedAnnotation | null; depth: number; group: VGroup }
   | { type: "empty"; key: string; group: VGroup }
   /** The room after the content of an open section before the next one: part of the section, so
    *  it folds with it and stays when one of its groups folds. */
@@ -104,15 +106,144 @@ export function entryKey(entry: Entry): string {
   }
 }
 
-/** The axiom (`doc:key`) of the row an item key or field key belongs to: rows, imports, nested annotations. */
+/** The axiom (`doc:key`) of the row an item key or field key belongs to: rows, imports, nested annotations, the row to
+ *  add one. */
 export function axiomOfKey(key: string | null): string | null {
-  const match = key === null ? null : /^(?:r|i|n):(\d+:\d+)/.exec(key);
+  const match = key === null ? null : /^(?:an:)?(?:r|i|n):(\d+:\d+)/.exec(key);
   return match ? match[1] : null;
 }
 
-/** The key of a nested annotation of `row` at `path`. */
-export function nestedKey(row: Row, path: number[]): string {
-  return `n:${axiomKey(row.id)}:${path.join(".")}`;
+/** The row of the axiom `axiom` (`doc:key`) in `view`, which may be a placeholder. */
+export function rowOf(view: Arranged, axiom: string): Row | undefined {
+  for (const section of view.sections)
+    for (const group of section.groups)
+      for (const entry of group.entries) {
+        const row = rowsOf(entry).find((row) => axiomKey(row.id) === axiom);
+        if (row) return row;
+      }
+  return undefined;
+}
+
+// Which annotation each one is, where it is not the one with its mark (`FieldEdits.identity`).
+const identities = new WeakMap<NestedAnnotation, string>();
+
+/** Says which annotation each of `row` is, before the view with it shows: `identity` of its mark. */
+export function identify(row: Row, identity: (mark: string) => string) {
+  const visit = (list: NestedAnnotation[]) => {
+    for (const one of list) {
+      const known = identity(one.mark);
+      if (known !== one.mark) identities.set(one, known);
+      visit(one.annotations);
+    }
+  };
+  visit(row.annotations);
+}
+
+/** The key of an item of a nested annotation, or of one to add to it, with `change` of which annotation it is; other
+ *  keys stay. */
+export function withIdentity(key: string, change: (axiom: string, identity: string) => string): string {
+  return key.replace(/^((?:an:)?n:(\d+:\d+):)(.+)$/, (_all, start: string, axiom: string, identity: string) => start + change(axiom, identity));
+}
+
+/** The annotation with the mark `mark` in `list` or inside one of it. */
+export function marked(list: NestedAnnotation[], mark: string): NestedAnnotation | null {
+  for (const one of list) {
+    const found = one.mark === mark ? one : marked(one.annotations, mark);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The annotation of `row` the item `key` is of: a nested one, or one to add an annotation to. */
+function annotationOf(row: Row, key: string): NestedAnnotation | null {
+  const own = key.replace(/^an:/, "");
+  const visit = (list: NestedAnnotation[]): NestedAnnotation | null => {
+    for (const one of list) {
+      const found = nestedKey(row, one) === own ? one : visit(one.annotations);
+      if (found) return found;
+    }
+    return null;
+  };
+  return visit(row.annotations);
+}
+
+/** Whether the item `key` is of an annotation of an axiom. */
+const ofAnnotation = (key: string): boolean => /^(?:an:)?n:/.test(key);
+
+/** Whether `view` has what the item `key` with a field is of: the axiom and, wherever it stands now, the annotation of
+ *  it; the prefix, the IRIs of the ontology, or the group a row is added to. */
+export function holds(view: Arranged, key: string): boolean {
+  const axiom = axiomOfKey(key);
+  if (axiom !== null) {
+    const row = rowOf(view, axiom);
+    return row !== undefined && (!ofAnnotation(key) || annotationOf(row, key) !== null);
+  }
+  const groups = view.sections.flatMap((section) => section.groups);
+  if (key.startsWith("a:")) return groups.some((group) => key === `a:${group.id}` && group.add !== null);
+  return groups.some((group) => group.entries.some((entry) => entryKey(entry) === key));
+}
+
+/** `list` with the annotation with the mark `mark` at the place `path`, below `at`; the others keep their order. */
+function placed(list: NestedAnnotation[], path: number[], mark: string, at: number[]): NestedAnnotation[] {
+  const [here, ...below] = path;
+  const has = (one: NestedAnnotation) => marked([one], mark) !== null;
+  const held = here === undefined ? undefined : list.find(has);
+  const others = list.filter((one) => one !== held);
+  const all = others.map((one, i) => [one, held !== undefined && i >= here ? i + 1 : i] as const);
+  if (held !== undefined) all.splice(Math.min(here, all.length), 0, [held, here]);
+  return all.map(([one, i]) => {
+    const own = [...at, i];
+    const copy = { ...one, path: own, annotations: placed(one.annotations, one === held ? below : [], mark, own) };
+    const identity = identities.get(one);
+    if (identity !== undefined) identities.set(copy, identity);
+    return copy;
+  });
+}
+
+/** An item of a nested annotation (or of one to add) with an open field, as it was when the field opened. */
+export interface Opened {
+  item: Extract<Item, { type: "nested" | "addNested" }>;
+  /** How many items after that of its axiom. */
+  at: number;
+}
+
+/** The item `key` of `items`, if it is of an annotation of an axiom. */
+export function opened(items: Item[], key: string): Opened | null {
+  if (!ofAnnotation(key)) return null;
+  const at = items.findIndex((it) => it.key === key);
+  const item = items[at];
+  if (item === undefined || (item.type !== "nested" && item.type !== "addNested")) return null;
+  const from = items.findLastIndex((it, i) => i < at && it.type === "entry");
+  return { item, at: at - from };
+}
+
+/** `items` with that of the open field `field` where it was when the field opened: a change of the axiom can move its
+ *  annotation, and the field would jump away from the user. One whose annotation is no more stays until the field
+ *  closes, which says so. */
+export function keepPlace(items: Item[], { item, at }: Opened, state: Folding): Item[] {
+  const axiom = axiomKey(item.row.id);
+  const start = items.findIndex((it) => it.type === "entry" && it.entry.type === "row" && axiomKey(it.entry.row.id) === axiom);
+  const first = items[start];
+  if (first?.type !== "entry" || first.entry.type !== "row") return items;
+  const { row } = first.entry;
+  const isNested = (it: Item) => (it.type === "nested" || it.type === "addNested") && axiomKey(it.row.id) === axiom;
+  let end = start + 1;
+  while (end < items.length && isNested(items[end])) end++;
+  const now = annotationOf(row, item.key);
+  if (now === null) {
+    const place = Math.min(start + at, end);
+    return [...items.slice(0, place), { ...item, row, group: first.group }, ...items.slice(place)];
+  }
+  const { path } = (item.type === "nested" ? item.annotation : item.to) ?? now;
+  if (now.path.join() === path.join() || !items.slice(start, end).some((it) => it.key === item.key)) return items;
+  const own: Item[] = [];
+  nested(own, row, placed(row.annotations, path, now.mark, []), 1, state, entryKey(first.entry), first.group);
+  return [...items.slice(0, start + 1), ...own, ...items.slice(end)];
+}
+
+/** The key of the nested annotation `annotation` of `row`. */
+export function nestedKey(row: Row, annotation: NestedAnnotation): string {
+  return `n:${axiomKey(row.id)}:${identities.get(annotation) ?? annotation.mark}`;
 }
 
 function nested(
@@ -123,17 +254,17 @@ function nested(
   state: Folding,
   parent: string,
   group: VGroup,
+  to: NestedAnnotation | null = null,
 ) {
   // The add row first, as in a group.
   if (state.addingNested.has(parent) && depth <= 3) {
-    const path = parent.startsWith("n:") ? parent.split(":")[3].split(".").map(Number) : [];
-    out.push({ type: "addNested", key: `an:${parent}`, row, path, depth, group });
+    out.push({ type: "addNested", key: `an:${parent}`, row, to, depth, group });
   }
   for (const annotation of list) {
-    const key = nestedKey(row, annotation.path);
+    const key = nestedKey(row, annotation);
     out.push({ type: "nested", key, row, annotation, depth, group });
     if (state.expanded.has(key) || state.addingNested.has(key)) {
-      nested(out, row, annotation.annotations, depth + 1, state, key, group);
+      nested(out, row, annotation.annotations, depth + 1, state, key, group, annotation);
     }
   }
 }
@@ -165,7 +296,7 @@ const items = new WeakMap<Entry, Item>();
 
 /** Whether a row shows the same of group `a` as of group `b`. */
 function sameLook(a: VGroup, b: VGroup): boolean {
-  return a.id === b.id && a.title === b.title && a.add === b.add && a.bare === b.bare && typeColumn(a) === typeColumn(b);
+  return a.id === b.id && sameMessage(a.title, b.title) && a.add === b.add && a.bare === b.bare && typeColumn(a) === typeColumn(b);
 }
 
 function entryItem(entry: Entry, key: string, group: VGroup): Item {
@@ -235,7 +366,7 @@ export function flatten(view: Arranged, state: Folding, compactEmptySections = t
   const out: Item[] = view.head.kind === "Ontology" ? [] : [HEAD];
   for (const [at, section] of view.sections.entries()) {
     const emptyImports = compactEmptySections && section.id === "imports" && section.groups.every((g) => g.entries.length === 0);
-    const groups = emptyImports ? [{ ...section.groups[0], title: "Import", bare: true }] : section.groups;
+    const groups = emptyImports ? [{ ...section.groups[0], title: msg("section-import"), bare: true }] : section.groups;
     // Without content a section is empty: no caret, not to open; its "+" makes the first row, which shows while it is
     // added.
     const foldable = !compactEmptySections || groups.some((g) => g.entries.length > 0);

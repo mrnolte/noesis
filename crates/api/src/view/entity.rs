@@ -21,6 +21,7 @@ use super::{
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::literal::Literals;
+use crate::message::{Message, kind_case, msg};
 use crate::project::ProjectState;
 
 /// The view of an entity, as its editor tab shows it.
@@ -53,8 +54,8 @@ pub struct EntityView {
     pub sections: Vec<Section>,
 }
 
-/// A group of the description: its slot, id and title.
-type GroupSpec = (Slot, &'static str, &'static str, Shown);
+/// A group of the description: its slot and id.
+type GroupSpec = (Slot, &'static str, Shown);
 
 /// When a group is shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,100 +71,90 @@ fn description_groups(kind: EntityKind) -> &'static [GroupSpec] {
     use Shown::{Always, IfAny};
     match kind {
         EntityKind::Class => &[
-            (Slot::EquivalentTo, "equivalentTo", "Equivalent To", Always),
-            (Slot::SubClassOf, "subClassOf", "SubClass Of", Always),
-            (
-                Slot::GeneralClassAxiom,
-                "generalClassAxioms",
-                "General Class Axioms",
-                Always,
-            ),
-            (Slot::HasKey, "hasKey", "Has Key", Always),
-            (Slot::DisjointWith, "disjointWith", "Disjoint With", Always),
-            (
-                Slot::DisjointUnionOf,
-                "disjointUnionOf",
-                "Disjoint Union Of",
-                IfAny,
-            ),
+            (Slot::EquivalentTo, "equivalentTo", Always),
+            (Slot::SubClassOf, "subClassOf", Always),
+            (Slot::GeneralClassAxiom, "generalClassAxioms", Always),
+            (Slot::HasKey, "hasKey", Always),
+            (Slot::DisjointWith, "disjointWith", Always),
+            (Slot::DisjointUnionOf, "disjointUnionOf", IfAny),
         ],
         EntityKind::ObjectProperty => &[
-            (Slot::EquivalentTo, "equivalentTo", "Equivalent To", Always),
-            (
-                Slot::SubPropertyOf,
-                "subPropertyOf",
-                "SubProperty Of",
-                Always,
-            ),
-            (
-                Slot::PropertyChain,
-                "propertyChains",
-                "SubProperty Chains",
-                IfAny,
-            ),
-            (Slot::InverseOf, "inverseOf", "Inverse Of", Always),
-            (Slot::Domain, "domains", "Domains", Always),
-            (Slot::Range, "ranges", "Ranges", Always),
-            (Slot::DisjointWith, "disjointWith", "Disjoint With", Always),
+            (Slot::EquivalentTo, "equivalentTo", Always),
+            (Slot::SubPropertyOf, "subPropertyOf", Always),
+            (Slot::PropertyChain, "propertyChains", IfAny),
+            (Slot::InverseOf, "inverseOf", Always),
+            (Slot::Domain, "domains", Always),
+            (Slot::Range, "ranges", Always),
+            (Slot::DisjointWith, "disjointWith", Always),
         ],
         EntityKind::DataProperty => &[
-            (Slot::EquivalentTo, "equivalentTo", "Equivalent To", Always),
-            (
-                Slot::SubPropertyOf,
-                "subPropertyOf",
-                "SubProperty Of",
-                Always,
-            ),
-            (Slot::Domain, "domains", "Domains", Always),
-            (Slot::Range, "ranges", "Ranges", Always),
-            (Slot::DisjointWith, "disjointWith", "Disjoint With", Always),
+            (Slot::EquivalentTo, "equivalentTo", Always),
+            (Slot::SubPropertyOf, "subPropertyOf", Always),
+            (Slot::Domain, "domains", Always),
+            (Slot::Range, "ranges", Always),
+            (Slot::DisjointWith, "disjointWith", Always),
         ],
         EntityKind::AnnotationProperty => &[
-            (
-                Slot::SubPropertyOf,
-                "subPropertyOf",
-                "SubProperty Of",
-                Always,
-            ),
-            (Slot::Domain, "domains", "Domains", Always),
-            (Slot::Range, "ranges", "Ranges", Always),
+            (Slot::SubPropertyOf, "subPropertyOf", Always),
+            (Slot::Domain, "domains", Always),
+            (Slot::Range, "ranges", Always),
         ],
         EntityKind::NamedIndividual => &[
-            (Slot::Type, "types", "Types", Always),
-            (Slot::SameAs, "sameAs", "Same Individual As", Always),
-            (
-                Slot::DifferentFrom,
-                "differentFrom",
-                "Different Individuals",
-                Always,
-            ),
+            (Slot::Type, "types", Always),
+            (Slot::SameAs, "sameAs", Always),
+            (Slot::DifferentFrom, "differentFrom", Always),
             (
                 Slot::ObjectPropertyAssertion,
                 "objectPropertyAssertions",
-                "Object Property Assertions",
                 Always,
             ),
             (
                 Slot::DataPropertyAssertion,
                 "dataPropertyAssertions",
-                "Data Property Assertions",
                 Always,
             ),
             (
                 Slot::NegativeObjectPropertyAssertion,
                 "negativeObjectPropertyAssertions",
-                "Negative Object Property Assertions",
                 IfAny,
             ),
             (
                 Slot::NegativeDataPropertyAssertion,
                 "negativeDataPropertyAssertions",
-                "Negative Data Property Assertions",
                 IfAny,
             ),
         ],
-        EntityKind::Datatype => &[(Slot::EquivalentTo, "equivalentTo", "Equivalent To", Always)],
+        EntityKind::Datatype => &[(Slot::EquivalentTo, "equivalentTo", Always)],
     }
+}
+
+/// The title of the description group of `slot`; `None` for slots outside the description.
+fn slot_words(slot: Slot) -> Option<Message> {
+    Some(match slot {
+        Slot::EquivalentTo => msg!("slot-equivalent-to"),
+        Slot::SubClassOf => msg!("slot-subclass-of"),
+        Slot::GeneralClassAxiom => msg!("slot-general-class-axioms"),
+        Slot::DisjointWith => msg!("slot-disjoint-with"),
+        Slot::DisjointUnionOf => msg!("slot-disjoint-union-of"),
+        Slot::HasKey => msg!("slot-has-key"),
+        Slot::SubPropertyOf => msg!("slot-subproperty-of"),
+        Slot::PropertyChain => msg!("slot-subproperty-chains"),
+        Slot::InverseOf => msg!("slot-inverse-of"),
+        Slot::Domain => msg!("slot-domains"),
+        Slot::Range => msg!("slot-ranges"),
+        Slot::Type => msg!("slot-types"),
+        Slot::SameAs => msg!("slot-same-as"),
+        Slot::DifferentFrom => msg!("slot-different-from"),
+        Slot::ObjectPropertyAssertion => msg!("slot-object-property-assertions"),
+        Slot::DataPropertyAssertion => msg!("slot-data-property-assertions"),
+        Slot::NegativeObjectPropertyAssertion => {
+            msg!("slot-negative-object-property-assertions")
+        }
+        Slot::NegativeDataPropertyAssertion => msg!("slot-negative-data-property-assertions"),
+        Slot::Declaration | Slot::Annotation | Slot::Characteristic(_) | Slot::Usage => {
+            return None;
+        }
+    })
 }
 
 fn characteristics(kind: EntityKind) -> &'static [Characteristic] {
@@ -174,32 +165,41 @@ fn characteristics(kind: EntityKind) -> &'static [Characteristic] {
     }
 }
 
-fn characteristic_name(characteristic: Characteristic) -> (&'static str, &'static str) {
+/// The id of `characteristic` in the ids of groups.
+fn characteristic_id(characteristic: Characteristic) -> &'static str {
     match characteristic {
-        Characteristic::Functional => ("functional", "Functional"),
-        Characteristic::InverseFunctional => ("inverseFunctional", "Inverse Functional"),
-        Characteristic::Transitive => ("transitive", "Transitive"),
-        Characteristic::Symmetric => ("symmetric", "Symmetric"),
-        Characteristic::Asymmetric => ("asymmetric", "Asymmetric"),
-        Characteristic::Reflexive => ("reflexive", "Reflexive"),
-        Characteristic::Irreflexive => ("irreflexive", "Irreflexive"),
+        Characteristic::Functional => "functional",
+        Characteristic::InverseFunctional => "inverseFunctional",
+        Characteristic::Transitive => "transitive",
+        Characteristic::Symmetric => "symmetric",
+        Characteristic::Asymmetric => "asymmetric",
+        Characteristic::Reflexive => "reflexive",
+        Characteristic::Irreflexive => "irreflexive",
     }
 }
 
-/// The name of `kind` in titles: „Class“, „Object Property“ …
-pub(crate) fn kind_label(kind: EntityKind) -> &'static str {
-    kind_name(kind).1
+/// The name of `characteristic` in titles.
+pub(crate) fn characteristic_title(characteristic: Characteristic) -> Message {
+    match characteristic {
+        Characteristic::Functional => msg!("characteristic-functional"),
+        Characteristic::InverseFunctional => msg!("characteristic-inverse-functional"),
+        Characteristic::Transitive => msg!("characteristic-transitive"),
+        Characteristic::Symmetric => msg!("characteristic-symmetric"),
+        Characteristic::Asymmetric => msg!("characteristic-asymmetric"),
+        Characteristic::Reflexive => msg!("characteristic-reflexive"),
+        Characteristic::Irreflexive => msg!("characteristic-irreflexive"),
+    }
 }
 
-/// The id prefix and title suffix of a kind's groups.
-fn kind_name(kind: EntityKind) -> (&'static str, &'static str) {
+/// The id prefix of a kind's groups.
+fn kind_id(kind: EntityKind) -> &'static str {
     match kind {
-        EntityKind::Class => ("class", "Class"),
-        EntityKind::ObjectProperty => ("objectProperty", "Object Property"),
-        EntityKind::DataProperty => ("dataProperty", "Data Property"),
-        EntityKind::AnnotationProperty => ("annotationProperty", "Annotation Property"),
-        EntityKind::NamedIndividual => ("individual", "Individual"),
-        EntityKind::Datatype => ("datatype", "Datatype"),
+        EntityKind::Class => "class",
+        EntityKind::ObjectProperty => "objectProperty",
+        EntityKind::DataProperty => "dataProperty",
+        EntityKind::AnnotationProperty => "annotationProperty",
+        EntityKind::NamedIndividual => "individual",
+        EntityKind::Datatype => "datatype",
     }
 }
 
@@ -564,11 +564,15 @@ pub(crate) fn view_entity_rows(
     let mut take =
         |kind: Option<EntityKind>, slot: Slot| buckets.remove(&(kind, slot)).unwrap_or_default();
     let punned = kinds.len() > 1;
-    let title = |title: &str, kind: EntityKind| {
+    let title = |title: Message, kind: EntityKind| {
         if punned {
-            format!("{title} ({})", kind_name(kind).1)
+            msg!(
+                "group-of-kind",
+                group = message(title),
+                kind = case(kind_case(kind))
+            )
         } else {
-            title.to_owned()
+            title
         }
     };
 
@@ -587,15 +591,20 @@ pub(crate) fn view_entity_rows(
     let mut sections = vec![
         section(
             "declarations",
-            "Declarations",
-            vec![group("declarations", "Declarations", None, declarations)],
+            msg!("section-declarations"),
+            vec![group(
+                "declarations",
+                msg!("section-declarations"),
+                None,
+                declarations,
+            )],
         ),
         section(
             "annotations",
-            "Annotations",
+            msg!("section-annotations"),
             vec![group(
                 "annotations",
-                "Annotations",
+                msg!("section-annotations"),
                 add(FieldKind::Annotation),
                 take(None, Slot::Annotation),
             )],
@@ -604,12 +613,12 @@ pub(crate) fn view_entity_rows(
 
     let mut characteristic_groups = Vec::new();
     for kind in &kinds {
-        let (prefix, _) = kind_name(*kind);
+        let prefix = kind_id(*kind);
         for characteristic in characteristics(*kind) {
-            let (id, name) = characteristic_name(*characteristic);
+            let id = characteristic_id(*characteristic);
             characteristic_groups.push(group(
                 &format!("{prefix}.{id}"),
-                &title(name, *kind),
+                title(characteristic_title(*characteristic), *kind),
                 add(FieldKind::Characteristic),
                 take(Some(*kind), Slot::Characteristic(*characteristic)),
             ));
@@ -618,28 +627,34 @@ pub(crate) fn view_entity_rows(
     if !characteristic_groups.is_empty() {
         sections.push(section(
             "characteristics",
-            "Characteristics",
+            msg!("section-characteristics"),
             characteristic_groups,
         ));
     }
 
     let mut description = Vec::new();
     for kind in &kinds {
-        let (prefix, _) = kind_name(*kind);
-        for (slot, id, name, shown) in description_groups(*kind) {
+        let prefix = kind_id(*kind);
+        for (slot, id, shown) in description_groups(*kind) {
             let rows = take(Some(*kind), *slot);
-            if *shown == Shown::Always || !rows.is_empty() {
+            if (*shown == Shown::Always || !rows.is_empty())
+                && let Some(name) = slot_words(*slot)
+            {
                 let field = section_keyword(*kind, *slot).and_then(|_| add(FieldKind::Expression));
                 description.push(group(
                     &format!("{prefix}.{id}"),
-                    &title(name, *kind),
+                    title(name, *kind),
                     field,
                     rows,
                 ));
             }
         }
     }
-    sections.push(section("description", "Description", description));
+    sections.push(section(
+        "description",
+        msg!("section-description"),
+        description,
+    ));
 
     let mut usages = take(None, Slot::Usage);
     // Keep any unrecognized kind/slot visible once.
@@ -648,8 +663,8 @@ pub(crate) fn view_entity_rows(
     }
     sections.push(section(
         "usages",
-        "Usages",
-        vec![group("usages", "Usages", None, usages)],
+        msg!("section-usages"),
+        vec![group("usages", msg!("section-usages"), None, usages)],
     ));
 
     Ok(EntityView {
@@ -672,18 +687,18 @@ pub(crate) fn view_entity_rows(
     })
 }
 
-fn section(id: &str, title: &str, groups: Vec<Group>) -> Section {
+fn section(id: &str, title: Message, groups: Vec<Group>) -> Section {
     Section {
         id: id.to_owned(),
-        title: title.to_owned(),
+        title,
         groups,
     }
 }
 
-fn group(id: &str, title: &str, add: Option<FieldKind>, rows: Vec<Row>) -> Group {
+fn group(id: &str, title: Message, add: Option<FieldKind>, rows: Vec<Row>) -> Group {
     Group {
         id: id.to_owned(),
-        title: title.to_owned(),
+        title,
         add,
         ids: rows.iter().map(|row| row.id).collect(),
         rows,
@@ -692,11 +707,11 @@ fn group(id: &str, title: &str, add: Option<FieldKind>, rows: Vec<Row>) -> Group
 
 /// The place and title of the description group of `slot` for an entity of `kind`, e.g. „SubClass Of“; `None` for
 /// slots outside the description.
-pub(crate) fn slot_title(kind: EntityKind, slot: Slot) -> Option<(usize, &'static str)> {
+pub(crate) fn slot_title(kind: EntityKind, slot: Slot) -> Option<(usize, Message)> {
     description_groups(kind)
         .iter()
         .position(|(s, ..)| *s == slot)
-        .map(|at| (at, description_groups(kind)[at].2))
+        .and_then(|at| Some((at, slot_words(slot)?)))
 }
 
 /// The kind and slot of the group `id` of an entity view (`class.subClassOf`, `annotations`,
@@ -715,16 +730,16 @@ pub(crate) fn group_slot(id: &str) -> Option<(Option<EntityKind>, Slot)> {
         EntityKind::Datatype,
     ]
     .into_iter()
-    .find(|kind| kind_name(*kind).0 == prefix)?;
+    .find(|kind| kind_id(*kind) == prefix)?;
     for characteristic in characteristics(kind) {
-        if characteristic_name(*characteristic).0 == name {
+        if characteristic_id(*characteristic) == name {
             return Some((Some(kind), Slot::Characteristic(*characteristic)));
         }
     }
     description_groups(kind)
         .iter()
-        .find(|(_, group, _, _)| *group == name)
-        .map(|(slot, _, _, _)| (Some(kind), *slot))
+        .find(|(_, group, _)| *group == name)
+        .map(|(slot, _, _)| (Some(kind), *slot))
 }
 
 #[cfg(test)]

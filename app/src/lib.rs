@@ -9,6 +9,7 @@ pub mod bridge;
 pub mod close;
 pub mod editors;
 pub mod log;
+mod newwindow;
 pub mod profile;
 pub mod screenshot;
 pub mod shell;
@@ -18,6 +19,7 @@ pub mod stream;
 pub mod tools;
 #[cfg(target_os = "macos")]
 mod trash;
+pub mod welcome;
 pub mod windows;
 pub mod workspace;
 
@@ -29,7 +31,7 @@ use tauri_specta::Event as _;
 use crate::bridge::{Session, Startup};
 use crate::close::Closing;
 use crate::profile::{Dirs, Launch, WindowSize};
-use crate::shell::Shell;
+use crate::shell::{Shell, StartWith};
 use crate::state::Kept;
 use crate::stream::{CoreEvent, CoreEventKind, Streams};
 use crate::windows::{EDITOR_PREFIX, SPLASH, TOOL_PREFIX, WELCOME, Windows};
@@ -95,9 +97,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == WELCOME => {
                 // Hidden, not closed: it shows again without a new WebView.
                 api.prevent_close();
-                if let Err(err) = window.hide() {
-                    tracing::warn!(%err, "cannot hide the welcome window");
-                }
+                shell::hide_welcome(window.app_handle());
                 shell::exit_if_done(window.app_handle());
             }
             // The start window has nothing to ask: closing it is its „Close“.
@@ -139,6 +139,9 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
                 if let Some(core) = windows.core(label) {
                     core.close_sources_of(label);
                 }
+                if label == WELCOME {
+                    app.state::<Shell>().welcome.gone();
+                }
                 close::gone(window.app_handle(), window.label());
                 tools::closed(window.app_handle(), window.label());
                 editors::closed(window.app_handle(), window.label());
@@ -169,14 +172,14 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             ));
             app.manage(Shell::new(app.handle(), data, started, user_settings));
             let handle = app.handle();
-            shell::splash_window(handle)?;
-            shell::watch_start(handle.clone());
-            if screenshot {
-                shell::show_welcome(handle, None);
+            let with = if screenshot {
+                StartWith::Welcome
             } else {
-                shell::start(handle, path)?;
-            }
-            shell::step(handle, "Loading Interface…");
+                StartWith::Projects(path)
+            };
+            shell::start(handle, with)?;
+            shell::watch_start(handle.clone());
+            shell::step(handle, api::msg!("app-step-interface"));
             Ok(())
         })
         .run(tauri::generate_context!())

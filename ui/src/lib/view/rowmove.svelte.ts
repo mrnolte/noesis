@@ -1,6 +1,7 @@
 // Moving rows of a view tab: in the text of the ontology (Move Up/Down, the grip) and to another ontology (the pill).
 
-import { commands, type AxiomIdDto, type MovePreview, type Row, type TextItemDto } from "../api/bindings";
+import { commands, type AxiomIdDto, type Message, type MovePreview, type Row, type TextItemDto } from "../api/bindings";
+import { msg, t, worded } from "../i18n/i18n.svelte";
 import { call } from "../api/core";
 import { startDrag } from "../drag/drag.svelte";
 import { icons } from "../icons";
@@ -13,12 +14,16 @@ import type { MenuAction, Order } from "./menus";
 import { gapAt, moveStep, moveTo, ORDERED_GROUPS, orderOf, textItem } from "./reorder";
 import type { ViewState } from "./state.svelte";
 
+/** An ontology the rows may go to; why it cannot be picked and what the move needs are worded when they show. */
+type PickTarget = Omit<PickItem, "blocked" | "sign"> & { blocked?: Message; sign?: Message };
+
 /** The open pill popup: where the rows may go, the previews as they come. */
 export interface PillMenu {
-  heading: string;
-  targets: PickItem[];
+  heading: Message;
+  targets: PickTarget[];
   previews: Map<number, MovePreview | null>;
-  extra: MenuEntry[];
+  /** The entries below them, worded when they show. */
+  extra: () => MenuEntry[];
   anchor: HTMLElement;
   ids: AxiomIdDto[];
 }
@@ -117,7 +122,7 @@ export class RowMoves {
         const j = gapAt(visible, point.y);
         const gap = j < visible.length ? visible[j].at : last.at + 1;
         const y = j < visible.length ? visible[j].top : last.bottom;
-        return { value: gap, label: "Move Here", preview: { x: first.left + 8, y: y - 1, w: first.width - 16, h: 2 } };
+        return { value: gap, label: t("move-here"), preview: { x: first.left + 8, y: y - 1, w: first.width - 16, h: 2 } };
       },
       // Dropped after the tab went to another target: the gap is none of its view.
       (to) => {
@@ -133,13 +138,12 @@ export class RowMoves {
     const sources = new Set(ids.map((id) => id.doc));
     const infos = ws.infos().filter((info) => (ws.documents.get(info.id)?.editable ?? info.origin.type === "Project") && !(sources.size === 1 && sources.has(info.id)));
     const name = (doc: number) => ws.documents.get(doc)?.name ?? ws.fileName(doc);
-    const count = ids.length > 1 ? `${ids.length} Rows ` : "";
     const doc = row.provenance.doc;
     const opened: PillMenu = {
-      heading: `Move ${count}to`,
-      targets: infos.map((info) => ({ id: info.id, name: name(info.id), tag: ws.tagClass(info.id), pending: true }) as PickItem),
+      heading: ids.length > 1 ? msg("move-rows-to", { count: ids.length }) : msg("move-row-to"),
+      targets: infos.map((info) => ({ id: info.id, name: name(info.id), tag: ws.tagClass(info.id), pending: true })),
       previews: new Map(),
-      extra: targetEntries(viewMenuContext(ws, this.s.current, { type: "pill", doc, current: ws.current === doc }, this.runMenu)),
+      extra: () => targetEntries(viewMenuContext(ws, this.s.current, { type: "pill", doc, current: ws.current === doc }, this.runMenu)),
       anchor: element,
       ids,
     };
@@ -155,12 +159,20 @@ export class RowMoves {
           shown.previews.set(info.id, preview);
           item.pending = false;
           const blocker = preview?.checks.find((c) => c.blocker)?.message;
-          if (preview === null) item.blocked = "Cannot Be Planned";
+          if (preview === null) item.blocked = msg("move-cannot-plan");
           else if (blocker !== undefined) item.blocked = blocker;
-          else if (preview.imports.length > 0) item.sign = `Needs an Import (${preview.imports.map((p) => p.name).join(", ")}): Opens Move Axioms`;
+          else if (preview.imports.length > 0) item.sign = msg("move-needs-import", { imports: preview.imports.map((p) => p.name).join(", ") });
         });
     });
   };
+
+  /** What the open pill popup shows, in the language of the page. */
+  readonly pillShown = $derived.by(() => {
+    if (this.pill === null) return null;
+    const { heading, targets, extra, anchor } = this.pill;
+    const say = (message: Message | undefined) => message && worded(message);
+    return { heading: worded(heading), targets: targets.map((target): PickItem => ({ ...target, blocked: say(target.blocked), sign: say(target.sign) })), extra: extra(), anchor };
+  });
 
   /** The rows of the open pill go to `target`; with imports to add, through Move Axioms. */
   readonly pickPill = (target: PickItem) => {

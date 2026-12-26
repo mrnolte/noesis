@@ -1,23 +1,13 @@
 // Shared quick-fix execution for popups, shortcuts, the Problems tool and notifications.
 // The core plans and applies one undoable step; input and multi-component changes ask for confirmation.
 
-import { commands, type Diagnostic, type QuickFixPreview, type RichText } from "../api/bindings";
+import { commands, type Diagnostic, type Message, type QuickFixPreview } from "../api/bindings";
 import { call, previewChanged } from "../api/core";
+import { msg, sameMessage } from "../i18n/i18n.svelte";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
 import type { DialogRequests, QuickfixRequest } from "../shell/dialogs.svelte";
 import { openLocation } from "./navigate";
-
-/** The text of a message without markup, for titles. */
-export function plain(text: RichText): string {
-  return text.map((s) => s.value).join("");
-}
-
-/** The title of fix `index` of `d`, in Title Case as the core words it. */
-function fixTitle(d: Diagnostic, index: number): string {
-  const fix = d.fixes[index];
-  return fix ? plain(fix.title) : "";
-}
 
 /** Each question has one answer and closes by identity. */
 function ask<T>(owner: DialogRequests, make: (answer: (value: T | null) => void) => FixDialog): Promise<T | null> {
@@ -43,7 +33,7 @@ function askInput<T>(owner: DialogRequests, d: Diagnostic, index: number, plan: 
   if (kind.type !== "Input") return Promise.resolve(null);
   return ask<T>(owner, (answer) => ({
     type: "input",
-    title: fixTitle(d, index),
+    title: d.fixes[index].title,
     prompt: kind.prompt,
     kind: kind.input,
     initial: kind.initial,
@@ -51,7 +41,7 @@ function askInput<T>(owner: DialogRequests, d: Diagnostic, index: number, plan: 
   }));
 }
 
-function askPreview(owner: DialogRequests, title: string, preview: QuickFixPreview, changed: boolean): Promise<boolean> {
+function askPreview(owner: DialogRequests, title: Message, preview: QuickFixPreview, changed: boolean): Promise<boolean> {
   return ask<boolean>(owner, (resolve) => ({ type: "preview", title, preview, changed, resolve })).then((yes) => yes === true);
 }
 
@@ -78,12 +68,12 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       return true;
     }
     let input: string | null = null;
-    const title = fixTitle(d, index);
+    const title = fix.title;
     let key = fix.key;
     // The one fix of the same title and kind as the problem has it now; `null`, and said, without exactly one.
     const again = async (): Promise<string | null> => {
       const now = (await call(commands.diagnosticsById([d.id]))).filter((x) => x.id === d.id);
-      const same = now.length === 1 ? now[0].fixes.filter((f) => plain(f.title) === title && f.kind.type === fix.kind.type) : [];
+      const same = now.length === 1 ? now[0].fixes.filter((f) => sameMessage(f.title, title) && f.kind.type === fix.kind.type) : [];
       if (same.length !== 1) {
         if (current()) ws.notify({ kind: "info", text: FIX_GONE });
         return null;
@@ -178,8 +168,8 @@ export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boole
     if (!session.alive) return true;
     ws.notify({
       kind: "info",
-      text: `Rule ${d.rule} Disabled`,
-      label: "Enable",
+      text: msg("problems-rule-off", { rule: d.rule }),
+      label: msg("button-enable"),
       action: () => {
         if (session.alive) void switchRule(ws, d, true).catch((err) => session.alive && ws.report(err));
       },
@@ -192,19 +182,19 @@ export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boole
 }
 
 /** Why Show Quick Fixes does nothing where no problem is marked. */
-export const NO_PROBLEMS_HERE = "No Problems Here";
+export const NO_PROBLEMS_HERE = msg("problems-none-here");
 
 /** Why Show Quick Fixes does nothing in the Problems tool window without a selected problem. */
-export const NO_PROBLEM_SELECTED = "No Problem Selected";
+export const NO_PROBLEM_SELECTED = msg("problems-none-selected");
 
 /** What a problem without a fix says: in its menu and popup, and when its first fix is asked for. */
-export const NO_QUICK_FIXES = "No Quick Fixes";
+export const NO_QUICK_FIXES = msg("problems-no-fixes");
 
 /** What a problem says that was fixed or went away since it was shown. */
-export const PROBLEM_GONE = "Problem No Longer Exists";
+export const PROBLEM_GONE = msg("problems-gone");
 
 /** What a fix says that the problem no longer offers. */
-export const FIX_GONE = "Quick Fix No Longer Offered";
+export const FIX_GONE = msg("problems-fix-gone");
 
 /** The ids of the problems the marks `marked` carry (`data-problems`), each once, in order. */
 export function problemIds(marked: HTMLElement[]): string[] {

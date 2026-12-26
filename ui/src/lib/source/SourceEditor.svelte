@@ -21,8 +21,8 @@
   } from "@codemirror/view";
   import { defaultKeymap } from "@codemirror/commands";
   import { codeFolding, foldGutter, foldKeymap } from "@codemirror/language";
-  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type ModelChanged } from "../api/bindings";
-  import { call } from "../api/core";
+  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type Message, type ModelChanged } from "../api/bindings";
+  import { call, messageOf } from "../api/core";
   import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -36,15 +36,17 @@
   import "./highlight.css";
   import { popupContext } from "../popup/side.svelte";
   import { problemMenu } from "../actions/problem";
-  import { NO_PROBLEMS_HERE, applyFirstFixAt, plain, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
+  import { msg, t, worded } from "../i18n/i18n.svelte";
+  import { LiveWords } from "../i18n/live.svelte";
+  import { NO_PROBLEMS_HERE, applyFirstFixAt, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
 
   let host: HTMLDivElement | undefined = $state();
-  let reason: string | null = $state(null);
-  let error = $state("");
+  let reason: Message | null = $state(null);
+  let error = $state.raw<Message | null>(null);
   let language: string | null = $state(null);
   let view: EditorView | null = null;
   let queue: InputQueue | null = null;
@@ -143,7 +145,7 @@
     const point = { x: event.clientX, y: event.clientY };
     const ticket = menus.next();
     void problemsNow(ws, ids).then((found) => {
-      if (found && found.length > 0 && ticket.current) menu = { entries: problemMenu(ws, found), ...menuAt(point, marked), label: "Problems" };
+      if (found && found.length > 0 && ticket.current) menu = { entries: problemMenu(ws, found), ...menuAt(point, marked), label: t("menu-problems") };
     });
     return true;
   }
@@ -172,7 +174,7 @@
   }
 
   /** Follows whether the core takes input for the shown document now, and why not; the text and its drafts stay. */
-  function follow(source: { editable: boolean; reason: string | null }) {
+  function follow(source: { editable: boolean; reason: Message | null }) {
     reason = source.reason;
     if (view && view.state.readOnly === source.editable) {
       view.dispatch({ effects: editable.reconfigure(editability(!source.editable)) });
@@ -204,6 +206,7 @@
       editable.of(editability(readOnly)),
       editorTheme,
       EditorView.lineWrapping,
+      EditorView.contentAttributes.of(() => ({ "aria-label": current.title })),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && queue) {
           for (const tr of update.transactions) {
@@ -279,7 +282,7 @@
         if (old.editor !== editor) closeEditor(old.editor);
         if (!session.inputs.delete(old)) return;
         if (!session.alive) return;
-        if (!all) ws.notify({ kind: "warning", text: `Input Not Taken Discarded: ${ws.fileName(old.doc)}` });
+        if (!all) ws.notify({ kind: "warning", text: msg("notify-input-discarded", { input: ws.fileName(old.doc) }) });
         ws.textsChanged();
       });
     }
@@ -322,7 +325,7 @@
           if (!busy && stale) void refresh(doc);
         },
         refused: (result, ranges) => notTaken(made, reasonOf(result), result.diagnostics, ranges),
-        failed: (err, ranges) => notTaken(made, err instanceof Error ? err.message : String(err), [], ranges),
+        failed: (err, ranges) => notTaken(made, messageOf(err), [], ranges),
         joined: (positions) => {
           if (made !== queue || !view) return;
           view.dispatch({ changes: made.joinChange(positions, view.state.doc.length), annotations: fromCore.of(true) });
@@ -334,32 +337,32 @@
         kept: (message) => {
           if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
           if (!session.alive) return;
-          ws.notify({ kind: "warning", text: `Input Kept as Draft: ${message}` });
+          ws.notify({ kind: "warning", text: msg("source-kept", { why: message }) });
           ws.textsChanged();
         },
         reset: (message) => {
           if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
           if (!session.alive) return;
-          ws.rejectedWith([], `Input Not Taken: ${message}`);
+          ws.rejectedWith([], msg("source-not-taken-why", { why: message }));
           ws.textsChanged();
         },
       },
     );
     return made;
 
-    function notTaken(of: InputQueue, reason: string, diagnostics: Diagnostic[], ranges: Untaken[]) {
+    function notTaken(of: InputQueue, reason: Message, diagnostics: Diagnostic[], ranges: Untaken[]) {
       const shows = of === queue && view !== null;
       if (shows) view?.dispatch({ effects: setUntaken.of({ ranges, reason }) });
       if (!session.alive) return;
-      ws.rejectedWith(diagnostics, `Input Not Taken: ${reason}`, shows ? { label: "Show", run: () => showUntaken(of) } : null);
+      ws.rejectedWith(diagnostics, msg("source-not-taken-why", { why: reason }), shows ? { label: msg("button-show"), run: () => showUntaken(of) } : null);
       ws.textsChanged();
     }
   }
 
   /** Why the core did not take an input: its first diagnostic, else its message. */
-  function reasonOf(result: InputResult): string {
+  function reasonOf(result: InputResult): Message {
     const first = result.diagnostics[0];
-    return first ? plain(first.message) : (result.message ?? "Refused");
+    return first?.message ?? result.message ?? msg("source-refused");
   }
 
   /** Selects what the core did not take of `of`, while this editor still shows it. */
@@ -458,7 +461,7 @@
         else void refresh(doc, true);
       }
     } catch (err) {
-      if (ticket.current && reload.current) error = err instanceof Error ? err.message : String(err);
+      if (ticket.current && reload.current) error = messageOf(err);
     }
   }
 
@@ -517,13 +520,17 @@
     }
   }
 
+  const lockWords = new LiveWords();
   class Lock extends GutterMarker {
     toDOM() {
       const span = document.createElement("span");
       span.className = "cm-lock";
-      span.title = "Read-Only";
       span.innerHTML = icons.lock;
+      lockWords.add(span, () => (span.title = t("read-only")));
       return span;
+    }
+    destroy(dom: Node) {
+      lockWords.drop(dom);
     }
   }
   const lock = new Lock();
@@ -591,7 +598,7 @@
     try {
       const source = await call(commands.viewEntitySource(iri));
       if (!ticket.current || !reload.current) return;
-      reason = "The source of an entity is read-only in this version; edit it in the structured editor";
+      reason = msg("source-of-entity-read-only");
       language = "manchester";
       textVersion = source.revision;
       adopt(null);
@@ -611,7 +618,7 @@
     } catch (err) {
       // The entity it showed is gone: the tab closes.
       if (ticket.current && reload.current && !(shown === key && ws.entityGone(current.id, err))) {
-        error = err instanceof Error ? err.message : String(err);
+        error = messageOf(err);
       }
     }
   }
@@ -621,7 +628,7 @@
     const key = current.key;
     const of = target;
     loading = key;
-    error = "";
+    error = null;
     if (uncolored) clearTimeout(uncolored);
     uncolored = setTimeout(() => (colored = true), UNCOLORED_MS);
     const ticket = loads.next();
@@ -675,21 +682,22 @@
 
   onMount(() => {
     void load();
-    const stop = ws.subscribe(changed);
-    const stopRebuild = ws.onRebuild(hold);
+    const { id } = current;
+    const stop = ws.subscribe(changed, id);
+    const stopRebuild = ws.onRebuild(hold, id);
     // The problems changed: their marks follow.
-    const stopProblems = ws.onDiagnostics(() => requestDecorations());
+    const stopProblems = ws.onDiagnostics(() => requestDecorations(), id);
     // The text being mapped can be colored now: the request that found it not yet asks again.
     const stopColors = ws.onProvisionalColors((doc) => {
       if (target.type === "ontology" && target.doc === doc) requestDecorations();
-    });
-    ws.steppers.set(current.id, (forward) => void step(forward));
+    }, id);
+    ws.steppers.set(id, (forward) => void step(forward));
     return () => {
       stop();
       stopRebuild();
       stopProblems();
       stopColors();
-      ws.steppers.delete(current.id);
+      ws.steppers.delete(id);
       // No answer acts on this editor any more, nor makes a queue; what was typed still goes out.
       loads.end();
       refreshes.end();
@@ -699,17 +707,17 @@
       if (uncolored) clearTimeout(uncolored);
       view?.destroy();
       view = null;
-      ws.sources.delete(current.id);
+      ws.sources.delete(id);
     };
   });
 </script>
 
 <div class="src" role="presentation" onfocusin={(e) => enterPlace(place, e.currentTarget)}>
   {#if reason}
-    <div class="src-bar" role="note"><span class="note">{@html icons.lock}</span>{reason}</div>
+    <div class="src-bar" role="note"><span class="note">{@html icons.lock}</span>{worded(reason)}</div>
   {/if}
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert">{worded(error)}</p>
   {/if}
   <div class="body">
     <div class="host lang-{language ?? 'none'}" class:uncolored={!colored} bind:this={host}></div>
@@ -787,7 +795,7 @@
     gap: 4px;
     margin: 0 4px;
     padding: 0 4px;
-    border: 1px dashed var(--squiggle-error);
+    border: 1px dashed var(--error);
     border-radius: var(--radius-small);
     background: var(--bg-error);
     font-family: var(--font-ui);
@@ -810,7 +818,6 @@
   }
   .host :global(.cm-ro-line) {
     background: var(--bg-child);
-    opacity: 0.85;
   }
   .host :global(.cm-lock) {
     display: inline-flex;

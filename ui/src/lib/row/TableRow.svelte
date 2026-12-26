@@ -76,11 +76,11 @@
     box-sizing: border-box;
   }
   .tr:not(.th):hover {
-    background-image: linear-gradient(var(--hover-tint), var(--hover-tint));
+    background-image: linear-gradient(var(--row-tint, var(--hover-tint)), var(--row-tint, var(--hover-tint)));
   }
   :global(.cell.focused) .tr:not(.th) {
     background: var(--bg-focus);
-    box-shadow: inset 2px 0 0 var(--accent);
+    box-shadow: inset 2px 0 0 var(--focus);
   }
   /* The header row: as high as a group's title row, the titles muted. */
   .th {

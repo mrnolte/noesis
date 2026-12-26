@@ -6,6 +6,7 @@ import { CoreError } from "../api/core";
 import MissingDeclarationsDialog from "./MissingDeclarations.svelte";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp, mountTest, until } from "../../test/helpers";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -22,7 +23,7 @@ function missing(iris: string[], token: number | null): CoreError {
   const error: ErrorDto = {
     diagnostics: [],
     code: "MissingDeclarations",
-    message: "Turtle needs declarations",
+    message: foreign("Turtle needs declarations"),
     rejection: null,
     field: null,
     unsaved: null,
@@ -57,7 +58,7 @@ describe("missing declarations", () => {
     mockIPC((cmd, args) => {
       if (cmd === "add_declarations") {
         calls.push(args);
-        return { revision: 6, changed: [], created: [] };
+        return { revision: 6, changed: [], created: [], renamed: [] };
       }
       return null;
     });
@@ -81,8 +82,8 @@ describe("missing declarations", () => {
       if (cmd === "add_declarations") {
         calls.push(args);
         // As the bridge says that the user's settings could not be written: the core keeps the change.
-        if (calls.length === 1) throw { code: "Io", message: "Cannot write settings", rejection: null, field: null, unsaved: null };
-        return { revision: 6, changed: [], created: [] };
+        if (calls.length === 1) throw { code: "Io", message: foreign("Cannot write settings"), rejection: null, field: null, unsaved: null };
+        return { revision: 6, changed: [], created: [], renamed: [] };
       }
       return null;
     });
@@ -91,7 +92,7 @@ describe("missing declarations", () => {
     flushSync();
     document.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
     button("Add Declaration").click();
-    await until(() => w.notifications.list.some((n) => n.text.includes("Cannot write settings")));
+    await until(() => w.notifications.list.some((n) => worded(n.text).includes("Cannot write settings")));
     expect(calls).toEqual([{ token: 7, remember: true }]);
     expect(w.declarations.question?.token).toBe(7);
     await w.declarations.add(false);
@@ -102,7 +103,7 @@ describe("missing declarations", () => {
   it("a_question_that_is_gone_is_not_asked_again", async () => {
     mockIPC((cmd) => {
       if (cmd === "add_declarations") {
-        throw { code: "Invalid", message: "The change waiting for a decision is gone", rejection: null, field: null, unsaved: null };
+        throw { code: "Invalid", message: foreign("The change waiting for a decision is gone"), rejection: null, field: null, unsaved: null };
       }
       return null;
     });
@@ -118,7 +119,7 @@ describe("missing declarations", () => {
     mockIPC((cmd) => {
       if (cmd === "add_declarations") {
         return new Promise((_, reject) => {
-          fail = () => reject({ code: "Io", message: "Cannot write settings", rejection: null, field: null, unsaved: null });
+          fail = () => reject({ code: "Io", message: foreign("Cannot write settings"), rejection: null, field: null, unsaved: null });
         });
       }
       return null;
@@ -138,7 +139,7 @@ describe("missing declarations", () => {
     const calls: [string, unknown][] = [];
     mockIPC((cmd, args) => {
       calls.push([cmd, args]);
-      if (cmd === "add_declarations") return { revision: 6, changed: [], created: [] };
+      if (cmd === "add_declarations") return { revision: 6, changed: [], created: [], renamed: [] };
       return null;
     });
     const w = opened();

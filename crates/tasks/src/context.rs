@@ -6,6 +6,7 @@ use crate::event::Progress;
 use crate::handle::{Outcome, Slot};
 use crate::manager::Inner;
 use crate::task::{TaskError, TaskId};
+use crate::words::Words;
 
 /// Passed to [`Task::run`](crate::Task::run): report progress and partial results, and honour cancellation and
 /// pauses at checkpoints.
@@ -38,7 +39,7 @@ impl<T> TaskCtx<T> {
     }
 
     /// Reports the current step, e.g. "Load bfo-2020.owl".
-    pub fn step(&self, step: impl Into<String>) {
+    pub fn step(&self, step: impl Into<Words>) {
         self.inner.step(self.id, step.into());
     }
 

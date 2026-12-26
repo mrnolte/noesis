@@ -1,17 +1,25 @@
 // Menus as layouts of actions: every menu of the app lists actions, separators and headings, and one builder makes the
 // entries, so that title, keys, check mark and the reason an entry is off come from the action alone.
 
+import type { Message } from "../api/bindings";
+import { worded } from "../i18n/i18n.svelte";
 import type { MenuEntry } from "../shell/menu";
-import { type Action, type AnyAction, type Scope, nameOf, offered, shortcutOf, titleOf } from "./action";
+import { type Action, type AnyAction, type Enabled, type Scope, nameOf, offered, shortcutOf, titleOf } from "./action";
 import { app } from "./platform.svelte";
 
 /** One part of a menu: an action, a separator, a heading, or an action whose entries stand in the menu itself. */
-export type LayoutItem<C> = Action<C> | "-" | { heading: string } | { inline: Action<C>; heading?: string };
+export type LayoutItem<C> = Action<C> | "-" | { heading: Message } | { inline: Action<C>; heading?: Message };
 
 /** A menu: its items, and the scopes whose keys work where it opens (only those show beside an entry). */
 export interface MenuLayout<C> {
   items: readonly LayoutItem<C>[];
   keys: readonly Scope[];
+}
+
+/** The tooltip of an entry: why it is off, else its tip. */
+function tipOf(tip: AnyAction["tip"], enabled: Enabled): string | undefined {
+  const says = enabled !== true ? enabled : typeof tip === "function" ? tip() : tip;
+  return says && worded(says);
 }
 
 /** The entry of `action` at a place with `ctx`. */
@@ -20,7 +28,7 @@ export function entryOf<C>(action: Action<C>, ctx: C, keys: readonly Scope[]): M
   const enabled = action.enabled?.(ctx) ?? true;
   const label = titleOf(action, ctx, platform);
   if (action.items) {
-    return { kind: "submenu", action: action.id, label, disabled: enabled !== true, title: enabled === true ? action.tip : enabled, items: itemsOf(action, ctx) };
+    return { kind: "submenu", action: action.id, label, disabled: enabled !== true, title: tipOf(action.tip, enabled), items: itemsOf(action, ctx) };
   }
   return {
     kind: "item",
@@ -29,7 +37,7 @@ export function entryOf<C>(action: Action<C>, ctx: C, keys: readonly Scope[]): M
     shortcut: keys.includes(action.scope) ? shortcutOf(action as AnyAction, platform) : undefined,
     checked: action.checked?.(ctx),
     disabled: enabled !== true,
-    title: enabled === true ? action.tip : enabled,
+    title: tipOf(action.tip, enabled),
     run: () => action.run?.(ctx),
   };
 }
@@ -40,8 +48,8 @@ function isAction<C>(item: Exclude<LayoutItem<C>, "-">): item is Action<C> {
 }
 
 /** `entry` of a list that is off: greyed out, its tooltip why. */
-function offEntry(entry: MenuEntry, why: string): MenuEntry {
-  return entry.kind === "item" || entry.kind === "submenu" ? { ...entry, disabled: true, title: why } : entry;
+function offEntry(entry: MenuEntry, why: Message): MenuEntry {
+  return entry.kind === "item" || entry.kind === "submenu" ? { ...entry, disabled: true, title: worded(why) } : entry;
 }
 
 /** The entries `action` stands for, each naming it. */
@@ -72,11 +80,11 @@ export function entries<C>(layout: MenuLayout<C>, ctx: C): MenuEntry[] {
       const list = itemsOf(item.inline, ctx);
       // Without entries an earlier heading waits for the next entry; with them its own heading stands over them.
       if (list.length === 0) continue;
-      if (item.heading) heading = { kind: "heading", label: item.heading };
+      if (item.heading) heading = { kind: "heading", label: worded(item.heading) };
       const enabled = item.inline.enabled?.(ctx) ?? true;
       for (const entry of list) push(enabled === true ? entry : offEntry(entry, enabled));
     } else {
-      heading = { kind: "heading", label: item.heading };
+      heading = { kind: "heading", label: worded(item.heading) };
     }
   }
   return out;

@@ -1,29 +1,30 @@
-// The menu: every kind of entry, in both themes.
+// The menu: every kind of entry, in both themes and languages.
 
 import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import MenuList from "./MenuList.svelte";
 import type { MenuEntry } from "./menu";
-import { mounted, setTheme, settled, shoot, THEMES } from "../scene";
+import { t } from "../i18n/i18n.svelte";
+import { LOOKS, made, mounted, setLook, settled, shoot } from "../scene";
 
-const entries: MenuEntry[] = [
-  { kind: "heading", label: "Project" },
-  { kind: "item", label: "New Entity…", shortcut: "Ctrl+N", run: () => {} },
-  { kind: "item", label: "Save All", shortcut: "Ctrl+S", disabled: true, run: () => {} },
+const entries = (): MenuEntry[] => [
+  { kind: "heading", label: t("tool-project") },
+  { kind: "item", label: t("action-new-entity"), shortcut: `${t("key-ctrl")}+N`, run: () => {} },
+  { kind: "item", label: t("action-save-all"), shortcut: `${t("key-ctrl")}+S`, disabled: true, run: () => {} },
   { kind: "separator" },
-  { kind: "item", label: "Focus Mode", checked: "✓", run: () => {} },
-  { kind: "item", label: "Dark", checked: "●", run: () => {} },
+  { kind: "item", label: t("action-focus-mode"), checked: "✓", run: () => {} },
+  { kind: "item", label: made("Dark", "Dunkel"), checked: "●", run: () => {} },
   { kind: "item", label: "Machine", badge: { letter: "C", kind: "Class" }, run: () => {} },
-  { kind: "item", label: "Acme Manufacturing", avatar: "Acme Manufacturing", remove: { title: "Remove from Recent Projects", run: () => {} }, run: () => {} },
-  { kind: "submenu", label: "Recent Projects", items: [{ kind: "item", label: "pizza", run: () => {} }] },
+  { kind: "item", label: "Acme Manufacturing", avatar: "Acme Manufacturing", remove: { title: t("welcome-remove"), run: () => {} }, run: () => {} },
+  { kind: "submenu", label: t("menu-recent-projects"), items: [{ kind: "item", label: "pizza", run: () => {} }] },
 ];
 
-for (const theme of THEMES) {
-  test(`scene_menu_${theme}`, async () => {
-    setTheme(theme);
-    await mounted(MenuList, { entries, left: 16, top: 16, label: "File", onclose: () => {} }, async () => {
+for (const look of LOOKS) {
+  test(`scene_menu_${look.name}`, async () => {
+    setLook(look);
+    await mounted(MenuList, { entries: entries(), left: 16, top: 16, label: t("menu-file"), onclose: () => {} }, async () => {
       await settled();
-      await shoot(page.getByRole("menu"), `menu-${theme}`);
+      await shoot(page.getByRole("menu"), `menu-${look.name}`);
     });
   });
 }

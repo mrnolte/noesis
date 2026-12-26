@@ -104,7 +104,7 @@ fn progress_events_are_throttled() {
     ctl.finish(1);
     handle.wait();
 
-    let changes: Vec<(Progress, Option<String>)> = events
+    let changes: Vec<(Progress, Option<tasks::Words>)> = events
         .drain()
         .into_iter()
         .filter_map(|event| match event {
@@ -118,7 +118,7 @@ fn progress_events_are_throttled() {
             (Progress::Indeterminate, None), // started
             (Progress::Determinate(0.1), None),
             (Progress::Determinate(0.4), None), // 50 ms after 0.1
-            (Progress::Determinate(0.4), Some("Write index".to_owned())), // steps are never throttled
+            (Progress::Determinate(0.4), Some("Write index".into())), // steps are never throttled
         ]
     );
 }
@@ -242,8 +242,8 @@ struct Publishes(Asks, Asks);
 
 impl tasks::Task for Publishes {
     type Output = Asks;
-    fn title(&self) -> String {
-        "Index".to_owned()
+    fn title(&self) -> tasks::Words {
+        "Index".into()
     }
     fn kind(&self) -> TaskKind {
         TaskKind::Index

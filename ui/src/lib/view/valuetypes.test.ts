@@ -1,6 +1,7 @@
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import { ValueTypesCache } from "./context";
+import { foreign } from "../i18n/i18n.svelte";
 
 afterEach(() => clearMocks());
 
@@ -10,7 +11,7 @@ function core(now: { revision: number; fail?: boolean }) {
   mockIPC((cmd) => {
     if (cmd !== "value_types") return null;
     asked.n++;
-    if (now.fail) throw { code: "Io", message: "gone", rejection: null, field: null, unsaved: null };
+    if (now.fail) throw { code: "Io", message: foreign("gone"), rejection: null, field: null, unsaved: null };
     return { revision: now.revision, languages: [`x-${now.revision}`], datatypes: [] };
   });
   mockWindows("main");

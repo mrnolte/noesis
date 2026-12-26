@@ -138,7 +138,10 @@ fn view_text_order() {
         .core
         .undo_state()
         .unwrap_or_else(|e| panic!("undo state: {e}"));
-    assert_eq!(state.undo.as_deref(), Some("Move Prefix"));
+    assert_eq!(
+        state.undo.map(|m| m.english()).as_deref(),
+        Some("Move Prefix")
+    );
 }
 
 /// Compares the cached text order with a full sort on ChEBI. Repeated views and views after prefix edits must
@@ -216,7 +219,7 @@ fn gca_text_order_on_chebi_within_limits() {
         project
             .core
             .execute(TransactionDto {
-                label: "Set prefix".to_owned(),
+                label: api::foreign("Set prefix"),
                 expected: revision,
                 commands: vec![CommandDto::SetPrefix {
                     doc: chebi.into(),

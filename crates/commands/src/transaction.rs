@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 
 use model::{AxiomId, DocId, Revision};
 
-use crate::{Command, Touch};
+use crate::{Command, Label, Touch};
 
 /// Commands applied together: all or none. One undo step with a readable label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transaction {
     /// What the transaction does, for the undo menu (e.g. "Rename `ToolWear` → `ToolCondition`").
-    pub label: String,
+    pub label: Label,
     /// The commands, applied in order; each sees the effect of the ones before.
     pub commands: Vec<Command>,
     /// The revision the transaction was planned on.
@@ -70,7 +70,8 @@ pub struct ChangeSet {
     /// Documents written to their files: new file state, and clean unless they changed meanwhile. Not a
     /// change of their content, so no part of [`documents`](ChangeSet::documents).
     pub saved: BTreeSet<DocId>,
-    /// Documents whose undo steps went because their files changed outside the writer: the UI shows it.
+    /// Documents whose undo steps went because their files changed outside the writer, or because a step changed a
+    /// document that left the project too: the UI shows it.
     /// Not a change of the model.
     pub undo_forgotten: BTreeSet<DocId>,
 }

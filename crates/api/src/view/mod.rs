@@ -12,6 +12,7 @@ mod patch;
 mod reference;
 
 use std::collections::{BTreeSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use model::annotation::{self as ann, ValueType};
 use model::{
@@ -23,6 +24,7 @@ use syntax::Sources;
 
 use crate::dto::{AxiomIdDto, DocIdDto};
 use crate::literal::{LiteralText, Literals, TextBlock, TextRun};
+use crate::message::Message;
 use crate::project::ProjectState;
 
 pub(crate) use derived::{DerivedCache, DocDerived, DocFigures, Follow};
@@ -33,13 +35,13 @@ pub use entities::{
 };
 pub use entity::EntityView;
 pub(crate) use entity::{
-    PlaceCache, entity_rows, entity_scope_of, group_slot, kind_label, slot_title, view_entity,
-    view_entity_paged, view_entity_rows,
+    PlaceCache, characteristic_title, entity_rows, entity_scope_of, group_slot, slot_title,
+    view_entity, view_entity_paged, view_entity_rows,
 };
 pub(crate) use link::link_target;
 pub use link::{LinkTarget, is_web_link};
 pub use name::{Languages, NameDto, NameLang, NameSource, Rendering};
-pub(crate) use name::{Names, name_of};
+pub(crate) use name::{Names, keep_spelling, name_of};
 pub use ontology::{
     FIRST, ImportInfo, ImportRow, ImportSource, IndirectImport, LONG, MAX_PATHS, Metric,
     OntologyHeader, OntologyView, PrefixRow, Reorder, RowsView,
@@ -61,7 +63,7 @@ pub struct Section {
     /// A stable id, e.g. `description`.
     pub id: String,
     /// The title, e.g. „Description“.
-    pub title: String,
+    pub title: Message,
     /// The groups.
     pub groups: Vec<Group>,
 }
@@ -73,7 +75,7 @@ pub struct Group {
     /// A stable id, e.g. `class.subClassOf`.
     pub id: String,
     /// The title.
-    pub title: String,
+    pub title: Message,
     /// What the add row of the group takes; `None` if nothing can be added here (no editable current ontology,
     /// or a group without a form to type in). The core decides.
     pub add: Option<FieldKind>,
@@ -279,12 +281,15 @@ impl From<&ValueTypeDto> for ValueType {
     }
 }
 
-/// An annotation of an axiom or of another annotation, addressed by its path from the axiom.
+/// An annotation of an axiom or of another annotation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct NestedAnnotation {
-    /// The indexes from the axiom's annotations down to this one (with the axiom's id, the address of a nested
-    /// annotation).
+    /// The indexes from the axiom's annotations down to this one: its place, which another annotation takes when one
+    /// before it comes or goes.
     pub path: Vec<u32>,
+    /// What an edit names it by, with the axiom's id: the same as long as the annotation is, wherever it stands
+    /// ([`annotation_mark`]).
+    pub mark: String,
     /// Property and value.
     pub cell: AnnotationCell,
     /// The field, if it can be edited.
@@ -589,6 +594,7 @@ pub(crate) fn with_annotations(
     row.annotations = nested(
         ann::row_annotations(comp),
         &[],
+        "",
         row.provenance.editable,
         prefixes,
         literals,
@@ -596,10 +602,20 @@ pub(crate) fn with_annotations(
     row
 }
 
-/// The annotations `set` at `path` as nested annotations, down to [`MAX_ANNOTATION_DEPTH`].
+/// The mark of `annotation` under the annotation marked `parent` (empty: under the axiom): it stands for both with all
+/// they say, their own annotations too.
+pub(crate) fn annotation_mark(parent: &str, annotation: &Annotation) -> String {
+    let mut hasher = DefaultHasher::new();
+    (parent, annotation).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// The annotations `set` at `path`, of the annotation marked `parent`, as nested annotations, down to
+/// [`MAX_ANNOTATION_DEPTH`].
 fn nested(
     set: &model::Annotations,
     path: &[u32],
+    parent: &str,
     editable: bool,
     prefixes: &Prefixes,
     literals: &Literals<'_>,
@@ -613,13 +629,22 @@ fn nested(
             let mut path = path.to_vec();
             path.push(i);
             let cell = annotation_cell(annotation, prefixes, literals);
+            let mark = annotation_mark(parent, annotation);
             NestedAnnotation {
                 fields: annotation_field(&cell)
                     .filter(|_| editable)
                     .into_iter()
                     .collect(),
-                annotations: nested(ann::nested(annotation), &path, editable, prefixes, literals),
+                annotations: nested(
+                    ann::nested(annotation),
+                    &path,
+                    &mark,
+                    editable,
+                    prefixes,
+                    literals,
+                ),
                 path,
+                mark,
                 cell,
             }
         })

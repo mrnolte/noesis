@@ -4,22 +4,23 @@
 
 import type { ImportSource, ShownPath } from "../api/bindings";
 import { ago } from "../time";
+import { t } from "../i18n/i18n.svelte";
 
 /** The column „Source“ of the imports, in one word. */
 export function sourceName(source: ImportSource): string {
   switch (source.type) {
     case "Catalog":
-      return "Catalog";
+      return t("import-from-catalog");
     case "ProjectFile":
-      return "Project";
+      return t("import-from-project");
     case "File":
-      return "File";
+      return t("import-from-file");
     case "Web":
-      return "Web";
+      return t("import-from-web");
     case "Unresolved":
-      return "Unresolved";
+      return t("import-unresolved");
     case "NotLoaded":
-      return "Not Loaded";
+      return t("why-not-loaded");
   }
 }
 
@@ -39,19 +40,19 @@ export interface Origin {
  */
 export function originOf(source: ImportSource | null, cachedMs: number | null, path: ShownPath | null, reason: string | null = null): Origin {
   const origin = (text: string, file: ShownPath | null, catalog: ShownPath | null = null): Origin => ({ text, catalog, file, reason: null });
-  if (source === null) return origin("Project File", path);
+  if (source === null) return origin(t("resolved-project"), path);
   switch (source.type) {
     case "Catalog":
-      return origin("Resolved via Catalog", source.file, source.catalog);
+      return origin(t("resolved-catalog"), source.file, source.catalog);
     case "ProjectFile":
-      return origin("Project File, Found by Its Ontology IRI", source.file);
+      return origin(t("resolved-project-iri"), source.file);
     case "File":
-      return origin("Local File, Given as file: IRI", source.file);
+      return origin(t("resolved-local"), source.file);
     case "Web":
-      return origin(cachedMs === null ? "From the Web" : `From the Web, Cached ${ago(cachedMs)}`, source.file);
+      return origin(cachedMs === null ? t("resolved-web") : t("resolved-web-cached", { when: ago(cachedMs) }), source.file);
     case "Unresolved":
-      return { text: "Could Not Be Loaded", catalog: null, file: null, reason };
+      return { text: t("resolved-failed"), catalog: null, file: null, reason };
     case "NotLoaded":
-      return { text: "Not Loaded Yet", catalog: null, file: null, reason: "Added after opening; loads with the next reload" };
+      return { text: t("resolved-not-yet"), catalog: null, file: null, reason: t("resolved-later") };
   }
 }

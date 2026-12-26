@@ -9,6 +9,7 @@ use model::owlapi::{OrderKey, order_key};
 use model::prefixes::{name_fits, namespace_fits};
 use model::{Comp, Document, Editable, FileState, Format, LineEnd, ParsedOntology, Unmapped};
 
+use crate::write::NoForm;
 use crate::write::{DocChange, NotWritable, PrefixChange, write_text};
 use crate::{SyntaxLanguage, parse, read_tree};
 
@@ -80,15 +81,14 @@ fn write_with(
     components: &[Arc<Comp>],
     prefixes: &[(String, String)],
 ) -> Result<(String, Vec<(String, String)>), NotWritable> {
-    let check = |message: String| NotWritable::Check(message);
     let language = SyntaxLanguage::for_format(format)
-        .ok_or_else(|| NotWritable::NoForm(format!("{format} has no source text")))?;
+        .ok_or(NotWritable::NoForm(NoForm::NoSourceIn(format)))?;
     let tree = parse(
         language,
         skeleton(language, !prefixes.is_empty(), line_end.as_str()),
     )
-    .map_err(|err| check(err.to_string()))?;
-    let (parsed, loaded) = read_tree(tree, &[]).map_err(|err| check(err.to_string()))?;
+    .map_err(|err| NotWritable::Check(err.into()))?;
+    let (parsed, loaded) = read_tree(tree, &[]).map_err(|err| NotWritable::Check(err.into()))?;
     let source = loaded.into_source_text(&[], |_| None);
     let empty = |components: Vec<Arc<Comp>>, prefixes: Vec<(String, String)>| {
         Document::from_parsed(

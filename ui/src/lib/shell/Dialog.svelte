@@ -1,14 +1,20 @@
 <!--
-  Shared dialog frame with title, content and footer. Escape and backdrop clicks close it. While it is open, it is
-  modal: the rest of the window is inert, Tab goes round in it and the keys of the window wait. Cleanup restores the
-  previous focus if no other element has taken focus.
+  Shared dialog frame with title, content and footer. Escape and backdrop clicks close it; the owner hears which.
+  While it is open, it is modal: the rest of the window is inert, Tab goes round in it and the keys of the window wait.
+  Cleanup restores the previous focus if no other element has taken focus.
 -->
+<script module lang="ts">
+  /** What asked for the dialog to close. */
+  export type ClosedBy = "escape" | "backdrop" | "button";
+</script>
+
 <script lang="ts">
   import { onMount, type Snippet } from "svelte";
   import { icons } from "../icons";
   import { overlayScroll } from "../scroll/overlay";
   import { composing } from "./keys";
   import { pushModal, trapTab } from "./modal";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     title,
@@ -16,6 +22,7 @@
     submitReady = true,
     busy = false,
     compact = false,
+    wide = false,
     onclose,
     children,
     footer,
@@ -26,7 +33,9 @@
     submitReady?: boolean;
     busy?: boolean;
     compact?: boolean;
-    onclose: () => void;
+    /** Large, of one size whatever it shows; its content lays out the space itself. */
+    wide?: boolean;
+    onclose: (by: ClosedBy) => void;
     children: Snippet;
     footer?: Snippet;
     /** Optional title content, e.g. a badge; `title` remains the accessible label. */
@@ -63,18 +72,18 @@
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onclose();
+      onclose("escape");
     }
   }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="dim" class:compact bind:this={dim} onclick={onclose}></div>
-<div class="dlg" class:compact role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} tabindex="-1" bind:this={box} {onkeydown}>
+<div class="dim" class:compact bind:this={dim} onclick={() => onclose("backdrop")}></div>
+<div class="dlg" class:compact class:wide role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} tabindex="-1" bind:this={box} {onkeydown}>
   {#if !compact}
     <div class="dlg-h">
       <span class="t">{#if head}{@render head()}{:else}{title}{/if}</span>
-      <button type="button" class="ib sm" aria-label="Close" title="Close (Esc)" onclick={onclose}>{@html icons.x}</button>
+      <button type="button" class="ib sm" aria-label={t("button-close")} title={t("button-close-esc")} onclick={() => onclose("button")}>{@html icons.x}</button>
     </div>
   {/if}
   <div class="dlg-c" use:overlayScroll>{@render children()}</div>
@@ -121,6 +130,22 @@
   .compact .dlg-c {
     padding: 0;
     line-height: inherit;
+  }
+  .dlg.wide {
+    width: min(880px, calc(100% - 40px));
+    max-width: none;
+    height: min(600px, calc(100% - 40px));
+  }
+  .wide .dlg-c {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+    border-block: 1px solid var(--border);
+  }
+  .wide .dlg-f {
+    padding-top: 10px;
+    padding-bottom: 10px;
   }
   .dlg:global([inert]),
   .dim:global([inert]),

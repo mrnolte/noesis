@@ -7,91 +7,187 @@ expression: schema
     "key": "project.name",
     "kind": "text",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": ""
     },
-    "description": "The name the project shows. Without one, the name of its folder shows.",
+    "title": {
+      "id": "option-project-name-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-project-name",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
   },
   {
     "key": "project.languages",
-    "kind": "text-list",
+    "kind": "languages",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "List",
       "value": []
     },
-    "description": "The languages of the project's content, in their order, as language tags (`en`, `de`). Without any, the languages of the system count.",
+    "title": {
+      "id": "option-project-languages-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-project-languages",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "reload"
   },
   {
     "key": "project.exclude",
-    "kind": "text-list",
+    "kind": "files",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "List",
       "value": []
     },
-    "description": "Files in the project folder that do not belong to the project. They can still be imported.",
+    "title": {
+      "id": "option-project-exclude-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-project-exclude",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "reload"
   },
   {
     "key": "project.locked",
-    "kind": "text-list",
+    "kind": "files",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "List",
       "value": []
     },
-    "description": "Documents that stay read-only: a file or folder relative to the project folder, or a folder name without `/`, which matches a folder of that name anywhere.",
+    "title": {
+      "id": "option-project-locked-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-project-locked",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project",
-      "project-local"
+      "Project",
+      "ProjectLocal"
     ],
     "when": null,
     "applies": "reload"
   },
   {
     "key": "rendering.names",
-    "kind": "text-list",
+    "kind": "names",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
-      "type": "List",
+      "type": "Names",
       "value": [
-        "rdfs:label@project",
-        "rdfs:label",
-        "rdfs:label@system",
-        "rdfs:label@en",
-        "skos:prefLabel@project",
-        "skos:prefLabel",
-        "skos:prefLabel@system",
-        "skos:prefLabel@en",
-        "fragment",
-        "prefixed"
+        {
+          "type": "Label",
+          "value": {
+            "type": "Project"
+          }
+        },
+        {
+          "type": "Label",
+          "value": {
+            "type": "Untagged"
+          }
+        },
+        {
+          "type": "Label",
+          "value": {
+            "type": "System"
+          }
+        },
+        {
+          "type": "Label",
+          "value": {
+            "type": "Tag",
+            "value": "en"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "Project"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "Untagged"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "System"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "Tag",
+            "value": "en"
+          }
+        },
+        {
+          "type": "Fragment"
+        },
+        {
+          "type": "Prefixed"
+        }
       ]
     },
-    "description": "Where the name of an entity comes from, the first source that gives one: `fragment`, `prefixed`, `iri`, or an annotation property (`rdfs:label`, `skos:prefLabel` or an IRI) with `@` and a language tag, `project`, `system` or `*`; without `@`, literals without a tag.",
+    "title": {
+      "id": "option-rendering-names-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-rendering-names",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "reload"
@@ -100,15 +196,25 @@ expression: schema
     "key": "rendering.disambiguate",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
     },
-    "description": "Two entities with the same name take, each, the next source that tells them apart.",
+    "title": {
+      "id": "option-rendering-disambiguate-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-rendering-disambiguate",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "reload"
@@ -117,15 +223,25 @@ expression: schema
     "key": "rendering.show_ambiguous",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
     },
-    "description": "The name entities that were told apart share follows in parentheses.",
+    "title": {
+      "id": "option-rendering-show-ambiguous-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-rendering-show-ambiguous",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": "rendering.disambiguate",
     "applies": "reload"
@@ -134,17 +250,39 @@ expression: schema
     "key": "new_entities.separator",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "camel",
-      "underscore"
+      {
+        "value": "camel",
+        "label": {
+          "id": "option-new-entities-separator-value-camel",
+          "args": {}
+        }
+      },
+      {
+        "value": "underscore",
+        "label": {
+          "id": "option-new-entities-separator-value-underscore",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "camel"
     },
-    "description": "How the words of the name of a new entity join in its IRI: `camel` (`CuttingTool`) or `underscore` (`Cutting_Tool`).",
+    "title": {
+      "id": "option-new-entities-separator-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-separator",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -153,37 +291,87 @@ expression: schema
     "key": "new_entities.label_case",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "title",
-      "lower",
-      "as_typed"
+      {
+        "value": "title",
+        "label": {
+          "id": "option-new-entities-label-case-value-title",
+          "args": {}
+        }
+      },
+      {
+        "value": "lower",
+        "label": {
+          "id": "option-new-entities-label-case-value-lower",
+          "args": {}
+        }
+      },
+      {
+        "value": "as_typed",
+        "label": {
+          "id": "option-new-entities-label-case-value-as-typed",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "title"
     },
-    "description": "How the label of a new entity is written: `title` (`Cutting Tool`), `lower` (`cutting tool`) or `as_typed`.",
+    "title": {
+      "id": "option-new-entities-label-case-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-label-case",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
-    "when": null,
+    "when": "new_entities.label",
     "applies": "on-read"
   },
   {
     "key": "new_entities.iri_display",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "prefixed",
-      "full"
+      {
+        "value": "prefixed",
+        "label": {
+          "id": "option-new-entities-iri-display-value-prefixed",
+          "args": {}
+        }
+      },
+      {
+        "value": "full",
+        "label": {
+          "id": "option-new-entities-iri-display-value-full",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "prefixed"
     },
-    "description": "How the dialog for a new entity shows its IRI: `prefixed` or `full`.",
+    "title": {
+      "id": "option-new-entities-iri-display-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-iri-display",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -192,44 +380,598 @@ expression: schema
     "key": "new_entities.namespace",
     "kind": "text",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "ontology"
     },
-    "description": "Where the IRIs of new entities begin: `ontology` (the IRI of the target ontology), an IRI, or a prefix with `:`.",
+    "title": {
+      "id": "option-new-entities-namespace-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-namespace",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
   },
   {
     "key": "new_entities.namespaces",
-    "kind": "text-map",
+    "kind": "namespaces",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Map",
       "value": []
     },
-    "description": "The namespace of new entities for single ontologies, by ontology IRI, file name, or name without extension; as `new_entities.namespace`.",
+    "title": {
+      "id": "option-new-entities-namespaces-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-namespaces",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
   },
   {
+    "key": "new_entities.auto_id",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "title": {
+      "id": "option-new-entities-auto-id-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-auto-id",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.first_id",
+    "kind": "text",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "title": {
+      "id": "option-new-entities-first-id-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-first-id",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": "new_entities.auto_id",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.first_ids",
+    "kind": "first-ids",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Map",
+      "value": []
+    },
+    "title": {
+      "id": "option-new-entities-first-ids-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-first-ids",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": "new_entities.auto_id",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.id_range",
+    "kind": "text",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "title": {
+      "id": "option-new-entities-id-range-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-id-range",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "ProjectLocal"
+    ],
+    "when": "new_entities.auto_id",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.name_case",
+    "kind": "kind-cases",
+    "range": null,
+    "unit": null,
+    "choices": [
+      {
+        "value": "upper",
+        "label": {
+          "id": "option-new-entities-name-case-value-upper",
+          "args": {}
+        }
+      },
+      {
+        "value": "lower",
+        "label": {
+          "id": "option-new-entities-name-case-value-lower",
+          "args": {}
+        }
+      },
+      {
+        "value": "as_typed",
+        "label": {
+          "id": "option-new-entities-name-case-value-as-typed",
+          "args": {}
+        }
+      }
+    ],
+    "names": [
+      {
+        "value": "class",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "Class"
+            }
+          }
+        }
+      },
+      {
+        "value": "object_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "ObjectProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "data_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "DataProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "annotation_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "AnnotationProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "individual",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "NamedIndividual"
+            }
+          }
+        }
+      },
+      {
+        "value": "datatype",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "Datatype"
+            }
+          }
+        }
+      }
+    ],
+    "default": {
+      "type": "Map",
+      "value": []
+    },
+    "title": {
+      "id": "option-new-entities-name-case-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-name-case",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.collision",
+    "kind": "choice",
+    "range": null,
+    "unit": null,
+    "choices": [
+      {
+        "value": "block",
+        "label": {
+          "id": "option-new-entities-collision-value-block",
+          "args": {}
+        }
+      },
+      {
+        "value": "number",
+        "label": {
+          "id": "option-new-entities-collision-value-number",
+          "args": {}
+        }
+      }
+    ],
+    "names": [],
+    "default": {
+      "type": "Text",
+      "value": "block"
+    },
+    "title": {
+      "id": "option-new-entities-collision-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-collision",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.label",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-new-entities-label-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-label",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.label_language",
+    "kind": "text",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "title": {
+      "id": "option-new-entities-label-language-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-label-language",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": "new_entities.label",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.creator",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "title": {
+      "id": "option-new-entities-creator-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-creator",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User",
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.creator_iri",
+    "kind": "text",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "title": {
+      "id": "option-new-entities-creator-iri-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-creator-iri",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": "new_entities.creator",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.created",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "title": {
+      "id": "option-new-entities-created-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-created",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User",
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.targets",
+    "kind": "kind-ontologies",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [
+      {
+        "value": "class",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "Class"
+            }
+          }
+        }
+      },
+      {
+        "value": "object_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "ObjectProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "data_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "DataProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "annotation_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "AnnotationProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "individual",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "NamedIndividual"
+            }
+          }
+        }
+      },
+      {
+        "value": "datatype",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "Datatype"
+            }
+          }
+        }
+      }
+    ],
+    "default": {
+      "type": "Map",
+      "value": []
+    },
+    "title": {
+      "id": "option-new-entities-targets-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-targets",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "diagnostics.user_rules",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-diagnostics-user-rules-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-diagnostics-user-rules",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "recheck"
+  },
+  {
     "key": "diagnostics.rules",
     "kind": "rules",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": null,
-    "description": "Rules by id: `false` turns one off, `\"Error\"`, `\"Warning\"`, `\"WeakWarning\"` or `\"Info\"` gives it another severity.",
+    "title": {
+      "id": "option-diagnostics-rules-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-diagnostics-rules",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project",
-      "project-local"
+      "User",
+      "Project",
+      "ProjectLocal"
     ],
     "when": null,
     "applies": "recheck"
@@ -238,29 +980,50 @@ expression: schema
     "key": "diagnostics.groups",
     "kind": "flags",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": null,
-    "description": "Groups of rules by key: `false` turns all rules of the group off.",
+    "title": {
+      "id": "option-diagnostics-groups-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-diagnostics-groups",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project",
-      "project-local"
+      "User",
+      "Project",
+      "ProjectLocal"
     ],
     "when": null,
     "applies": "recheck"
   },
   {
     "key": "diagnostics.exclude",
-    "kind": "text-list",
+    "kind": "files",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "List",
       "value": []
     },
-    "description": "Folders whose files are not checked, relative to the project folder; a name without `/` matches a folder of that name anywhere.",
+    "title": {
+      "id": "option-diagnostics-exclude-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-diagnostics-exclude",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project",
-      "project-local"
+      "Project",
+      "ProjectLocal"
     ],
     "when": null,
     "applies": "recheck"
@@ -269,11 +1032,21 @@ expression: schema
     "key": "language.target",
     "kind": "targets",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": null,
-    "description": "What an ontology and its imports closure should stay within: OWL 2 profiles (`EL`, `QL`, `RL`, `DL`) or a description logic name (`ALC`, `SROIQ(D)`), per file.",
+    "title": {
+      "id": "option-language-target-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-language-target",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "recheck"
@@ -282,18 +1055,40 @@ expression: schema
     "key": "write.missing_declarations",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "ask",
-      "add"
+      {
+        "value": "ask",
+        "label": {
+          "id": "option-write-missing-declarations-value-ask",
+          "args": {}
+        }
+      },
+      {
+        "value": "add",
+        "label": {
+          "id": "option-write-missing-declarations-value-add",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "ask"
     },
-    "description": "When a document lacks declarations its format needs to keep what is written: `ask` before adding them, or `add` them without asking.",
+    "title": {
+      "id": "option-write-missing-declarations-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-write-missing-declarations",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -302,18 +1097,40 @@ expression: schema
     "key": "write.reads_differently",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "reject",
-      "accept"
+      {
+        "value": "reject",
+        "label": {
+          "id": "option-write-reads-differently-value-reject",
+          "args": {}
+        }
+      },
+      {
+        "value": "accept",
+        "label": {
+          "id": "option-write-reads-differently-value-accept",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "reject"
     },
-    "description": "When Turtle or RDF/XML would read changed axioms back as other axioms (an equivalence of three classes as two of two classes): `reject` the change, or `accept` the axioms as RDF reads them.",
+    "title": {
+      "id": "option-write-reads-differently-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-write-reads-differently",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -322,15 +1139,34 @@ expression: schema
     "key": "write.read_back",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
     },
-    "description": "A document written anew (converted, or saved without its source text) is read back before it is written. Off, a loss or text that does not read goes unnoticed.",
+    "title": {
+      "id": "option-write-read-back-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-write-read-back",
+      "args": {}
+    },
+    "warning": {
+      "value": {
+        "type": "Bool",
+        "value": false
+      },
+      "message": {
+        "id": "option-write-read-back-warning",
+        "args": {}
+      }
+    },
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -339,15 +1175,25 @@ expression: schema
     "key": "load.map_read_only_on_demand",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
     },
-    "description": "Read-only imports are mapped to their text only once a view, a jump or a command needs them; until then their problems have no line and syntax errors are missing. Off, every document is mapped in the background after opening.",
+    "title": {
+      "id": "option-load-map-read-only-on-demand-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-load-map-read-only-on-demand",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -356,37 +1202,161 @@ expression: schema
     "key": "windows.unsaved_on_close",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "each_window",
-      "project_window"
+      {
+        "value": "each_window",
+        "label": {
+          "id": "option-windows-unsaved-on-close-value-each-window",
+          "args": {}
+        }
+      },
+      {
+        "value": "project_window",
+        "label": {
+          "id": "option-windows-unsaved-on-close-value-project-window",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "each_window"
     },
-    "description": "When a project window closes with its editor windows: `each_window` asks in every editor window about its text, `project_window` asks once for all.",
+    "title": {
+      "id": "option-windows-unsaved-on-close-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-windows-unsaved-on-close",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
   },
   {
     "key": "appearance.theme",
-    "kind": "choice",
+    "kind": "theme",
     "range": null,
+    "unit": null,
     "choices": [
-      "system",
-      "dark",
-      "light"
+      {
+        "value": "system",
+        "label": {
+          "id": "option-appearance-theme-value-system",
+          "args": {}
+        }
+      },
+      {
+        "value": "dark",
+        "label": {
+          "id": "option-appearance-theme-value-dark",
+          "args": {}
+        }
+      },
+      {
+        "value": "light",
+        "label": {
+          "id": "option-appearance-theme-value-light",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "system"
     },
-    "description": "The color theme of every window: `system`, `dark` or `light`.",
+    "title": {
+      "id": "option-appearance-theme-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-appearance-theme",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "appearance.language",
+    "kind": "choice",
+    "range": null,
+    "unit": null,
+    "choices": [
+      {
+        "value": "system",
+        "label": {
+          "id": "option-appearance-language-value-system",
+          "args": {}
+        }
+      },
+      {
+        "value": "en",
+        "label": {
+          "id": "option-appearance-language-value-en",
+          "args": {}
+        }
+      },
+      {
+        "value": "de",
+        "label": {
+          "id": "option-appearance-language-value-de",
+          "args": {}
+        }
+      }
+    ],
+    "names": [],
+    "default": {
+      "type": "Text",
+      "value": "system"
+    },
+    "title": {
+      "id": "option-appearance-language-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-appearance-language",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "appearance.animations",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-appearance-animations-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-appearance-animations",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -398,14 +1368,27 @@ expression: schema
       0,
       10000
     ],
+    "unit": {
+      "id": "option-editor-undo-depth-unit",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 500
     },
-    "description": "How many steps undo reaches back; 0 turns undo off. Fewer steps drop the oldest at once.",
+    "title": {
+      "id": "option-editor-undo-depth-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-editor-undo-depth",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "push"
@@ -414,14 +1397,24 @@ expression: schema
     "key": "editor.preview_on_select",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
     },
-    "description": "A selection in a tool window opens the preview tab when none is open. Off, it opens only on request.",
+    "title": {
+      "id": "option-editor-preview-on-select-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-editor-preview-on-select",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -430,18 +1423,46 @@ expression: schema
     "key": "editor.wide_tables",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "scroll",
-      "wrap",
-      "whole"
+      {
+        "value": "scroll",
+        "label": {
+          "id": "option-editor-wide-tables-value-scroll",
+          "args": {}
+        }
+      },
+      {
+        "value": "wrap",
+        "label": {
+          "id": "option-editor-wide-tables-value-wrap",
+          "args": {}
+        }
+      },
+      {
+        "value": "whole",
+        "label": {
+          "id": "option-editor-wide-tables-value-whole",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "scroll"
     },
-    "description": "How tables wider than the view show: `scroll` each table sideways, `wrap` the cells, or scroll the `whole` view sideways.",
+    "title": {
+      "id": "option-editor-wide-tables-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-editor-wide-tables",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -450,14 +1471,24 @@ expression: schema
     "key": "editor.compact_empty_sections",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
     },
-    "description": "Empty sections of the editor take less room: no imports in one line, empty groups without folding. Off, they show like the others.",
+    "title": {
+      "id": "option-editor-compact-empty-sections-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-editor-compact-empty-sections",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -466,14 +1497,24 @@ expression: schema
     "key": "editor.mark_declared",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
     },
-    "description": "The entity trees show entities declared in the current ontology in bold, those declared outside its imports closure in italics.",
+    "title": {
+      "id": "option-editor-mark-declared-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-editor-mark-declared",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -485,14 +1526,27 @@ expression: schema
       0,
       10000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 500
     },
-    "description": "How long work in the background (checks, indexes) pauses after input, in milliseconds.",
+    "title": {
+      "id": "option-tasks-idle-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-tasks-idle",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "push"
@@ -501,14 +1555,24 @@ expression: schema
     "key": "cache.offline",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
     },
-    "description": "No network access: web imports come from the cache only. Going online loads the web imports that are missing.",
+    "title": {
+      "id": "option-cache-offline-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-cache-offline",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "load-missing"
@@ -520,14 +1584,27 @@ expression: schema
       0,
       3650
     ],
+    "unit": {
+      "id": "option-cache-max-age-days-unit",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 7
     },
-    "description": "How many days a cached web import is used without asking its server again; 0 asks every time.",
+    "title": {
+      "id": "option-cache-max-age-days-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-cache-max-age-days",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -539,14 +1616,27 @@ expression: schema
       1000,
       600000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 10000
     },
-    "description": "How long a server of the web may take to answer, redirects included, and how long it may pause while it sends the content, in milliseconds. The download itself may take longer.",
+    "title": {
+      "id": "option-cache-timeout-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-cache-timeout",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -555,14 +1645,50 @@ expression: schema
     "key": "cache.folder",
     "kind": "text",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": ""
     },
-    "description": "The folder of the cache of web imports. Without one, the cache folder of the user.",
+    "title": {
+      "id": "option-cache-folder-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-cache-folder",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "files.show_cache_folder",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-files-show-cache-folder-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-files-show-cache-folder",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -571,14 +1697,24 @@ expression: schema
     "key": "save.on_focus_loss",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
     },
-    "description": "Changed documents are saved when the window loses the focus.",
+    "title": {
+      "id": "option-save-on-focus-loss-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-save-on-focus-loss",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -587,14 +1723,24 @@ expression: schema
     "key": "save.after_idle",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
     },
-    "description": "Changed documents are saved once nothing changed for `save.idle_seconds`.",
+    "title": {
+      "id": "option-save-after-idle-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-save-after-idle",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -606,14 +1752,27 @@ expression: schema
       1,
       3600
     ],
+    "unit": {
+      "id": "option-save-idle-seconds-unit",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 15
     },
-    "description": "How many seconds without a change pass before changed documents are saved.",
+    "title": {
+      "id": "option-save-idle-seconds-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-save-idle-seconds",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": "save.after_idle",
     "applies": "on-read"
@@ -625,14 +1784,27 @@ expression: schema
       0,
       5000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 380
     },
-    "description": "How long the pointer rests on a reference before its popup opens, in milliseconds.",
+    "title": {
+      "id": "option-popups-hover-open-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-popups-hover-open",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -644,14 +1816,27 @@ expression: schema
       0,
       5000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 220
     },
-    "description": "How long a popup stays after the pointer left it, in milliseconds.",
+    "title": {
+      "id": "option-popups-hover-close-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-popups-hover-close",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -663,14 +1848,27 @@ expression: schema
       0,
       5000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 550
     },
-    "description": "How long the pointer rests on a control before its tooltip shows, in milliseconds.",
+    "title": {
+      "id": "option-popups-tooltip-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-popups-tooltip",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -682,14 +1880,27 @@ expression: schema
       1000,
       60000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 10000
     },
-    "description": "How long a notification that asks for nothing stays, in milliseconds.",
+    "title": {
+      "id": "option-notifications-info-duration-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-notifications-info-duration",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -698,18 +1909,46 @@ expression: schema
     "key": "editor.external_drop",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "ask",
-      "copy_into_project",
-      "open_as_project"
+      {
+        "value": "ask",
+        "label": {
+          "id": "option-editor-external-drop-value-ask",
+          "args": {}
+        }
+      },
+      {
+        "value": "copy_into_project",
+        "label": {
+          "id": "option-editor-external-drop-value-copy-into-project",
+          "args": {}
+        }
+      },
+      {
+        "value": "open_as_project",
+        "label": {
+          "id": "option-editor-external-drop-value-open-as-project",
+          "args": {}
+        }
+      }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "ask"
     },
-    "description": "What an ontology or catalog from outside the project does when dropped on the editor: `ask`, `copy_into_project` or `open_as_project`.",
+    "title": {
+      "id": "option-editor-external-drop-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-editor-external-drop",
+      "args": {}
+    },
+    "warning": null,
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"

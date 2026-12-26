@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use api::dto::{CommandDto, RevisionDto, TransactionDto};
+use api::source::{InputDto, TextEditDto};
 use api::{
     ApiError, CloseOptions, Core, DocId, Event, Layer, ModelChanged, OpenOptions, ProjectInfo,
     ReloadOptions, SettingValueDto, options,
@@ -110,7 +111,7 @@ fn model_events(events: &Receiver<Event>) -> Vec<ModelChanged> {
 fn external(events: &Receiver<Event>) -> Vec<ModelChanged> {
     model_events(events)
         .into_iter()
-        .filter(|e| e.label == "External Change")
+        .filter(|e| e.label.english() == "External Change")
         .collect()
 }
 
@@ -138,7 +139,7 @@ fn latest(core: &Core) -> RevisionDto {
 /// Sets a prefix in `doc`: a change that is not saved.
 fn change(core: &Core, doc: DocId) {
     let tx = TransactionDto {
-        label: "Set prefix".to_owned(),
+        label: api::foreign("Set prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
             prefix: "ex".to_owned(),
@@ -237,7 +238,7 @@ fn document_info_follows_a_format_change() {
     let c = doc(&info, "c.owl");
     assert_eq!(format_of(&core, c), "RDF/XML");
     core.execute(TransactionDto {
-        label: "Set Current Ontology".to_owned(),
+        label: api::foreign("Set Current Ontology"),
         commands: vec![CommandDto::SetCurrentOntology {
             doc: Some(c.into()),
         }],
@@ -495,7 +496,7 @@ fn reasons(core: &Core, doc: DocId) -> Vec<ReadOnlyReason> {
 /// Whether the core takes a change of `doc`.
 fn takes_changes(core: &Core, doc: DocId, prefix: &str) -> bool {
     let result = core.execute(TransactionDto {
-        label: "Set prefix".to_owned(),
+        label: api::foreign("Set prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
             prefix: prefix.to_owned(),
@@ -713,7 +714,7 @@ fn wait_external(events: &Receiver<Event>) -> ModelChanged {
             .checked_duration_since(Instant::now())
             .unwrap_or_else(|| panic!("no external change"));
         match events.recv_timeout(left) {
-            Ok(Event::ModelChanged(changed)) if changed.label == "External Change" => {
+            Ok(Event::ModelChanged(changed)) if changed.label.english() == "External Change" => {
                 return changed;
             }
             Ok(_) => {}
@@ -756,7 +757,7 @@ fn metric(core: &Core, doc: DocId, name: &str) -> usize {
         .header
         .metrics
         .iter()
-        .find(|m| m.name == name)
+        .find(|m| m.name.english() == name)
         .map(|m| m.value)
         .unwrap_or_else(|| panic!("no figure {name}"))
 }
@@ -790,7 +791,8 @@ fn rebuilt_after_reload_and_diff() {
     let path = folder.write("a.ttl", &format!("{}\n:E a owl:Class .\n", with_d(A_TTL)));
     reload(&core, &[&path]);
     assert_eq!(core.externally_changed(), vec![a]);
-    core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    core.merge_external(&[a], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
     let view = core.view_ontology(a).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(metric(&core, a, "Classes"), 4, "merged");
     assert!(view.general_class_axiom_ids.is_empty(), "merged");
@@ -979,7 +981,7 @@ fn the_last_report_of_followed_entries_waits_for_a_window_that_missed_it() {
     };
     let written = moved("b.ttl", "moved.ttl");
     assert_eq!(
-        (written.token, written.error.as_deref()),
+        (written.token, written.error.map(|m| m.english()).as_deref()),
         (Some(written.id), None)
     );
     core.undo_followed(written.id)
@@ -1166,7 +1168,7 @@ fn a_reload_whose_project_closes_meanwhile_ends_its_task_as_cancelled() {
     let group = events
         .find_map(|event| match event {
             Event::TaskProgress(api::dto::TaskEventDto::Queued { status })
-                if status.parent.is_none() && status.title.starts_with("Reload ") =>
+                if status.parent.is_none() && status.title.english().starts_with("Reload ") =>
             {
                 Some(status.id)
             }
@@ -1527,6 +1529,187 @@ fn a_changed_ontology_whose_file_got_another_name_is_asked_about_in_either_order
     }
 }
 
+/// A file renamed in letter case alone, or changed as well: from then on only its new name is reported.
+#[test]
+fn an_ontology_renamed_in_case_follows_changes_of_its_new_name() {
+    for edited in [false, true] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("B.ttl"));
+        let same_file = renamed.exists();
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        if edited {
+            change(&core, b);
+        }
+        fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        folder.write("B.ttl", &with_d(B_TTL));
+        if same_file {
+            reload(&core, &[&renamed]);
+        } else {
+            reload(&core, &[&path, &renamed]);
+        }
+        let asked = if edited { vec![b] } else { Vec::new() };
+        assert_eq!(core.externally_changed(), asked);
+        if edited {
+            assert!(has_prefix(&core, b));
+            let discard = ReloadOptions {
+                discard_unsaved: true,
+            };
+            core.reload_documents(&[b], &discard)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        folder.write("B.ttl", &with_d(&with_d(B_TTL)).replace(":D a", ":E a"));
+        reload(&core, &[&renamed]);
+        let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+        let of = |id: DocId| info.documents.iter().find(|d| d.id == id);
+        if same_file {
+            assert_eq!(info.documents.len(), 2, "one document of the file");
+            assert_eq!(of(b).map(|d| d.path.path()), Some(renamed.as_path()));
+        }
+        let now = doc(&info, "B.ttl");
+        assert!(text(&core, now).contains(":E a owl:Class"), "{edited}");
+    }
+}
+
+/// The names in the project folder that are `name` in any letter case.
+fn spelt(folder: &Folder, name: &str) -> Vec<String> {
+    fs::read_dir(&folder.path)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|found| found.eq_ignore_ascii_case(name))
+        .collect()
+}
+
+/// Saving over a file renamed in letter case alone does not take its new name back, and what the user decided about the
+/// file still holds.
+#[test]
+fn saving_a_changed_ontology_keeps_the_case_its_file_got() {
+    for decided_before in [false, true] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("B.ttl"));
+        if !renamed.exists() {
+            return;
+        }
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        change(&core, b);
+        let keep = || {
+            assert_eq!(core.externally_changed(), [b]);
+            core.keep_mine(&core.disk_changes())
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        folder.write("b.ttl", &with_d(B_TTL));
+        if decided_before {
+            reload(&core, &[&path]);
+            keep();
+        }
+        fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        reload(&core, &[&renamed]);
+        assert!(has_prefix(&core, b));
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(view.doc.path.path(), renamed);
+        if decided_before {
+            assert!(core.externally_changed().is_empty(), "asked again");
+        } else {
+            keep();
+        }
+        let report = save(&core, b);
+        assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+        assert_eq!(spelt(&folder, "b.ttl"), ["B.ttl"]);
+        let text = fs::read_to_string(&renamed).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            text.contains("@prefix ex:") && !text.contains(":D a"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_ontology_renamed_in_case_and_deleted_is_gone() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("B.ttl"));
+    if !renamed.exists() {
+        return;
+    }
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    change(&core, b);
+    fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    folder.write("B.ttl", &with_d(B_TTL));
+    reload(&core, &[&renamed]);
+    let discard = ReloadOptions {
+        discard_unsaved: true,
+    };
+    core.reload_documents(&[b], &discard)
+        .unwrap_or_else(|e| panic!("{e}"));
+    delete(&renamed);
+    reload(&core, &[&renamed]);
+    assert_eq!(marks(&core, b), (true, true));
+}
+
+/// A file loaded by two spellings has two documents: discarding the changes of one leaves those of the other.
+#[test]
+fn discarding_the_changes_of_one_spelling_keeps_those_of_the_other() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let other = folder.path.join("B.ttl");
+    if !other.exists() {
+        return;
+    }
+    folder.write(
+        resolver::CATALOG_FILE,
+        &format!(
+            "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://example.org/b\" uri=\"{}\"/></catalog>",
+            resolver::file_iri(&other)
+        ),
+    );
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (b, upper) = (doc(&info, "b.ttl"), doc(&info, "B.ttl"));
+    change(&core, b);
+    change(&core, upper);
+    let discard = ReloadOptions {
+        discard_unsaved: true,
+    };
+    core.reload_documents(&[upper], &discard)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!has_prefix(&core, upper));
+    assert!(has_prefix(&core, b));
+}
+
+/// Also if the file has another format by now, which makes a new document of it.
+#[test]
+fn entries_follow_a_file_renamed_in_case_and_changed() {
+    for text in [C_OWX.to_owned(), C_OWL.replace("c#X", "c#Y")] {
+        let folder = project(&[("c.owl", C_OWL)]);
+        let (path, renamed) = (folder.path.join("c.owl"), folder.path.join("C.owl"));
+        if !renamed.exists() {
+            return;
+        }
+        fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+        let settings = folder.write(
+            ".noesis/settings.toml",
+            "[[language.target]]\nfile = \"c.owl\"\nontology = \"EL\"\n",
+        );
+        let core = core();
+        open(&core, &folder, false);
+        fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        folder.write("C.owl", &text);
+        reload(&core, &[&renamed]);
+        let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+        let paths: Vec<_> = info.documents.iter().map(|d| d.path.path()).collect();
+        assert_eq!(paths, [&renamed]);
+        let written = fs::read_to_string(&settings).unwrap_or_else(|e| panic!("{e}"));
+        assert!(written.contains("file = \"C.owl\""), "{written}");
+    }
+}
+
 /// Whether `doc` has changes of its own, as a step of the user made them.
 fn has_prefix(core: &Core, doc: DocId) -> bool {
     core.snapshots()
@@ -1708,4 +1891,715 @@ fn saving_a_changed_deleted_ontology_after_its_question_creates_the_file() {
         assert!(path.exists());
         assert_eq!(marks(&core, b), (false, false));
     }
+}
+
+fn set_files(core: &Core, option: &str, files: &[&str]) {
+    let files = files.iter().map(|file| (*file).to_owned()).collect();
+    core.set_setting(
+        settings::Layer::Project,
+        option,
+        Some(api::SettingValueDto::List(files)),
+    )
+    .unwrap_or_else(|e| panic!("{option}: {e}"));
+}
+
+#[test]
+fn excluding_a_file_with_unsaved_changes_keeps_them() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    assert!(is_loaded(&core, b) && has_prefix(&core, b));
+    let report = save(&core, b);
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    let text = fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(text.contains("@prefix ex:"), "{text}");
+    // Saved, nothing keeps it any more.
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!is_loaded(&core, b));
+}
+
+/// Another program leaves `b.ttl` out in the settings, which makes no step to undo; `events` tells once it counts.
+fn exclude_b(folder: &Folder, events: &Receiver<Event>) {
+    fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    folder.write(
+        ".noesis/settings.toml",
+        "[project]\nexclude = [\"b.ttl\"]\n",
+    );
+    settings_count(events);
+}
+
+/// Waits until changed settings count, as `events` tell.
+fn settings_count(events: &Receiver<Event>) {
+    let changed = |event: Event| matches!(event, Event::SettingsChanged(_));
+    while !changed(events.recv_timeout(GUARD).unwrap_or_else(|e| panic!("{e}"))) {}
+}
+
+/// Takes back the change of [`change`] by hand.
+fn change_back(core: &Core, doc: DocId) {
+    core.execute(TransactionDto {
+        label: api::foreign("Remove prefix"),
+        commands: vec![CommandDto::RemovePrefix {
+            doc: doc.into(),
+            prefix: "ex".to_owned(),
+        }],
+        expected: latest(core),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn undo(core: &Core) {
+    let applied = core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(applied.effect);
+}
+
+fn redo(core: &Core) {
+    let applied = core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(applied.effect, "nothing to redo");
+}
+
+/// Undo passes the saved state without closing the tab, and redo goes on from there; no other reload takes the
+/// ontology away meanwhile.
+#[test]
+fn an_excluded_file_stays_in_its_tab_while_undo_and_redo_pass_the_saved_state() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    change(&core, b);
+    exclude_b(&folder, &core.subscribe());
+    undo(&core);
+    assert!(is_loaded(&core, b), "its tab shows it");
+    reload(&core, &[&folder.write("a.ttl", &with_d(A_TTL))]);
+    let kept = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(kept.doc.editable && !kept.doc.dirty);
+    redo(&core);
+    assert!(has_prefix(&core, b));
+    undo(&core);
+    // Its last tab closed, the step to redo still needs it, until another step takes that away.
+    show(&core, &[a]);
+    assert!(is_loaded(&core, b));
+    change(&core, a);
+    assert!(!is_loaded(&core, b));
+    undo(&core);
+    assert!(!has_prefix(&core, a));
+}
+
+/// Without a tab too, the step to redo keeps it; what empties the redo stack lets it go.
+#[test]
+fn an_excluded_file_stays_as_long_as_a_step_to_redo_needs_it() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    exclude_b(&folder, &core.subscribe());
+    for _ in 0..2 {
+        undo(&core);
+        assert!(is_loaded(&core, b));
+        redo(&core);
+        assert!(has_prefix(&core, b));
+    }
+    undo(&core);
+    // A step on files is one like any other.
+    core.set_setting(
+        Layer::Project,
+        options::PROJECT_NAME.key(),
+        Some(SettingValueDto::Text("other".to_owned())),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!is_loaded(&core, b));
+}
+
+/// Typing passes the saved state too: the tab stays and takes what follows. Its last tab closed, it goes.
+#[test]
+fn an_excluded_file_stays_in_its_tab_while_it_is_typed_in() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    let opened = core
+        .open_source(b, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let end = opened.view.text.encode_utf16().count();
+    let mut base = opened.view.version;
+    let mut seq = 0;
+    let mut typed = |from: usize, to: usize, text: &str| {
+        seq += 1;
+        let result = core
+            .input_text(
+                InputDto {
+                    editor: opened.editor,
+                    seq,
+                    base,
+                    edits: vec![TextEditDto {
+                        from,
+                        to,
+                        text: text.to_owned(),
+                    }],
+                },
+                "main",
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(result.applied && result.resync.is_none(), "{result:?}");
+        base = result.version;
+    };
+    typed(end, end, "# x");
+    exclude_b(&folder, &core.subscribe());
+    typed(end, end + 3, "");
+    assert!(is_loaded(&core, b), "its tab shows it");
+    typed(end, end, "# y");
+    assert_eq!(text(&core, b), format!("{B_TTL}# y"));
+    typed(end, end + 3, "");
+    show(&core, &[]);
+    assert!(!is_loaded(&core, b));
+}
+
+/// It goes with its last tab, and what goes with it of the history of others is told.
+#[test]
+fn an_excluded_file_tells_whose_steps_go_with_it() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    let commands = [a, b].map(|doc| CommandDto::SetPrefix {
+        doc: doc.into(),
+        prefix: "ex".to_owned(),
+        namespace: "http://example.org/ex#".to_owned(),
+    });
+    core.execute(TransactionDto {
+        label: api::foreign("Set prefixes"),
+        commands: commands.to_vec(),
+        expected: latest(&core),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let events = core.subscribe();
+    exclude_b(&folder, &events);
+    let report = save(&core, b);
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    assert!(is_loaded(&core, b), "its tab shows it");
+    show(&core, &[a]);
+    assert!(!is_loaded(&core, b));
+    let told: Vec<_> = external(&events)
+        .into_iter()
+        .filter(|e| e.documents_removed == [b.into()])
+        .flat_map(|e| e.undo_forgotten)
+        .collect();
+    assert_eq!(told, [a.into()]);
+    let steps = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((steps.undo_len, steps.redo_len), (0, 0), "{steps:?}");
+}
+
+/// Types `text` for the characters `from` to `to` of the version `base` in the editor `editor` of `owner`.
+fn type_in(
+    core: &Core,
+    (editor, owner): (api::source::EditorId, &str),
+    (seq, base): (u64, RevisionDto),
+    (from, to): (usize, usize),
+    text: &str,
+) -> api::source::InputResult {
+    let input = InputDto {
+        editor,
+        seq,
+        base,
+        edits: vec![TextEditDto {
+            from,
+            to,
+            text: text.to_owned(),
+        }],
+    };
+    core.input_text(input, owner)
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Saving, by itself or asked for, and merging take nothing from who is still at work in a tab: what the core did not
+/// take of the input is in its editor alone, and the steps to redo are there. Its last tab closed, it goes.
+#[test]
+fn an_excluded_file_stays_in_its_tab_when_it_is_saved() {
+    for way in ["focus", "idle", "asked", "merge"] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let user = common::folder();
+        let idle = "[save]\non_focus_loss = false\nafter_idle = true\nidle_seconds = 1\n";
+        let settings = user.write("settings.toml", if way == "idle" { idle } else { "" });
+        let core = Core::with(api::CoreOptions {
+            user_settings: api::UserSettings::at(settings),
+            ..api::CoreOptions::default()
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        let info = open(&core, &folder, true);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        let editor = |owner| {
+            let opened = core.open_source(b, owner, None);
+            opened.unwrap_or_else(|e| panic!("{e}"))
+        };
+        let (mine, other) = (editor("main"), editor("other"));
+        let version = mine.view.version;
+        let at = B_TTL.find(":C a").unwrap_or_else(|| panic!("C"));
+        // Two steps, the second undone; then input into what another window replaced, which is not taken.
+        let first = type_in(
+            &core,
+            (other.editor, "other"),
+            (1, version),
+            (at, at + 2),
+            ":X",
+        );
+        assert!(first.applied, "{first:?}");
+        exclude_b(&folder, &core.subscribe());
+        change(&core, b);
+        undo(&core);
+        let refused = type_in(
+            &core,
+            (mine.editor, "main"),
+            (1, version),
+            (at + 1, at + 2),
+            "Y",
+        );
+        assert!(!refused.applied, "{refused:?}");
+        match way {
+            "asked" => {
+                save(&core, b);
+            }
+            "merge" => {
+                reload(&core, &[&folder.write("b.ttl", &with_d(B_TTL))]);
+                let merged = core
+                    .merge_external(&[b], &[])
+                    .unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(merged.failed, []);
+                save(&core, b);
+            }
+            _ => {
+                // A round that ended before the input was refused says nothing about it.
+                let rounds = core.auto_save_rounds();
+                if way == "focus" {
+                    core.focus_lost();
+                } else {
+                    // The quiet time starts anew, also if it was over already.
+                    change(&core, b);
+                    undo(&core);
+                }
+                let until = Instant::now() + GUARD;
+                while core.auto_save_rounds() <= rounds {
+                    assert!(Instant::now() < until, "{way}: never saved by itself");
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        assert!(is_loaded(&core, b), "{way}: its tab shows it");
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert!(view.doc.editable && !view.doc.dirty, "{way}: {view:?}");
+        if way != "merge" {
+            redo(&core);
+            undo(&core);
+        }
+        // The same editor goes on, with what it held.
+        let now = core.open_source(b, "main", Some(mine.editor));
+        let now = now.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(now.editor, mine.editor, "{way}: a new editor has lost it");
+        let end = now.view.text.encode_utf16().count();
+        let again = type_in(
+            &core,
+            (mine.editor, "main"),
+            (2, now.view.version),
+            (end, end),
+            "# Y",
+        );
+        assert!(again.applied, "{way}: {again:?}");
+        save(&core, b);
+        show(&core, &[]);
+        assert!(!is_loaded(&core, b), "{way}: nothing keeps it");
+    }
+}
+
+/// Left out while a tab shows it or a step to redo needs it, it stays for that, also without unsaved changes.
+#[test]
+fn a_file_stays_for_its_tab_and_its_steps_to_redo_when_it_is_excluded() {
+    let exclude = |core: &Core, files: &[&str]| {
+        set_files(core, options::PROJECT_EXCLUDE.key(), files);
+    };
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    exclude(&core, &["b.ttl"]);
+    let editable = |core: &Core, doc| {
+        let view = core.view_document(doc);
+        view.unwrap_or_else(|e| panic!("{e}")).doc.editable
+    };
+    assert!(is_loaded(&core, b) && editable(&core, b));
+    // Other reloads leave it as it is, and take what changes in its file.
+    reload(&core, &[&folder.write("a.ttl", &with_d(A_TTL))]);
+    reload(&core, &[&folder.write("b.ttl", &with_d(B_TTL))]);
+    assert!(is_loaded(&core, b) && editable(&core, b));
+    assert_eq!(text(&core, b), with_d(B_TTL));
+    show(&core, &[a]);
+    assert!(!is_loaded(&core, b));
+    // A step to redo.
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    undo(&core);
+    exclude_b(&folder, &core.subscribe());
+    assert!(is_loaded(&core, b) && editable(&core, b));
+    redo(&core);
+    assert!(has_prefix(&core, b));
+}
+
+/// The entry of a renamed file follows it: under its new name it is left out anew, and its tab and its step to redo
+/// count as before.
+#[test]
+fn an_excluded_file_stays_in_its_tab_when_it_is_renamed() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    change(&core, b);
+    exclude_b(&folder, &core.subscribe());
+    undo(&core);
+    assert!(is_loaded(&core, b));
+    let events = core.subscribe();
+    let (old, new) = (folder.path.join("b.ttl"), folder.path.join("c.ttl"));
+    fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+    reload(&core, &[&old, &new]);
+    settings_count(&events);
+    let settings = fs::read_to_string(folder.path.join(".noesis/settings.toml"));
+    assert!(settings.is_ok_and(|text| text.contains("\"c.ttl\"")));
+    let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(view.doc.path.path(), new);
+    assert!(view.doc.editable && !view.doc.gone);
+    show(&core, &[a]);
+    assert!(is_loaded(&core, b), "a step to redo needs it");
+    redo(&core);
+    save(&core, b);
+    assert!(!is_loaded(&core, b));
+}
+
+/// A tab that opens while the project takes the exclusion over counts as one that was open before.
+#[test]
+fn a_tab_that_opens_while_its_file_is_being_excluded_keeps_it() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let hold = tasks::pause::hold("reload.started");
+    let excluding = {
+        let core = core.clone();
+        thread::spawn(move || {
+            set_files(&core, options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+        })
+    };
+    assert!(hold.reached(GUARD));
+    show(&core, &[b]);
+    hold.release();
+    assert!(excluding.join().is_ok());
+    let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(view.doc.editable);
+    show(&core, &[]);
+    assert!(!is_loaded(&core, b));
+}
+
+/// Of two windows that tell their tabs at the same time, the one that asked later has the last word.
+#[test]
+fn the_tabs_asked_for_last_count() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    set_files(&core, options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    let (asked, waits) = std::sync::mpsc::channel();
+    let (told, hears) = std::sync::mpsc::channel::<()>();
+    let earlier = {
+        let core = core.clone();
+        thread::spawn(move || {
+            core.show_documents(|| {
+                let _ = asked.send(());
+                // The later one waits for this answer; if it does not, it is done first.
+                let _ = hears.recv_timeout(Duration::from_millis(500));
+                std::collections::BTreeSet::new()
+            })
+        })
+    };
+    assert!(waits.recv_timeout(GUARD).is_ok());
+    show(&core, &[b]);
+    let _ = told.send(());
+    assert!(earlier.join().is_ok_and(|shown| shown.is_ok()));
+    change_back(&core, b);
+    assert!(is_loaded(&core, b), "the later answer shows it");
+}
+
+/// An import from outside takes no steps any more: those it had go when it becomes one, so that older ones of other
+/// ontologies can still be undone.
+#[test]
+fn an_import_that_leaves_the_project_does_not_block_undo() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let file = folder.path.join("b.ttl").as_str().replace('\\', "/");
+    let by_path = format!("<file:///{}>", file.trim_start_matches('/'));
+    folder.write("a.ttl", &A_TTL.replace("<http://example.org/b>", &by_path));
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    change(&core, a);
+    change(&core, b);
+    let events = core.subscribe();
+    exclude_b(&folder, &events);
+    save(&core, b);
+    show(&core, &[a]);
+    let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!view.doc.editable, "an import from outside");
+    undo(&core);
+    assert!(!has_prefix(&core, a) && has_prefix(&core, b));
+    let steps = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((steps.undo_len, steps.redo_len), (0, 1), "{steps:?}");
+    let told: Vec<_> = external(&events)
+        .into_iter()
+        .flat_map(|e| e.undo_forgotten)
+        .collect();
+    assert_eq!(told, [b.into()]);
+}
+
+/// Another ontology imports it, by its path or through a catalog: with unsaved changes it can still be changed and
+/// saved; then it is an import from outside like any other.
+#[test]
+fn an_excluded_import_can_be_saved_as_long_as_it_has_unsaved_changes() {
+    const CATALOG: &str = "<?xml version=\"1.0\"?>\n\
+        <catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n\
+        <uri name=\"http://example.org/b\" uri=\"b.ttl\"/>\n</catalog>\n";
+    for by_catalog in [true, false] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        if by_catalog {
+            folder.write("catalog-v001.xml", CATALOG);
+        } else {
+            let file = folder.path.join("b.ttl").as_str().replace('\\', "/");
+            let by_path = format!("<file:///{}>", file.trim_start_matches('/'));
+            folder.write("a.ttl", &A_TTL.replace("<http://example.org/b>", &by_path));
+        }
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        change(&core, b);
+        set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+        let view = || core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert!(view().doc.dirty && view().doc.editable, "{by_catalog}");
+        let report = save(&core, b);
+        assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+        let saved = fs::read_to_string(folder.path.join("b.ttl"));
+        assert!(saved.is_ok_and(|text| text.contains("@prefix ex:")));
+        assert!(!view().doc.dirty && !view().doc.editable, "{by_catalog}");
+    }
+}
+
+/// Changed while the project was already taking the exclusion over, it is as if it had been changed before.
+#[test]
+fn an_import_changed_while_it_is_being_excluded_can_be_saved() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let file = folder.path.join("b.ttl").as_str().replace('\\', "/");
+    let by_path = format!("<file:///{}>", file.trim_start_matches('/'));
+    folder.write("a.ttl", &A_TTL.replace("<http://example.org/b>", &by_path));
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let hold = tasks::pause::hold("reload.started");
+    let excluding = {
+        let core = core.clone();
+        thread::spawn(move || {
+            set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+        })
+    };
+    assert!(hold.reached(GUARD));
+    change(&core, b);
+    hold.release();
+    assert!(excluding.join().is_ok());
+    let view = || core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(view().doc.dirty && view().doc.editable);
+    let report = save(&core, b);
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    assert!(!view().doc.editable, "an import from outside by now");
+}
+
+/// Merged with its file, which changed on disk, it stays for what is still unsaved.
+#[test]
+fn an_excluded_file_merges_what_changed_on_disk() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    reload(&core, &[&folder.write("b.ttl", &with_d(B_TTL))]);
+    set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    let before = components(&core, b);
+    let report = core
+        .merge_external(&[b], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.failed, []);
+    assert_eq!(components(&core, b), before + 1);
+    assert_eq!(marks(&core, b), (false, true));
+    save(&core, b);
+    assert!(!is_loaded(&core, b));
+}
+
+/// Changed back while a save writes the change: the ontology stays until the save is over, and then as the file does
+/// not hold what it holds.
+#[test]
+fn an_excluded_file_changed_back_while_it_is_saved_stays() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    exclude_b(&folder, &core.subscribe());
+    let hold = tasks::pause::hold("save.prepared");
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || save(&core, b))
+    };
+    assert!(hold.reached(GUARD));
+    change_back(&core, b);
+    assert!(is_loaded(&core, b), "it is being saved");
+    // Nor does another reload take it.
+    reload(&core, &[&folder.write("a.ttl", &with_d(A_TTL))]);
+    assert!(is_loaded(&core, b), "it is being saved");
+    hold.release();
+    let report = saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    let read = || fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(read().contains("@prefix ex:"));
+    assert_eq!(marks(&core, b), (false, true), "the file holds the change");
+    // Saved once more, both hold the same, and it goes.
+    save(&core, b);
+    assert_eq!(read(), B_TTL);
+    assert!(!is_loaded(&core, b));
+}
+
+/// An excluded file stays loaded for its unsaved changes alone; discarded, they go, also while a tab shows it.
+#[test]
+fn an_excluded_file_goes_once_its_changes_are_discarded() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    // A step of another ontology below its own.
+    change(&core, a);
+    change(&core, b);
+    let events = core.subscribe();
+    exclude_b(&folder, &events);
+    assert!(is_loaded(&core, b), "it has unsaved changes");
+    let discard = ReloadOptions {
+        discard_unsaved: true,
+    };
+    core.reload_documents(&[b], &discard)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!is_loaded(&core, b));
+    // Told as removed, which closes its tab; its step is on neither stack, the one of the other ontology still is.
+    let removed: Vec<_> = external(&events)
+        .into_iter()
+        .flat_map(|e| e.documents_removed)
+        .collect();
+    assert_eq!(removed, [b.into()]);
+    let steps = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((steps.undo_len, steps.redo_len), (1, 0), "{steps:?}");
+    let nothing = core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!nothing.effect && !is_loaded(&core, b));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!has_prefix(&core, a));
+    let text = fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text, B_TTL);
+}
+
+/// One whose file changed too can still be saved; read again, no step to redo is left that needs it.
+#[test]
+fn an_excluded_file_that_changed_on_disk_goes_once_it_is_read_again() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    reload(&core, &[&path]);
+    let events = core.subscribe();
+    exclude_b(&folder, &events);
+    let kept = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(kept.doc.dirty, "it has unsaved changes");
+    assert!(kept.doc.editable, "which can still be saved");
+    undo(&core);
+    assert!(is_loaded(&core, b));
+    reload(&core, &[&path]);
+    assert!(!is_loaded(&core, b));
+}
+
+/// A change back by hand leaves nothing to save either.
+#[test]
+fn an_excluded_file_goes_once_it_is_changed_back() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    assert!(is_loaded(&core, b));
+    change_back(&core, b);
+    let text = fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text, B_TTL);
+    assert!(!is_loaded(&core, b));
+}
+
+/// The settings leave a file out while it is written: it goes once the save is recorded.
+#[test]
+fn a_file_excluded_while_it_is_saved_goes() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    let hold = core.hold_saving();
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || save(&core, b))
+    };
+    let until = Instant::now() + GUARD;
+    let path = folder.path.join("b.ttl");
+    while fs::read_to_string(&path).is_ok_and(|text| text == B_TTL) {
+        assert!(Instant::now() < until, "never written");
+        thread::sleep(Duration::from_millis(5));
+    }
+    set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    assert!(is_loaded(&core, b));
+    drop(hold);
+    let report = saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    assert!(!is_loaded(&core, b));
+}
+
+#[test]
+fn locking_a_file_in_the_settings_makes_it_read_only() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let set = || {
+        core.execute(TransactionDto {
+            label: api::foreign("Set prefix"),
+            commands: vec![CommandDto::SetPrefix {
+                doc: b.into(),
+                prefix: "ex".to_owned(),
+                namespace: "http://example.org/ex#".to_owned(),
+            }],
+            expected: latest(&core),
+        })
+    };
+    set_files(&core, settings::options::PROJECT_LOCKED.key(), &["b.ttl"]);
+    assert!(set().is_err());
+    set_files(&core, settings::options::PROJECT_LOCKED.key(), &[]);
+    set().unwrap_or_else(|e| panic!("{e}"));
 }

@@ -3,7 +3,7 @@
 // early (a time limit, a start that failed) leaves references nobody compared; each is named, and any fails. So does a
 // folder without references: there was nothing to compare with.
 import { existsSync, readdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { isEntry } from "../ui/scripts/entry.mjs";
 
 /** The PNG files below `dir`, `/`-separated, without difference images; none if there is no such folder. */
 function pictures(dir) {
@@ -20,7 +20,7 @@ export function notCompared(references, taken) {
   return pictures(references).filter((file) => !done.has(file));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntry(import.meta.url)) {
   const [references, taken] = process.argv.slice(2);
   if (!references || !taken) {
     console.error("usage: node ci/missing-scenes.mjs <references> <pictures>");

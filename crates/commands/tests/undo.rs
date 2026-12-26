@@ -20,7 +20,7 @@ use common::*;
 /// Applies `commands` under `label`.
 fn labeled(writer: &mut Writer, label: &str, commands: Vec<Command>) -> Applied {
     let tx = Transaction {
-        label: label.to_owned(),
+        label: label.into(),
         ..tx(writer, commands)
     };
     match writer.apply(tx) {
@@ -92,7 +92,7 @@ fn model(writer: &Writer) -> Content {
 /// Simulated typing in the source view: replaces `id` by the declaration of class `name`.
 fn type_in(writer: &mut Writer, id: AxiomId, name: &str, key: &str, at: Instant) -> Applied {
     let tx = Transaction {
-        label: format!("Type {name}"),
+        label: format!("Type {name}").into(),
         ..tx(
             writer,
             vec![Command::ReplaceComponent {
@@ -366,7 +366,7 @@ fn undo_after_rebased_task_change() {
     add(&mut writer, a, "User");
     let s1 = content(&writer.snapshot());
     let task = Transaction {
-        label: "Task".to_owned(),
+        label: "Task".into(),
         commands: vec![Command::AddComponent {
             doc: b,
             component: declare_class("Task"),
@@ -415,7 +415,7 @@ fn label_survives_undo_and_redo() {
     assert_eq!(
         writer.undo_state(),
         UndoState {
-            undo: Some(label.to_owned()),
+            undo: Some(label.into()),
             redo: None,
             undo_len: 1,
             redo_len: 0,
@@ -429,7 +429,7 @@ fn label_survives_undo_and_redo() {
         writer.undo_state(),
         UndoState {
             undo: None,
-            redo: Some(label.to_owned()),
+            redo: Some(label.into()),
             undo_len: 0,
             redo_len: 1,
             depth: DEFAULT_UNDO_DEPTH,
@@ -573,7 +573,7 @@ fn inputs_within_pause_merge() {
     assert_eq!(
         writer.undo_state(),
         UndoState {
-            undo: Some("Type Ab".to_owned()),
+            undo: Some("Type Ab".into()),
             redo: None,
             undo_len: 1,
             redo_len: 0,
@@ -746,7 +746,7 @@ fn net_zero_input_is_skipped_by_undo() {
 fn undo_stops_at_an_external_step_below_input_without_effect() {
     let (mut writer, a, _, _) = writer();
     set_prefix(&mut writer, a, 1);
-    writer.record_external("Delete x.ttl".to_owned(), 7, true);
+    writer.record_external("Delete x.ttl".into(), 7, true);
     let id = key_of(&writer.snapshot(), a, &declare_class("A"));
     let t0 = Instant::now();
     type_in(&mut writer, id, "Ab", "k", t0);
@@ -757,7 +757,7 @@ fn undo_stops_at_an_external_step_below_input_without_effect() {
     assert!(writer.undo().unwrap_or_else(|e| panic!("{e}")).is_none());
     assert_eq!(content(&writer.snapshot()), prefixed);
     assert_eq!(writer.reserve_external(Side::Undo).map(|(t, _)| t), Some(7));
-    writer.finish_external(Side::Undo, 7, "Delete x.ttl", true);
+    writer.finish_external(Side::Undo, 7, &"Delete x.ttl".into(), true);
     assert_eq!(undo(&mut writer).inverse.label, "Prefix 1");
     assert_eq!(lens(&writer), (0, 2));
 }
@@ -887,7 +887,7 @@ impl Harness {
             Op::Apply(specs, base) => {
                 let commands = resolve(&self.writer, &self.docs, &mut self.seen, specs);
                 let tx = Transaction {
-                    label: format!("op {n}"),
+                    label: format!("op {n}").into(),
                     commands,
                     expected: expected(base, self.writer.revision()),
                 };
@@ -901,7 +901,7 @@ impl Harness {
                 };
                 let commands = resolve(&self.writer, &self.docs, &mut self.seen, specs);
                 let tx = Transaction {
-                    label: format!("op {n}"),
+                    label: format!("op {n}").into(),
                     commands,
                     expected: self.writer.revision(),
                 };
@@ -1004,7 +1004,7 @@ fn external_step_keeps_order() {
     // and ends the reservation.
     let (mut writer, doc, _, _) = writer();
     add(&mut writer, doc, "First");
-    writer.record_external("Delete x.ttl".to_owned(), 7, true);
+    writer.record_external("Delete x.ttl".into(), 7, true);
     add(&mut writer, doc, "Second");
     assert_eq!(writer.reserve_external(Side::Undo), None);
     assert_eq!(undo(&mut writer).inverse.label, "Add Second");
@@ -1015,13 +1015,13 @@ fn external_step_keeps_order() {
         "its work is the caller's"
     );
     let reserved = writer.reserve_external(Side::Undo);
-    assert_eq!(reserved, Some((7, "Delete x.ttl".to_owned())));
+    assert_eq!(reserved, Some((7, "Delete x.ttl".into())));
     assert_eq!(
         writer.reserve_external(Side::Undo),
         None,
         "reserved already"
     );
-    writer.finish_external(Side::Undo, 7, "Delete x.ttl", true);
+    writer.finish_external(Side::Undo, 7, &"Delete x.ttl".into(), true);
     assert_eq!(
         writer.snapshot().revision(),
         revision,
@@ -1031,7 +1031,7 @@ fn external_step_keeps_order() {
     assert_eq!(undo(&mut writer).inverse.label, "Add First");
     assert_eq!(redo(&mut writer).inverse.label, "Add First");
     assert_eq!(writer.reserve_external(Side::Redo).map(|(t, _)| t), Some(7));
-    writer.finish_external(Side::Redo, 7, "Delete x.ttl", true);
+    writer.finish_external(Side::Redo, 7, &"Delete x.ttl".into(), true);
     assert_eq!(writer.undo_state().undo_external, Some(7));
     // Forgetting the document keeps the external step.
     writer.forget_undo(&BTreeSet::from([doc]));
@@ -1042,32 +1042,32 @@ fn external_step_keeps_order() {
 #[test]
 fn a_reserved_external_step_is_placed_by_its_end() {
     let (mut writer, doc, _, _) = writer();
-    writer.record_external("Delete a".to_owned(), 1, true);
+    writer.record_external("Delete a".into(), 1, true);
     // Undone while a new step came: it goes, for that step came after its work.
     writer.reserve_external(Side::Undo);
     add(&mut writer, doc, "New");
-    writer.finish_external(Side::Undo, 1, "Delete a", true);
+    writer.finish_external(Side::Undo, 1, &"Delete a".into(), true);
     assert_eq!(writer.undo_state().undo_len, 1);
     assert_eq!(writer.undo_state().redo_len, 0);
     assert_eq!(writer.take_dropped_external(), vec![1]);
     // Redone while a new step cleared the redo stack: kept as a step that can be undone, not dropped meanwhile.
-    writer.record_external("Delete b".to_owned(), 2, true);
+    writer.record_external("Delete b".into(), 2, true);
     writer.reserve_external(Side::Undo);
-    writer.finish_external(Side::Undo, 2, "Delete b", true);
+    writer.finish_external(Side::Undo, 2, &"Delete b".into(), true);
     writer.reserve_external(Side::Redo);
     add(&mut writer, doc, "Newer");
     assert!(writer.take_dropped_external().is_empty());
-    writer.finish_external(Side::Redo, 2, "Delete b", true);
+    writer.finish_external(Side::Redo, 2, &"Delete b".into(), true);
     assert_eq!(writer.undo_state().undo_external, Some(2));
     assert!(writer.take_dropped_external().is_empty());
     // Failed: it stays; failed after it was dropped: it goes then.
     writer.reserve_external(Side::Undo);
-    writer.finish_external(Side::Undo, 2, "Delete b", false);
+    writer.finish_external(Side::Undo, 2, &"Delete b".into(), false);
     assert_eq!(writer.undo_state().undo_external, Some(2));
     writer.reserve_external(Side::Undo);
     writer.set_undo_depth(0);
     assert!(writer.take_dropped_external().is_empty());
-    writer.finish_external(Side::Undo, 2, "Delete b", false);
+    writer.finish_external(Side::Undo, 2, &"Delete b".into(), false);
     assert_eq!(writer.take_dropped_external(), vec![2]);
 }
 
@@ -1075,19 +1075,19 @@ fn a_reserved_external_step_is_placed_by_its_end() {
 fn dropped_external_steps_are_reported() {
     let (mut writer, doc, _, _) = writer();
     writer.set_undo_depth(1);
-    writer.record_external("Delete a".to_owned(), 1, true);
-    writer.record_external("Delete b".to_owned(), 2, true);
+    writer.record_external("Delete a".into(), 1, true);
+    writer.record_external("Delete b".into(), 2, true);
     assert_eq!(writer.take_dropped_external(), vec![1], "trimmed");
     writer.reserve_external(Side::Undo);
-    writer.finish_external(Side::Undo, 2, "Delete b", true);
+    writer.finish_external(Side::Undo, 2, &"Delete b".into(), true);
     add(&mut writer, doc, "New");
     assert_eq!(writer.take_dropped_external(), vec![2], "redo cleared");
     writer.set_undo_depth(0);
-    writer.record_external("Delete c".to_owned(), 3, true);
+    writer.record_external("Delete c".into(), 3, true);
     assert_eq!(writer.take_dropped_external(), vec![3], "undo off");
     // Undo turned on after the step kept nothing: it is not recorded.
     writer.set_undo_depth(5);
-    writer.record_external("Delete d".to_owned(), 4, false);
+    writer.record_external("Delete d".into(), 4, false);
     assert_eq!(writer.take_dropped_external(), vec![4]);
     assert_eq!(writer.undo_state().undo_len, 0);
 }
@@ -1095,18 +1095,18 @@ fn dropped_external_steps_are_reported() {
 #[test]
 fn a_new_history_ends_a_reservation() {
     let (mut writer, _, _, _) = writer();
-    writer.record_external("Delete a".to_owned(), 1, true);
+    writer.record_external("Delete a".into(), 1, true);
     writer.reserve_external(Side::Undo);
-    writer.finish_external(Side::Undo, 1, "Delete a", true);
+    writer.finish_external(Side::Undo, 1, &"Delete a".into(), true);
     assert!(writer.reserve_external(Side::Redo).is_some());
     // The project closes while the step is redone: the next project gets nothing of it.
     writer.new_history();
     assert!(writer.take_dropped_external().is_empty());
-    writer.finish_external(Side::Redo, 1, "Delete a", true);
+    writer.finish_external(Side::Redo, 1, &"Delete a".into(), true);
     assert_eq!(writer.take_dropped_external(), vec![1]);
     assert_eq!(writer.undo_state().undo_len, 0);
     // A new reservation is possible.
-    writer.record_external("Delete b".to_owned(), 2, true);
+    writer.record_external("Delete b".into(), 2, true);
     assert!(writer.reserve_external(Side::Undo).is_some());
 }
 

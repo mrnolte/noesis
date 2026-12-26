@@ -5,7 +5,7 @@ use super::*;
 /// Whether an item of the Language window passes its filter: its place, and for a violation
 /// what it says.
 type LanguagePass =
-    Box<dyn Fn(&crate::language::key::Place, Option<&model::language::Described>) -> bool>;
+    Box<dyn Fn(&crate::language::key::Place, Option<&crate::violation::Told>) -> bool>;
 
 impl Core {
     /// The expressivity and OWL 2 profiles of the ontology document `doc` and of its import closure. A
@@ -154,10 +154,14 @@ impl Core {
             });
         };
         let pass = self.language_filter(&snapshot, filter)?;
-        let items: Vec<(Place, Option<&model::language::Described>)> = match key {
+        let items: Vec<(Place, Option<&crate::violation::Told>)> = match key {
             LanguageGroupKey::Construct { letter } => {
-                let construct = model::language::construct(letter)
-                    .ok_or_else(|| ApiError::Invalid(format!("no construct {letter}")))?;
+                let construct = model::language::construct(letter).ok_or_else(|| {
+                    ApiError::Invalid(msg!(
+                        "error-no-construct",
+                        letter = text(letter.to_string())
+                    ))
+                })?;
                 details
                     .constructs
                     .get(&construct)
@@ -190,10 +194,8 @@ impl Core {
             .skip(offset)
             .take(limit)
             .map(|(place, described)| {
-                let message = described
-                    .map(crate::diagnostic::language::rich)
-                    .unwrap_or_default();
-                let category = described.map_or("", |d| d.category).to_owned();
+                let message = described.map(|told| told.message.clone());
+                let category = described.map(|told| told.category.clone());
                 match place {
                     Place::Axiom(id) => {
                         let row = snapshot.document(id.doc).and_then(|document| {
@@ -330,8 +332,9 @@ impl Core {
             .as_deref()
             .map(|t| t.trim().to_lowercase())
             .filter(|t| !t.is_empty());
+        let language = filter.language;
         // The text of an item as the window shows it: the axiom in its row's words, the IRI, the sentence.
-        let says = move |place: &Place, described: Option<&model::language::Described>| {
+        let says = move |place: &Place, described: Option<&crate::violation::Told>| {
             let Some(text) = &text else {
                 return true;
             };
@@ -347,8 +350,10 @@ impl Core {
                 Place::Iri(_, iri) => Some(iri.to_string()),
             };
             shown.is_some_and(|s| found(&s))
-                || described.is_some_and(|d| {
-                    found(&d.text) || found(d.category) || d.iris.iter().any(|i| found(i.as_ref()))
+                || described.is_some_and(|told| {
+                    [&told.message, &told.category]
+                        .into_iter()
+                        .any(|message| found(&message.plain(language, |path| path.to_string())))
                 })
         };
         Ok(Box::new(move |place: &Place, described| {

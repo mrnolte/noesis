@@ -54,7 +54,7 @@ fn open_reports_progress_in_its_group() {
     let children: Vec<String> = events
         .iter()
         .filter_map(|e| match e {
-            TaskEvent::Queued(s) if s.parent == Some(group.id()) => Some(s.title.clone()),
+            TaskEvent::Queued(s) if s.parent == Some(group.id()) => Some(s.title.to_string()),
             _ => None,
         })
         .collect();

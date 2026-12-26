@@ -2,8 +2,9 @@
 // now (or why not) and what it does. Every menu, key and button that does the same names the same action, so title,
 // keys and the reason it is off are written once.
 
-import type { AppInfo } from "../api/bindings";
-import { composing, shortcutLetter } from "../shell/keys";
+import type { AppInfo, Message } from "../api/bindings";
+import { msg, t, worded } from "../i18n/i18n.svelte";
+import { composing, shortcutLetter, tabKey } from "../shell/keys";
 import type { MenuEntry } from "../shell/menu";
 import { app } from "./platform.svelte";
 
@@ -15,18 +16,18 @@ export type Platform = AppInfo["platform"];
 export type Scope = "app" | "view" | "tree" | "tool";
 
 /** `true`, or why the action does nothing now (Title Case; the tooltip of its grey entry). */
-export type Enabled = true | string;
+export type Enabled = true | Message;
 
 /** An action that runs with the context `C` of its place. */
 export interface Action<C> {
   /** Stable, `area.name`: the keymap and search find it by this. */
   readonly id: string;
   /** Its name in a list of all actions; also its title where `title` gives none. */
-  readonly name: string | ((platform: Platform) => string);
+  readonly name: Message | ((platform: Platform) => Message);
   /** Its title at a place, where it names what it acts on („Move 3 Axioms to Ontology…“). */
-  readonly title?: (ctx: C, platform: Platform) => string;
+  readonly title?: (ctx: C, platform: Platform) => Message;
   /** The heading it stands under in the list of shortcuts. */
-  readonly group: string;
+  readonly group: Message;
   /** Its keys: the first one shows; written for every system (`Mod+Shift+T`, `Alt+1`, `F2`). */
   readonly keys?: readonly string[];
   readonly scope: Scope;
@@ -36,7 +37,7 @@ export interface Action<C> {
   /** Only in a development build. */
   readonly developer?: boolean;
   /** A tooltip that says more than the title. */
-  readonly tip?: string;
+  readonly tip?: Message | (() => Message);
   readonly enabled?: (ctx: C) => Enabled;
   /** „✓“ for a switch that is on, „●“ for the choice made, else nothing. */
   readonly checked?: (ctx: C) => "✓" | "●" | "";
@@ -76,14 +77,14 @@ export function offered<C>(action: Action<C>, ctx: C): boolean {
   return inThisBuild(action) && (action.shown?.(ctx) ?? true);
 }
 
-/** The name of `action` on `platform`. */
+/** The name of `action` on `platform`, in the language of the page. */
 export function nameOf(action: AnyAction, platform: Platform): string {
-  return typeof action.name === "function" ? action.name(platform) : action.name;
+  return worded(typeof action.name === "function" ? action.name(platform) : action.name);
 }
 
-/** The title of `action` at a place with context `ctx`. */
+/** The title of `action` at a place with context `ctx`, in the language of the page. */
 export function titleOf<C>(action: Action<C>, ctx: C, platform: Platform): string {
-  return action.title ? action.title(ctx, platform) : nameOf(action as AnyAction, platform);
+  return action.title ? worded(action.title(ctx, platform)) : nameOf(action as AnyAction, platform);
 }
 
 /** A key as written: modifiers and the key. `mod` is Ctrl, on macOS ⌘. */
@@ -135,25 +136,19 @@ export function eventKey(event: KeyboardEvent, platform: Platform = app.info.pla
   if (place?.[2] !== undefined) key = place[2];
   else if (mod && event.altKey) key = place?.[1];
   else if (place || /^[a-z]$/i.test(event.key)) key = shortcutLetter(event)?.toUpperCase();
-  else key = event.key;
+  else key = tabKey(event) ? "Tab" : event.key;
   if (!key) return null;
   // Ctrl+Tab is Ctrl on every system.
   const ctrl = event.ctrlKey && (mac || key === "Tab");
   return keyName({ mod: mod && !(key === "Tab" && !mac), ctrl, alt: event.altKey, shift: event.shiftKey, key });
 }
 
-/** How keys without a printable name show on Windows and Linux. */
-const NAMES: Record<string, string> = {
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  Delete: "Del",
-  Escape: "Esc",
-};
+/** How keys without a letter show on Windows and Linux: as arrows, or as their caps are labelled in the language. */
+const ARROWS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+const CAPS: Record<string, Message> = { Delete: msg("key-delete"), Escape: msg("key-escape"), Enter: msg("key-enter"), Tab: msg("key-tab") };
 
-/** How keys without a printable name show on macOS: as signs. */
-const MAC_SIGNS: Record<string, string> = { ...NAMES, Enter: "↩", Delete: "⌦", Escape: "⎋", Tab: "⇥" };
+/** How keys without a letter show on macOS: as signs, in every language. */
+const MAC_SIGNS: Record<string, string> = { ...ARROWS, Enter: "↩", Delete: "⌦", Escape: "⎋", Tab: "⇥" };
 
 /** How `text` shows on `platform`: `Ctrl+Shift+T` or `⌘⇧T`. */
 export function keyText(text: string, platform: Platform): string {
@@ -161,7 +156,10 @@ export function keyText(text: string, platform: Platform): string {
   if (platform === "macos") {
     return [k.ctrl && "⌃", k.alt && "⌥", k.shift && "⇧", k.mod && "⌘", MAC_SIGNS[k.key] ?? k.key].filter(Boolean).join("");
   }
-  return [(k.mod || k.ctrl) && "Ctrl", k.alt && "Alt", k.shift && "Shift", NAMES[k.key] ?? k.key].filter(Boolean).join("+");
+  const cap = CAPS[k.key];
+  return [(k.mod || k.ctrl) && t("key-ctrl"), k.alt && t("key-alt"), k.shift && t("key-shift"), cap ? worded(cap) : (ARROWS[k.key] ?? k.key)]
+    .filter(Boolean)
+    .join("+");
 }
 
 /** The key that shows for `action` on `platform`, if it has one. */

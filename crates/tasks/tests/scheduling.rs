@@ -141,7 +141,7 @@ fn tasks_are_listed_most_important_first() {
     let (task, _high_ctl) = scripted("High", TaskKind::Refactoring);
     manager.submit(task);
 
-    let titles: Vec<String> = manager.tasks().into_iter().map(|s| s.title).collect();
+    let titles: Vec<tasks::Words> = manager.tasks().into_iter().map(|s| s.title).collect();
     assert_eq!(titles, ["High", "Blocker", "Low"]);
     blocker_ctl.finish(0);
 }

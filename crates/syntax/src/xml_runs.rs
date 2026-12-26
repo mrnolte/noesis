@@ -40,18 +40,7 @@ pub(crate) fn runs(text: &str, base: usize, range: &Range<usize>) -> Vec<Highlig
     while at < bytes.len() && at + base < range.end {
         match bytes[at] {
             b'<' => {
-                let rest = &text[at..];
-                let (end, kind) = if rest.starts_with("<!--") {
-                    (find(text, at + 4, "-->").map(|e| e + 3), Kind::Comment)
-                } else if rest.starts_with("<![CDATA[") {
-                    (find(text, at + 9, "]]>").map(|e| e + 3), Kind::Cdata)
-                } else if rest.starts_with("<?") {
-                    (find(text, at + 2, "?>").map(|e| e + 2), Kind::Pi)
-                } else if rest.starts_with("<!") {
-                    (declaration_end(text, at), Kind::Declaration)
-                } else {
-                    (tag_end(text, at), Kind::Tag)
-                };
+                let (end, kind) = markup(text, at);
                 let Some(end) = end else {
                     match (kind, text[at + 1..].find('<')) {
                         (Kind::Tag, Some(next)) => {
@@ -90,6 +79,40 @@ pub(crate) fn runs(text: &str, base: usize, range: &Range<usize>) -> Vec<Highlig
                 at = text[at..].find(['<', '&']).map_or(bytes.len(), |e| at + e);
             }
         }
+    }
+    out
+}
+
+/// The kind of the markup that starts with the `<` at `at`, and its end if it has one.
+fn markup(text: &str, at: usize) -> (Option<usize>, Kind) {
+    let rest = &text[at..];
+    if rest.starts_with("<!--") {
+        (find(text, at + 4, "-->").map(|e| e + 3), Kind::Comment)
+    } else if rest.starts_with("<![CDATA[") {
+        (find(text, at + 9, "]]>").map(|e| e + 3), Kind::Cdata)
+    } else if rest.starts_with("<?") {
+        (find(text, at + 2, "?>").map(|e| e + 2), Kind::Pi)
+    } else if rest.starts_with("<!") {
+        (declaration_end(text, at), Kind::Declaration)
+    } else {
+        (tag_end(text, at), Kind::Tag)
+    }
+}
+
+/// The comments of `text`, a whole XML text, in text order; those of a DTD are part of its declaration.
+pub(crate) fn comments(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(start) = find(text, at, "<") {
+        let (end, kind) = markup(text, start);
+        let Some(end) = end else {
+            at = start + 1;
+            continue;
+        };
+        if matches!(kind, Kind::Comment) {
+            out.push(start..end);
+        }
+        at = end;
     }
     out
 }

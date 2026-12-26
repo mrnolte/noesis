@@ -15,6 +15,7 @@ use specta::Type;
 use crate::dto::{DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::files::{self, FileEntryKind};
+use crate::message::{Arg, Message, msg};
 use crate::project::ProjectState;
 use crate::refactor::{Check, CheckCode, preview_key};
 use crate::trash::{RestoreError, Trash, TrashError, TrashedItem};
@@ -134,7 +135,7 @@ pub struct NewFileApplied {
     /// The document of a new ontology, once loaded.
     pub doc: Option<DocIdDto>,
     /// The label of the undo step.
-    pub label: String,
+    pub label: Message,
 }
 
 /// What deleting one file or folder would mean.
@@ -145,7 +146,7 @@ pub struct FileConsequences {
     /// What it is.
     pub kind: FileEntryKind,
     /// What follows from deleting it, from its role in the project, one sentence each.
-    pub notes: Vec<String>,
+    pub notes: Vec<Message>,
 }
 
 /// What deleting files would mean.
@@ -236,7 +237,7 @@ pub(crate) struct Applied {
 /// A step on files.
 #[derive(Clone, Debug)]
 pub(crate) struct FileStep {
-    pub(crate) label: String,
+    pub(crate) label: Message,
     pub(crate) changes: Vec<Change>,
     /// The folders it made above its paths, outermost first: they go again with what they were made for.
     pub(crate) folders: Vec<Utf8PathBuf>,
@@ -264,8 +265,9 @@ fn capture_at(path: &Utf8Path, nested: bool) -> Result<Option<Node>, ApiError> {
         Err(err) => return Err(io_error(path)(err)),
     };
     if nested && meta.file_type().is_symlink() {
-        return Err(ApiError::Invalid(format!(
-            "{path} is a link, which cannot be kept for undo"
+        return Err(ApiError::Invalid(msg!(
+            "error-link-not-kept",
+            file = file(path.to_owned())
         )));
     }
     if meta.is_dir() {
@@ -273,9 +275,10 @@ fn capture_at(path: &Utf8Path, nested: bool) -> Result<Option<Node>, ApiError> {
         for entry in fs::read_dir(path).map_err(io_error(path))? {
             let entry = entry.map_err(io_error(path))?;
             let name = entry.file_name().into_string().map_err(|name| {
-                ApiError::Invalid(format!(
-                    "{path} holds {}, whose name cannot be kept for undo",
-                    name.to_string_lossy()
+                ApiError::Invalid(msg!(
+                    "error-name-not-kept",
+                    file = file(path.to_owned()),
+                    name = text(name.to_string_lossy().into_owned())
                 ))
             })?;
             if let Some(node) = capture_at(&path.join(&name), true)? {
@@ -325,8 +328,9 @@ fn write_node(path: &Utf8Path, node: &Node, over: Option<&Node>) -> Result<(), A
             }
             done
         }
-        Node::Trashed(_) => Err(ApiError::Invalid(format!(
-            "{path} is in the trash; it comes back as a whole"
+        Node::Trashed(_) => Err(ApiError::Invalid(msg!(
+            "error-in-trash",
+            file = file(path.to_owned())
         ))),
     }
 }
@@ -365,8 +369,9 @@ fn write_children(dir: &Utf8Path, entries: &[(String, Node)]) -> Result<(), ApiE
                 write_children(&path, inner)?;
             }
             Node::Trashed(_) => {
-                return Err(ApiError::Invalid(format!(
-                    "{path} is in the trash; it comes back as a whole"
+                return Err(ApiError::Invalid(msg!(
+                    "error-in-trash",
+                    file = file(path.to_owned())
                 )));
             }
         }
@@ -647,14 +652,17 @@ fn put(
             let written = match node {
                 Node::Trashed(item) => {
                     let trash = trash.ok_or_else(|| {
-                        ApiError::Invalid(format!("{path} is in the trash, which is not at hand"))
+                        ApiError::Invalid(msg!("error-trash-missing", file = file(path.to_owned())))
                     })?;
                     trash.restore(item, path).map_err(|err| match err {
-                        RestoreError::Gone => {
-                            ApiError::Invalid(format!("{path} is no longer in the trash"))
-                        }
-                        RestoreError::Failed(why) => ApiError::Invalid(format!(
-                            "Cannot take {path} back from the trash: {why}"
+                        RestoreError::Gone => ApiError::Invalid(msg!(
+                            "error-gone-from-trash",
+                            file = file(path.to_owned())
+                        )),
+                        RestoreError::Failed(why) => ApiError::Invalid(msg!(
+                            "error-not-restored",
+                            file = file(path.to_owned()),
+                            why = message(crate::refusal::trash(&why))
                         )),
                     })
                 }
@@ -719,16 +727,19 @@ fn take(
             Ok(item) => return Ok((Some(Node::Trashed(item)), false)),
             // Without undo the trash was all that could bring it back: it is not deleted for good instead.
             Err(TrashError::Refused(err)) if keep == Keep::Rollback => {
-                return Err(ApiError::Invalid(format!(
-                    "The trash refused {path}, and without undo it would be gone for good; it stays ({err})"
+                return Err(ApiError::Invalid(msg!(
+                    "error-trash-refused",
+                    file = file(path.to_owned()),
+                    why = text(err.to_string())
                 )));
             }
             Err(TrashError::Refused(err)) => tracing::warn!(%path, %err, "the trash refused"),
             // In the trash under an unknown name: nothing may come back over this path in its stead.
             Err(TrashError::Untracked(err)) => {
-                return Err(ApiError::Invalid(format!(
-                    "{path} went to the trash, but the trash cannot say where; the other files were put back, \
-                     take it back from the trash yourself ({err})"
+                return Err(ApiError::Invalid(msg!(
+                    "error-trash-untracked",
+                    file = file(path.to_owned()),
+                    why = message(crate::refusal::trash(&err))
                 )));
             }
         }
@@ -739,14 +750,18 @@ fn take(
         if keep == Keep::Rollback {
             return lose(path);
         }
-        return Err(ApiError::Invalid(format!(
-            "{path} is a link, which cannot be kept for undo"
+        return Err(ApiError::Invalid(msg!(
+            "error-link-not-kept",
+            file = file(path.to_owned())
         )));
     }
     let too_large = || {
         ApiError::Invalid(match trash {
-            Some(_) => format!("{path}: the trash refused, and it is too large to keep for undo"),
-            None => format!("{path} is too large to keep for undo"),
+            Some(_) => msg!(
+                "error-trash-refused-too-large",
+                file = file(path.to_owned())
+            ),
+            None => msg!("error-too-large-to-keep", file = file(path.to_owned())),
         })
     };
     // Measured before it is read: what is too large to keep is never held.
@@ -784,11 +799,6 @@ pub(crate) fn still_open(snapshot: &Snapshot, tabs: &BTreeSet<DocId>, path: &Utf
         .any(|doc| crate::paths::location_key(doc.path()) == place)
 }
 
-/// Why nothing can be put at the place of an ontology that is [`still_open`], and what to do `first`.
-pub(crate) fn still_open_message(name: &str, first: &str) -> String {
-    format!("{name} is still open although its file is gone; {first} first")
-}
-
 /// The path of `request` and what blocks it.
 fn target(
     state: &ProjectState,
@@ -799,11 +809,14 @@ fn target(
     let name = request.name.trim();
     let mut file = name.to_owned();
     if name.is_empty() {
-        checks.push(Check::blocker(CheckCode::NameMissing, "Enter a name"));
+        checks.push(Check::blocker(
+            CheckCode::NameMissing,
+            msg!("check-name-missing"),
+        ));
     } else if name.contains(['/', '\\']) || name == "." || name == ".." {
         checks.push(Check::blocker(
             CheckCode::NameInvalid,
-            "A name has no / or \\",
+            msg!("check-name-separator"),
         ));
     } else if !name.contains('.') {
         match request.kind {
@@ -819,7 +832,7 @@ fn target(
         Err(_) => {
             checks.push(Check::blocker(
                 CheckCode::OutsideProject,
-                "The folder is not in the project",
+                msg!("check-folder-outside"),
             ));
             return (None, file, checks);
         }
@@ -833,12 +846,12 @@ fn target(
     if !checks.iter().any(|c| c.blocker) && fs::symlink_metadata(&path).is_ok() {
         checks.push(Check::blocker(
             CheckCode::Exists,
-            format!("{rel} exists already"),
+            msg!("check-file-exists", file = text(rel.clone())),
         ));
     } else if still_open(snapshot, &state.session.lock_tabs(), &path) {
         checks.push(Check::blocker(
             CheckCode::Exists,
-            still_open_message(&rel, "save it or close its tab"),
+            msg!("check-still-open", file = text(rel.clone())),
         ));
     }
     (Some(path), rel, checks)
@@ -895,7 +908,7 @@ fn new_file(state: &ProjectState, snapshot: &Snapshot, request: &NewFileDto) -> 
     {
         checks.push(Check::blocker(
             CheckCode::IriInvalid,
-            "The ontology IRI is not an absolute IRI",
+            msg!("check-ontology-iri-not-absolute"),
         ));
     }
     let key = preview_key(&format!(
@@ -963,7 +976,13 @@ pub(crate) fn ontology_bytes(format: NewFileFormat, iri: &str) -> Result<Vec<u8>
         model::ReadBack::Check,
     )
     .map(model::Written::into_bytes)
-    .map_err(|err| ApiError::Invalid(format!("Cannot write the new {format} file: {err}")))
+    .map_err(|err| {
+        ApiError::Invalid(msg!(
+            "error-new-file-not-written",
+            format = text(format.to_string()),
+            why = message(crate::refusal::write(&err))
+        ))
+    })
 }
 
 /// An empty OASIS catalog.
@@ -986,9 +1005,7 @@ pub(crate) fn plan_new_file(
         return Err(ApiError::Invalid(blocker.message.clone()));
     }
     let Some(path) = path else {
-        return Err(ApiError::Invalid(
-            "The folder is not in the project".to_owned(),
-        ));
+        return Err(ApiError::Invalid(msg!("check-folder-outside")));
     };
     let node = match request.kind {
         NewFileKind::Folder => Node::Folder(Vec::new()),
@@ -1008,7 +1025,7 @@ pub(crate) fn plan_new_file(
     let name = path.file_name().unwrap_or_default().to_owned();
     Ok((
         FileStep {
-            label: format!("New {what} {name}"),
+            label: msg!("undo-new-file", what = case(what), name = text(name)),
             changes: vec![Change {
                 path,
                 before: None,
@@ -1033,7 +1050,10 @@ fn delete_targets(
         match files::inside(&state.root, rel) {
             Ok(path) if !rel.is_empty() => {
                 if fs::symlink_metadata(&path).is_err() {
-                    checks.push(Check::blocker(CheckCode::Gone, format!("{rel} is gone")));
+                    checks.push(Check::blocker(
+                        CheckCode::Gone,
+                        msg!("check-gone", file = text(rel.clone())),
+                    ));
                 } else if !out
                     .iter()
                     .any(|(_, p): &(String, Utf8PathBuf)| path.starts_with(p))
@@ -1044,32 +1064,40 @@ fn delete_targets(
             }
             _ => checks.push(Check::blocker(
                 CheckCode::OutsideProject,
-                format!("{rel} is not in the project"),
+                msg!("check-outside", file = text(rel.clone())),
             )),
         }
     }
     if out.is_empty() && checks.is_empty() {
-        checks.push(Check::blocker(CheckCode::NothingToDo, "Nothing to delete"));
+        checks.push(Check::blocker(
+            CheckCode::NothingToDo,
+            msg!("check-nothing-to-delete"),
+        ));
     }
     (out, checks)
 }
 
 /// Short names of up to five of `iris`, „and n more“.
-fn some(iris: &[String], snapshot: &Snapshot) -> String {
+fn some(iris: &[String], snapshot: &Snapshot) -> Arg {
     let prefixes = snapshot
         .documents()
         .next()
         .map(|d| d.prefixes().clone())
         .unwrap_or_default();
-    let mut names: Vec<String> = iris
+    let names: Vec<String> = iris
         .iter()
         .take(5)
         .map(|i| tokens::short_name(i, &prefixes))
         .collect();
-    if iris.len() > 5 {
-        names.push(format!("and {} more", iris.len() - 5));
+    let names = names.join(", ");
+    match iris.len() {
+        0..=5 => Arg::text(names),
+        all => Arg::message(msg!(
+            "names-and-more",
+            names = text(names),
+            count = number(all - 5)
+        )),
     }
-    names.join(", ")
 }
 
 /// The files below `path` (itself if a file), absolute.
@@ -1137,14 +1165,20 @@ fn delete_key(
             "{}\t{:?}\t{}",
             file.path,
             file.kind,
-            file.notes.join("\u{1f}")
+            file.notes
+                .iter()
+                .map(Message::key)
+                .collect::<Vec<_>>()
+                .join("\u{1f}")
         );
     }
     for check in checks {
         let _ = writeln!(
             text,
             "{:?}\t{}\t{}",
-            check.code, check.blocker, check.message
+            check.code,
+            check.blocker,
+            check.message.key()
         );
     }
     let _ = writeln!(text, "{trash}\t{undoable}");
@@ -1166,7 +1200,7 @@ fn notes_of(
     snapshot: &Snapshot,
     file: &Utf8Path,
     gone: &BTreeSet<Utf8PathBuf>,
-) -> Vec<String> {
+) -> Vec<Message> {
     let mut notes = Vec::new();
     let rel = |p: &Utf8Path| crate::paths::shown(&state.root, p);
     let importers =
@@ -1187,10 +1221,10 @@ fn notes_of(
     {
         let doc: DocId = info.id;
         if document.dirty() {
-            notes.push("Its unsaved changes are lost.".to_owned());
+            notes.push(msg!("note-unsaved-lost"));
         }
         if snapshot.current_ontology() == Some(doc) {
-            notes.push("It is the current ontology; there will be none.".to_owned());
+            notes.push(msg!("note-current-ontology"));
         }
         let others: Vec<_> = snapshot
             .documents()
@@ -1211,22 +1245,13 @@ fn notes_of(
             .cloned()
             .collect();
         if !declared.is_empty() {
-            notes.push(format!(
-                "It declares {} {}.",
-                declared.len(),
-                if declared.len() == 1 {
-                    "entity"
-                } else {
-                    "entities"
-                }
-            ));
+            notes.push(msg!("note-declares", count = number(declared.len())));
         }
         if !orphans.is_empty() {
-            notes.push(format!(
-                "{} declared only here {} still used in other files and become undeclared: {}.",
-                orphans.len(),
-                if orphans.len() == 1 { "is" } else { "are" },
-                some(&orphans, snapshot)
+            notes.push(msg!(
+                "note-become-undeclared",
+                count = number(orphans.len()),
+                names = same(some(&orphans, snapshot))
             ));
         }
         let to_it = importers(&|r| match r {
@@ -1236,10 +1261,11 @@ fn notes_of(
             resolver::Resolution::Web { .. } | resolver::Resolution::Unresolved { .. } => false,
         });
         for (iri, from) in to_it {
-            notes.push(format!(
-                "{} {} it ({iri}); the import will be resolved anew, from the web or not at all.",
-                from.join(", "),
-                if from.len() == 1 { "imports" } else { "import" }
+            notes.push(msg!(
+                "note-imported",
+                files = text(from.join(", ")),
+                count = number(from.len()),
+                iri = text(iri)
             ));
         }
     } else if state.catalogs.contains_key(file) {
@@ -1247,21 +1273,17 @@ fn notes_of(
             &|r| matches!(r, resolver::Resolution::Catalog { catalog, .. } if catalog == file),
         );
         if through.is_empty() {
-            notes.push("No import of the project resolves through it now.".to_owned());
+            notes.push(msg!("note-catalog-unused"));
         }
         for (iri, from) in through {
-            notes.push(format!(
-                "The import of {iri} in {} resolves through it; it will be resolved anew, from another catalog, the \
-                 web or not at all.",
-                from.join(", ")
+            notes.push(msg!(
+                "note-catalog-used",
+                iri = text(iri),
+                files = text(from.join(", "))
             ));
         }
     } else if state.settings_file(settings::PROJECT_SETTINGS).as_deref() == Some(file) {
-        notes.push(
-            "These are the project settings: name, content languages, rendering and the rules for new entities go \
-             back to their defaults."
-                .to_owned(),
-        );
+        notes.push(msg!("note-project-settings"));
     }
     notes
 }
@@ -1283,17 +1305,17 @@ pub(crate) fn preview_delete_files(
         let mut notes = Vec::new();
         if folder {
             let below = files_below(path);
-            notes.push(format!(
-                "It holds {} {}.",
-                below.len(),
-                if below.len() == 1 { "file" } else { "files" }
-            ));
+            notes.push(msg!("note-holds", count = number(below.len())));
             for file in &below {
                 for note in notes_of(state, snapshot, file, &gone) {
                     let name = file
                         .strip_prefix(path)
                         .map_or_else(|_| file.to_string(), ToString::to_string);
-                    notes.push(format!("{name}: {note}"));
+                    notes.push(msg!(
+                        "note-of-file",
+                        file = text(name),
+                        note = message(note)
+                    ));
                 }
             }
             let tabs = state.session.lock_tabs();
@@ -1301,16 +1323,14 @@ pub(crate) fn preview_delete_files(
                 if let Ok(name) = info.path.strip_prefix(path)
                     && still_open(snapshot, &tabs, &info.path)
                 {
-                    notes.push(format!(
-                        "{name}: Its file is gone already; it stays open, unsaved."
-                    ));
+                    notes.push(msg!("note-gone-stays-open", file = text(name.to_string())));
                 }
             }
         } else {
             notes = notes_of(state, snapshot, path, &gone);
         }
         if notes.is_empty() {
-            notes.push("No other file depends on it.".to_owned());
+            notes.push(msg!("note-nothing-depends"));
         }
         size += size_below(path);
         let kind = if folder {
@@ -1336,14 +1356,11 @@ pub(crate) fn preview_delete_files(
     {
         checks.push(Check::blocker(
             CheckCode::CannotKeep,
-            "Holds a link or a name that is not UTF-8, which cannot be kept for undo; delete it outside Noesis",
+            msg!("check-cannot-keep"),
         ));
     }
     if !trash && size > KEEP_LIMIT {
-        checks.push(Check::blocker(
-            CheckCode::TooLarge,
-            "More than 64 MB: too large to keep for undo; delete it outside Noesis",
-        ));
+        checks.push(Check::blocker(CheckCode::TooLarge, msg!("check-too-large")));
     }
     let key = delete_key(&files_out, &checks, trash, undoable, &gone);
     DeleteFilesPreview {
@@ -1385,8 +1402,11 @@ pub(crate) fn plan_delete_files(
         })
         .collect();
     let label = match targets.as_slice() {
-        [(rel, _)] => format!("Delete {}", rel.rsplit('/').next().unwrap_or(rel)),
-        many => format!("Delete {} Files", many.len()),
+        [(rel, _)] => msg!(
+            "undo-delete",
+            name = text(rel.rsplit('/').next().unwrap_or(rel).to_owned())
+        ),
+        many => msg!("undo-delete-files", count = number(many.len())),
     };
     Ok(FileStep {
         label,
@@ -1444,7 +1464,7 @@ mod tests {
         // Windows: within the 260 characters of a whole path, the temporary folder too.
         let name = "f".repeat(if cfg!(windows) { 150 } else { 255 });
         let mut step = FileStep {
-            label: "Make".to_owned(),
+            label: crate::message::foreign("Make"),
             changes: vec![Change {
                 path: root.join(&name),
                 before: None,
@@ -1467,7 +1487,7 @@ mod tests {
         let (_dir, root) = folder();
         fs::write(root.join("x.toml"), "old").unwrap_or_else(|e| panic!("{e}"));
         let mut step = FileStep {
-            label: "Change".to_owned(),
+            label: crate::message::foreign("Change"),
             changes: vec![
                 Change {
                     path: root.join("x.toml"),
@@ -1531,7 +1551,7 @@ mod tests {
         let trash = crate::trash::FolderTrash::new(root.join("trash"));
         let path = root.join("settings.toml");
         let mut step = FileStep {
-            label: "Change".to_owned(),
+            label: crate::message::foreign("Change"),
             changes: vec![Change {
                 path: path.clone(),
                 before: None,
@@ -1560,7 +1580,7 @@ mod tests {
         fs::create_dir(&real).unwrap_or_else(|e| panic!("{e}"));
         fs::write(real.join("a.md"), "a").unwrap_or_else(|e| panic!("{e}"));
         let step = || FileStep {
-            label: "Delete".to_owned(),
+            label: crate::message::foreign("Delete"),
             changes: vec![Change {
                 path: link.clone(),
                 before: None,
@@ -1591,7 +1611,7 @@ mod tests {
     fn failed_folder_step_leaves_nothing_behind() {
         let (_dir, root) = folder();
         let mut step = FileStep {
-            label: "Make".to_owned(),
+            label: crate::message::foreign("Make"),
             changes: vec![
                 Change {
                     path: root.join("new/deep/x.txt"),

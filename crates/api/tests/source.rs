@@ -125,7 +125,7 @@ impl Project {
             .revision;
         self.core
             .execute(TransactionDto {
-                label: "Set Prefix".to_owned(),
+                label: api::foreign("Set Prefix"),
                 expected,
                 commands: vec![CommandDto::SetPrefix {
                     doc: doc.into(),
@@ -183,7 +183,10 @@ fn undo_after_cancelled_typing_reaches_the_file_step() {
         3
     );
     let undone = core.undo().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(undone.label, "New File notes.md");
+    assert_eq!(
+        undone.label.map(|l| l.english()).as_deref(),
+        Some("New File notes.md")
+    );
     assert!(!path.exists(), "undo skipped the file step");
     assert_eq!(project.source(doc).text, opened.view.text);
     core.redo().unwrap_or_else(|e| panic!("{e}"));

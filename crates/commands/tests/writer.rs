@@ -238,7 +238,7 @@ fn change_set_names_net_changes() {
 fn inverse_carries_label() {
     let (mut writer, a, _, _) = writer();
     let tx = Transaction {
-        label: "Add `A` SubClassOf `B`".to_owned(),
+        label: "Add `A` SubClassOf `B`".into(),
         commands: vec![Command::AddComponent {
             doc: a,
             component: sub_class_of("A", "B"),
@@ -310,7 +310,7 @@ fn conflict_when_same_component_changed() {
         }],
     );
     let stale = Transaction {
-        label: "stale".to_owned(),
+        label: "stale".into(),
         commands: vec![Command::RemoveComponent { id: a_decl }],
         expected: base,
     };
@@ -344,7 +344,7 @@ fn conflict_on_header_and_prefix() {
     );
     let current = writer.revision();
     let stale = |commands| Transaction {
-        label: "stale".to_owned(),
+        label: "stale".into(),
         commands,
         expected: base,
     };
@@ -414,7 +414,7 @@ fn rebase_when_other_components_changed() {
         }],
     );
     let rebased = Transaction {
-        label: "rebased".to_owned(),
+        label: "rebased".into(),
         commands: vec![Command::RemoveComponent { id: c_decl }],
         expected: base,
     };
@@ -443,7 +443,7 @@ fn conflict_when_expected_is_older_than_log() {
         );
     }
     let stale = Transaction {
-        label: "stale".to_owned(),
+        label: "stale".into(),
         commands: vec![Command::RemoveComponent { id: a_decl }],
         expected: base,
     };
@@ -458,7 +458,7 @@ fn conflict_when_expected_is_older_than_log() {
     // The oldest revision still in the log rebases.
     let oldest = Revision::from_raw(writer.revision().raw() - commands::HISTORY as u64);
     let rebased = writer.apply(Transaction {
-        label: "rebased".to_owned(),
+        label: "rebased".into(),
         commands: vec![Command::RemoveComponent { id: a_decl }],
         expected: oldest,
     });
@@ -472,7 +472,7 @@ fn revision_from_future_is_rejected() {
     let future = Revision::from_raw(current.raw() + 1);
     assert_eq!(
         writer.apply(Transaction {
-            label: "future".to_owned(),
+            label: "future".into(),
             commands: vec![Command::AddComponent {
                 doc: a,
                 component: sub_class_of("A", "B"),

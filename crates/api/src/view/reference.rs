@@ -21,6 +21,7 @@ use super::{
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::literal::Literals;
+use crate::message::Message;
 use crate::project::ProjectState;
 
 /// How many axioms of the description the popup of an entity shows.
@@ -70,7 +71,7 @@ pub struct ReferenceView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct PopupAxiom {
     /// The title of its group, e.g. „SubClass Of“.
-    pub group: String,
+    pub group: Message,
     /// What the row shows.
     pub tokens: Vec<TokenDto>,
 }
@@ -120,7 +121,7 @@ pub const POPUP_ANNOTATIONS: [&str; 14] = [
     model::rdfs!("comment"),
     "http://purl.org/dc/terms/description",
     "http://purl.org/dc/elements/1.1/description",
-    "http://purl.org/dc/terms/creator",
+    model::vocab::DCTERMS_CREATOR,
     "http://purl.org/dc/elements/1.1/creator",
     "http://purl.org/dc/terms/contributor",
     "http://purl.org/dc/elements/1.1/contributor",
@@ -235,7 +236,7 @@ pub(crate) fn view_reference(
                             order,
                             tokens::plain(&placement.tokens),
                             PopupAxiom {
-                                group: group.to_owned(),
+                                group,
                                 tokens: token_dtos(placement.tokens),
                             },
                         ));

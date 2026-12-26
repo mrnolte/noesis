@@ -13,7 +13,8 @@ export const commands = {
 	startup: () => __TAURI_INVOKE<StartupInfo>("startup"),
 	/**
 	 *  The page of this window is ready to draw: it shows, the start window closes, and a project window
-	 *  hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed.
+	 *  takes the place of the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed, and so
+	 *  does the welcome window if it was hidden before it could show.
 	 */
 	ready: () => __TAURI_INVOKE<void>("ready"),
 	/**  What the start window shows now (it may have missed events before its page was up). */
@@ -21,7 +22,12 @@ export const commands = {
 	/**  The page of the start window has drawn its content: the window shows, unless the first window was ready before. */
 	splashReady: () => __TAURI_INVOKE<void>("splash_ready"),
 	/**  Why the welcome window shows again, once: a failed opening, or `None`. */
-	welcomeError: () => __TAURI_INVOKE<string | null>("welcome_error"),
+	welcomeError: () => __TAURI_INVOKE<{
+	/**  The id of its words. */
+	id: string,
+	/**  What the words name, by the name the words use. */
+	args: { [key in string]: Arg },
+} | null>("welcome_error"),
 	/**  The version of the app, its system and its build. */
 	appInfo: () => __TAURI_INVOKE<AppInfo>("app_info"),
 	/**  The user's settings file, created empty if it is not there yet, to open as text. */
@@ -53,32 +59,17 @@ export const commands = {
 	/**  Changes one of the settings the windows follow; every window and core follows. */
 	changeUiSetting: (change: UiSettingChange) => typedError<null, ErrorDto>(__TAURI_INVOKE("change_ui_setting", { change })),
 	/**
-	 *  Sets the option `key` in the user's settings, or removes it there for `None` so that the default counts again;
-	 *  every window and core follows.
-	 */
-	setUserSetting: (key: string, value: 
-/**  On or off. */
-{ type: "Bool"; value: boolean } | 
-/**  A whole number, also milliseconds. */
-{ type: "Int"; value: number } | 
-/**  A text, also the name of a choice. */
-{ type: "Text"; value: string } | 
-/**  Texts in their order. */
-{ type: "List"; value: string[] } | 
-/**  Texts by name, in their order. */
-{ type: "Map"; value: ([string, string])[] } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_user_setting", { key, value })),
-	/**
 	 *  Shows the native open dialog modal to this window and returns the chosen file or
 	 *  folder, or `None` if the user cancelled. Starts in the folder chosen last, else this window's project folder,
 	 *  else home; keeps the folder chosen.
 	 */
-	chooseProject: () => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_project")),
+	chooseProject: (words: OpenDialogWords) => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_project", { words })),
 	/**
 	 *  Shows the native open dialog for one ontology file, for the quick fixes that ask for a path: no folder can be
 	 *  chosen there. Starts in the folder chosen last, else this window's project folder, else home. `None` if the user
 	 *  cancelled.
 	 */
-	chooseFile: (title: string) => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_file", { title })),
+	chooseFile: (words: OpenDialogWords) => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_file", { words })),
 	/**
 	 *  Opens `path` from the welcome window in a new project window; the welcome window hides
 	 *  when that window is ready. If a window shows the project already, that one comes to the front instead.
@@ -86,9 +77,15 @@ export const commands = {
 	openFromWelcome: (path: string) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_welcome", { path })),
 	/**
 	 *  Closes this project window, whose project is closed or never opened, and shows the
-	 *  welcome window as `welcome` says, with `error` if the opening failed.
+	 *  welcome window as `welcome` says, with `error` if the opening failed. Without a welcome window to show, this one
+	 *  stays and says so.
 	 */
-	closeProjectWindow: (welcome: WelcomeAfter, error: string | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("close_project_window", { welcome, error })),
+	closeProjectWindow: (welcome: WelcomeAfter, error: {
+	/**  The id of its words. */
+	id: string,
+	/**  What the words name, by the name the words use. */
+	args: { [key in string]: Arg },
+} | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("close_project_window", { welcome, error })),
 	/**
 	 *  „Exit“: closes every project window once every one agreed (each asks about its unsaved changes); the app ends
 	 *  when the last one is gone.
@@ -100,7 +97,7 @@ export const commands = {
 	 *  Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
 	 *  places it on the screen (logical px; dragged out of the project window), else it opens where it was
 	 *  last time. Answers once its page shows the tool, or with an error and no window left; also without an error if this
-	 *  project window closed it meanwhile. Async: a window made in a synchronous command blocks under Windows.
+	 *  project window closed it meanwhile.
 	 */
 	openToolWindow: (id: string, title: string, slot: string, at: {
 	/**  From the left. */
@@ -151,10 +148,7 @@ doc: DocIdDto } |
 { type: "File"; 
 /**  The file: relative to the project folder with `/`, or absolute outside it. */
 path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_target", { target })),
-	/**
-	 *  Opens `tabs` of this window's project in a new editor window, at `at` on the screen if given (logical px). Async:
-	 *  a window made in a synchronous command blocks under Windows.
-	 */
+	/**  Opens `tabs` of this window's project in a new editor window, at `at` on the screen if given (logical px). */
 	openEditorWindow: (tabs: TabTransfer[], at: {
 	/**  From the left. */
 	x: number,
@@ -266,14 +260,34 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	 *  or empty gives the folder's name back. Returns the display name; the windows hear `ProjectRenamed`.
 	 */
 	renameProject: (name: string | null) => typedError<string, ErrorDto>(__TAURI_INVOKE("rename_project", { name })),
+	/**  Every option of the settings. */
+	settingsSchema: () => __TAURI_INVOKE<SettingSpecDto[]>("settings_schema"),
+	/**  The pages of the settings, each with its options. */
+	settingsPages: () => __TAURI_INVOKE<SettingsPageDto[]>("settings_pages"),
+	/**
+	 *  What setting the option `key` to `value` would come to: the value as the settings then give it, or what does not
+	 *  fit, for every entry.
+	 */
+	checkSetting: (key: string, value: SettingValueDto) => __TAURI_INVOKE<SettingCheckDto>("check_setting", { key, value }),
+	/**  What the settings files of the user and of the project of this window say. */
+	settingsState: () => typedError<SettingsStateDto, ErrorDto>(__TAURI_INVOKE("settings_state")),
+	/**
+	 *  Changes options of the user's and the project's settings and removes the entries `unsuppress` of the project's
+	 *  suppressions, all or, if one is not valid, none; `project` is the folder of the project they were shown for. Every
+	 *  window and core follows.
+	 */
+	changeSettings: (project: string | null, changes: SettingChangeDto[], unsuppress: SuppressionDto[]) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("change_settings", { project, changes, unsuppress })),
 	/**  Saves the documents `docs`; each that fails is in the report with the reason. */
 	save: (docs: DocIdDto[], request: SaveRequest) => typedError<SaveReport, ErrorDto>(__TAURI_INVOKE("save", { docs, request })),
 	/**  Saves every document with unsaved changes („Save All“). */
 	saveAll: (request: SaveRequest) => typedError<SaveReport, ErrorDto>(__TAURI_INVOKE("save_all", { request })),
 	/**  „Keep Mine“ for documents whose files changed on disk: the next save overwrites the files in the versions seen. */
 	keepMine: (seen: DiskChange[]) => typedError<null, ErrorDto>(__TAURI_INVOKE("keep_mine", { seen })),
-	/**  „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts. */
-	mergeExternal: (docs: DocIdDto[]) => typedError<MergeReport, ErrorDto>(__TAURI_INVOKE("merge_external", { docs })),
+	/**
+	 *  „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts. `agreed`: the text
+	 *  the user agreed to lose, as an earlier report named it.
+	 */
+	mergeExternal: (docs: DocIdDto[], agreed: MergeLoss[]) => typedError<MergeReport, ErrorDto>(__TAURI_INVOKE("merge_external", { docs, agreed })),
 	/**
 	 *  Reads the files of `docs` again; with `discard_unsaved` also of documents with unsaved changes
 	 *  („Take External Changes and Discard Mine“). Returns the revision after it.
@@ -383,7 +397,7 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	/**  What deleting files would mean. */
 	previewDeleteFiles: (paths: string[]) => typedError<DeleteFilesPreview, ErrorDto>(__TAURI_INVOKE("preview_delete_files", { paths })),
 	/**  Deletes files and folders as one undo step; returns its label. */
-	deleteFiles: (paths: string[], key: string) => typedError<string, ErrorDto>(__TAURI_INVOKE("delete_files", { paths, key })),
+	deleteFiles: (paths: string[], key: string) => typedError<Message, ErrorDto>(__TAURI_INVOKE("delete_files", { paths, key })),
 	/**  Moves a row in the source text. */
 	moveInText: (doc: DocIdDto, item: TextItemDto, before: 
 /**  A component of the document. */
@@ -420,8 +434,6 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	suppressDiagnostic: (id: string, scope: SuppressScope) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("suppress_diagnostic", { id, scope })),
 	/**  The entries of the project's suppressions. */
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
-	/**  Removes an entry of the project's suppressions. */
-	unsuppress: (suppression: SuppressionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("unsuppress", { suppression })),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
 	/**  The marks of the scroll bar of a source text. */
@@ -445,8 +457,10 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	fileTarget: (path: string) => typedError<FileTarget, ErrorDto>(__TAURI_INVOKE("file_target", { path })),
 	/**  For each of `paths` whether it lies in one of `roots` or is one. */
 	pathsBelow: (paths: string[], roots: string[]) => typedError<boolean[], ErrorDto>(__TAURI_INVOKE("paths_below", { paths, roots })),
-	/**  Every rule of the diagnostics with what the project settings say. */
-	diagnosticRules: () => typedError<RuleDto[], ErrorDto>(__TAURI_INVOKE("diagnostic_rules")),
+	/**  For each of `entries` of the option `key`, a list that names files, whether it names an ontology file of the project. */
+	entriesWithFile: (key: string, entries: string[]) => typedError<boolean[], ErrorDto>(__TAURI_INVOKE("entries_with_file", { key, entries })),
+	/**  Every rule of the diagnostics by its group. */
+	ruleCatalog: () => __TAURI_INVOKE<RuleGroupDto[]>("rule_catalog"),
 	/**  Switches a rule on or off and sets its severity; one undoable step. */
 	setDiagnosticRule: (rule: string, enabled: boolean, severity: 
 /**  Wrong; `noesis check` fails. */
@@ -457,8 +471,6 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 "WeakWarning" | 
 /**  For information. */
 "Info" | null) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("set_diagnostic_rule", { rule, enabled, severity })),
-	/**  Switches a group of rules on or off; one undoable step. */
-	setDiagnosticGroup: (group: string, enabled: boolean) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("set_diagnostic_group", { group, enabled })),
 	/**  What the quick fix with the key `fix` would change. */
 	previewQuickFix: (id: string, fix: string, input: string | null) => typedError<QuickFixPreview, ErrorDto>(__TAURI_INVOKE("preview_quick_fix", { id, fix, input })),
 	/**
@@ -710,15 +722,41 @@ export type AppInfo = {
 export type AppliedDto = {
 	/**  The revision after it; the current one if it had no effect. */
 	revision: RevisionDto,
-	/**  Its label. */
-	label: string,
+	/**  Its label; `None` if there was nothing to do. */
+	label: Message | null,
 	/**  Whether it changed anything; one without effect sends no event. */
 	effect: boolean,
 	/**  The documents with changed content. */
 	changed_docs: DocIdDto[],
 	/**  The ids of the components it added, in command order. */
 	created: AxiomIdDto[],
+	/**
+	 *  Of the edit of a field, and of undoing or redoing one: what has another mark or name now. What is typed on is
+	 *  for it, and its row stays the same one.
+	 */
+	renamed: Renamed[],
 };
+
+/**  What a message names. */
+export type Arg = 
+/**  A name, a value or the words of someone else (the system, a parser), shown as they are. */
+{ type: "Text"; value: string } | 
+/**  A count: chooses between singular and plural. */
+{ type: "Number"; value: number } | 
+/**  One of the cases the words tell apart, e.g. the kind of an entity. */
+{ type: "Case"; value: string } | 
+/**  An entity, by IRI. */
+{ type: "Entity"; value: string } | 
+/**  An ontology, by IRI. */
+{ type: "Ontology"; value: string } | 
+/**  A file. */
+{ type: "File"; value: string } | 
+/**  Code: a keyword, a prefix, an IRI start. */
+{ type: "Code"; value: string } | 
+/**  Several, worded as an enumeration. */
+{ type: "List"; value: Arg[] } | 
+/**  A message within the message. */
+{ type: "Message"; value: Message };
 
 /**  When the core saves by itself, as the settings `save.*` say; either, both or neither. */
 export type AutoSave = {
@@ -749,6 +787,18 @@ export type AxiomIdDto = {
 	key: number,
 };
 
+/**  An annotation replaced in the document and in its file, each by another value, as it is shown. */
+export type BothValues = {
+	/**  The short name of what it is said of; `None` for the ontology. */
+	subject: string | null,
+	/**  The short name of the property. */
+	property: string,
+	/**  The new values of the document. */
+	mine: string[],
+	/**  The new values of the file. */
+	theirs: string[],
+};
+
 /**  A box in px. */
 export type BoxPart = {
 	/**  From the left. */
@@ -768,7 +818,7 @@ export type BrokenDto = {
 	/**  The whole region, in editor positions. */
 	region: RangeDto,
 	/**  What is wrong. */
-	message: string,
+	message: Message,
 };
 
 /**
@@ -781,7 +831,7 @@ export type Check = {
 	/**  Whether it blocks. */
 	blocker: boolean,
 	/**  What is wrong, in one sentence. */
-	message: string,
+	message: Message,
 };
 
 /**  What kind of finding a [`Check`] is. */
@@ -1015,9 +1065,9 @@ export type Diagnostic = {
 	/**  Where it is shown: the first is the main place, every one is marked. Never empty. */
 	locations: Location[],
 	/**  What is wrong, in one sentence. */
-	message: RichText,
-	/**  More about it; may be empty. */
-	detail: RichText,
+	message: Message,
+	/**  More about it. */
+	detail: Message | null,
 	/**  Other places that belong to the problem, named but not marked. */
 	related: Location[],
 	/**  The quick fixes, the most relevant first: the first is the default (Alt+Shift+Enter). */
@@ -1109,6 +1159,8 @@ export type DocumentInfo = {
 	 *  have. A file read again in another format is another document.
 	 */
 	format: string,
+	/**  Whether saving keeps the layout and the comments of its file; `false` for a format written anew. */
+	keeps_text: boolean,
 };
 
 /**  A part of the ontology view that owns axioms. */
@@ -1381,8 +1433,9 @@ export type EntityView = {
 };
 
 /**
- *  The settings entries (language targets, exclusions, suppressions) that name moved files were written to name the
- *  new places, without an undo step; `token` takes it back ([`Core::undo_followed`](crate::Core::undo_followed)).
+ *  The settings entries (language targets, exclusions, suppressions, what new entities get by ontology) that name moved
+ *  files were written to name the new places, without an undo step; `token` takes it back
+ *  ([`Core::undo_followed`](crate::Core::undo_followed)).
  */
 export type EntriesFollowed = {
 	/**  Names this report, unique for the process: a window that hears it again shows it once. */
@@ -1392,7 +1445,7 @@ export type EntriesFollowed = {
 	/**  The moves. */
 	moves: MovedFile[],
 	/**  Why the entries could not follow; they name the old places then. */
-	error: string | null,
+	error: Message | null,
 };
 
 /**  The kind of an [`ApiError`]. */
@@ -1464,7 +1517,7 @@ export type ErrorDto = {
 	/**  What kind of error. */
 	code: ErrorCode,
 	/**  What went wrong, in one sentence. */
-	message: string,
+	message: Message,
 	/**  Why the writer refused, for [`ErrorCode::Rejected`]. */
 	rejection: RejectionDto | null,
 	/**  What is wrong with the field, for [`ErrorCode::Field`]. */
@@ -1557,7 +1610,7 @@ export type FieldEditDto = {
 /**  Why a field edit cannot be planned: shown at the field. */
 export type FieldError = {
 	/**  What is wrong, in one sentence. */
-	message: string,
+	message: Message,
 	/**  Where in the text of the part, in UTF-16 code units. */
 	range: RangeDto | null,
 	/**  Which part of the field. */
@@ -1598,12 +1651,18 @@ export type FieldTarget =
 { type: "Row"; 
 /**  The row's axiom. */
 id: AxiomIdDto; 
-/**  The path of a nested annotation; empty for the row itself. */
-path: number[]; 
+/**
+ *  The mark of a nested annotation ([`NestedAnnotation::mark`](crate::view::NestedAnnotation::mark)); `None`
+ *  for the row itself. An annotation the axiom does not have any more is not edited, nor is the one in its
+ *  place.
+ */
+annotation: string | null; 
 /**  The entity of the view; expressions are read in its frame. */
 subject: string | null } | 
-/**  The add row of a group of an entity view: a new component in the current ontology. */
+/**  The add row of a group of an entity view: a new component in an ontology. */
 { type: "AddToEntity"; 
+/**  The ontology that was the current one when the row was filled in; `None` if there was none. */
+doc: DocIdDto | null; 
 /**  The entity. */
 iri: string; 
 /**  The group, e.g. `class.subClassOf`. */
@@ -1614,12 +1673,12 @@ group: string } |
 doc: DocIdDto; 
 /**  Which add row. */
 group: OntologyGroup } | 
-/**  A new annotation of an axiom, or of its nested annotation at `path`. */
+/**  A new annotation of an axiom, or of its nested annotation `annotation`. */
 { type: "AddAnnotation"; 
 /**  The axiom. */
 id: AxiomIdDto; 
-/**  The path of the annotated annotation; empty for the axiom. */
-path: number[] } | 
+/**  The mark of the annotated annotation; `None` for the axiom. */
+annotation: string | null } | 
 /**  The ontology IRI or the version IRI of a document. */
 { type: "Header"; 
 /**  The document. */
@@ -1639,24 +1698,27 @@ export type FieldValueDto =
 { type: "Text"; 
 /**  The text. */
 text: string } | 
-/**  An annotation: the property as prefixed name or `<IRI>`, the value as raw text, the value type. */
+/**
+ *  An annotation: the property as prefixed name or `<IRI>`, the value as raw text, the value type. A part that
+ *  is `None` stays as the annotation the edit is for has it, whatever the view showed beside the field.
+ */
 { type: "Annotation"; 
-/**  The property. */
-property: string; 
-/**  The value. */
-value: string; 
-/**  The value type. */
-value_type: ValueTypeDto } | 
+/**  The property; a new annotation needs one. */
+property: string | null; 
+/**  The value; empty for a new annotation without one. */
+value: string | null; 
+/**  The value type; plain for a new annotation without one. */
+value_type: ValueTypeDto | null } | 
 /**  A characteristic on or off. */
 { type: "Toggle"; 
 /**  On. */
 on: boolean } | 
-/**  A prefix name and namespace. */
+/**  A prefix name and namespace. A part that is `None` stays as the prefix has it; a new one needs both. */
 { type: "Prefix"; 
 /**  The name; `""` is the default prefix. */
-name: string; 
+name: string | null; 
 /**  The namespace IRI. */
-namespace: string } | 
+namespace: string | null } | 
 /**  Remove the row, nested annotation or prefix. */
 { type: "Delete" };
 
@@ -1667,7 +1729,7 @@ export type FileConsequences = {
 	/**  What it is. */
 	kind: FileEntryKind,
 	/**  What follows from deleting it, from its role in the project, one sentence each. */
-	notes: string[],
+	notes: Message[],
 };
 
 /**  One file or folder. */
@@ -1791,7 +1853,7 @@ export type Group = {
 	/**  A stable id, e.g. `class.subClassOf`. */
 	id: string,
 	/**  The title. */
-	title: string,
+	title: Message,
 	/**
 	 *  What the add row of the group takes; `None` if nothing can be added here (no editable current ontology,
 	 *  or a group without a form to type in). The core decides.
@@ -1811,7 +1873,7 @@ export type GroupOrder = {
 	/**  The id of the group. */
 	id: string,
 	/**  The title. */
-	title: string,
+	title: Message,
 	/**  What its add row takes. */
 	add: FieldKind | null,
 	/**  The ids of its rows, in order. */
@@ -1869,7 +1931,7 @@ export type ImportInfo = {
 	/**  For a web cache entry: when it was last checked, in ms since 1970. */
 	cached_ms: number | null,
 	/**  Why it did not resolve. */
-	reason: string | null,
+	reason: Message | null,
 	/**  How many entities the imported document declares that this document uses; `None` while it is not loaded. */
 	referenced: number | null,
 };
@@ -2039,7 +2101,7 @@ export type InputResult = {
 	 */
 	joined: number[],
 	/**  Why the input was not taken. */
-	message: string | null,
+	message: Message | null,
 };
 
 /**  What [`Core::inspect_paths`](crate::Core::inspect_paths) found. */
@@ -2050,11 +2112,27 @@ export type InspectedPaths = {
 	paths: PathInfo[],
 };
 
+/**  A language the app speaks. */
+export type Language = 
+/**  English, also where a text of another language is missing. */
+"English" | 
+/**  German. */
+"German";
+
 /**  The expressivity and profiles of `doc` were computed. */
 export type LanguageChanged = {
 	/**  The ontology document. */
 	doc: DocIdDto,
 };
+
+/**  The language of the user interface. */
+export type LanguageChoice = 
+/**  The first language of the system Noesis speaks, else English. */
+"System" | 
+/**  English. */
+"English" | 
+/**  German. */
+"German";
 
 /**  The groups of the Language window for one ontology and side. */
 export type LanguageDetails = {
@@ -2111,19 +2189,21 @@ export type LanguageFilter = {
 	 *  empty: all.
 	 */
 	text?: string | null,
+	/**  The language the window words the sentences in, which `text` is looked for in. */
+	language?: Language,
 };
 
 /**  One group with its counts. */
 export type LanguageGroup = {
 	/**  What it is. */
 	key: LanguageGroupKey,
-	/**  The title: „C · Complex Concept Negation“, „OWL 2 EL“. */
-	title: string,
+	/**  The title: „Complex Concept Negation“, „OWL 2 EL“. */
+	title: Message,
 	/**
 	 *  What it says: for a construct the letter it is shown under in the name, if another
 	 *  („Shown as C in the name“); for a profile whether it is met.
 	 */
-	detail: string,
+	detail: Message | null,
 	/**  For a profile, whether the axioms conform to it; `None` for a construct. */
 	met: boolean | null,
 	/**  The axioms (or violations) under the filter. */
@@ -2145,14 +2225,14 @@ profile: ProfileDto };
 
 /**  One item of a group: an axiom (with its row) or an IRI, and what it says. */
 export type LanguageItem = {
-	/**  For a violation, what it says; empty for a construct. */
-	message: RichText,
+	/**  For a violation, what it says; `None` for a construct. */
+	message: Message | null,
 	/**  The axiom's row; `None` for a violation about an IRI. */
 	row: Row | null,
 	/**  Where to go (the axiom, or the IRI in its document). */
 	location: Location | null,
-	/**  For a violation, what kind it is („Inverse Property“); empty for a construct. */
-	category: string,
+	/**  For a violation, what kind it is („Inverse Property“); `None` for a construct. */
+	category: Message | null,
 };
 
 /**  A page of items. */
@@ -2236,6 +2316,17 @@ export type Location = {
 	view: ViewRef | null,
 };
 
+/**
+ *  The text a merge of a document would lose, as no axiom holds it: comments and statements that state none. The user
+ *  agrees to exactly this.
+ */
+export type MergeLoss = {
+	/**  The document. */
+	doc: DocIdDto,
+	/**  Each comment or statement, as its text has it. */
+	texts: string[],
+};
+
 /**  What merging files changed on disk did. */
 export type MergeReport = {
 	/**  The revision after it. */
@@ -2244,6 +2335,8 @@ export type MergeReport = {
 	merged: MergedDocument[],
 	/**  The documents not merged, each with the reason; their files are still to be decided about. */
 	failed: SaveErrorDto[],
+	/**  What merging further documents would lose; they are not merged until the user agrees. */
+	losses: MergeLoss[],
 };
 
 /**  One merged document. */
@@ -2252,12 +2345,27 @@ export type MergedDocument = {
 	doc: DocIdDto,
 	/**  The changes of the file that the document's own changes overrode. */
 	conflicts: number,
+	/**  The annotations that the document and its file gave another value each: it has both now. */
+	both: BothValues[],
+};
+
+/**
+ *  A message to the user.
+ * 
+ *  Compared, sorted and hashed by id and arguments, never by words: what depends on a message does not depend on the
+ *  language.
+ */
+export type Message = {
+	/**  The id of its words. */
+	id: string,
+	/**  What the words name, by the name the words use. */
+	args: { [key in string]: Arg },
 };
 
 /**  One figure. */
 export type Metric = {
 	/**  What is counted, e.g. „Classes“. */
-	name: string,
+	name: Message,
 	/**  How many. */
 	value: number,
 };
@@ -2278,7 +2386,7 @@ export type ModelChanged = {
 	 *  The label of the transaction or undo step; „Open <folder>“ for loading, „Close <folder>“ for closing,
 	 *  „External Change“ for files changed on disk.
 	 */
-	label: string,
+	label: Message,
 	/**  The documents with changed content. */
 	changed_docs: DocIdDto[],
 	/**
@@ -2307,7 +2415,10 @@ export type ModelChanged = {
 	documents_removed: DocIdDto[],
 	/**  Documents whose files were renamed, are gone or there again, or whose lock changed. */
 	documents_moved: DocIdDto[],
-	/**  Documents whose undo steps went because their files changed on disk: the UI shows it. */
+	/**
+	 *  Documents whose undo steps went because their files changed on disk, or because a step changed a document that
+	 *  left the project too: the UI shows it.
+	 */
 	undo_forgotten: DocIdDto[],
 	/**  The axioms whose rows changed: the UI patches only these. */
 	axioms: AxiomChanges,
@@ -2354,10 +2465,45 @@ export type NameDto = {
 	 */
 	text: string,
 	/**  Where it comes from, for the tooltip: „From rdfs:label@en“, „From the IRI Fragment“. */
-	source: string,
+	source: Message,
 	/**  The name it shares with other entities, if any; `text` then tells it apart where it can. */
 	ambiguous: string | null,
 };
+
+/**  Which literals of a source of names count. */
+export type NameLangDto = 
+/**  Those without a language tag. */
+{ type: "Untagged" } | 
+/**  Those in the content languages. */
+{ type: "Project" } | 
+/**  Those in the languages of the system. */
+{ type: "System" } | 
+/**  All. */
+{ type: "Any" } | 
+/**  Those with this tag. */
+{ type: "Tag"; value: string };
+
+/**  A source of names in its parts. */
+export type NameSourceDto = 
+/**  `rdfs:label` in a language. */
+{ type: "Label"; value: NameLangDto } | 
+/**  `skos:prefLabel` in a language. */
+{ type: "PrefLabel"; value: NameLangDto } | 
+/**  Another annotation property in a language. */
+{ type: "Property"; value: {
+	/**  The IRI of the property. */
+	iri: string,
+	/**  The language. */
+	lang: NameLangDto,
+} } | 
+/**  The part of the IRI after its last `#` or `/`. */
+{ type: "Fragment" } | 
+/**  The prefixed name. */
+{ type: "Prefixed" } | 
+/**  The whole IRI. */
+{ type: "Iri" } | 
+/**  An entry of the file that names no source, as it is written; it cannot be set. */
+{ type: "Unread"; value: string };
 
 /**  A format a new ontology can have, with its name for views. */
 export type NamedNewFileFormat = {
@@ -2387,13 +2533,18 @@ export type NamespaceView = {
 	usages: number,
 };
 
-/**  An annotation of an axiom or of another annotation, addressed by its path from the axiom. */
+/**  An annotation of an axiom or of another annotation. */
 export type NestedAnnotation = {
 	/**
-	 *  The indexes from the axiom's annotations down to this one (with the axiom's id, the address of a nested
-	 *  annotation).
+	 *  The indexes from the axiom's annotations down to this one: its place, which another annotation takes when one
+	 *  before it comes or goes.
 	 */
 	path: number[],
+	/**
+	 *  What an edit names it by, with the axiom's id: the same as long as the annotation is, wherever it stands
+	 *  ([`annotation_mark`]).
+	 */
+	mark: string,
 	/**  Property and value. */
 	cell: AnnotationCell,
 	/**  The field, if it can be edited. */
@@ -2423,15 +2574,17 @@ export type NewEntityDto = {
 	iri: string | null,
 	/**  The entity it goes below, from the context the dialog was opened in (same kind). */
 	parent: string | null,
-	/**  The ontology it goes to; `None` for the current one. */
+	/**  The ontology it goes to; `None` for the one the settings name for the kind, else the current one. */
 	doc?: DocIdDto | null,
+	/**  When it is made, as the preview gave it; `None` for now. */
+	created?: string | null,
 };
 
 /**  What a new entity would be. */
 export type NewEntityPreview = {
 	/**  The revision it was planned on. */
 	revision: RevisionDto,
-	/**  The ontology it goes to: the chosen one, else the current one. */
+	/**  The ontology it goes to: the chosen one, else that of the settings for the kind, else the current one. */
 	doc: DocIdDto | null,
 	/**  The IRI the settings make of the name, if they make one. */
 	generated: string | null,
@@ -2444,6 +2597,8 @@ export type NewEntityPreview = {
 	iri: string | null,
 	/**  The components it would add, as the rows show them. */
 	axioms: TokenDto[][],
+	/**  When it is made, if that is added: goes along with the request to make it, so that what was shown is written. */
+	created: string | null,
 	/**  What blocks it or should be known. */
 	checks: Check[],
 	/**
@@ -2460,7 +2615,7 @@ export type NewFileApplied = {
 	/**  The document of a new ontology, once loaded. */
 	doc: DocIdDto | null,
 	/**  The label of the undo step. */
-	label: string,
+	label: Message,
 };
 
 /**  What „New …“ in the Project tool window asks for. */
@@ -2633,6 +2788,22 @@ export type OntologyView = {
 	cached_ms: number | null,
 };
 
+/**  The words of an open dialog, in the language of the window that asks for it. */
+export type OpenDialogWords = {
+	/**  Its title. */
+	title: string,
+	/**  The name of the filter for ontology files. */
+	ontologies: string,
+	/**  The name of the filter that shows every file. */
+	all_files: string,
+	/**  The button that takes what is selected. */
+	open: string,
+	/**  The button that closes the dialog. */
+	cancel: string,
+	/**  The button that takes the folder the dialog shows. */
+	select_folder: string,
+};
+
 /**  The source text of a document for an editor, which bases its input on it. */
 export type OpenedSource = {
 	/**  The editor. */
@@ -2715,7 +2886,7 @@ export type Platform =
 /**  An axiom of the description in the popup of an entity: its group and what its row shows. */
 export type PopupAxiom = {
 	/**  The title of its group, e.g. „SubClass Of“. */
-	group: string,
+	group: Message,
 	/**  What the row shows. */
 	tokens: TokenDto[],
 };
@@ -2763,13 +2934,15 @@ export type ProblemFilter = {
 	 *  `None` or empty: all.
 	 */
 	text?: string | null,
+	/**  The language the window words the problems in, which `text` is looked for in. */
+	language?: Language,
 };
 
 /**  A group of the Problems window with its counts. */
 export type ProblemGroup = {
 	/**  What it is. */
 	key: ProblemGroupKey,
-	/**  Project, or the path of the file relative to the project folder. */
+	/**  The path of the file relative to the project folder; empty for the group of the project. */
 	title: string,
 	/**  The problems in it, by severity. */
 	counts: SeverityCounts,
@@ -2830,7 +3003,7 @@ export type ProblemSummary = {
 	 */
 	positioned: boolean,
 	/**  Why the check of this revision failed, if it did (an error or a panic of the build); `retry_check` tries again. */
-	failed: string | null,
+	failed: Message | null,
 	/**  The fingerprint of the lists its groups come from; see [`ProblemPage::stand`]. */
 	stand: number,
 };
@@ -2905,7 +3078,7 @@ export type ProvisionalColors = {
 /**  A quick fix as the UI offers it. */
 export type QuickFix = {
 	/**  What it does, e.g. „Remove Import“. */
-	title: RichText,
+	title: Message,
 	/**  How. */
 	kind: QuickFixKind,
 	/**
@@ -2932,7 +3105,7 @@ input: InputKind;
 /**  What the field starts with. */
 initial: string; 
 /**  The label of the field. */
-prompt: string } | 
+prompt: Message } | 
 /**
  *  Applies the refused change the core keeps under `token`, with the components RDF reads back
  *  (`Core::accept_read_back`). Only at the diagnostics of a refusal.
@@ -2948,14 +3121,16 @@ export type QuickFixPreview = {
 	/**  Absolute paths of all affected files. */
 	files: string[],
 	/**  The label of the transaction (the undo menu). */
-	label: string,
+	label: Message,
 	/**  Components it adds or that replace others, as the rows show them. */
 	added: TokenDto[][],
 	/**  Components it removes or replaces. */
 	removed: TokenDto[][],
 	/**  Other changes in words: prefixes, ontology and version IRI. */
-	other: string[],
-	/**  Whether the UI asks before applying: more than one component changes. */
+	other: Message[],
+	/**  What the user should know before applying it, such as another IRI than usual. */
+	warnings: Message[],
+	/**  Whether the UI asks before applying: more than one component changes, or it warns. */
 	confirm: boolean,
 };
 
@@ -3096,6 +3271,19 @@ doc: DocIdDto } |
 /**  The violations. */
 violations: ViolationDto[] };
 
+/**
+ *  What an edit gave another name: an annotation of an axiom, whose mark follows what it says, what those in it say and
+ *  those it is in, or a prefix.
+ */
+export type Renamed = {
+	/**  The axiom of the annotation; `None` for a prefix. */
+	axiom: AxiomIdDto | null,
+	/**  The mark or prefix name before the edit. */
+	before: string,
+	/**  The one after it. */
+	after: string,
+};
+
 /**  Whether the rows of an ontology (annotations, imports, prefixes, general class axioms) move in its text. */
 export type Reorder = 
 /**  Its text keeps an order of its own; rows move in it. */
@@ -3117,9 +3305,6 @@ export type ReparentDto = {
 
 /**  A revision of the workspace ([`Revision`]); newer ones are greater. */
 export type RevisionDto = number;
-
-/**  A message as typed segments: the UI renders entities and ontologies as references, files as links. */
-export type RichText = Segment[];
 
 /**  One axiom as a view shows it. */
 export type Row = {
@@ -3155,28 +3340,32 @@ export type RowsView = {
 	rows: Row[],
 };
 
-/**  A rule as the settings page shows it. */
+/**  A rule as the settings dialog and the website show it. */
 export type RuleDto = {
 	/**  The id, e.g. `import.unused`. */
 	id: string,
-	/**  The group key, e.g. `imports`. */
-	group: string,
-	/**  The title of the group. */
-	group_title: string,
-	/**  Whether the group is on. */
-	group_enabled: boolean,
 	/**  A short title. */
-	title: string,
+	title: Message,
 	/**  What the rule finds. */
-	description: string,
+	description: Message,
+	/**  Why a finding is a problem, where the title and the description do not say it. */
+	why: Message | null,
 	/**  The pitfall of the OOPS! catalog, e.g. `P06`. */
 	pitfall: string | null,
 	/**  The severity without settings. */
-	default_severity: Severity,
-	/**  Whether the rule is on (its group aside). */
-	enabled: boolean,
-	/**  The severity it has when on. */
 	severity: Severity,
+};
+
+/**  A group of rules as the settings dialog and the website show it. */
+export type RuleGroupDto = {
+	/**  The key in the settings, e.g. `imports`. */
+	id: string,
+	/**  Its title. */
+	title: Message,
+	/**  Whether settings can turn it and its rules off: a refused change always says why. */
+	switchable: boolean,
+	/**  Its rules. */
+	rules: RuleDto[],
 };
 
 /**  The kind of a [`SaveErrorDto`]: what the UI does about it. */
@@ -3207,7 +3396,7 @@ export type SaveErrorDto = {
 	/**  What kind of error. */
 	code: SaveErrorCode,
 	/**  What went wrong, in one sentence. */
-	message: string,
+	message: Message,
 	/**
 	 *  What the file holds now, for [`SaveErrorCode::ExternallyChanged`] and [`SaveErrorCode::ExternallyDeleted`]:
 	 *  the version a „Keep Mine“ is for.
@@ -3287,7 +3476,7 @@ export type Section = {
 	/**  A stable id, e.g. `description`. */
 	id: string,
 	/**  The title, e.g. „Description“. */
-	title: string,
+	title: Message,
 	/**  The groups. */
 	groups: Group[],
 };
@@ -3297,23 +3486,149 @@ export type SectionOrder = {
 	/**  The id of the section. */
 	id: string,
 	/**  The title. */
-	title: string,
+	title: Message,
 	/**  The groups. */
 	groups: GroupOrder[],
 };
 
-/**  One segment of a [`RichText`]. */
-export type Segment = 
-/**  Plain text. */
-{ type: "Text"; value: string } | 
-/**  An entity, by IRI. */
-{ type: "Entity"; value: string } | 
-/**  An ontology, by IRI. */
-{ type: "Ontology"; value: string } | 
-/**  A file. */
-{ type: "File"; value: string } | 
-/**  Code: a keyword, a prefix, an IRI start. */
-{ type: "Code"; value: string };
+/**  The value a layer gives an option. */
+export type SettingAtDto = {
+	/**  The layer. */
+	layer: SettingLayer,
+	/**  The value. */
+	value: SettingValueDto,
+};
+
+/**
+ *  A change of one option on one layer, or of one entry of an option that is a table of rules or groups or the language
+ *  targets.
+ */
+export type SettingChangeDto = {
+	/**  The layer. */
+	layer: SettingLayer,
+	/**  The option. */
+	key: string,
+	/**  The name of the entry, for targets the key of the file; `None` for the option as a whole. */
+	entry: string | null,
+	/**
+	 *  Its value there, for a rule a switch or the name of a severity; `None` removes it, so that the layer before
+	 *  decides again.
+	 */
+	value: SettingValueDto | null,
+};
+
+/**  A value to be set, as the core reads it. */
+export type SettingCheckDto = {
+	/**  The value as the settings give it once it is set; `None` if it does not fit. */
+	value: SettingValueDto | null,
+	/**  What does not fit. */
+	faults: SettingFaultDto[],
+};
+
+/**  A value to choose. */
+export type SettingChoiceDto = {
+	/**  The value, as the file has it. */
+	value: string,
+	/**  Its name. */
+	label: Message,
+};
+
+/**  The value a layer gives an entry of a table or of the targets. */
+export type SettingEntryDto = {
+	/**  The layer. */
+	layer: SettingLayer,
+	/**  The name of the entry: a rule, a group, or the key of a file. */
+	name: string,
+	/**  The value: whether it is on, for a rule the name of its severity, or the targets. */
+	value: SettingValueDto,
+	/**  Whether it is about a file outside the project folder: it can only be removed. */
+	outside: boolean,
+};
+
+/**  What does not fit in a value to be set. */
+export type SettingFaultDto = {
+	/**  The entry of the list or table, counted from 0; `None` for the value as a whole. */
+	index: number | null,
+	/**  What does not fit. */
+	message: Message,
+};
+
+/**  Where a value is set; a later layer overrides an earlier one. */
+export type SettingLayer = 
+/**  The default of Noesis. */
+"Default" | 
+/**  The user's settings. */
+"User" | 
+/**  The project's settings. */
+"Project" | 
+/**  The project's settings on this machine. */
+"ProjectLocal" | 
+/**  One document's entry in the project's settings. */
+"Document";
+
+/**  What is wrong with an option in a file. */
+export type SettingProblemDto = {
+	/**  The layer of the file. */
+	layer: SettingLayer,
+	/**  The entry of the value of that layer it is about, counted from 0; `None` for the option as a whole. */
+	index: number | null,
+	/**  The name of the entry it is about, as [`SettingEntryDto`] has it; `None` for the option as a whole. */
+	entry: string | null,
+	/**  The side of the entry of a language target it is about; `None` for the entry as a whole. */
+	side: TargetSide | null,
+	/**  What is wrong. */
+	message: Message,
+};
+
+/**  One option as the settings dialog and the website describe it. */
+export type SettingSpecDto = {
+	/**  The key, with `.` between its tables: `write.read_back`. */
+	key: string,
+	/**
+	 *  The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
+	 *  `flags`, `targets`, or a list or table with entries of its own form: `files`, `languages`, `names`,
+	 *  `namespaces`, `first-ids`, `kind-cases`, `kind-ontologies`.
+	 */
+	kind: string,
+	/**  The least and greatest valid number, for `int` and `millis`. */
+	range: [number, number] | null,
+	/**  What its number counts, for `int` and `millis`: „ms“, „days“. */
+	unit: Message | null,
+	/**  What to choose from, for `choice` and `theme`, and for the values of `kind-cases`. */
+	choices: SettingChoiceDto[],
+	/**  The names the entries of a table can have, for `kind-cases` and `kind-ontologies`; empty where any can be. */
+	names: SettingChoiceDto[],
+	/**  The value without any setting; `None` for kinds that show entry by entry. */
+	default: SettingValueDto | null,
+	/**  Its name. */
+	title: Message,
+	/**  What it does. */
+	description: Message,
+	/**  The value that risks something, and what. */
+	warning: SettingWarningDto | null,
+	/**  The layers it may be set on. */
+	levels: SettingLayer[],
+	/**  The key of the boolean option that must be on for this one to matter. */
+	when: string | null,
+	/**  How a change takes effect: `on-read`, `push`, `recheck`, `load-missing`, `reload`, `restart`. */
+	applies: string,
+};
+
+/**  What is set for one option. */
+export type SettingStateDto = {
+	/**  The option. */
+	key: string,
+	/**  Its value in effect; `None` for kinds that show entry by entry. */
+	value: SettingValueDto | null,
+	/**  The layer that value comes from. */
+	origin: SettingLayer,
+	/**  The layers that set it, in their order, each with its value. */
+	set: SettingAtDto[],
+	/**  The entries of a table of rules or groups or of the targets on each layer, also those Noesis does not know. */
+	entries: SettingEntryDto[],
+	/**  What is wrong with it in the files. */
+	problems: SettingProblemDto[],
+};
 
 /**  A value of an option, as the UI sends and shows it. */
 export type SettingValueDto = 
@@ -3326,12 +3641,77 @@ export type SettingValueDto =
 /**  Texts in their order. */
 { type: "List"; value: string[] } | 
 /**  Texts by name, in their order. */
-{ type: "Map"; value: ([string, string])[] };
+{ type: "Map"; value: ([string, string])[] } | 
+/**  The sources of names in their order. */
+{ type: "Names"; value: NameSourceDto[] } | 
+/**
+ *  The language targets of a file, those of the ontology and of its imports closure. Shown, both sides are there; in a
+ *  change, one that is `None` stays as the file has it, and an empty one is cleared.
+ */
+{ type: "Targets"; value: {
+	/**  Of the ontology itself. */
+	ontology: string[] | null,
+	/**  Of its imports closure. */
+	closure: string[] | null,
+} };
 
-/**  Options whose value changed. */
+/**  A value that risks something. */
+export type SettingWarningDto = {
+	/**  The value. */
+	value: SettingValueDto,
+	/**  What it risks. */
+	message: Message,
+};
+
+/**  Options that changed. */
 export type SettingsChanged = {
-	/**  Their keys, in the order of the schema. */
+	/**  The keys of those whose value in effect changed, in the order of the schema. */
 	keys: string[],
+	/**
+	 *  The keys of those that differ on a layer: in the value set there, in what is wrong with it, or in whether the
+	 *  layer can be changed. A value a later layer overrides changes only here.
+	 */
+	layers: string[],
+};
+
+/**  A settings file. */
+export type SettingsFileDto = {
+	/**  The layer it is. */
+	layer: SettingLayer,
+	/**  Its path; `None` where there is none. */
+	path: string | null,
+	/**  Why nothing can be set on the layer; `None` if it can. */
+	locked: Message | null,
+};
+
+/**  A page of the settings. */
+export type SettingsPageDto = {
+	/**  Names the page, whatever the language. */
+	id: string,
+	/**  Its title. */
+	title: Message,
+	/**  The heading it stands under with the pages beside it. */
+	group: Message | null,
+	/**  Its sections. */
+	sections: SettingsSectionDto[],
+};
+
+/**  A section of a page. */
+export type SettingsSectionDto = {
+	/**  Its heading; `None` on a page of one section. */
+	title: Message | null,
+	/**  The keys of its options, in their order. */
+	options: string[],
+};
+
+/**  What the settings files say now. */
+export type SettingsStateDto = {
+	/**  The folder of the project whose settings these are; `None` without a project or for a single file. */
+	project: string | null,
+	/**  The files of the user and of the project. */
+	files: SettingsFileDto[],
+	/**  Every option, in the order of the schema. */
+	options: SettingStateDto[],
 };
 
 /**
@@ -3442,13 +3822,13 @@ export type SourceView = {
 	/**  Whether input is taken. */
 	editable: boolean,
 	/**  Why not, for the bar at the top of the tab. */
-	reason: string | null,
+	reason: Message | null,
 };
 
 /**  What the start window shows. */
 export type SplashEvent = {
 	/**  The step the start is at. */
-	step: string,
+	step: Message,
 	/**  Whether the start gave up: no window was ready after 10 s. */
 	failed: boolean,
 };
@@ -3503,8 +3883,8 @@ export type SuppressScope =
 "File";
 
 /**
- *  One entry of `suppressions.toml`, for the settings page; [`Core::unsuppress`](crate::Core::unsuppress) takes it
- *  back as it was given.
+ *  One entry of `suppressions.toml`, for the settings page;
+ *  [`Core::change_settings`](crate::Core::change_settings) takes it back as it was given to remove it.
  */
 export type SuppressionDto = {
 	/**  Its place among the entries when it was read; the entry itself counts, should they have moved since. */
@@ -3515,6 +3895,13 @@ export type SuppressionDto = {
 	file: string,
 	/**  The place; `None`: the whole file. */
 	at: string | null,
+	/**  The place in words. */
+	place: Message,
+	/**
+	 *  Why it hides nothing whatever the settings say, as its rule, its file or its place is gone; `None` while they
+	 *  are there or nothing can be said, as the file is not loaded or could not be read as a whole.
+	 */
+	stale: Message | null,
 };
 
 /**  What a measurement reports about the system. */
@@ -3638,7 +4025,7 @@ export type TaskEndDto =
 /**  Failed. */
 { type: "Failed"; 
 /**  Why. */
-message: string };
+message: Message };
 
 /**  What happened to a task ([`TaskEvent`]). */
 export type TaskEventDto = 
@@ -3708,7 +4095,7 @@ export type TaskStatusDto = {
 	 */
 	parent: TaskIdDto | null,
 	/**  Its title, e.g. „Load bfo-core.owl“. */
-	title: string,
+	title: Message,
 	/**  Its kind. */
 	kind: TaskKindDto,
 	/**  Its priority. */
@@ -3720,7 +4107,7 @@ export type TaskStatusDto = {
 	/**  The fraction done, from 0 to 1; `None` if the task cannot tell. */
 	progress: number | null,
 	/**  The current step. */
-	step: string | null,
+	step: Message | null,
 	/**  The estimated remaining time in milliseconds. */
 	eta_ms: number | null,
 	/**
@@ -3992,7 +4379,7 @@ doc: DocIdDto };
 /**  A transaction from the UI ([`Transaction`]). */
 export type TransactionDto = {
 	/**  What it does, for the undo menu. */
-	label: string,
+	label: Message,
 	/**  The commands, applied in order. */
 	commands: CommandDto[],
 	/**  The revision the UI planned it on. */
@@ -4030,17 +4417,19 @@ export type UiError = {
  */
 export type UiSettingChange = 
 /**  The color theme. */
-({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; wideTables?: never } | 
+({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; wideTables?: never } | 
+/**  The language of the user interface. */
+({ language: LanguageChoice }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
 /**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again. */
-({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; language?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
 /**  Whether web imports come from the cache only. */
-({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; theme?: never; wideTables?: never } | 
+({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; theme?: never; wideTables?: never } | 
 /**  How tables wider than the view show. */
-({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; theme?: never } | 
+({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; theme?: never } | 
 /**  Whether empty sections of the editor take less room. */
-({ compactEmptySections: boolean }) & { externalDrop?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ compactEmptySections: boolean }) & { externalDrop?: never; language?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
 /**  Whether the entity trees mark where an entity is declared. */
-({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; offline?: never; theme?: never; wideTables?: never };
+({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; offline?: never; theme?: never; wideTables?: never };
 
 /**  What the windows follow of the user's settings changed; every window gets it anew. */
 export type UiSettingsChangedEvent = UiSettingsDto;
@@ -4052,6 +4441,10 @@ export type UiSettingsChangedEvent = UiSettingsDto;
 export type UiSettingsDto = {
 	/**  The color theme. */
 	theme: Theme,
+	/**  The language of the user interface. */
+	language: LanguageChoice,
+	/**  Whether the interface moves, unless the system asks for reduced motion. */
+	animations: boolean,
 	/**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks. */
 	externalDrop: ExternalDrop | null,
 	/**  When the text tabs save by themselves. */
@@ -4081,9 +4474,9 @@ export type UndoStateDto = {
 	/**  The revision it describes. */
 	revision: RevisionDto,
 	/**  The label of the next undo step. */
-	undo: string | null,
+	undo: Message | null,
 	/**  The label of the next redo step. */
-	redo: string | null,
+	redo: Message | null,
 	/**  Steps on the undo stack. */
 	undo_len: number,
 	/**  Steps on the redo stack. */
@@ -4199,7 +4592,7 @@ export type ViolationDto = {
 	/**  What is wrong. */
 	kind: ViolationKindDto,
 	/**  What is wrong, in one sentence. */
-	message: string,
+	message: Message,
 };
 
 /**  What is wrong with a command ([`ViolationKind`]); response-only diagnostics can add locations and rule ids. */
@@ -4227,7 +4620,7 @@ existing: AxiomIdDto } |
 /**  An OWL 2 structural rule is violated. */
 { type: "Malformed"; 
 /**  Which and how. */
-reason: string } | 
+reason: Message } | 
 /**  The document would get a second ontology id. */
 { type: "SeveralOntologyIds"; 
 /**  The ontology id it has. */
@@ -4253,7 +4646,7 @@ namespace: string } |
 /**  The document. */
 doc: DocIdDto; 
 /**  Why. */
-reason: string } | 
+reason: Message } | 
 /**  The document has no source text. */
 { type: "NoSourceText"; 
 /**  The document. */
@@ -4269,7 +4662,7 @@ language: string } |
 /**  The document. */
 doc: DocIdDto; 
 /**  Why. */
-reason: string } | 
+reason: Message } | 
 /**  The document declares no such prefix. */
 { type: "UnknownPrefix"; 
 /**  The document. */
@@ -4356,7 +4749,7 @@ export type WindowPart = {
 };
 
 /**  To a project window: a message about its window layout for the status bar („Cannot Save the Window Layout“). */
-export type WorkspaceNoticeEvent = string;
+export type WorkspaceNoticeEvent = Message;
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

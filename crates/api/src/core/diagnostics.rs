@@ -429,7 +429,7 @@ impl Core {
                     Ok(Ok(())) => None,
                     Ok(Err(err)) => {
                         tracing::warn!(%err, "the diagnostics were not built");
-                        Some(err.to_string())
+                        Some(err.message())
                     }
                     Err(payload) => {
                         let why = payload
@@ -438,7 +438,7 @@ impl Core {
                             .or_else(|| payload.downcast_ref::<String>().cloned())
                             .unwrap_or_else(|| "unknown".to_owned());
                         tracing::error!(%why, "building the diagnostics panicked");
-                        Some(format!("The check stopped unexpectedly: {why}"))
+                        Some(msg!("error-check-panicked", why = text(why)))
                     }
                 };
                 *done
@@ -733,7 +733,7 @@ impl Core {
         }
         match cached.as_ref() {
             Some(c) => Ok(f(&c.analysis)),
-            None => Err(ApiError::TaskFailed("no findings".to_owned())),
+            None => Err(ApiError::TaskFailed(msg!("error-no-findings"))),
         }
     }
 
@@ -746,17 +746,11 @@ impl Core {
         self.with_analysis(&state, &snapshot, None, |analysis| analysis.parts(part))
     }
 
-    /// Every rule of the diagnostics with what the project settings say.
-    pub fn diagnostic_rules(&self) -> Result<Vec<crate::diagnostic::settings::RuleDto>, ApiError> {
-        let state = self.project()?;
-        Ok(crate::diagnostic::settings::rules(
-            &state.diagnostic_settings(),
-        ))
-    }
-
     /// Switches rule `rule` on or off and sets its severity in the project settings; `enabled: true` without a
-    /// severity restores the default. One undoable step on `.noesis/settings.toml`; none if the settings say so
-    /// already (the answer has no effect). Sends [`Event::DiagnosticsChanged`] with `all`.
+    /// severity restores the default, with an entry only where the user's settings say otherwise. One undoable step on
+    /// `.noesis/settings.toml`; none if the settings say so already (the answer has no effect). Refused where the
+    /// settings of this computer set the rule, as theirs would still count. Sends [`Event::DiagnosticsChanged`] with
+    /// `all`.
     pub fn set_diagnostic_rule(
         &self,
         rule: &str,
@@ -765,48 +759,38 @@ impl Core {
     ) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
-        let info = analysis::rule_info(rule)
-            .ok_or_else(|| ApiError::Invalid(format!("no rule {rule}")))?;
+        let info = analysis::rule_info(rule).ok_or_else(|| {
+            ApiError::Invalid(msg!("error-no-rule", rule = text(rule.to_owned())))
+        })?;
+        if state.settings().of_this_computer(rule) {
+            return Err(ApiError::Invalid(msg!(
+                "error-rule-set-here",
+                rule = message(crate::diagnostic::rule_words::title(info.id)),
+                file = file(state.root.join(settings::LOCAL_SETTINGS))
+            )));
+        }
         let setting = match (enabled, severity) {
             (false, _) => Some(settings::RuleSetting::Enabled(false)),
-            (true, Some(s)) if s != crate::Severity::from(info.severity) => {
-                Some(settings::RuleSetting::Severity(s.name().to_owned()))
+            (true, severity) => {
+                let default = crate::Severity::from(info.severity);
+                let severity = severity.unwrap_or(default);
+                (severity != default || state.settings().of_the_user(rule))
+                    .then(|| settings::RuleSetting::Severity(severity.name().to_owned()))
             }
-            (true, _) => None,
         };
         let root = state.settings_to_change()?;
         let label = if enabled {
-            format!("Enable Rule {rule}")
+            msg!("undo-enable-rule", rule = text(rule.to_owned()))
         } else {
-            format!("Disable Rule {rule}")
+            msg!("undo-disable-rule", rule = text(rule.to_owned()))
         };
         // Undo, redo and the step itself reload the settings, which resets the diagnostics.
-        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
-            Ok(settings::with_project_rule(root, rule, setting.as_ref())?)
-        })
-    }
-
-    /// Switches the group `group` of rules on or off in the project settings; one undoable step as
-    /// [`Core::set_diagnostic_rule`].
-    pub fn set_diagnostic_group(&self, group: &str, enabled: bool) -> Result<AppliedDto, ApiError> {
-        self.inner.tasks.user_input();
-        let state = self.project()?;
-        if !crate::diagnostic::settings::is_group(group) {
-            return Err(ApiError::Invalid(format!("no group {group}")));
-        }
-        let root = state.settings_to_change()?;
-        let label = if enabled {
-            format!("Enable Group {group}")
-        } else {
-            format!("Disable Group {group}")
-        };
-        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
-            Ok(settings::with_project_group(
-                root,
-                group,
-                (!enabled).then_some(false),
-            )?)
-        })
+        self.settings_step(
+            &state.session,
+            &root.join(settings::PROJECT_SETTINGS),
+            label,
+            || Ok(settings::with_project_rule(root, rule, setting.as_ref())?),
+        )
     }
 
     /// Hides the problem `id`, or every problem of its rule in its file, in `.noesis/suppressions.toml`: one
@@ -823,52 +807,80 @@ impl Core {
             .by_ids(&[id.to_owned()])
             .into_iter()
             .next()
-            .ok_or_else(|| ApiError::Invalid(format!("no diagnostic {id}")))?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-no-problem", id = text(id.to_owned()))))?;
         let snapshot = self.inner.snapshots.latest();
         let entry = crate::diagnostic::suppress::entry_for(&state, &snapshot, &diagnostic, scope)?;
         let root = state.settings_to_change()?;
         self.settings_step(
+            &state.session,
             &root.join(settings::SUPPRESSIONS),
-            format!("Suppress {}", diagnostic.rule),
+            msg!("undo-suppress", rule = text(diagnostic.rule.to_string())),
             || Ok(settings::with_suppression(root, &entry)?),
         )
     }
 
-    /// The entries of `.noesis/suppressions.toml`, for the settings page of the rules.
+    /// The entries of `.noesis/suppressions.toml`, for the settings page of the rules, each with its place in words and
+    /// whether that is gone. For those at axioms, the axioms of their documents are keyed first, on a task.
     pub fn suppressions(&self) -> Result<Vec<crate::SuppressionDto>, ApiError> {
         let state = self.project()?;
         let Some(root) = state.settings_root() else {
             return Ok(Vec::new());
         };
-        Ok(settings::read_suppressions(root)?
+        let entries = settings::read_suppressions(root)?;
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let loaded: HashMap<settings::FileKey, DocId> = state
+            .documents
+            .iter()
+            .map(|record| (settings::FileKey::of(&state.root, &record.path), record.id))
+            .collect();
+        entries
             .into_iter()
             .enumerate()
-            .map(|(index, s)| crate::SuppressionDto {
-                index,
-                rule: s.rule,
-                file: s.file.to_string(),
-                at: s.at,
+            .map(|(index, entry)| {
+                let document = loaded
+                    .get(&entry.file)
+                    .and_then(|doc| Some((*doc, snapshot.document(*doc)?)));
+                let axiom = match (document, entry.at.as_deref()) {
+                    (Some((doc, document)), Some(at)) => {
+                        self.axiom_at(&state, doc, document, at)?
+                    }
+                    _ => None,
+                };
+                // What of a file did not read is known once its text is mapped, for a read-only one maybe never; a
+                // format without a source text reads as a whole or not at all.
+                let whole = document.is_none_or(|(doc, document)| match sources.get(doc) {
+                    Some(text) => text.broken().is_empty(),
+                    None => syntax::SyntaxLanguage::for_format(document.format()).is_none(),
+                });
+                let document = document.map(|(_, document)| &**document);
+                Ok(crate::diagnostic::suppress::shown(
+                    index, entry, root, document, whole, axiom,
+                ))
             })
-            .collect())
+            .collect()
     }
 
-    /// Removes the entry `shown` of `.noesis/suppressions.toml`, as [`suppressions`](Self::suppressions) gave it;
-    /// one undoable step on files. Entries moved since do not matter; one gone since fails, and the list is to be
-    /// read again.
-    pub fn unsuppress(&self, shown: &crate::SuppressionDto) -> Result<AppliedDto, ApiError> {
-        self.inner.tasks.user_input();
-        let state = self.project()?;
-        let root = state.settings_to_change()?;
-        let expected = settings::Suppression {
-            rule: shown.rule.clone(),
-            file: settings::FileKey::of(root, Utf8Path::new(&shown.file)),
-            at: shown.at.clone(),
+    /// The axiom of `document`, which is `doc`, that the place `at` of a suppression names; `None` if it names none or
+    /// one that is gone.
+    fn axiom_at<'a>(
+        &self,
+        state: &ProjectState,
+        doc: DocId,
+        document: &'a Arc<model::Document>,
+        at: &str,
+    ) -> Result<Option<&'a model::Comp>, ApiError> {
+        let Some((axiom, _)) = crate::diagnostic::suppress::axiom_of(at) else {
+            return Ok(None);
         };
-        self.settings_step(
-            &root.join(settings::SUPPRESSIONS),
-            format!("Unsuppress {}", shown.rule),
-            || Ok(settings::without_suppression(root, &expected, shown.index)?),
-        )
+        let Some(key) = crate::keys::StableKey::parse(&format!("#{axiom}")) else {
+            return Ok(None);
+        };
+        let keyed = self.keyed(state, doc, document)?;
+        let found = keyed.get(&key.hash).and_then(|equal| equal.get(key.n));
+        Ok(found.and_then(|key| document.store().get(*key)))
     }
 
     /// Sets the targets of the ontology `doc` (`side` Ontology) or of its imports closure: profiles (`EL`) and at most
@@ -887,69 +899,43 @@ impl Core {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let root = state.settings_to_change()?;
-        let expected = Self::targets_written(expected)?;
-        let target = Self::targets_written(targets)?;
+        let expected = crate::diagnostic::language::written(expected)?;
+        let target = crate::diagnostic::language::written(targets)?;
         let file = self.target_file(&state, doc)?;
         let label = if target.is_empty() {
-            "Remove Targets".to_owned()
+            msg!("undo-remove-targets")
         } else {
-            format!("Set Targets {}", target.join(", "))
+            msg!("undo-set-targets", targets = text(target.join(", ")))
         };
         // What the file had instead of `expected`, if it did.
         let found: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::default();
-        let applied = self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
-            settings::with_language_target_changed(root, &file, |entry| {
-                let (ontology, closure) =
-                    crate::diagnostic::language::read_entry(entry).unwrap_or_default();
-                let (shown, texts) = match side {
-                    TargetSide::Ontology => (ontology, &mut entry.ontology),
-                    TargetSide::Closure => (closure, &mut entry.closure),
-                };
-                let shown: Vec<String> = shown.iter().map(ToString::to_string).collect();
-                if shown != expected {
-                    let changed = ApiError::Conflict(root.join(settings::PROJECT_SETTINGS));
-                    *found.borrow_mut() = Some(shown);
-                    return Err(changed);
-                }
-                // The same targets in any order or spelling stay as they are written.
-                if shown != target || texts.len() != target.len() {
-                    texts.clone_from(&target);
-                }
-                Ok(())
-            })
-        });
+        let applied = self.settings_step(
+            &state.session,
+            &root.join(settings::PROJECT_SETTINGS),
+            label,
+            || {
+                settings::with_language_target_changed(root, &file, |entry| {
+                    let (ontology, closure) =
+                        crate::diagnostic::language::read_entry(entry).unwrap_or_default();
+                    let (shown, texts) = match side {
+                        TargetSide::Ontology => (ontology, &mut entry.ontology),
+                        TargetSide::Closure => (closure, &mut entry.closure),
+                    };
+                    let shown: Vec<String> = shown.iter().map(ToString::to_string).collect();
+                    if shown != expected {
+                        let changed = ApiError::Conflict(root.join(settings::PROJECT_SETTINGS));
+                        *found.borrow_mut() = Some(shown);
+                        return Err(changed);
+                    }
+                    crate::diagnostic::language::put(texts, &target);
+                    Ok(())
+                })
+            },
+        );
         if let Some(current) = found.into_inner() {
             return Ok(TargetsSet::Changed { current });
         }
-        let applied = applied?;
-        if applied.effect {
-            self.check_language(&state, &self.inner.snapshots.latest());
-            self.inner
-                .events
-                .send(&Event::LanguageChanged(LanguageChanged { doc: doc.into() }));
-        }
-        Ok(TargetsSet::Set { applied })
-    }
-
-    /// `texts` as targets in their order, each as Noesis writes it.
-    fn targets_written(texts: &[String]) -> Result<Vec<String>, ApiError> {
-        let parsed = texts
-            .iter()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-            .map(|t| {
-                t.parse::<model::language::Target>().map_err(|e| {
-                    ApiError::Invalid(format!(
-                        "„{t}“ is no profile or description logic name: {e}"
-                    ))
-                })
-            })
-            .collect::<Result<Vec<_>, ApiError>>()?;
-        Ok(crate::diagnostic::language::order(parsed)
-            .map_err(|why| ApiError::Invalid(format!("Targets with {why}")))?
-            .iter()
-            .map(ToString::to_string)
-            .collect())
+        Ok(TargetsSet::Set { applied: applied? })
     }
 
     /// `text` read as a target: as Noesis writes it (`EL`, `SHIQ(D)`), or [`ApiError::Invalid`] with why
@@ -957,7 +943,12 @@ impl Core {
     pub fn read_language_target(text: &str) -> Result<String, ApiError> {
         text.parse::<model::language::Target>()
             .map(|t| t.to_string())
-            .map_err(|e| ApiError::Invalid(format!("No profile or description logic name: {e}")))
+            .map_err(|e| {
+                ApiError::Invalid(msg!(
+                    "error-no-target",
+                    why = message(crate::refusal::target(&e))
+                ))
+            })
     }
 
     /// The file of the project document `doc` as the targets name it; a file outside the project folder has none.
@@ -970,49 +961,75 @@ impl Core {
         if key.is_inside() {
             Ok(key)
         } else {
-            Err(ApiError::Invalid(format!(
-                "{} is not in the project folder",
-                document.path()
+            Err(ApiError::Invalid(msg!(
+                "error-outside-project",
+                file = file(document.path().to_owned())
             )))
         }
     }
 
-    /// Changes the settings file `path` as `plan` plans it on the file as it is, in one step on files written only
-    /// over the bytes it was planned on. If someone else changed the file between planning and writing, it is planned
-    /// again on what it holds then, so that their change stays, up to three times; then it fails with
-    /// [`ApiError::Conflict`]. A plan that changes nothing writes nothing and makes no step: the answer has no effect.
+    /// Changes the settings file `path` of the project opening `session` as `plan` plans it, as
+    /// [`settings_files_step`](Self::settings_files_step) does.
     pub(super) fn settings_step(
         &self,
+        session: &Arc<super::Session>,
         path: &Utf8Path,
-        label: String,
+        label: Message,
         plan: impl Fn() -> Result<settings::Planned, ApiError>,
+    ) -> Result<AppliedDto, ApiError> {
+        self.settings_files_step(session, label, || Ok(vec![(path.to_owned(), plan()?)]))
+    }
+
+    /// Changes settings files of the project opening `session` as `plan` plans them, each with its path, on the files
+    /// as they are: in one step on files, all or none, written only over the bytes it was planned on. If someone else
+    /// changed one between planning and writing, all are planned again on what they hold then, so that their change
+    /// stays, up to three times; then it fails with [`ApiError::Conflict`]. A plan that changes nothing writes nothing
+    /// and makes no step: the answer has no effect.
+    pub(super) fn settings_files_step(
+        &self,
+        session: &Arc<super::Session>,
+        label: Message,
+        plan: impl Fn() -> Result<Vec<(Utf8PathBuf, settings::Planned)>, ApiError>,
     ) -> Result<AppliedDto, ApiError> {
         const TRIES: usize = 3;
         let mut tries = 1;
         let done = loop {
-            let planned = plan()?;
-            if planned.changes_nothing() {
+            let mut planned = plan()?;
+            planned.retain(|(_, planned)| !planned.changes_nothing());
+            if planned.is_empty() {
                 return Ok(AppliedDto::none(self.inner.snapshots.latest().revision()));
             }
             tasks::pause::point("settings.planned");
             let step = crate::fileops::FileStep {
                 label: label.clone(),
-                changes: vec![crate::fileops::Change::planned(path.to_owned(), planned)],
+                changes: planned
+                    .into_iter()
+                    .map(|(path, planned)| crate::fileops::Change::planned(path, planned))
+                    .collect(),
                 folders: Vec::new(),
                 taken: Vec::new(),
             };
-            match self.run_file_step(step) {
+            match self.run_file_step(session, step) {
                 Err(ApiError::Conflict(_)) if tries < TRIES => tries += 1,
                 result => break result?,
             }
         };
         Ok(AppliedDto {
             revision: self.inner.snapshots.latest().revision().into(),
-            label: done,
+            label: Some(done),
             effect: true,
             changed_docs: Vec::new(),
             created: Vec::new(),
+            renamed: Vec::new(),
         })
+    }
+
+    /// Reads the suppressions of `state` again after a change of their file or folder; only if they changed, the problems
+    /// are built again.
+    pub(super) fn refresh_suppressions(&self, state: &ProjectState) {
+        if state.session.read_suppressions(state.settings_root()) {
+            self.diagnostics_reset();
+        }
     }
 
     /// Tells the views that every diagnostic may have changed.

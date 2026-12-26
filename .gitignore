@@ -15,6 +15,11 @@ node_modules/
 /ui/dist/
 *.tsbuildinfo
 
+# Website: its build, and the pictures of the app `just site-screens` copies.
+/site/dist/
+/site/.astro/
+/site/src/assets/screens/
+
 # IDE state (RustRover / IntelliJ, Fleet, Zed): belongs to the machine.
 /.idea/
 /.fleet/
@@ -33,6 +38,8 @@ Thumbs.db
 ui/e2e/references/
 # Attachments of Vitest (images of failed scenes before they go to target/).
 ui/.vitest/
+# The copy of the UI that `ui/scripts/shown.mjs` checks.
+ui/.shown/
 
 # Local instructions and settings of coding agents and run configurations: kept outside this repository.
 /AGENTS.md

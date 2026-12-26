@@ -15,6 +15,7 @@ mod functional;
 pub(crate) mod layout;
 pub(crate) mod manchester;
 pub(crate) mod prefixes;
+mod problem;
 mod rdf_plan;
 pub(crate) mod rdf_xml;
 mod reorder;
@@ -39,6 +40,7 @@ use crate::text::Text;
 use crate::{SyntaxLanguage, SyntaxTree};
 
 pub use fresh::write_new;
+pub use problem::{EditsError, Mismatch, NoForm, NoPlace, OnlyPart};
 pub use reorder::{
     NoOwnOrder, Place, TextGroup, TextItem, group_items, group_of, move_before, move_in_text,
     position, reorder, reorder_text,
@@ -241,26 +243,65 @@ impl TextEdit {
         difference(old, new)
     }
 
+    /// The edits that turn `old` into `new`, sorted and apart, each of whole lines: what the texts share between
+    /// distant changes is in none of them. Lines are matched by those that stand once in each text.
+    pub fn by_lines(old: &str, new: &str) -> Vec<TextEdit> {
+        let olds: Vec<&str> = old.split_inclusive('\n').collect();
+        let news: Vec<&str> = new.split_inclusive('\n').collect();
+        // How often a line stands in each text, and where last.
+        let mut seen: HashMap<&str, [(usize, usize); 2]> = HashMap::new();
+        for (side, lines) in [&olds, &news].into_iter().enumerate() {
+            for (i, line) in lines.iter().enumerate() {
+                let entry = &mut seen.entry(line).or_default()[side];
+                *entry = (entry.0 + 1, i);
+            }
+        }
+        let anchors: Vec<(usize, usize)> = olds
+            .iter()
+            .filter_map(|line| match seen[line] {
+                [(1, i), (1, j)] => Some((i, j)),
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        let (mut i, mut j, mut at) = (0, 0, 0);
+        let ends = std::iter::once((olds.len(), news.len()));
+        for (next_i, next_j) in longest_rising(&anchors).into_iter().chain(ends) {
+            let (gone, came) = (&olds[i..next_i], &news[j..next_j]);
+            let same =
+                |a: &mut dyn Iterator<Item = (&&str, &&str)>| a.take_while(|(a, b)| a == b).count();
+            let head = same(&mut gone.iter().zip(came));
+            let tail = same(&mut gone[head..].iter().rev().zip(came[head..].iter().rev()));
+            let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
+            let start = at + length(&gone[..head]);
+            let changed = &gone[head..gone.len() - tail];
+            let edit = TextEdit {
+                range: start..start + length(changed),
+                text: came[head..came.len() - tail].concat(),
+            };
+            if !edit.is_noop() {
+                out.push(edit);
+            }
+            at += length(gone);
+            (i, j) = (next_i, next_j);
+        }
+        out
+    }
+
     /// The one edit that does what `edits` do together. They all refer to `text` and must be sorted and must not
     /// overlap; insertions at the same place keep their order. The result leaves out what the edits leave as it
     /// was at the ends of the region they span; it takes time in proportion to that region.
     pub fn combine<T: EditTarget + ?Sized>(
         text: &T,
         edits: &[TextEdit],
-    ) -> Result<TextEdit, String> {
+    ) -> Result<TextEdit, EditsError> {
         let mut end = 0;
         for edit in edits {
             if !edit.fits(text) {
-                return Err(format!(
-                    "edit {}..{} does not fit the text",
-                    edit.range.start, edit.range.end
-                ));
+                return Err(EditsError::Outside(edit.range.clone()));
             }
             if edit.range.start < end {
-                return Err(format!(
-                    "edit {}..{} overlaps the one before or is out of order",
-                    edit.range.start, edit.range.end
-                ));
+                return Err(EditsError::OutOfOrder(edit.range.clone()));
             }
             end = edit.range.end;
         }
@@ -417,10 +458,10 @@ pub enum NotWritable {
     },
     /// A removed or changed component has no exact place in the text.
     #[error("the component is not found in the text: {0}")]
-    NotLocated(String),
+    NotLocated(NoPlace),
     /// The component has no form in the syntax of the document (e.g. a general class axiom in Manchester Syntax).
     #[error("the component cannot be written in this syntax: {0}")]
-    NoForm(String),
+    NoForm(NoForm),
     /// The text of the document keeps no order of its own to move items in.
     #[error(transparent)]
     NoOwnOrder(#[from] NoOwnOrder),
@@ -432,10 +473,10 @@ pub enum NotWritable {
     AmbiguousPrefix(String),
     /// The change touches only part of a nested structure of the text.
     #[error("the change touches only part of a nested structure: {0}")]
-    Partial(String),
+    Partial(OnlyPart),
     /// The written text does not map back to the model.
     #[error("the written text does not match the model: {0}")]
-    Check(String),
+    Check(Mismatch),
     /// RDF has no form for the changed components as they are: their triples read back as other components (an
     /// equivalence of three classes as two equivalences of two).
     #[error(
@@ -458,12 +499,12 @@ pub enum NotWritable {
     },
     /// Manchester: a declaration the change adds or removes would make a frame that uses the entity, and that it
     /// leaves as it is, read differently.
-    #[error("`{entity}` is used as {used_as} in the frame in line {line}; change that use first")]
+    #[error("`{entity}` is used as {} in the frame in line {line}; change that use first", with_article(*used_as))]
     UsedElsewhere {
         /// The entity, as its declaration writes it.
         entity: String,
-        /// What the frame takes it for, with its article.
-        used_as: &'static str,
+        /// What the frame takes it for.
+        used_as: model::EntityKind,
         /// The first line of the frame, counted from 1.
         line: usize,
     },
@@ -516,7 +557,7 @@ pub(crate) fn write_text(
 ) -> Result<(String, Vec<(String, String)>), NotWritable> {
     let language = source.tree().language();
     if after.format() == model::Format::NTriples && !change.prefixes.is_empty() {
-        return Err(NotWritable::NoForm("a prefix in N-Triples".to_owned()));
+        return Err(NotWritable::NoForm(NoForm::NTriplesPrefix));
     }
     let mut implicit: Vec<(String, String)> = Vec::new();
     let mut prefixed = None;
@@ -542,7 +583,7 @@ pub(crate) fn write_text(
     let edits = plan_components(base, after, &phase, &mut implicit)?;
     let text = base.text();
     let edits = normalize(text, edits)?;
-    let edit = TextEdit::combine(text, &edits).map_err(NotWritable::Check)?;
+    let edit = TextEdit::combine(text, &edits).map_err(|err| NotWritable::Check(err.into()))?;
     Ok((edit.apply_to(text).to_string(), implicit))
 }
 
@@ -558,7 +599,7 @@ pub(crate) fn write_document_with(
     check_not_stale(source, change)?;
     let language = source.tree().language();
     if after.format() == model::Format::NTriples && !change.prefixes.is_empty() {
-        return Err(NotWritable::NoForm("a prefix in N-Triples".to_owned()));
+        return Err(NotWritable::NoForm(NoForm::NTriplesPrefix));
     }
     // The source text so far, and its change as one edit of `source`'s text.
     let mut current: Option<(SourceText, TextEdit, Vec<TextEdit>)> = None;
@@ -587,7 +628,7 @@ pub(crate) fn write_document_with(
             Some((_, before, first)) => {
                 let edit = before
                     .compose(&edit, source.text())
-                    .ok_or_else(|| NotWritable::Check("the edits do not compose".to_owned()))?;
+                    .ok_or_else(|| NotWritable::Check(EditsError::NotComposed.into()))?;
                 let pieces =
                     TextEdit::compose_all(&first, &pieces).unwrap_or_else(|| vec![edit.clone()]);
                 (next, edit, pieces)
@@ -634,7 +675,7 @@ pub(crate) fn write_document_with(
             current = Some(match current {
                 Some((_, before, first)) => {
                     let Some(edit) = before.compose(&edit, source.text()) else {
-                        return Err(NotWritable::Check("the edits do not compose".to_owned()));
+                        return Err(NotWritable::Check(EditsError::NotComposed.into()));
                     };
                     let pieces = TextEdit::compose_all(&first, &pieces)
                         .unwrap_or_else(|| vec![edit.clone()]);
@@ -686,9 +727,9 @@ pub fn replay_document(
     edits: &[TextEdit],
 ) -> Result<Written, NotWritable> {
     check_not_stale(source, change)?;
-    if !edits.iter().all(|edit| edit.fits(source.text())) {
+    if let Some(edit) = edits.iter().find(|edit| !edit.fits(source.text())) {
         return Err(NotWritable::Check(
-            "the edit does not fit the text".to_owned(),
+            EditsError::Outside(edit.range.clone()).into(),
         ));
     }
     let phase = Phase::new(source.tree().language(), before, after, change, &|label| {
@@ -834,8 +875,21 @@ pub(crate) fn ontology_iri(doc: &Document) -> Option<Iri> {
         .and_then(|(_, id)| id.iri.clone())
 }
 
+/// The name of `kind` with its article, for messages.
+fn with_article(kind: model::EntityKind) -> &'static str {
+    use model::EntityKind;
+    match kind {
+        EntityKind::Class => "a class",
+        EntityKind::Datatype => "a datatype",
+        EntityKind::ObjectProperty => "an object property",
+        EntityKind::DataProperty => "a data property",
+        EntityKind::AnnotationProperty => "an annotation property",
+        EntityKind::NamedIndividual => "an individual",
+    }
+}
+
 /// A short description of a component for messages.
-pub(crate) fn describe(comp: &Comp) -> String {
+pub fn describe(comp: &Comp) -> String {
     let text = format!("{:?}", comp.component);
     let mut short: String = text.chars().take(160).collect();
     if short.len() < text.len() {
@@ -860,7 +914,7 @@ fn describe_all(comps: &[Arc<Comp>]) -> String {
 /// components (an equivalence of three classes is two triples of two), and two components sharing a triple leave it
 /// once in the text: the text would read as other components than the model has.
 fn check_reads_back(phase: &Phase<'_>) -> Result<(), NotWritable> {
-    use model::rdf::{ReadBackError, Term, Triple};
+    use model::rdf::{RdfError, ReadBackError, Term, Triple};
     let checked = |c: &Comp| model::rdf::has_own_triples(c);
     let mut components: Vec<Arc<Comp>> = Vec::new();
     let mut keys: HashSet<AxiomKey> = HashSet::new();
@@ -877,7 +931,7 @@ fn check_reads_back(phase: &Phase<'_>) -> Result<(), NotWritable> {
     // anonymous individual is a name like an IRI.
     let ground = |comp: &Arc<Comp>| -> Result<HashSet<Triple>, NotWritable> {
         Ok(model::rdf::triples(comp, ontology)
-            .map_err(|_| NotWritable::NoForm(describe(comp)))?
+            .map_err(|_| NotWritable::NoForm(NoForm::Component(describe(comp))))?
             .into_iter()
             .filter(|t| !matches!(t.subject, Term::Blank(_)) && !matches!(t.object, Term::Blank(_)))
             .collect())
@@ -958,8 +1012,13 @@ fn check_reads_back(phase: &Phase<'_>) -> Result<(), NotWritable> {
                 reads_as,
             })
         }
-        Err(ReadBackError::Write(err)) => Err(NotWritable::NoForm(err.to_string())),
-        Err(ReadBackError::Read(err)) => Err(NotWritable::Check(err.to_string())),
+        Err(ReadBackError::Write(RdfError::Horned(err))) => {
+            Err(NotWritable::NoForm(NoForm::Rdf(err.to_string())))
+        }
+        Err(ReadBackError::Write(RdfError::Panic(why))) => {
+            Err(NotWritable::NoForm(NoForm::Rdf(why)))
+        }
+        Err(ReadBackError::Read(err)) => Err(NotWritable::Check(err.into())),
     }
 }
 
@@ -990,6 +1049,27 @@ pub(crate) fn difference(old: &str, new: &str) -> TextEdit {
     }
 }
 
+/// The longest run of `pairs`, sorted by their first value, whose second values rise too.
+fn longest_rising(pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    // For each length, the pair with the smallest second value that ends a run of it; for each pair, the one before.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = Vec::with_capacity(pairs.len());
+    for (n, (_, second)) in pairs.iter().enumerate() {
+        let length = ends.partition_point(|&end| pairs[end].1 < *second);
+        before.push(length.checked_sub(1).map(|l| ends[l]));
+        if length == ends.len() {
+            ends.push(n);
+        } else {
+            ends[length] = n;
+        }
+    }
+    let mut run: Vec<(usize, usize)> = std::iter::successors(ends.last().copied(), |&n| before[n])
+        .map(|n| pairs[n])
+        .collect();
+    run.reverse();
+    run
+}
+
 /// Sorts `edits`, merges touching ones and drops those without effect. Deletions may overlap: neighbours that both go
 /// each take the blank line between them. Other overlapping edits are a bug of the caller.
 fn normalize<T: EditTarget + ?Sized>(
@@ -1001,9 +1081,7 @@ fn normalize<T: EditTarget + ?Sized>(
     let mut out: Vec<TextEdit> = Vec::with_capacity(edits.len());
     for edit in edits {
         if !edit.fits(text) {
-            return Err(NotWritable::Check(
-                "an edit does not fit the text".to_owned(),
-            ));
+            return Err(NotWritable::Check(EditsError::Outside(edit.range).into()));
         }
         match out.last_mut() {
             Some(last)
@@ -1014,7 +1092,9 @@ fn normalize<T: EditTarget + ?Sized>(
                 last.range.end = last.range.end.max(edit.range.end);
             }
             Some(last) if edit.range.start < last.range.end => {
-                return Err(NotWritable::Check("overlapping edits".to_owned()));
+                return Err(NotWritable::Check(
+                    EditsError::OutOfOrder(edit.range).into(),
+                ));
             }
             Some(last) if edit.range.start == last.range.end => {
                 last.range.end = edit.range.end;
@@ -1036,12 +1116,12 @@ fn finish(
 ) -> Result<(SourceText, TextEdit, Vec<TextEdit>), NotWritable> {
     let text = source.text();
     let edits = normalize(text, edits)?;
-    let edit = TextEdit::combine(text, &edits).map_err(NotWritable::Check)?;
+    let edit = TextEdit::combine(text, &edits).map_err(|err| NotWritable::Check(err.into()))?;
     // Separate edits avoid reparsing the text between distant changes.
     let tree: SyntaxTree = source
         .tree()
         .edited_all(edits.iter().map(|e| (e.range.clone(), e.text.as_str())))
-        .map_err(|err| NotWritable::Check(err.to_string()))?;
+        .map_err(|err| NotWritable::Check(err.into()))?;
     let shapes: Vec<EditShape> = edits.iter().map(TextEdit::shape).collect();
     let mut next = source.next(&tree, &shapes);
     let table = next.table();
@@ -1400,10 +1480,7 @@ fn remap_rdf(
         let (found, location) = index.spans(&comp, phase.ontology_new.as_ref(), blocks);
         let complete = !found.is_empty() && found.iter().all(|s| s.quality == SpanQuality::Exact);
         if exact && !complete {
-            return Err(NotWritable::Check(format!(
-                "not found after writing: {}",
-                describe(&comp)
-            )));
+            return Err(NotWritable::Check(Mismatch::Missing(describe(&comp))));
         }
         next.set(key, found, location);
     }
@@ -1413,10 +1490,7 @@ fn remap_rdf(
             || same_header_triple(phase.new, comp)
             || same_ontology_iri(phase.new, comp);
         if !still_modelled && index.find(comp, phase.ontology_old.as_ref()).complete {
-            return Err(NotWritable::Check(format!(
-                "still in the text after removing: {}",
-                describe(comp)
-            )));
+            return Err(NotWritable::Check(Mismatch::StillThere(describe(comp))));
         }
     }
     Ok(())
@@ -1475,10 +1549,7 @@ fn remap_blocks(
                     if model::says_nothing(&comp) {
                         continue;
                     }
-                    return Err(NotWritable::Check(format!(
-                        "the text has a component the model has not: {}",
-                        describe(&comp)
-                    )));
+                    return Err(NotWritable::Check(Mismatch::Unknown(describe(&comp))));
                 };
                 seen.insert(key);
                 let mut spans = next.spans(key);
@@ -1498,10 +1569,7 @@ fn remap_blocks(
             continue;
         };
         if !model::says_nothing(comp) && !seen.contains(&key) {
-            return Err(NotWritable::Check(format!(
-                "not found after writing: {}",
-                describe(comp)
-            )));
+            return Err(NotWritable::Check(Mismatch::Missing(describe(comp))));
         }
     }
     Ok(())
@@ -1626,6 +1694,41 @@ mod tests {
             TextEdit::combine("abcde", &[edit(1..4, "bXd")]).unwrap(),
             edit(2..3, "X")
         );
+    }
+
+    #[test]
+    fn edits_by_lines_make_the_new_text_and_leave_shared_lines_alone() {
+        let old = "a\nb\nc\nd\ne\nf\n";
+        let edits = TextEdit::by_lines(old, "x\na\nb\nc\nd\ny\nf\n");
+        let edit = |range, text: &str| TextEdit {
+            range,
+            text: text.to_owned(),
+        };
+        assert_eq!(edits, [edit(0..0, "x\n"), edit(8..10, "y\n")]);
+        let texts = [
+            "",
+            "a",
+            "a\n",
+            "a\nb\nc",
+            "c\nb\na\n",
+            "a\na\nb\na\n",
+            "a\na\na\n",
+            "a\r\nb\r\n",
+            "\u{feff}a\nb\n",
+            "ä\n😀\nb\n",
+            old,
+        ];
+        for old in texts {
+            for new in texts {
+                let edits = TextEdit::by_lines(old, new);
+                assert!(
+                    edits.windows(2).all(|w| w[0].range.end < w[1].range.start),
+                    "{edits:?}"
+                );
+                let edit = TextEdit::combine(old, &edits).unwrap();
+                assert_eq!(edit.apply(old), new, "{old:?}");
+            }
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@ import type { FieldError, ValueTypes } from "../api/bindings";
 import FieldBox from "./FieldBox.svelte";
 import ValueTypeTag from "./ValueTypeTag.svelte";
 import { cleanUp, mountTest, unmountTest } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 afterEach(() => cleanUp());
 
@@ -36,7 +37,7 @@ describe("answers to row fields", () => {
       target: document.body,
       props: {
         editing: true, text: "old", editable: true, label: "Value",
-        oncommit: (text: string) => (sent.push(text), pending.promise),
+        onopen: () => ({ doc: null, commit: (text: string) => (sent.push(text), pending.promise) }),
       },
     });
     await settle();
@@ -56,7 +57,7 @@ describe("answers to row fields", () => {
     const pending = deferred<FieldError | null>();
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: () => pending.promise },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: () => pending.promise }) },
     });
     await settle();
     const box = editor()!;
@@ -65,7 +66,7 @@ describe("answers to row fields", () => {
     await tick();
     box.textContent = "corrected";
     box.dispatchEvent(new Event("input", { bubbles: true }));
-    pending.resolve({ message: "Invalid first value", part: "Text", range: null });
+    pending.resolve({ message: foreign("Invalid first value"), part: "Text", range: null });
     await settle();
     expect(editor()?.textContent).toBe("corrected");
     expect(editor()?.getAttribute("aria-invalid")).toBe("false");
@@ -76,7 +77,7 @@ describe("answers to row fields", () => {
     const sent: string[] = [];
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) }) },
     });
     await settle();
     const box = editor()!;
@@ -98,7 +99,7 @@ describe("answers to row fields", () => {
     const sent: string[] = [];
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) }) },
     });
     await settle();
     const box = editor()!;
@@ -117,7 +118,7 @@ describe("answers to row fields", () => {
     const drafts: string[] = [];
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (drafts.push(text), pending.promise) },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: (text: string) => (drafts.push(text), pending.promise) }) },
     });
     await settle();
     editor()!.textContent = "first";
@@ -139,7 +140,7 @@ describe("answers to row fields", () => {
     const drafts: string[] = [];
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (drafts.push(text), pending.promise) },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: (text: string) => (drafts.push(text), pending.promise) }) },
     });
     await settle();
     editor()!.textContent = "first";
@@ -149,7 +150,7 @@ describe("answers to row fields", () => {
     await settle();
     document.querySelector<HTMLElement>(".fb")!.click();
     await settle();
-    pending.resolve({ message: "Not a value", range: null, part: "Text" });
+    pending.resolve({ message: foreign("Not a value"), range: null, part: "Text" });
     await settle();
     expect(editor()?.getAttribute("aria-invalid")).toBe("false");
     // The new session commits on its own, not held up by the commit of the old one.
@@ -174,7 +175,7 @@ describe("answers to row fields", () => {
         text: "old",
         editable: true,
         label: "Value",
-        oncommit: () => pending.promise,
+        onopen: () => ({ doc: null, commit: () => pending.promise }),
       },
     });
     await settle();

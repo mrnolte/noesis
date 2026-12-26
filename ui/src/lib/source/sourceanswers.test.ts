@@ -8,6 +8,7 @@ import type { InputDto, ModelChanged } from "../api/bindings";
 import { Workspace, type Tab } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 afterEach(() =>
@@ -53,7 +54,7 @@ function workspace(answer: (cmd: string, args: Record<string, unknown>) => unkno
 
 function changed(revision: number, part: Partial<ModelChanged> = {}): ModelChanged {
   return {
-    revision, label: "Edit", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+    revision, label: foreign("Edit"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
     current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
     axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: null, ...part,
   };
@@ -110,7 +111,7 @@ describe("changes while a source loads", () => {
       if (cmd !== "view_entity_source") return null;
       reads++;
       if (reads === 2) return six.promise;
-      if (reads === 4) return failing.promise.then(() => Promise.reject({ code: "UnknownEntity", message: "gone" }));
+      if (reads === 4) return failing.promise.then(() => Promise.reject({ code: "UnknownEntity", message: foreign("gone") }));
       return entity(reads === 1 ? 5 : reads === 3 ? 7 : 9, `text ${reads}`);
     });
     tab.target = { type: "entity", iri: "urn:a" };
@@ -172,9 +173,13 @@ describe("source editor answers", () => {
 
   it("joined_line_breaks_leave_the_editor_with_the_core_line_breaks", async () => {
     const answer = deferred<unknown>();
+    let asked = false;
     const { w, tab } = workspace((cmd) => {
       if (cmd === "open_source") return { editor: 1, view: source(3, "a\rx\nb") };
-      if (cmd === "input_text") return answer.promise;
+      if (cmd === "input_text") {
+        asked = true;
+        return answer.promise;
+      }
       return null;
     });
     mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
@@ -182,7 +187,7 @@ describe("source editor answers", () => {
     const view = w.sources.get(tab.id);
     if (!view) throw new Error("no editor");
     view.dispatch({ changes: { from: 2, to: 3 } });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until(() => asked);
     // Typed while the core answers.
     view.dispatch({ changes: { from: 4, insert: "c" } });
     answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [1], drafts: [], message: null });

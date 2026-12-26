@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import EditorArea from "../shell/EditorArea.svelte";
 import SaveDialogs from "../shell/SaveDialogs.svelte";
 import { Workspace } from "../shell/workspace.svelte";
-import { folderOf } from "./textbuffers.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
-
+import { folderOf, TextBuffers } from "./textbuffers.svelte";
+import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
+import { knownGap } from "../../test/known";
 
 // jsdom has no Web Animations; Svelte asks an element for its running ones when it goes.
 if (typeof Element.prototype.getAnimations !== "function") Element.prototype.getAnimations = () => [];
@@ -37,12 +38,12 @@ class Disk {
         switch (cmd) {
           case "read_file": {
             const text = this.files.get(a.path);
-            if (text === undefined) throw { code: "NotFound", message: "gone", rejection: null, field: null, unsaved: null };
+            if (text === undefined) throw { code: "NotFound", message: foreign("gone"), rejection: null, field: null, unsaved: null };
             return { path: a.path, text, hash: this.hash(a.path) };
           }
           case "write_file": {
             if (a.expected.hash !== this.version(a.path).hash) {
-              throw { code: "Conflict", message: "changed", rejection: null, field: null, unsaved: null, disk: this.version(a.path) };
+              throw { code: "Conflict", message: foreign("changed"), rejection: null, field: null, unsaved: null, disk: this.version(a.path) };
             }
             this.writes.push({ path: a.path, text: a.text, expected: a.expected.hash });
             this.files.set(a.path, a.text);
@@ -96,6 +97,18 @@ describe("text tab", () => {
     const versions = disk.settled.map((reply) => (reply as { versions: number[][] }).versions);
     expect(versions[1]).toEqual(versions[0]);
     expect(versions[2]).not.toEqual(versions[0]);
+  });
+
+  it("a_file_that_is_no_utf8_is_named_when_it_does_not_open", async () => {
+    const told: unknown[] = [];
+    const host = { notify: (notice: unknown) => told.push(notice), report: () => {}, askConflict: () => {}, changed: () => {}, shows: () => true };
+    mockIPC((cmd) => {
+      if (cmd === "read_file") throw { code: "NotUtf8", message: foreign("x"), rejection: null, field: null, unsaved: null };
+      return null;
+    });
+    await new TextBuffers(host).open("docs/latin.md");
+    expect(told).toHaveLength(1);
+    await knownGap("the notice names the file", () => expect(JSON.stringify(told).includes("latin.md"), "the notice names the file").toBe(true));
   });
 
   it("back_from_a_missing_file_in_the_focus_mode_the_text_takes_edits", async () => {
@@ -204,6 +217,16 @@ describe("text tab", () => {
     expect(ws.saving.dialog).toMatchObject({ type: "unsaved", attempt: 1, docs: [], files: ["docs/notes.md", "other.md"] });
   });
 
+  it("the_editor_of_a_text_is_named_after_its_file", async () => {
+    const disk = new Disk();
+    disk.files.set("notes/a.txt", "hello");
+    const ws = workspace(disk);
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    await ws.openFile("notes/a.txt");
+    await until(() => editors().length === 1);
+    expect(editors()[0].getAttribute("aria-label")).toBe("a.txt");
+  });
+
   it("text_tabs_of_same_file_share_buffer", async () => {
     const disk = new Disk();
     disk.files.set("a.txt", "hello");
@@ -263,6 +286,25 @@ describe("text tab", () => {
     view.dispatch({ changes: { from: 4, insert: "\nc" }, userEvent: "input.type" });
     expect(await ws.saving.saveAll()).toBe(true);
     expect(disk.files.get("a.txt")).toBe(after);
+  });
+
+  it("the_text_of_a_settings_file_outside_the_project_follows_a_change_of_the_settings", async () => {
+    const disk = new Disk();
+    disk.files.set("/u/settings.toml", "one");
+    disk.files.set("/u/mine.toml", "mine");
+    const ws = workspace(disk);
+    await ws.listen();
+    await ws.openFile("/u/settings.toml");
+    await ws.openFile("/u/mine.toml");
+    ws.texts.edit("/u/mine.toml", "mine, changed");
+    disk.files.set("/u/settings.toml", "two");
+    disk.files.set("/u/mine.toml", "theirs");
+    await emitCore("SettingsChanged", { keys: [], layers: ["cache.offline"] });
+    await until(() => ws.texts.get("/u/settings.toml")?.text === "two");
+    // Text with changes of its own stays and asks when it is saved.
+    await until(() => ws.texts.get("/u/mine.toml")?.external !== null);
+    expect(ws.texts.get("/u/mine.toml")?.text).toBe("mine, changed");
+    ws.stop();
   });
 
   it("text_tab_reloads_when_unchanged_on_disk", async () => {
@@ -550,8 +592,7 @@ describe("text tab of a deleted file", () => {
     expect(ws.texts.paths()).toEqual(["m.md"]);
     disk.files.delete("n.md");
     ws.filesChanged([""], []);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(ws.tabs).toEqual([]);
+    await until(() => ws.tabs.length === 0);
     expect(ws.texts.unsaved()).toEqual([]);
   });
 

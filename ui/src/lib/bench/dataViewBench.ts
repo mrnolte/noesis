@@ -6,6 +6,7 @@
 import { commands, type AxiomIdDto, type SystemInfo } from "../api/bindings";
 import { call } from "../api/core";
 import type { PatchTiming, Workspace } from "../shell/workspace.svelte";
+import { foreign } from "../i18n/i18n.svelte";
 
 /** The entity of the generated data (`cargo run -p testkit --bin data-view-bench-data`). */
 export const BENCH_ENTITY = "http://example.org/pt2#Big";
@@ -189,7 +190,7 @@ export async function run(ws: Workspace, tabId: string, log: (step: string) => v
     for (let i = 0; i < 20 && ids.length === 50; i++) {
       const painted = nextPatch(ws, tabId);
       const applied = await call(
-        commands.execute({ label: "Benchmark Move", commands: [{ type: "MoveComponents", ids, to: target }], expected: ws.revision }),
+        commands.execute({ label: foreign("Benchmark Move"), commands: [{ type: "MoveComponents", ids, to: target }], expected: ws.revision }),
       );
       const timing = await painted;
       if (timing) {
@@ -213,7 +214,7 @@ export async function run(ws: Workspace, tabId: string, log: (step: string) => v
     updateTotal = total.length > 0 ? times(total) : null;
     if (ids.length > 0 && target === from.id) {
       // Odd number of moves: put the axioms back.
-      await call(commands.execute({ label: "Benchmark Move Back", commands: [{ type: "MoveComponents", ids, to: from.id }], expected: ws.revision }));
+      await call(commands.execute({ label: foreign("Benchmark Move Back"), commands: [{ type: "MoveComponents", ids, to: from.id }], expected: ws.revision }));
     }
   } else {
     notes.push("50-row update skipped: the view needs rows from two editable documents");

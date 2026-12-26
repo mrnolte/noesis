@@ -91,7 +91,7 @@ fn equivalence(open: &Open) -> AxiomIdDto {
 
 fn move_to_turtle(open: &Open) -> Result<api::dto::AppliedDto, ApiError> {
     open.core.execute(TransactionDto {
-        label: "Move".to_owned(),
+        label: api::foreign("Move"),
         commands: vec![CommandDto::MoveComponents {
             ids: vec![equivalence(open)],
             to: DocIdDto::from(doc(open, "t.ttl")),
@@ -130,7 +130,7 @@ fn offered(error: &ErrorDto) -> u64 {
         .first()
         .and_then(|d| d.fixes.first())
         .unwrap_or_else(|| panic!("no quick fix: {error:?}"));
-    assert_eq!(fix.title.plain(|p| p.to_string()), "Keep What RDF Reads");
+    assert_eq!(fix.title.english(), "Keep What RDF Reads");
     match fix.kind {
         QuickFixKind::AcceptReadBack { token } => token,
         _ => panic!("{fix:?}"),
@@ -252,7 +252,7 @@ fn move_both(open: &Open) -> Result<api::dto::AppliedDto, ApiError> {
     let ids = source_equivalences(open);
     assert_eq!(ids.len(), 2);
     open.core.execute(TransactionDto {
-        label: "Move".to_owned(),
+        label: api::foreign("Move"),
         commands: vec![
             CommandDto::MoveComponents {
                 ids: vec![ids[0]],
@@ -338,7 +338,7 @@ fn keeping_after_a_change_to_the_refused_axioms_takes_nothing() {
     let second = source_equivalences(&open)[1];
     open.core
         .execute(TransactionDto {
-            label: "Remove".to_owned(),
+            label: api::foreign("Remove"),
             commands: vec![CommandDto::RemoveComponent { id: second }],
             expected: open.core.snapshots().latest().revision().into(),
         })

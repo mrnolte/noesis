@@ -1,0 +1,124 @@
+// The tool windows Problems and Language with a selected row: problems of every severity, one at two places; the
+// constructs of a description logic name with an open one, and what an axiom breaks of a profile.
+
+import { type Component, tick } from "svelte";
+import { expect, test } from "vitest";
+import { page } from "vitest/browser";
+import type { Arg, Diagnostic, LanguageDetails, LanguagePage, Location } from "../api/bindings";
+import { entity, row } from "../fixtures";
+import { msg, oneOf } from "../i18n/i18n.svelte";
+import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
+import { knownGap } from "../../test/known";
+import { Workspace } from "../shell/workspace.svelte";
+import LanguageTool from "./LanguageTool.svelte";
+import { ToolLayout } from "./layout.svelte";
+import ProblemsTool from "./ProblemsTool.svelte";
+
+const FILE = "/p/acme-mfg/ontologies/mfg.ttl";
+const at = (line: number): Location => ({ file: FILE, line, column: 5, range: null, doc: 3, axiom: null, anchor: null, view: null });
+const named = (value: string): Arg => ({ type: "Entity", value });
+
+function problem(id: string, severity: Diagnostic["severity"], rule: string, message: Diagnostic["message"], lines: number[]): Diagnostic {
+  return { id, rule, severity, locations: lines.map(at), message, detail: null, related: [], fixes: [], suppressible: true };
+}
+const PROBLEMS = [
+  problem("d1", "Error", "import.unresolved", msg("problem-import-unresolved", { import: named("https://w3id.org/acme/qa/1.4.0") }), [12]),
+  problem("d2", "Warning", "literal.no-language", msg("problem-no-language", { property: "comment" }), [27, 41]),
+  problem("d3", "WeakWarning", "prefix.unused", msg("problem-prefix-unused", { prefix: { type: "Code", value: "prov:" } }), [4]),
+  problem("d4", "Info", "annotation.missing-comment", msg("problem-missing-comment", { kind: oneOf("Class"), entity: named(`${MFG}Machine`) }), [60]),
+];
+const COUNTS = { error: 1, warning: 1, weak_warning: 1, info: 1 };
+
+const DETAILS: LanguageDetails = {
+  revision: 4,
+  pending: false,
+  doc: 3,
+  side: "Ontology",
+  expressivity: "ALCI",
+  targets: [{ text: "EL", exceeded: true }],
+  groups: [
+    { key: { type: "Construct", letter: "AL" }, title: msg("construct-title", { construct: oneOf("AL") }), detail: null, met: null, count: 0, total: 0 },
+    { key: { type: "Construct", letter: "C" }, title: msg("construct-title", { construct: oneOf("C") }), detail: null, met: null, count: 1, total: 1 },
+    { key: { type: "Construct", letter: "I" }, title: msg("construct-title", { construct: oneOf("I") }), detail: null, met: null, count: 2, total: 2 },
+    { key: { type: "Profile", profile: "DL" }, title: msg("profile-group", { profile: "DL" }), detail: msg("profile-met"), met: true, count: 0, total: 0 },
+    { key: { type: "Profile", profile: "EL" }, title: msg("profile-group", { profile: "EL" }), detail: msg("profile-not-met"), met: false, count: 2, total: 2 },
+  ],
+  filtered: false,
+};
+const AXIOM = row(86, [entity("Machine", `${MFG}Machine`), { type: "Space", text: " " }, { type: "Keyword", text: "SubClassOf" }, { type: "Space", text: " " }, { type: "Keyword", text: "not" }, { type: "Space", text: " " }, entity("Process", `${MFG}Process`)]);
+const items = (profile: boolean): LanguagePage => ({
+  revision: 4,
+  pending: false,
+  total: 2,
+  items: [27, 41].map((line) => ({
+    message: profile ? msg("violation-inverse") : null,
+    row: AXIOM,
+    location: at(line),
+    category: profile ? msg("category-inverse") : null,
+  })),
+});
+
+function core(cmd: string, args: Record<string, unknown>): unknown {
+  switch (cmd) {
+    case "problem_summary":
+      return { revision: 4, stand: 1, partial: false, mapping: false, positioned: true, failed: null, groups: [{ key: { type: "File", path: FILE, doc: 3 }, title: "ontologies/mfg.ttl", counts: COUNTS }] };
+    case "problem_page":
+      return { revision: 4, stand: 1, total: PROBLEMS.length, items: PROBLEMS };
+    case "language_details":
+      return DETAILS;
+    case "language_page":
+      return items((args.key as { type: string }).type === "Profile");
+    default:
+      return coreMock(cmd, args);
+  }
+}
+
+/** The tool window, the tab of the Language window, how many rows it has, and the row to select. */
+const TOOLS: { name: string; tool: Component<{ ws: Workspace; layout: ToolLayout }>; tab: string; rows: number; selected: number }[] = [
+  { name: "problems", tool: ProblemsTool, tab: "name", rows: 4, selected: 1 },
+  { name: "language", tool: LanguageTool, tab: "name", rows: 2, selected: 0 },
+  { name: "language-profile", tool: LanguageTool, tab: "EL", rows: 2, selected: 0 },
+];
+
+for (const look of LOOKS) {
+  for (const { name, tool, tab, rows, selected } of TOOLS) {
+    test(`scene_tool_${name.replace("-", "_")}_${look.name}`, async () => {
+      mockApp(look, core);
+      const ws = new Workspace();
+      ws.project = projectInfo();
+      ws.current = 3;
+      ws.languageUi = { ...ws.languageUi, doc: 3, tab, focus: tab === "name" ? "I" : null };
+      await mounted(tool, { ws, layout: new ToolLayout() }, async () => {
+        const app = document.getElementById("app") as HTMLElement;
+        app.style.cssText = "width: 760px; height: 260px";
+        const items = () => document.querySelectorAll<HTMLElement>(':is(.pr, .it)[role="treeitem"]');
+        await until(() => items().length >= rows, `the rows of ${name}`);
+        items()[selected]?.click();
+        await tick();
+        await settled();
+        await shoot(page.elementLocator(app), `tool-${name}-${look.name}`);
+      });
+      ws.stop();
+    });
+  }
+}
+
+test("a_message_breaks_between_its_words_not_in_a_name", async () => {
+  const PROBLEM = problem("d1", "Error", "project.duplicate-ontology-iri", msg("problem-duplicate-ontology-iri", { iris: named("http://example.org/bfo.owl") }), [12]);
+  mockApp(LOOKS[0], (cmd, args) => (cmd === "problem_page" ? { revision: 4, stand: 1, total: 1, items: [PROBLEM] } : core(cmd, args)));
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  await mounted(ProblemsTool, { ws, layout: new ToolLayout() }, async () => {
+    const app = document.getElementById("app") as HTMLElement;
+    const name = () => document.querySelector<HTMLElement>(".pr [data-ref]");
+    await until(() => name() !== null, "the row");
+    const broken: number[] = [];
+    for (let width = 420; width <= 760; width += 10) {
+      app.style.cssText = `width: ${width}px; height: 260px`;
+      await settled();
+      if ((name()?.getClientRects().length ?? 0) > 1) broken.push(width);
+    }
+    await knownGap("widths that break the name", () => expect(broken, "widths that break the name").toEqual([]));
+  });
+  ws.stop();
+});

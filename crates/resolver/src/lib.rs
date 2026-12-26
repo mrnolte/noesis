@@ -13,6 +13,7 @@ mod path;
 mod problem;
 mod project;
 mod reload;
+mod spelling;
 pub mod watch;
 mod web;
 
@@ -22,9 +23,11 @@ pub use path::{
     CATALOG_FILE, FileKind, SKIPPED_FOLDERS, absolute, file_iri, file_kind, file_path, is_catalog,
     is_listed, is_project_path, project_files,
 };
-pub use problem::{Attempt, Obtained, Problem, ProblemKind, WebSource};
+pub use problem::{Attempt, LoadFailure, Obtained, Problem, ProblemKind, WebSource};
 pub use project::{
-    Import, LoadedDocument, OpenError, Origin, Project, ProjectOptions, Resolution, editable, open,
+    Doing, Import, LoadedDocument, OpenError, Origin, Project, ProjectOptions, Resolution,
+    editable, open,
 };
 pub use reload::{Known, Moved, Previous, Reload, reload};
+pub use spelling::{also_concerned, covers};
 pub use web::{DEFAULT_MAX_AGE, DEFAULT_TIMEOUT, Web, WebOptions};

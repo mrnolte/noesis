@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import Dialog from "./Dialog.svelte";
   import { DialogAction } from "./dialogs.svelte";
+  import { around, GAP, t } from "../i18n/i18n.svelte";
 
   let {
     name,
@@ -46,17 +47,18 @@
   }
 </script>
 
-<Dialog title="Rename Project" compact busy={action.busy} onsubmit={submit} {onclose}>
-  <div class="h">Rename Project</div>
+<Dialog title={t("rename-project")} compact busy={action.busy} onsubmit={submit} {onclose}>
+  <div class="h">{t("rename-project")}</div>
   <input
     class="field"
-    aria-label="Project Name"
+    aria-label={t("rename-project-name")}
     placeholder={folder}
     spellcheck="false"
     bind:this={input}
     bind:value={text}
   />
-  <div class="hint">Saved in <code>.noesis/settings.toml</code> · Empty: Folder Name</div>
+  {@const [before, after] = around("rename-saved", { file: GAP })}
+  <div class="hint">{before}<code>.noesis/settings.toml</code>{after}</div>
 </Dialog>
 
 <style>

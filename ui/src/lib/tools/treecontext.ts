@@ -3,6 +3,7 @@
 import type { EntityKindDto, FileEntry } from "../api/bindings";
 import type { TreeContext } from "../actions/tree";
 import type { Workspace } from "../shell/workspace.svelte";
+import { msg } from "../i18n/i18n.svelte";
 
 /** A selected entity, with the name the tree shows. */
 export interface SelectedEntity {
@@ -22,11 +23,11 @@ export function entitiesContext(ws: Workspace, entities: SelectedEntity[]): Tree
     iris: entities.map((e) => e.iri),
     openRight: one ? () => ws.openToTheRight({ type: "entity", iri: one.iri }) : null,
     below: one,
-    opening: some ? { count: entities.length, noun: "Entities", run: () => entities.forEach((e) => ws.openTab({ type: "entity", iri: e.iri }, e.name, e.kind)) } : null,
+    opening: some ? { count: entities.length, noun: "entity", run: () => entities.forEach((e) => ws.openTab({ type: "entity", iri: e.iri }, e.name, e.kind)) } : null,
     deleting: some
       ? {
           count: entities.length,
-          noun: "Entities",
+          noun: "entity",
           run: () =>
             ws.requestDelete(
               entities.map((e) => e.iri),
@@ -53,8 +54,8 @@ export function filesContext(ws: Workspace, entries: FileEntry[], root: boolean)
     opening: some
       ? {
           count: one ? 1 : files.length,
-          noun: "Files",
-          blocked: files.length === 0 ? "Folders Do Not Open" : undefined,
+          noun: "file",
+          blocked: files.length === 0 ? msg("tree-folders") : undefined,
           run: () => {
             for (const file of files) {
               if (file.doc !== null) ws.openTab({ type: "ontology", doc: file.doc });
@@ -63,6 +64,6 @@ export function filesContext(ws: Workspace, entries: FileEntry[], root: boolean)
           },
         }
       : null,
-    deleting: some ? { count: entries.length, noun: "Files", run: () => ws.dialog.replace({ type: "deleteFiles", value: entries.map((e) => e.path) }) } : null,
+    deleting: some ? { count: entries.length, noun: "file", run: () => ws.dialog.replace({ type: "deleteFiles", value: entries.map((e) => e.path) }) } : null,
   };
 }

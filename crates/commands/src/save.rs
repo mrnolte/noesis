@@ -83,8 +83,26 @@ pub struct SaveJob {
     pub rewrite: bool,
     /// The document at `revision`: what the file holds once written.
     pub(crate) version: Arc<Document>,
-    /// The fingerprint of the source text the bytes are, if they are one.
-    pub(crate) fingerprint: Option<syntax::Fingerprint>,
+    /// The source text the bytes are, if they are one.
+    pub(crate) text: Option<SavedText>,
+}
+
+/// A source text as a file holds it.
+#[derive(Clone, Debug)]
+pub(crate) struct SavedText {
+    /// Tells whether a source text is this one again.
+    pub(crate) fingerprint: syntax::Fingerprint,
+    /// The text; it shares with the source texts what did not change since.
+    pub(crate) text: syntax::Text,
+}
+
+impl SavedText {
+    pub(crate) fn of(source: &syntax::SourceText) -> SavedText {
+        SavedText {
+            fingerprint: source.fingerprint(),
+            text: source.text().clone(),
+        }
+    }
 }
 
 /// What became of the record that a job was written ([`Writer::mark_saved`]).
@@ -208,7 +226,6 @@ pub fn prepare(
             encoding: file.encoding.clone(),
         });
     }
-    let fingerprint = sources.get(doc).map(|source| source.fingerprint());
     let (bytes, rewrite) = match sources.get(doc) {
         Some(source) => (source.text().to_string().into_bytes(), false),
         None => {
@@ -238,7 +255,7 @@ pub fn prepare(
         expected: file.hash,
         rewrite,
         version: Arc::clone(document),
-        fingerprint,
+        text: sources.get(doc).map(|source| SavedText::of(source)),
     }))
 }
 

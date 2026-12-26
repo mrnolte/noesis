@@ -14,12 +14,14 @@ workspace = true
 [dependencies]
 atomic-file.workspace = true
 camino.workspace = true
+fluent-bundle.workspace = true
 pulldown-cmark.workspace = true
 same-file.workspace = true
 similar.workspace = true
 serde.workspace = true
 specta.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tracing.workspace = true
 model.workspace = true
 syntax.workspace = true

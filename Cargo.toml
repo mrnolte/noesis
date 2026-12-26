@@ -80,6 +80,8 @@ oxrdf = "0.3"
 # Reference RDF/XML parser for syntax tests; already used by Horned-OWL.
 oxrdfxml = "0.2"
 oxttl = "0.2"
+# Date and time in UTC, checked and written after RFC 3339 (`api`); already used by tracing-appender.
+time = { version = "0.3", default-features = false, features = ["std", "formatting", "parsing"] }
 tracing = "0.1"
 # Daily app logs filtered through `NOESIS_LOG`; disable ANSI colour codes in files.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std", "smallvec", "tracing-log"] }
@@ -127,6 +129,9 @@ gtk = "0.18"
 # Parse annotation Markdown in the core to share entity-reference segments.
 # Disable HTML output and the CLI binary.
 pulldown-cmark = { version = "0.13.6", default-features = false }
+# Messages with plural and case in several languages (`api`, `locales/`); the UI words the same resources with
+# `@fluent/bundle`.
+fluent-bundle = "0.16"
 # Line diffs of the file changes a quick fix previews. The features of `insta`, which uses it too, so that builds
 # with and without tests share one copy.
 similar = { version = "2.7", features = ["inline"] }

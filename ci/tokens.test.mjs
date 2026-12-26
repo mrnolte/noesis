@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { contrast, palettes, rule } from "./support/colors.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
 const sources = join(root, "ui", "src");
@@ -15,7 +16,7 @@ const TOKENS = "lib/theme/tokens.css";
 /** Values that keep their number, each with its reason. `value` absent: every value of that kind in the file. */
 const EXCEPTIONS = [
   {
-    file: "welcome/Welcome.svelte",
+    file: "lib/settings/ThemeCards.svelte",
     kind: "color",
     reason: "the previews of the theme choice show each theme whichever one is active",
   },
@@ -155,33 +156,6 @@ function constant(source, name) {
   return m ? Number(m[1]) : undefined;
 }
 
-/** The declarations of the rule `selector` in `css`, by property; the last rule of that selector. */
-function rule(css, selector) {
-  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const found = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].split(",").some((s) => s.trim() === selector));
-  const body = found.at(-1)?.[2] ?? "";
-  return new Map([...body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
-}
-
-/** The hex color `value` stands for among the custom properties `tokens`. */
-function color(value, tokens) {
-  const name = value?.match(/^var\((--[\w-]+)\)$/)?.[1];
-  return name ? color(tokens.get(name), tokens) : value;
-}
-
-/** The contrast of two `#rrggbb` colors as WCAG defines it, 1 to 21. */
-function contrast(a, b) {
-  const luminance = (hex) => {
-    const [r, g, bl] = [1, 3, 5].map((i) => {
-      const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
-  };
-  const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
-  return (light + 0.05) / (dark + 0.05);
-}
-
 /** Script constants that repeat a token for arithmetic: file, constant, token. */
 const MIRRORS = [
   ["lib/view/tables.svelte.ts", "GUARD", "--scroll-guard"],
@@ -252,19 +226,11 @@ test("the_ui_takes_sizes_radii_shadows_colors_and_layers_from_its_tokens", () =>
 });
 
 test("the_icon_of_the_focused_tool_window_stands_out_in_both_themes", () => {
-  assert.equal(Math.round(contrast("#ffffff", "#000000")), 21);
-  assert.equal(contrast("#3574f0", "#3574f0"), 1);
   const css = read(TOKENS);
   const button = rule(css, ".ib.on.focus");
-  const base = rule(css, ':root[data-theme="dark"]');
-  // The light theme by the choice of the user and by the system: each lays its values over the ones of `:root`.
-  for (const theme of [':root[data-theme="dark"]', ':root[data-theme="light"]', ':root:not([data-theme="dark"])']) {
-    const own = rule(css, theme);
-    assert.ok(own.size > 0, theme);
-    const tokens = new Map([...base, ...own]);
-    const [icon, ground] = ["color", "background"].map((property) => color(button.get(property), tokens));
-    const found = contrast(icon, ground);
-    assert.ok(found >= 3, `${theme}: ${icon} on ${ground} is ${found.toFixed(2)}:1`);
+  for (const [theme, tokens] of Object.entries(palettes(css))) {
+    const found = contrast(button.get("color"), button.get("background"), tokens);
+    assert.ok(found >= 3, `${theme}: the icon has ${found.toFixed(2)}:1`);
   }
 });
 
@@ -285,4 +251,28 @@ test("constants_of_the_scripts_equal_the_tokens_they_repeat", () => {
     assert.notEqual(value, undefined, `${file}: ${name}`);
     assert.equal(value, tokenPixels(css, token), `${file}: ${name} against ${token}`);
   }
+});
+
+/** The value of custom property `token` in `css`. */
+const tokenText = (css, token) => css.match(new RegExp(`${token}\\s*:\\s*([^;]+);`))?.[1].trim();
+
+/** The families written out in `text` instead of taken from a token. */
+const ownFamilies = (text) =>
+  [...text.matchAll(/(?:font-family|fontFamily)\s*:\s*["'`]?([^;"'`][^;{}]*)/g)].map((m) => m[1].trim()).filter((value) => !/^(?:var\(--font-(?:ui|mono)[,)]|inherit)/.test(value));
+
+test("fonts_and_radii_are_those_of_the_design", () => {
+  const css = read(TOKENS);
+  assert.match(tokenText(css, "--font-ui"), /^-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui\b/);
+  assert.match(tokenText(css, "--font-mono"), /^"JetBrains Mono",/);
+  const sizes = { "--size-ui": 13, "--size-mono": 12.5, "--size-list": 12, "--radius-control": 5, "--radius-popup": 8, "--radius-island": 10 };
+  for (const [token, value] of Object.entries(sizes)) assert.equal(tokenPixels(css, token), value, token);
+  // The page starts from the font and size of the UI.
+  assert.match(css, /font-family: var\(--font-ui\);\s*font-size: var\(--size-ui\);/);
+  assert.deepEqual(ownFamilies('.a { font-family: Arial; font-family: var(--font-ui); font: inherit; }'), ["Arial"]);
+  const own = [...files(sources)].flatMap((path) => {
+    const name = relative(sources, path).replaceAll("\\", "/");
+    return ownFamilies(readFileSync(path, "utf8")).map((value) => `${name}: ${value.split(",")[0]}`);
+  });
+  // The names of description logics are set in a mathematical font.
+  assert.deepEqual(own, ['lib/row/DlName.svelte: Cambria Math"']);
 });

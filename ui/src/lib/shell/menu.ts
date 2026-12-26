@@ -1,6 +1,7 @@
 // The entries of every menu, as TitleBar, MenuList and the popups show them.
 
 import type { RecentProject, WideTables } from "../api/bindings";
+import { t } from "../i18n/i18n.svelte";
 
 /** A menu entry: an action, a submenu, a heading or a separator. */
 export type MenuEntry =
@@ -58,10 +59,10 @@ export function recentEntries(
     label: project.name,
     avatar: project.name,
     title: project.path,
-    shortcut: project.missing ? "Not Found" : project.path,
+    shortcut: project.missing ? t("not-found") : project.path,
     checked: project.path === current ? "✓" : "",
     disabled: project.missing,
-    remove: forget && project.path !== current ? { title: "Remove from Recent Projects", run: () => forget(project) } : undefined,
+    remove: forget && project.path !== current ? { title: t("welcome-remove"), run: () => forget(project) } : undefined,
     run: () => open(project),
   }));
 }
@@ -78,11 +79,11 @@ export function wideTablesMenu(current: WideTables, set: (mode: WideTables) => v
   });
   return {
     kind: "submenu",
-    label: "Wide Tables",
+    label: t("action-wide-tables"),
     items: [
-      choice("Scroll Each Table", "Scroll", "A table wider than the view scrolls sideways on its own"),
-      choice("Wrap to View Width", "Wrap", "Cells wrap; tables are as wide as the view"),
-      choice("Scroll Whole View", "Whole", "The view is as wide as its widest table and scrolls as a whole"),
+      choice(t("wide-tables-scroll"), "Scroll", t("wide-tables-scroll-tip")),
+      choice(t("wide-tables-wrap"), "Wrap", t("wide-tables-wrap-tip")),
+      choice(t("wide-tables-whole"), "Whole", t("wide-tables-whole-tip")),
     ],
   };
 }

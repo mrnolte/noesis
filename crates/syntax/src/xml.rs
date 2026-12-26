@@ -22,13 +22,81 @@ pub(crate) use model::vocab::{RDF, XML, XMLNS};
 /// UTF-8 encoding of U+FEFF.
 const BOM: &str = "\u{feff}";
 
+/// What is wrong in an XML text.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum XmlProblem {
+    /// No root element.
+    #[error("the document has no root element")]
+    NoRoot,
+    /// Something before the root element.
+    #[error("content before the root element")]
+    BeforeRoot,
+    /// Something after the root element.
+    #[error("content after the root element")]
+    AfterRoot,
+    /// The root element ends within a part of the text read alone.
+    #[error("the root element is cut")]
+    RootCut,
+    /// The end tag of the root is missing.
+    #[error("the root element is not closed")]
+    RootNotClosed,
+    /// The end tag of an element is missing.
+    #[error("the element is not closed")]
+    NotClosed,
+    /// An end tag closes nothing.
+    #[error("end tag without start tag")]
+    EndTag,
+    /// Text between the elements of `rdf:RDF`.
+    #[error("text directly inside rdf:RDF")]
+    TextInRdf,
+    /// An XML or document type declaration inside the document.
+    #[error("misplaced declaration")]
+    Declaration,
+    /// An attribute without `=` and a value.
+    #[error("attribute without value")]
+    NoValue,
+    /// An attribute value without quotes.
+    #[error("attribute value without quotes")]
+    NoQuotes,
+    /// An attribute value without its closing quote.
+    #[error("attribute value not closed")]
+    ValueNotClosed,
+    /// A `<` in an attribute value.
+    #[error("`<` in an attribute value")]
+    LessThan,
+    /// An attribute twice in a tag.
+    #[error("duplicate attribute")]
+    DuplicateAttribute,
+    /// A value of `xml:lang` that is no language tag.
+    #[error("invalid language tag `{0}`")]
+    Language(String),
+    /// A prefix without a namespace in force.
+    #[error("undeclared prefix `{0}`")]
+    UndeclaredPrefix(String),
+    /// A character XML does not allow.
+    #[error("the character U+{:04X} is not allowed in XML", u32::from(*.0))]
+    Character(char),
+    /// A `&` that starts no reference.
+    #[error("`&` without `;`")]
+    Ampersand,
+    /// A reference (`#…`) to no character.
+    #[error("invalid character reference `&{0};`")]
+    CharacterReference(String),
+    /// A reference to an entity the document does not define.
+    #[error("undefined entity `&{0};`")]
+    Entity(String),
+    /// Anything else the XML reader says, in its words.
+    #[error("{0}")]
+    Reader(String),
+}
+
 /// The first well-formedness error of a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct XmlError {
     /// Where the error is.
     pub(crate) offset: usize,
     /// What is wrong.
-    pub(crate) message: String,
+    pub(crate) problem: XmlProblem,
     /// Whether the input ends inside something (an element, comment, tag): more text may close it.
     pub(crate) open: bool,
 }
@@ -224,7 +292,7 @@ impl PlacedPart {
             } else {
                 self.shift.apply(e.offset)
             },
-            message: e.message.clone(),
+            problem: e.problem.clone(),
             open: e.open,
         })
     }
@@ -493,7 +561,7 @@ impl<'a> Scanner<'a> {
             }
             Err(err) => Err(XmlError {
                 offset: self.offset + self.reader.error_position() as usize,
-                message: err.to_string(),
+                problem: XmlProblem::Reader(err.to_string()),
                 open: matches!(err, quick_xml::Error::Syntax(_)),
             }),
         }
@@ -625,7 +693,7 @@ impl XmlHead {
         let mut scanner = Scanner::new(text, start..text.len());
         let (tag_range, empty) = loop {
             let Some((event, range)) = scanner.next()? else {
-                return Err(error(text.len(), "the document has no root element"));
+                return Err(error(text.len(), XmlProblem::NoRoot));
             };
             match event {
                 Event::DocType(doctype) => {
@@ -638,7 +706,7 @@ impl XmlHead {
                 }
                 Event::Text(t) if is_space(&t) => {}
                 Event::Decl(_) | Event::Comment(_) | Event::PI(_) => {}
-                _ => return Err(error(range.start, "content before the root element")),
+                _ => return Err(error(range.start, XmlProblem::BeforeRoot)),
             }
         };
         let tag = parse_tag(text, tag_range.clone())?;
@@ -662,17 +730,16 @@ impl XmlHead {
             }
             let value = match unescape(&text[attr.value.clone()], &self.entities) {
                 Ok(value) => value,
-                Err(message) => {
-                    invalid.push(error(attr.value.start, &message));
+                Err(problem) => {
+                    invalid.push(error(attr.value.start, problem));
                     continue;
                 }
             };
             match local {
                 "base" => self.base = Some(value),
-                "lang" if !is_xml_lang(&value) => invalid.push(error(
-                    attr.value.start,
-                    &format!("invalid language tag `{value}`"),
-                )),
+                "lang" if !is_xml_lang(&value) => {
+                    invalid.push(error(attr.value.start, XmlProblem::Language(value)))
+                }
                 "lang" => self.lang = Some(value),
                 _ => {}
             }
@@ -718,7 +785,7 @@ impl XmlHead {
             return failed(error.clone(), Vec::new());
         }
         let Some(root) = &self.root else {
-            return failed(error(len, "the document has no root element"), Vec::new());
+            return failed(error(len, XmlProblem::NoRoot), Vec::new());
         };
         if range.start < root.tag.end && (range.start > 0 || range.end < root.tag.end) {
             return failed(unclosed(range.end), Vec::new());
@@ -728,7 +795,7 @@ impl XmlHead {
             // The root ends in the first part: as a node element of its own (the document is one block), or with
             // its start tag; nothing but the epilog follows, so the text is not cut.
             if range.start > 0 || !last {
-                return failed(error(range.end, "the root element is cut"), Vec::new());
+                return failed(error(range.end, XmlProblem::RootCut), Vec::new());
             }
             // From the root start tag on, which the scan reads first.
             let mut scanner = Scanner::new(text, root.tag.start..range.end);
@@ -765,7 +832,7 @@ impl XmlHead {
                     part: XmlPart::new(range.start, blocks, Some(end), None),
                     ending: Ending::Clean,
                 },
-                Ok(()) => failed(error(end.end, "the root ends before the part"), blocks),
+                Ok(()) => failed(error(end.end, XmlProblem::RootCut), blocks),
                 Err(err) => failed(err, blocks),
             },
             Ok(None) if last => failed(root_not_closed(len), blocks),
@@ -836,13 +903,13 @@ impl XmlHead {
                     }
                 }
                 Event::Text(t) if depth == 0 && !is_space(&t) => {
-                    return Err(error(range.start, "text directly inside rdf:RDF"));
+                    return Err(error(range.start, XmlProblem::TextInRdf));
                 }
                 Event::CData(_) | Event::GeneralRef(_) if depth == 0 => {
-                    return Err(error(range.start, "text directly inside rdf:RDF"));
+                    return Err(error(range.start, XmlProblem::TextInRdf));
                 }
                 Event::DocType(_) | Event::Decl(_) => {
-                    return Err(error(range.start, "misplaced declaration"));
+                    return Err(error(range.start, XmlProblem::Declaration));
                 }
                 _ => {}
             }
@@ -997,14 +1064,14 @@ pub(crate) fn document_element(
     let mut entities = HashMap::new();
     let root = loop {
         let Some((event, range)) = scanner.next()? else {
-            return Err(error(text.len(), "the document has no root element"));
+            return Err(error(text.len(), XmlProblem::NoRoot));
         };
         match event {
             Event::DocType(doctype) => entities = dtd_entities(&String::from_utf8_lossy(&doctype)),
             Event::Start(_) | Event::Empty(_) => break range.start,
             Event::Text(t) if is_space(&t) => {}
             Event::Decl(_) | Event::Comment(_) | Event::PI(_) => {}
-            _ => return Err(error(range.start, "content before the root element")),
+            _ => return Err(error(range.start, XmlProblem::BeforeRoot)),
         }
     };
     let element = parse_element(text, root..text.len())?;
@@ -1019,7 +1086,7 @@ fn epilog(scanner: &mut Scanner<'_>) -> Result<(), XmlError> {
         match event {
             Event::Comment(_) | Event::PI(_) => {}
             Event::Text(t) if is_space(&t) => {}
-            _ => return Err(error(range.start, "content after the root element")),
+            _ => return Err(error(range.start, XmlProblem::AfterRoot)),
         }
     }
     Ok(())
@@ -1030,10 +1097,10 @@ fn is_xml_lang(value: &str) -> bool {
     value.is_empty() || model::annotation::is_language_tag(value)
 }
 
-fn error(offset: usize, message: &str) -> XmlError {
+fn error(offset: usize, problem: XmlProblem) -> XmlError {
     XmlError {
         offset,
-        message: message.to_owned(),
+        problem,
         open: false,
     }
 }
@@ -1055,14 +1122,14 @@ fn first_indent(text: &Src<'_>, from: usize) -> Option<usize> {
 
 /// The error of a text whose root element is not closed where it ends, at `len`.
 fn root_not_closed(len: usize) -> XmlError {
-    error(len, "the root element is not closed")
+    error(len, XmlProblem::RootNotClosed)
 }
 
 /// The error of an element open where the input ends, which more text may close.
 fn unclosed(offset: usize) -> XmlError {
     XmlError {
         open: true,
-        ..error(offset, "the element is not closed")
+        ..error(offset, XmlProblem::NotClosed)
     }
 }
 
@@ -1131,7 +1198,7 @@ pub(crate) fn parse_tag(text: &Src<'_>, range: Range<usize>) -> Result<Tag, XmlE
             at += 1;
         }
         if at >= end || bytes[at - base] != b'=' {
-            return Err(error(start, "attribute without value"));
+            return Err(error(start, XmlProblem::NoValue));
         }
         at += 1;
         while at < end && is_xml_space(bytes[at - base]) {
@@ -1142,22 +1209,22 @@ pub(crate) fn parse_tag(text: &Src<'_>, range: Range<usize>) -> Result<Tag, XmlE
             .copied()
             .filter(|q| *q == b'"' || *q == b'\'');
         let Some(quote) = quote.filter(|_| at < end) else {
-            return Err(error(at, "attribute value without quotes"));
+            return Err(error(at, XmlProblem::NoQuotes));
         };
         let value_start = at + 1;
         let Some(len) = text[value_start..end].find(quote as char) else {
-            return Err(error(at, "attribute value not closed"));
+            return Err(error(at, XmlProblem::ValueNotClosed));
         };
         let value = value_start..value_start + len;
         if text[value.clone()].contains('<') {
-            return Err(error(value.start, "`<` in an attribute value"));
+            return Err(error(value.start, XmlProblem::LessThan));
         }
         at = value.end + 1;
         if attrs
             .iter()
             .any(|a| text[a.name.clone()] == text[attr_name.clone()])
         {
-            return Err(error(start, "duplicate attribute"));
+            return Err(error(start, XmlProblem::DuplicateAttribute));
         }
         attrs.push(Attr {
             range: start..at,
@@ -1303,7 +1370,7 @@ impl Scope {
                 None => continue,
             };
             let namespace = unescape(&text[attr.value.clone()], entities)
-                .map_err(|message| error(attr.value.start, &message))?;
+                .map_err(|problem| error(attr.value.start, problem))?;
             self.bindings.push((prefix.to_owned(), namespace));
         }
         Ok(())
@@ -1333,7 +1400,10 @@ impl Scope {
             Some(("xmlns", local)) => Ok((XMLNS.to_owned(), local)),
             Some((prefix, local)) => match self.namespace(prefix) {
                 Some(ns) => Ok((ns.to_owned(), local)),
-                None => Err(error(start, &format!("undeclared prefix `{prefix}`"))),
+                None => Err(error(
+                    start,
+                    XmlProblem::UndeclaredPrefix(prefix.to_owned()),
+                )),
             },
             None if element => Ok((self.namespace("").unwrap_or_default().to_owned(), qname)),
             None => Ok((String::new(), qname)),
@@ -1429,13 +1499,19 @@ pub(crate) fn is_xml_char(c: char) -> bool {
 /// text of entity references, and then the references resolved: the predefined entities, `entities`, `&#…;`; a
 /// character reference stays the character it names. An error if a reference is unknown or the result has a
 /// character XML does not allow.
-pub(crate) fn unescape(raw: &str, entities: &HashMap<String, String>) -> Result<String, String> {
+pub(crate) fn unescape(
+    raw: &str,
+    entities: &HashMap<String, String>,
+) -> Result<String, XmlProblem> {
     read_value(raw, entities, true)
 }
 
 /// The character data `raw` as XML reads it: every line end (`\r\n`, `\r`) as `\n`, and the references resolved as
 /// in [`unescape`].
-pub(crate) fn char_data(raw: &str, entities: &HashMap<String, String>) -> Result<String, String> {
+pub(crate) fn char_data(
+    raw: &str,
+    entities: &HashMap<String, String>,
+) -> Result<String, XmlProblem> {
     read_value(raw, entities, false)
 }
 
@@ -1452,13 +1528,10 @@ fn read_value(
     raw: &str,
     entities: &HashMap<String, String>,
     attribute: bool,
-) -> Result<String, String> {
+) -> Result<String, XmlProblem> {
     let out = resolve_references(&normalize_line_ends(raw), entities, attribute)?;
     match out.chars().find(|c| !is_xml_char(*c)) {
-        Some(c) => Err(format!(
-            "the character U+{:04X} is not allowed in XML",
-            u32::from(c)
-        )),
+        Some(c) => Err(XmlProblem::Character(c)),
         None => Ok(out),
     }
 }
@@ -1469,7 +1542,7 @@ fn resolve_references(
     raw: &str,
     entities: &HashMap<String, String>,
     attribute: bool,
-) -> Result<String, String> {
+) -> Result<String, XmlProblem> {
     let push = |out: &mut String, text: &str| {
         if attribute && text.contains(['\t', '\n', '\r']) {
             out.extend(text.chars().map(|c| match c {
@@ -1491,7 +1564,7 @@ fn resolve_references(
         push(&mut out, &rest[..at]);
         let after = &rest[at + 1..];
         let Some(end) = after.find(';') else {
-            return Err("`&` without `;`".to_owned());
+            return Err(XmlProblem::Ampersand);
         };
         let name = &after[..end];
         match name {
@@ -1504,12 +1577,12 @@ fn resolve_references(
                 if let Some(code) = name.strip_prefix('#') {
                     match referenced_character(code) {
                         Some(c) => out.push(c),
-                        None => return Err(format!("invalid character reference `&{name};`")),
+                        None => return Err(XmlProblem::CharacterReference(name.to_owned())),
                     }
                 } else {
                     match entities.get(name) {
                         Some(value) => push(&mut out, value),
-                        None => return Err(format!("undefined entity `&{name};`")),
+                        None => return Err(XmlProblem::Entity(name.to_owned())),
                     }
                 }
             }
@@ -1753,7 +1826,7 @@ impl Element {
         &self,
         text: &Src<'_>,
         entities: &HashMap<String, String>,
-    ) -> Result<String, String> {
+    ) -> Result<String, XmlProblem> {
         let mut out = String::new();
         for item in &self.items {
             match item {
@@ -1851,7 +1924,7 @@ pub(crate) fn parse_element(text: &Src<'_>, range: Range<usize>) -> Result<Eleme
             }
             Event::End(_) => {
                 let Some(mut element) = stack.pop() else {
-                    return Err(error(at.start, "end tag without start tag"));
+                    return Err(error(at.start, XmlProblem::EndTag));
                 };
                 element.range = element.tag.start..at.end;
                 element.end_tag = Some(at);
@@ -1879,12 +1952,12 @@ pub(crate) fn parse_element(text: &Src<'_>, range: Range<usize>) -> Result<Eleme
                 }
             }
             Event::Decl(_) | Event::DocType(_) => {
-                return Err(error(at.start, "misplaced declaration"));
+                return Err(error(at.start, XmlProblem::Declaration));
             }
             Event::Eof => break,
         }
     }
-    Err(error(range.end, "the element is not closed"))
+    Err(error(range.end, XmlProblem::NotClosed))
 }
 
 #[cfg(test)]
@@ -1979,7 +2052,7 @@ mod tests {
         ] {
             let err = XmlIndex::new(text).error.unwrap();
             assert_eq!(err.offset, text.find("bad:").unwrap());
-            assert_eq!(err.message, "undeclared prefix `bad`");
+            assert_eq!(err.problem, XmlProblem::UndeclaredPrefix("bad".to_owned()));
         }
     }
 
@@ -1993,7 +2066,7 @@ mod tests {
         let text = root("p.t");
         let err = XmlIndex::new(&text).error.unwrap();
         assert_eq!(err.offset, text.find("p.t").unwrap());
-        assert_eq!(err.message, "invalid language tag `p.t`");
+        assert_eq!(err.problem, XmlProblem::Language("p.t".to_owned()));
         for lang in ["", "pt", "de-CH-1996"] {
             let index = XmlIndex::new(&root(lang));
             assert_eq!(index.error, None, "{lang}");

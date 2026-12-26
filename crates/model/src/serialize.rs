@@ -60,12 +60,12 @@ pub enum SerializeError {
         more: usize,
     },
     /// The written bytes do not read back.
-    #[error("the {format} written does not read back: {message}")]
+    #[error("the {format} written does not read back: {why}")]
     Unreadable {
         /// The format written.
         format: Format,
-        /// The reader's message.
-        message: String,
+        /// What the reader says.
+        why: crate::LoadError,
     },
 }
 
@@ -139,10 +139,7 @@ pub fn read_back(
                         }
                     })
                 })
-                .unwrap_or(SerializeError::Unreadable {
-                    format,
-                    message: err.to_string(),
-                }));
+                .unwrap_or(SerializeError::Unreadable { format, why: err }));
         }
     };
     components.retain(|comp| !crate::says_nothing(comp));

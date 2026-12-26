@@ -2,6 +2,7 @@
 // documents for tags. Views live in their tabs; this only routes events and opens tabs. No ontology logic.
 
 import { copyText } from "../clipboard";
+import { Listeners } from "./listeners";
 import type { TreeSnapshot } from "../tools/tree.svelte";
 import {
   commands,
@@ -22,15 +23,16 @@ import {
 } from "../api/bindings";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { call, CoreError, newer } from "../api/core";
+import { call, type Caught, CoreError, messageOf, newer } from "../api/core";
 import { EventStream } from "../api/stream";
-import { copyFolding, folding, type Folding } from "../view/flatten";
-import type { AxiomIdDto, EntityKindDto, TabTransfer, WideTables } from "../api/bindings";
+import { copyFolding, folding, withIdentity, type Folding } from "../view/flatten";
+import type { AxiomIdDto, EntityKindDto, Message, TabTransfer, WideTables } from "../api/bindings";
 import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { plain, runFix } from "../problems/quickfix";
+import { type Given, msg, sameMessage, t, worded } from "../i18n/i18n.svelte";
+import { runFix } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
@@ -51,8 +53,8 @@ import type { MenuEntry } from "./menu";
 import { applyTabDrop, type TabDrop } from "./tabdrop";
 import { pointer, scopeMenu, type ScopeSetting } from "./scope";
 
-/** The label of the change the core makes when files changed on disk. */
-export const EXTERNAL_CHANGE = "External Change";
+/** The id of the label of the change the core makes when files changed on disk. */
+export const EXTERNAL_CHANGE = "undo-external-change";
 
 /** How opening a project in this window ended. */
 export type OpenOutcome =
@@ -60,19 +62,19 @@ export type OpenOutcome =
   /** Another window shows the project and came to the front. */
   | { type: "elsewhere" }
   /** The core refused to replace the project of this window; it stays. */
-  | { type: "kept"; message: string }
+  | { type: "kept" }
   /** The user kept the project of this window: „Cancel“ in the question about unsaved changes. */
   | { type: "stayed" }
   | { type: "cancelled" }
-  | { type: "failed"; message: string };
+  | { type: "failed"; message: Message };
 
 /** A message in the status bar; `action` runs on a click. */
 interface Notice {
   kind: "info" | "warning";
-  text: string;
+  text: Message;
   /** Its quick fix („Show Details“ unless `label` says otherwise). */
   action?: () => void;
-  label?: string;
+  label?: Message;
 }
 
 /** What a tab shows: an ontology, an entity, or a file as text, its path relative
@@ -492,14 +494,32 @@ export class Workspace {
   redirect: ((target: TabTarget, title?: string, kind?: TabKind) => void) | null = null;
   /** Set by a measurement to learn when patches are painted. */
   onPatched: ((timing: PatchTiming) => void) | null = null;
-  private listeners = new Set<Listener>();
-  private fileListeners = new Set<(folders: string[]) => void>();
-  private indexListeners = new Set<(revision: number) => void>();
-  private nameListeners = new Set<() => void>();
-  private diagnosticListeners = new Set<(event: DiagnosticsChanged) => void>();
-  private languageListeners = new Set<(doc: number) => void>();
-  private colorListeners = new Set<(doc: number) => void>();
-  private rebuildListeners = new Set<() => void>();
+  /** Listeners to one kind of event; a view gives the tab it is of (`Listeners`). */
+  private told<Args extends unknown[]>(): Listeners<Args> {
+    return new Listeners<Args>((tab) => this.tab(tab) !== undefined);
+  }
+  private readonly listeners = this.told<[ModelChanged]>();
+  private readonly fileListeners = this.told<[folders: string[]]>();
+  private readonly indexListeners = this.told<[revision: number]>();
+  private readonly nameListeners = this.told<[]>();
+  private readonly diagnosticListeners = this.told<[DiagnosticsChanged]>();
+  private readonly languageListeners = this.told<[doc: number]>();
+  private readonly colorListeners = this.told<[doc: number]>();
+  private readonly rebuildListeners = this.told<[]>();
+  private readonly settingsListeners = this.told<[]>();
+
+  /** Whether the settings dialog shows, and the page it showed last. */
+  settingsOpen = $state(false);
+  settingsPage: string | null = null;
+  /** The rule the settings dialog goes to when it opens next. */
+  settingsRule: string | null = null;
+
+  /** Opens the settings dialog at the rule `rule`. */
+  editRule(rule: string) {
+    this.settingsPage = "inspections";
+    this.settingsRule = rule;
+    this.settingsOpen = true;
+  }
 
   /** Counts the times the window took the state of the core again after it missed an event: its views show anew. */
   resyncs = $state(0);
@@ -574,21 +594,24 @@ export class Workspace {
         // What shows follows from the events the change brings (model, diagnostics, names); the undo depth trims the
         // history without one.
         void this.loadUndo();
+        // No other event tells of a settings file outside the project.
+        void this.session.texts.outsideChanged();
+        this.settingsListeners.tell();
         return;
       case "EntityIndexReady":
-        for (const listener of this.indexListeners) listener(event.payload.revision);
+        this.indexListeners.tell(event.payload.revision);
         return;
       case "NamesChanged":
-        for (const listener of this.nameListeners) listener();
+        this.nameListeners.tell();
         return;
       case "DiagnosticsChanged":
-        for (const listener of this.diagnosticListeners) listener(event.payload);
+        this.diagnosticListeners.tell(event.payload);
         return;
       case "LanguageChanged":
-        for (const listener of this.languageListeners) listener(event.payload.doc);
+        this.languageListeners.tell(event.payload.doc);
         return;
       case "ProvisionalColors":
-        for (const listener of this.colorListeners) listener(event.payload.doc);
+        this.colorListeners.tell(event.payload.doc);
         return;
       case "TaskProgress": {
         const progress = event.payload;
@@ -604,7 +627,7 @@ export class Workspace {
   }
 
   /** Tells the app which ontologies the tabs show, one list after the other: while a tab shows one, it stays when
-   *  another program deletes its file. */
+   *  another program deletes its file or the settings leave it out. Source the core did not take is in a tab only. */
   private tellShown() {
     if (this.project === null) return;
     const session = this.session;
@@ -633,27 +656,31 @@ export class Workspace {
     for (const target of this.shownTargets()) if (target.type === "ontology") void this.loadDocument(target.doc);
     // Which files changed is lost: the texts of the whole project are read again.
     void session.texts.filesChanged([""]);
-    for (const listener of this.rebuildListeners) listener();
+    void session.texts.outsideChanged();
+    this.rebuildListeners.tell();
     this.resyncs++;
   }
 
   /** Calls `listener` before the window builds its views anew (`resyncs`): what only a view holds is to be kept now.
    *  Returns the unsubscribe function. */
-  onRebuild(listener: () => void): () => void {
-    this.rebuildListeners.add(listener);
-    return () => this.rebuildListeners.delete(listener);
+  onRebuild(listener: () => void, tab?: string): () => void {
+    return this.rebuildListeners.add(listener, tab);
+  }
+
+  /** Calls `listener` when a settings file says something else of an option; returns the unsubscribe function. */
+  onSettings(listener: () => void): () => void {
+    return this.settingsListeners.add(listener);
   }
 
   /** Calls `listener` with the folders of the project whose entries changed; returns the unsubscribe
    *  function. */
   onFiles(listener: (folders: string[]) => void): () => void {
-    this.fileListeners.add(listener);
-    return () => this.fileListeners.delete(listener);
+    return this.fileListeners.add(listener);
   }
 
   /** Files came, went or changed below the project folder; `removed`: the files a step of Noesis took away. */
   filesChanged(folders: string[], removed: string[]) {
-    for (const listener of this.fileListeners) listener(folders);
+    this.fileListeners.tell(folders);
     // Before the texts find their files gone: what Noesis deleted is not to be asked about.
     const session = this.session;
     void this.forgetFiles(removed).then(async () => {
@@ -665,41 +692,36 @@ export class Workspace {
   }
 
   /** Calls `listener` when the entity index is built; returns the unsubscribe function. */
-  onIndexReady(listener: (revision: number) => void): () => void {
-    this.indexListeners.add(listener);
-    return () => this.indexListeners.delete(listener);
+  onIndexReady(listener: (revision: number) => void, tab?: string): () => void {
+    return this.indexListeners.add(listener, tab);
   }
 
   /** Calls `listener` when the settings name entities in another way; returns the unsubscribe function. */
-  onNames(listener: () => void): () => void {
-    this.nameListeners.add(listener);
-    return () => this.nameListeners.delete(listener);
+  onNames(listener: () => void, tab?: string): () => void {
+    return this.nameListeners.add(listener, tab);
   }
 
   /** Calls `listener` when diagnostics changed; returns the unsubscribe function. */
-  onDiagnostics(listener: (event: DiagnosticsChanged) => void): () => void {
-    this.diagnosticListeners.add(listener);
-    return () => this.diagnosticListeners.delete(listener);
+  onDiagnostics(listener: (event: DiagnosticsChanged) => void, tab?: string): () => void {
+    return this.diagnosticListeners.add(listener, tab);
   }
 
   /** Calls `listener` with the document whose expressivity and profiles were computed; returns the
    *  unsubscribe function. */
   onLanguage(listener: (doc: number) => void): () => void {
-    this.languageListeners.add(listener);
-    return () => this.languageListeners.delete(listener);
+    return this.languageListeners.add(listener);
   }
 
   /** Calls `listener` with the document being mapped whose provisional colors can be had now; returns the
    *  unsubscribe function. */
-  onProvisionalColors(listener: (doc: number) => void): () => void {
-    this.colorListeners.add(listener);
-    return () => this.colorListeners.delete(listener);
+  onProvisionalColors(listener: (doc: number) => void, tab?: string): () => void {
+    return this.colorListeners.add(listener, tab);
   }
 
-  /** Calls `listener` with every model change; returns the unsubscribe function. */
-  subscribe(listener: Listener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  /** Calls `listener` with every model change, for a view of the tab `tab` while that is open; returns the unsubscribe
+   *  function. */
+  subscribe(listener: Listener, tab?: string): () => void {
+    return this.listeners.add(listener, tab);
   }
 
   private changed(event: ModelChanged) {
@@ -719,10 +741,10 @@ export class Workspace {
       }
     }
     if (event.documents_removed.length > 0) this.forget(event.documents_removed);
-    if (event.label === EXTERNAL_CHANGE) this.external(event);
+    if (event.label.id === EXTERNAL_CHANGE) this.external(event);
     // Written to their files: the dirty marks go.
     for (const doc of event.saved) void this.loadDocument(doc);
-    for (const listener of this.listeners) listener(event);
+    this.listeners.tell(event);
     // Set here or in another window of the project: every window shows the new one.
     if (event.current_ontology) {
       this.current = event.current;
@@ -751,10 +773,17 @@ export class Workspace {
       const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])].filter((doc) => now.has(doc));
       if (docs.length === 0 && event.undo_forgotten.length === 0) return;
       // Taken over silently (no unsaved changes) and the undo steps that went: said in the status bar.
-      const files = docs.map((doc) => this.fileName(doc));
-      const shown = files.length > 3 ? `${files.slice(0, 3).join(", ")} +${files.length - 3}` : files.join(", ");
-      const applied = files.length > 0 ? `External Changes Applied: ${shown}` : "External Changes Applied";
-      this.notify({ kind: "info", text: event.undo_forgotten.length > 0 ? `${applied}; Undo History Cleared` : applied });
+      const named = (docs: number[]) => {
+        const files = docs.map((doc) => this.fileName(doc));
+        return files.length > 3 ? `${files.slice(0, 3).join(", ")} +${files.length - 3}` : files.join(", ");
+      };
+      // An ontology that left the project took steps of others along; no file of theirs changed.
+      if (docs.length === 0) {
+        this.notify({ kind: "info", text: msg("undo-steps-gone", { files: named(event.undo_forgotten) }) });
+        return;
+      }
+      const applied = msg("merge-applied-to", { files: named(docs) });
+      this.notify({ kind: "info", text: event.undo_forgotten.length > 0 ? msg("merge-undo-cleared", { what: applied }) : applied });
     });
   }
 
@@ -795,7 +824,7 @@ export class Workspace {
 
   /** Shows `notice` as a popup. */
   notify(notice: Notice) {
-    this.notifications.add(notice.kind, notice.text, notice.action ? [{ label: notice.label ?? "Show Details", run: notice.action }] : []);
+    this.notifications.add(notice.kind, notice.text, notice.action ? [{ label: notice.label ?? msg("notify-details"), run: notice.action }] : []);
   }
 
   /** The newest info or warning shown as a popup. */
@@ -813,17 +842,18 @@ export class Workspace {
 
   /** The text of the newest error shown as a popup; empty without one. */
   get error(): string {
-    return this.notifications.balloons.find((n) => n.kind === "error")?.text ?? "";
+    const shown = this.notifications.balloons.find((n) => n.kind === "error");
+    return shown ? worded(shown.text) : "";
   }
 
-  report(err: unknown) {
+  report<T>(err: Caught<T>) {
     // While the project of this window closes for another one, answers about the old one find none: that
     // is no error to show.
     if (err instanceof CoreError && err.error.code === "NoProject" && (this.opening || this.project === null)) return;
     if (err instanceof CoreError && this.declarations.ask(err.error)) return;
     const diagnostics = err instanceof CoreError ? (err.error.diagnostics ?? []) : [];
     const first = diagnostics[0];
-    const message = first ? plain(first.message) : err instanceof CoreError ? err.error.message : err instanceof Error ? err.message : String(err);
+    const message = first ? first.message : messageOf(err);
     const shown = this.rejectedWith(diagnostics, message);
     const path = err instanceof CoreError ? (err.error.path ?? null) : null;
     if (path !== null) void this.fileFixes(shown, path);
@@ -834,22 +864,22 @@ export class Workspace {
    * user may decide about the refused change) and `show`, else its first location, as actions, their places marked
    * until the next change, and Copy. A refused command and refused source input both say it so.
    */
-  rejectedWith(diagnostics: Diagnostic[], message: string, show: NotificationAction | null = null): Notification {
+  rejectedWith(diagnostics: Diagnostic[], message: Message, show: NotificationAction | null = null): Notification {
     const first = diagnostics[0];
     this.rejected = diagnostics;
     // A refusal offers jumps and what the user may decide about the refused change; it has no fixes to preview.
     const navigate: NotificationAction[] = first
       ? first.fixes.flatMap((fix, i) =>
-          fix.kind.type === "Navigate" || fix.kind.type === "AcceptReadBack" ? [{ label: plain(fix.title), run: () => void runFix(this, first, i) }] : [],
+          fix.kind.type === "Navigate" || fix.kind.type === "AcceptReadBack" ? [{ label: fix.title, run: () => void runFix(this, first, i) }] : [],
         )
       : [];
     const place: NotificationAction[] = show
       ? [show]
       : first?.locations[0]
-        ? [{ label: "Show", run: () => openLocation(this, first.locations[0], [first.id]) }]
+        ? [{ label: msg("button-show"), run: () => openLocation(this, first.locations[0], [first.id]) }]
         : [];
     // A failed copy of an error message adds no second error.
-    const copy: NotificationAction = { label: "Copy", secondary: true, run: () => void copyText(message, () => {}) };
+    const copy: NotificationAction = { label: msg("action-copy"), secondary: true, run: () => void copyText(worded(message), () => {}) };
     return this.notifications.add("error", message, show ? [...place, ...navigate, copy] : [...navigate, ...place, copy]);
   }
 
@@ -866,10 +896,10 @@ export class Workspace {
       ]);
       if (!session.alive) return;
       const actions: NotificationAction[] = [];
-      if (target.type === "Document") actions.push({ label: "Open", run: () => this.openTab({ type: "ontology", doc: target.doc }) });
-      if (shell && below[0]) actions.push({ label: "Show in Project", run: () => shell.selectFileInProject(path) });
+      if (target.type === "Document") actions.push({ label: msg("action-open"), run: () => this.openTab({ type: "ontology", doc: target.doc }) });
+      if (shell && below[0]) actions.push({ label: msg("notify-show-in-project"), run: () => shell.selectFileInProject(path) });
       // The same message again is the same notification: its actions are there already.
-      const fresh = actions.filter((a) => !shown.actions.some((b) => b.label === a.label));
+      const fresh = actions.filter((a) => !shown.actions.some((b) => sameMessage(b.label, a.label)));
       const at = shown.actions.findIndex((a) => a.secondary);
       const end = at < 0 ? shown.actions.length : at;
       shown.actions = [...shown.actions.slice(0, end), ...fresh, ...shown.actions.slice(end)];
@@ -919,7 +949,7 @@ export class Workspace {
 
   /** The display name of the project: from its settings, else the folder's. */
   projectName(): string {
-    return this.project?.name || "Project";
+    return this.project?.name || t("tool-project");
   }
 
   /** Names the project; empty gives the folder's name back. The new name comes as an event too. */
@@ -940,18 +970,18 @@ export class Workspace {
   followed(event: EntriesFollowed) {
     if (event.id === this.shownFollowed) return;
     this.shownFollowed = event.id;
-    const shown = event.moves.slice(0, 3).map((m) => `${shownText(m.from)} → ${shownText(m.to)}`);
-    if (event.moves.length > 3) shown.push(`${event.moves.length - 3} More`);
-    const moves = shown.join(", ");
-    const files = event.moves.length === 1 ? "File" : "Files";
+    const count = event.moves.length;
+    const names = event.moves.slice(0, 3).map((m) => `${shownText(m.from)} → ${shownText(m.to)}`).join(", ");
+    const moves: Given = count > 3 ? msg("moves-more", { moves: names, count: count - 3 }) : names;
     const token = event.token;
     if (token === null) {
-      this.notifications.add("warning", `Settings Could Not Follow Moved ${files}: ${moves}${event.error ? ` (${event.error})` : ""}`);
+      const why = event.error;
+      this.notifications.add("warning", why ? msg("moves-not-followed-why", { count, moves, why }) : msg("moves-not-followed", { count, moves }));
       return;
     }
-    this.notifications.add("info", `Settings Follow Moved ${files}: ${moves}`, [
+    this.notifications.add("info", msg("moves-followed", { count, moves }), [
       {
-        label: "Undo",
+        label: msg("action-undo"),
         run: () => {
           call(commands.undoFollowed(token)).catch((err) => this.report(err));
         },
@@ -1012,10 +1042,10 @@ export class Workspace {
       if (valid()) session.filters.setTab(tab, next);
     };
     return scopeMenu(
-      "Show Axioms by Ontology",
+      t("view-filter-axioms"),
       this.axiomsScope(tab),
       set,
-      () => this.chooseOntologies("Show Axioms Held By", () => session.filters.axioms(tab), set, valid),
+      () => this.chooseOntologies(t("view-choose-held"), () => session.filters.axioms(tab), set, valid),
       this.infos().length === 0,
     );
   }
@@ -1041,7 +1071,7 @@ export class Workspace {
   /** The file name of `doc`, for dialogs. */
   fileName(doc: number): string {
     const path = this.infos().find((d) => d.id === doc)?.path.path ?? this.documents.get(doc)?.path.path;
-    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? `Document ${doc}`;
+    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? t("notify-document", { id: String(doc) });
   }
 
   /** Whether the project of this window may close: every window of it agreed (saved, or its changes may go). The app
@@ -1065,8 +1095,8 @@ export class Workspace {
     const agreed = this.opening || !replace || this.project === null || (await this.mayClose());
     // Asked last: one can have started while the windows were asked.
     if (this.opening) {
-      const outcome: OpenOutcome = { type: "kept", message: `This Window Is Still Opening ${fileName(this.openingPath ?? "")}` };
-      this.notify({ kind: "warning", text: outcome.message });
+      const outcome: OpenOutcome = { type: "kept" };
+      this.notify({ kind: "warning", text: msg("notify-still-opening", { name: fileName(this.openingPath ?? "") }) });
       ended?.(outcome);
       return outcome;
     }
@@ -1107,8 +1137,7 @@ export class Workspace {
       // Replacing closed the project before, unless the core stopped ahead of that.
       const kept = code === "AlreadyOpen" || code === "UnsavedChanges" || (replaced && !cancelled && (await this.stillOpen()));
       if (replace && !kept) this.reset(this.revision);
-      const message = err instanceof Error ? err.message : String(err);
-      outcome = cancelled ? { type: "cancelled" } : kept ? { type: "kept", message } : { type: "failed", message };
+      outcome = cancelled ? { type: "cancelled" } : kept ? { type: "kept" } : { type: "failed", message: messageOf(err) };
       if (!ended || outcome.type === "kept") this.report(err);
     } finally {
       this.opening = false;
@@ -1328,7 +1357,7 @@ export class Workspace {
         title ??
         doc?.name ??
         (target.type === "ontology"
-          ? (info === undefined ? "Ontology" : stemOf(info.path.path))
+          ? (info === undefined ? t("kind-ontology") : stemOf(info.path.path))
           : target.type === "file"
             ? fileName(target.path)
             : target.iri.split(/[#/]/).pop() || target.iri),
@@ -1450,7 +1479,7 @@ export class Workspace {
     tab.sourceBusy = false;
     tab.untaken = false;
     tab.sourceMount = {};
-    if (discarded) this.notify({ kind: "warning", text: `Input Not Taken Discarded: ${this.fileName(queue.doc)}` });
+    if (discarded) this.notify({ kind: "warning", text: msg("notify-input-discarded", { input: this.fileName(queue.doc) }) });
     this.textsChanged();
   }
 
@@ -1497,7 +1526,7 @@ export class Workspace {
       const shownNow = await elsewhere();
       if (!stays()) return;
       if (!unchanged()) {
-        this.notify({ kind: "warning", text: `${this.fileName(doc.id)} Changed Meanwhile: Its Tab Stays Open` });
+        this.notify({ kind: "warning", text: msg("notify-changed-meanwhile", { name: this.fileName(doc.id) }) });
         return;
       }
       if (shownNow) return close();
@@ -2114,7 +2143,7 @@ export class Workspace {
   async copyOntologyIri(doc: number) {
     try {
       const iri = (await call(commands.viewDocument(doc))).ontology_iri;
-      if (iri === null) this.notify({ kind: "info", text: "No Ontology IRI" });
+      if (iri === null) this.notify({ kind: "info", text: msg("no-ontology-iri") });
       else await this.copyText(iri);
     } catch (err) {
       this.report(err);
@@ -2174,12 +2203,12 @@ export class Workspace {
         const text = buffer?.text ?? null;
         const unsaved = path === null ? null : session.texts.unsavedOf(path);
         try {
-          await send(transferOf(tab, unsaved));
+          await send(transferOf(tab, this.session.fieldEdits, unsaved));
           if (!stays()) return resolve(false);
           // Its file may have been deleted since, and the text did not go along: it could not be read there.
           const lost = path !== null && unsaved === null && (session.texts.get(path)?.dirty ?? false);
           if (lost || (path !== null && (session.texts.get(path)?.text ?? null) !== text) || !commit()) {
-            this.notify({ kind: "warning", text: `${tab.title} Stays Here: Its Text Changed While It Moved` });
+            this.notify({ kind: "warning", text: msg("notify-text-changed", { name: tab.title }) });
             return resolve(true);
           }
           this.removeTab(tab.id, false);
@@ -2206,9 +2235,11 @@ export class Workspace {
   receivedView(id: string, view: import("../api/bindings").TabView | null | undefined) {
     const tab = this.tab(id);
     if (!tab || !view) return;
-    tab.folding = { ...folding(), collapsed: new Set(view.collapsed ?? []), expanded: new Set(view.expanded ?? []) };
+    const { fieldEdits } = this.session;
+    const known = (key: string) => withIdentity(key, (axiom, mark) => fieldEdits.identity(axiom, mark, this.revision));
+    tab.folding = { ...folding(), collapsed: new Set(view.collapsed ?? []), expanded: new Set((view.expanded ?? []).map(known)) };
     tab.scrollTop = view.scroll_top ?? 0;
-    tab.focus = view.focus ?? null;
+    tab.focus = view.focus ? known(view.focus) : null;
   }
 
   /** The unsaved state of the texts changed: the tabs show their dot, the app knows whether closing asks. Called by
@@ -2311,7 +2342,7 @@ export class Workspace {
     try {
       await call(
         commands.execute({
-          label: "Set Current Ontology",
+          label: msg("undo-set-current"),
           commands: [{ type: "SetCurrentOntology", doc }],
           expected: this.revision,
         }),
@@ -2330,7 +2361,7 @@ export class Workspace {
     try {
       await session.settle();
       if (!session.alive) return;
-      await call(which === "undo" ? commands.undo() : commands.redo());
+      await session.fieldEdits.step(call(which === "undo" ? commands.undo() : commands.redo()));
     } catch (err) {
       this.report(err);
     }

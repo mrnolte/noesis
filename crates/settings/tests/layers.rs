@@ -49,7 +49,7 @@ fn problems(settings: &Settings) -> Vec<String> {
                 p.line.unwrap_or(0),
                 p.column.unwrap_or(0),
                 p.kind,
-                p.message
+                p.wrong
             )
         })
         .collect()
@@ -434,21 +434,84 @@ fn checks_of_the_core_are_problems_at_the_entry() {
         &root.join(PROJECT_SETTINGS),
         "[rendering]\nnames = [\"fragment\", \"label\"]\n",
     );
-    fn names(value: &settings::Value) -> Vec<(settings::At, String)> {
+    fn names(value: &settings::Value) -> Vec<(settings::At, settings::Wrong)> {
         match value {
             settings::Value::List(list) => list
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| *entry == "label")
-                .map(|(at, _)| (settings::At::Index(at), "no source".to_owned()))
+                .map(|(at, _)| {
+                    (
+                        settings::At::Index(at),
+                        settings::Wrong::NoNameSource("label".to_owned()),
+                    )
+                })
                 .collect(),
             _ => Vec::new(),
         }
     }
     let settings = Settings::read(None, Some(&root), Checks(&[("rendering.names", names)]));
-    assert_eq!(problems(&settings), ["2:22 Invalid no source"]);
+    assert_eq!(
+        problems(&settings),
+        [format!(
+            "2:22 Invalid {}",
+            settings::Wrong::NoNameSource("label".to_owned())
+        )]
+    );
     assert_eq!(
         settings.get(&options::RENDERING_NAMES),
         ["fragment", "label"]
     );
+}
+
+#[test]
+fn rules_and_groups_count_entry_by_entry_from_the_user_on() {
+    let (_dir, root) = folder();
+    let user = root.join("user/settings.toml");
+    write(
+        &user,
+        "[diagnostics.rules]\na = false\nb = \"Error\"\nc = \"Error\"\n[diagnostics.groups]\ng = false\nh = false\n",
+    );
+    let project =
+        "[diagnostics.rules]\nb = \"Info\"\nc = \"Info\"\n[diagnostics.groups]\nh = true\n";
+    write(&root.join(PROJECT_SETTINGS), project);
+    write(
+        &root.join(LOCAL_SETTINGS),
+        "[diagnostics.rules]\nc = true\n",
+    );
+    let rules = |settings: &Settings| -> Vec<(String, RuleSetting)> {
+        settings.diagnostics().rules.into_iter().collect()
+    };
+    let severity = |name: &str| RuleSetting::Severity(name.to_owned());
+    let settings = read(&user, &root);
+    assert_eq!(settings.problems().count(), 0);
+    let of_all = [
+        ("a".to_owned(), RuleSetting::Enabled(false)),
+        ("b".to_owned(), severity("Info")),
+        ("c".to_owned(), RuleSetting::Enabled(true)),
+    ];
+    assert_eq!(rules(&settings), of_all);
+    let groups: Vec<_> = settings.diagnostics().groups.into_iter().collect();
+    assert_eq!(groups, [("g".to_owned(), false), ("h".to_owned(), true)]);
+    // The project leaves out what its users say; folders are a matter of the project alone.
+    write(
+        &root.join(PROJECT_SETTINGS),
+        format!("[diagnostics]\nuser_rules = false\n{project}"),
+    );
+    let without = read(&user, &root);
+    assert_eq!(rules(&without), of_all[1..]);
+    assert_eq!(without.diagnostics().groups.len(), 1);
+    assert_eq!(
+        without.changed(&settings),
+        [
+            "diagnostics.user_rules",
+            "diagnostics.rules",
+            "diagnostics.groups"
+        ]
+    );
+    write(
+        &user,
+        "[diagnostics]\nexclude = [\"x\"]\nuser_rules = false\n",
+    );
+    assert_eq!(read(&user, &root).problems().count(), 2);
 }

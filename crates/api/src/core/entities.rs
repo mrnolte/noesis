@@ -1,6 +1,7 @@
 //! The entity index and the refactorings of entities and axioms.
 
 use super::*;
+use crate::message::msg;
 
 /// The entity index, built on a task when it is asked for and the one there does not fit; one build at a time,
 /// requests meanwhile wait for it.
@@ -145,25 +146,29 @@ impl Core {
         let Some(document) = snapshot.document(doc) else {
             return Ok(None);
         };
-        let keyed = match state.session.keys.get(doc, document) {
-            Some(keyed) => keyed,
-            None => {
-                let keyed = crate::task::done(
-                    self.inner
-                        .tasks
-                        .submit(keys::Keying {
-                            document: Arc::clone(document),
-                        })
-                        .wait(),
-                )?;
-                state.session.keys.put(doc, document, Arc::clone(&keyed));
-                keyed
-            }
-        };
+        let keyed = self.keyed(state, doc, document)?;
         Ok(keyed
             .get(&hash)
             .and_then(|found| found.get(n))
             .map(|key| model::AxiomId { doc, key: *key }.into()))
+    }
+
+    /// The components of `document`, which is `doc`, by key: computed once per version of it, on a task.
+    pub(super) fn keyed(
+        &self,
+        state: &ProjectState,
+        doc: DocId,
+        document: &Arc<model::Document>,
+    ) -> Result<Arc<keys::Keyed>, ApiError> {
+        if let Some(keyed) = state.session.keys.get(doc, document) {
+            return Ok(keyed);
+        }
+        let task = keys::Keying {
+            document: Arc::clone(document),
+        };
+        let keyed = crate::task::done(self.inner.tasks.submit(task).wait())?;
+        state.session.keys.put(doc, document, Arc::clone(&keyed));
+        Ok(keyed)
     }
 
     /// The name of `iri` as the entity index has it, told apart from others, if there is
@@ -328,7 +333,8 @@ impl Core {
         request: &crate::refactor::NewEntityDto,
     ) -> Result<crate::refactor::NewEntityPreview, ApiError> {
         let state = self.project()?;
-        crate::refactor::preview_new_entity(&state, &self.inner.snapshots.latest(), request)
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        crate::refactor::preview_new_entity(&state, &snapshot, &sources, request)
     }
 
     /// Makes a new entity in the ontology `request` names, else in the current one, as one transaction, just as its
@@ -341,14 +347,16 @@ impl Core {
         key: &str,
     ) -> Result<crate::refactor::NewEntityApplied, ApiError> {
         self.inner.tasks.user_input();
+        let session = Arc::clone(&self.project()?.session);
+        let _one = session
+            .new_entity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let state = self.project()?;
-        let (tx, iri) = crate::refactor::plan_new_entity(
-            &state,
-            &self.inner.snapshots.latest(),
-            request,
-            expected,
-            key,
-        )?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let (tx, iri) =
+            crate::refactor::plan_new_entity(&state, &snapshot, &sources, request, expected, key)?;
+        tasks::pause::point("new_entity.planned");
         Ok(crate::refactor::NewEntityApplied {
             applied: self.apply(tx)?,
             iri,
@@ -478,8 +486,8 @@ struct Indexing {
 impl Task for Indexing {
     type Output = EntityIndex;
 
-    fn title(&self) -> String {
-        "Index Entities".to_owned()
+    fn title(&self) -> tasks::Words {
+        msg!("task-index-entities").into()
     }
 
     fn kind(&self) -> TaskKind {

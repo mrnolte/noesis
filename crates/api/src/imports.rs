@@ -283,7 +283,7 @@ mod tests {
         project
             .writer
             .apply(commands::Transaction {
-                label: "Import".to_owned(),
+                label: "Import".into(),
                 commands: vec![commands::Command::AddComponent {
                     doc,
                     component: Arc::new(model::annotation::import(iri).into()),

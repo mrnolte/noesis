@@ -15,6 +15,7 @@
   import PopupBody from "./PopupBody.svelte";
   import ProblemArea from "../problems/ProblemArea.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let { hover, revision, tagClass, onerror, ws }: { hover: Hover; revision: number; tagClass: (doc: number) => string; onerror?: (error: unknown) => void; ws?: Workspace } = $props();
 
@@ -138,7 +139,7 @@
   >
     <div class="gpop-s" use:overlayScroll use:markSubject={answer}>
       {#if hover.history.length > 0}
-        <button class="back" type="button" onclick={() => hover.back()}>‹ Back</button>
+        <button class="back" type="button" onclick={() => hover.back()}>{t("popup-back")}</button>
       {/if}
       {#if ws && problems.length > 0}
         {#key problems.join(" ")}
@@ -149,7 +150,7 @@
         <PopupBody {answer} {tagClass} onrefresh={refresh} {refreshing} />
       {/key}
       {#if answer.type !== "none"}
-        <div class="pop-f">{hover.click ? "Click to Open" : "Click to Show Here · Ctrl+Click to Open"}</div>
+        <div class="pop-f">{hover.click ? t("popup-click-opens") : t("popup-click-shows")}</div>
       {/if}
     </div>
   </div>
@@ -178,7 +179,7 @@
     cursor: pointer;
   }
   .back:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .pop-f {
     display: flex;

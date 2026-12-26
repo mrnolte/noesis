@@ -3,6 +3,8 @@
 use camino::Utf8Path;
 use model::{DocId, Document, Snapshot};
 
+use crate::message::{Message, msg};
+
 /// The name of `document` in a message or task title: its file name, else its short name.
 pub(crate) fn file_label(document: &Document) -> String {
     document
@@ -43,8 +45,8 @@ pub fn project_display_name(target: &Utf8Path) -> String {
 }
 
 /// The title of the task group that opens the project in `target`, and of the step that adds it to the model.
-pub(crate) fn open_task_title(target: &Utf8Path) -> String {
-    format!("Open {}", project_display_name(target))
+pub(crate) fn open_task_title(target: &Utf8Path) -> Message {
+    msg!("task-open", name = text(project_display_name(target)))
 }
 
 #[cfg(test)]
@@ -88,7 +90,7 @@ mod tests {
             .unwrap_or_else(|| panic!("{}", here.display()));
         assert_eq!(project_display_name(Utf8Path::new(".")), folder);
         assert_eq!(
-            open_task_title(Utf8Path::new(".")),
+            open_task_title(Utf8Path::new(".")).english(),
             format!("Open {folder}")
         );
     }

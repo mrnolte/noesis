@@ -1,13 +1,14 @@
 // The actions of the View, Navigate and Window menus that are not about one tab: tool windows, layout, the options of
 // the views, the filters, the theme and the problems.
 
-import type { Theme, UiSettingChange } from "../api/bindings";
+import type { Message, Theme, UiSettingChange } from "../api/bindings";
 import { changeUiSetting, uiSettings } from "../settings.svelte";
 import { scopeMenu } from "../shell/scope";
 import type { Workspace } from "../shell/workspace.svelte";
 import { TOOLS, type ToolId } from "../tools/layout.svelte";
 import { type Action, defineAction } from "./action";
 import { type AppContext, hasProject, type TabContext } from "./context";
+import { msg, t } from "../i18n/i18n.svelte";
 
 /** Changes a setting of the user; a failure shows as a message of `ws`. */
 function setting(ws: Workspace, change: UiSettingChange) {
@@ -19,7 +20,7 @@ export const toolActions: readonly Action<AppContext>[] = TOOLS.map((tool) =>
   defineAction<AppContext>({
     id: `view.tool.${tool.id}`,
     name: tool.title,
-    group: "Tool Windows",
+    group: msg("menu-tool-windows"),
     keys: tool.shortcut ? [tool.shortcut] : undefined,
     scope: "app",
     shown: (c) => c.projectWindow !== null,
@@ -39,8 +40,8 @@ export function toolAction(id: ToolId): Action<AppContext> {
 
 export const focusMode = defineAction<{ ws: Workspace }>({
   id: "view.focusMode",
-  name: "Focus Mode",
-  group: "View",
+  name: msg("action-focus-mode"),
+  group: msg("menu-view"),
   keys: ["Mod+Shift+F11"],
   scope: "app",
   enabled: hasProject,
@@ -51,8 +52,8 @@ export const focusMode = defineAction<{ ws: Workspace }>({
 /** Tool windows, Maximize Editor and the focus mode as by default; tabs, groups and editor windows stay. */
 export const restoreLayout = defineAction<AppContext>({
   id: "view.restoreLayout",
-  name: "Restore Default Layout",
-  group: "View",
+  name: msg("action-restore-default-layout"),
+  group: msg("menu-view"),
   scope: "app",
   shown: (c) => c.projectWindow !== null,
   enabled: hasProject,
@@ -64,20 +65,20 @@ export const restoreLayout = defineAction<AppContext>({
 
 export const compactEmptySections = defineAction<{ ws: Workspace }>({
   id: "view.compactEmptySections",
-  name: "Compact Empty Sections",
-  group: "View",
+  name: msg("action-compact-empty"),
+  group: msg("menu-view"),
   scope: "app",
-  tip: "Sections without rows take one line",
+  tip: msg("tip-compact-empty"),
   checked: (c) => (c.ws.compactEmptySections ? "✓" : ""),
   run: (c) => setting(c.ws, { compactEmptySections: !c.ws.compactEmptySections }),
 });
 
 export const markDeclared = defineAction<{ ws: Workspace }>({
   id: "view.markDeclared",
-  name: "Mark Declared Entities",
-  group: "View",
+  name: msg("action-mark-declared"),
+  group: msg("menu-view"),
   scope: "app",
-  tip: "Bold: declared in the current ontology; italic: in none of its import closure",
+  tip: msg("tip-mark-declared"),
   checked: (c) => (c.ws.markDeclared ? "✓" : ""),
   run: (c) => setting(c.ws, { markDeclared: !c.ws.markDeclared }),
 });
@@ -85,27 +86,27 @@ export const markDeclared = defineAction<{ ws: Workspace }>({
 /** The taxonomy and axiom filters of all views at once. */
 export const filterByOntology = defineAction<{ ws: Workspace }>({
   id: "view.filterByOntology",
-  name: "Filter by Ontology",
-  group: "View",
+  name: msg("action-filter-by-ontology"),
+  group: msg("menu-view"),
   scope: "app",
   enabled: hasProject,
   items: (c) =>
     scopeMenu(
-      "Taxonomies and Axioms of All Views",
+      t("heading-all-views"),
       c.ws.taxonomyScope,
       (next) => c.ws.setAllScopes(next),
-      () => c.ws.chooseOntologies("Show Entities and Axioms of", () => c.ws.taxonomyScope, (next) => c.ws.setAllScopes(next)),
+      () => c.ws.chooseOntologies(t("heading-choose-all-views"), () => c.ws.taxonomyScope, (next) => c.ws.setAllScopes(next)),
       c.ws.infos().length === 0,
     ),
 });
 
-const NO_VIEW = "No Ontology or Entity Tab";
+const NO_VIEW = msg("why-no-view");
 
-function foldAll(id: string, name: string, open: boolean) {
+function foldAll(id: string, name: Message, open: boolean) {
   return defineAction<TabContext>({
     id,
     name,
-    group: "View",
+    group: msg("menu-view"),
     scope: "app",
     enabled: (c) => (c.on && c.ws.views.has(c.on.id) ? true : NO_VIEW),
     run: (c) => {
@@ -114,21 +115,21 @@ function foldAll(id: string, name: string, open: boolean) {
   });
 }
 
-export const expandAll = foldAll("view.expandAll", "Expand All", true);
-export const collapseAll = foldAll("view.collapseAll", "Collapse All", false);
+export const expandAll = foldAll("view.expandAll", msg("action-expand-all"), true);
+export const collapseAll = foldAll("view.collapseAll", msg("action-collapse-all"), false);
 
 /** The color theme: its choices stand in the menu under „Appearance“. */
 export const theme = defineAction<{ ws: Workspace }>({
   id: "view.theme",
-  name: "Appearance",
-  group: "View",
+  name: msg("menu-appearance"),
+  group: msg("menu-view"),
   scope: "app",
   items: (c) =>
     (
       [
-        ["Islands Dark", "Dark"],
-        ["Islands Light", "Light"],
-        ["Sync with System", "System"],
+        [t("theme-dark"), "Dark"],
+        [t("theme-light"), "Light"],
+        [t("theme-system"), "System"],
       ] as const
     ).map(([label, value]: readonly [string, Theme]) => ({
       kind: "item" as const,
@@ -140,8 +141,8 @@ export const theme = defineAction<{ ws: Workspace }>({
 
 export const nextProblem = defineAction<{ ws: Workspace }>({
   id: "nav.nextProblem",
-  name: "Next Problem",
-  group: "Navigate",
+  name: msg("action-next-problem"),
+  group: msg("menu-navigate"),
   keys: ["F2"],
   scope: "app",
   inText: "skip",
@@ -151,8 +152,8 @@ export const nextProblem = defineAction<{ ws: Workspace }>({
 
 export const previousProblem = defineAction<{ ws: Workspace }>({
   id: "nav.previousProblem",
-  name: "Previous Problem",
-  group: "Navigate",
+  name: msg("action-previous-problem"),
+  group: msg("menu-navigate"),
   keys: ["Shift+F2"],
   scope: "app",
   inText: "skip",
@@ -162,8 +163,8 @@ export const previousProblem = defineAction<{ ws: Workspace }>({
 
 export const hideAllTools = defineAction<AppContext>({
   id: "window.hideAllTools",
-  name: "Hide All Tool Windows",
-  group: "Window",
+  name: msg("action-hide-all-tools"),
+  group: msg("menu-window"),
   scope: "app",
   shown: (c) => c.projectWindow !== null,
   enabled: hasProject,
@@ -172,10 +173,10 @@ export const hideAllTools = defineAction<AppContext>({
 
 export const offline = defineAction<{ ws: Workspace }>({
   id: "cache.offline",
-  name: "Work Offline",
-  group: "Tools",
+  name: msg("action-offline"),
+  group: msg("menu-tools"),
   scope: "app",
-  tip: "Imports load only from the cache and the catalogs",
+  tip: msg("tip-offline"),
   checked: () => (uiSettings.current?.offline ? "✓" : ""),
   run: (c) => setting(c.ws, { offline: !uiSettings.current?.offline }),
 });

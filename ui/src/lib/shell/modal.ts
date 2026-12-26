@@ -1,3 +1,4 @@
+import { tabKey } from "./keys";
 import { shown } from "./shown";
 
 interface Layer {
@@ -86,7 +87,7 @@ function reachable(element: HTMLElement): boolean {
 
 /** Tab and Shift+Tab at the last or first element of `box` go round to the other end; `true` if it moved the focus. */
 export function trapTab(box: HTMLElement, event: KeyboardEvent): boolean {
-  if (event.key !== "Tab") return false;
+  if (!tabKey(event)) return false;
   const list = [...box.querySelectorAll<HTMLElement>(TABBABLE)].filter(reachable);
   if (list.length === 0) {
     event.preventDefault();

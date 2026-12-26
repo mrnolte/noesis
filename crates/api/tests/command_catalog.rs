@@ -10,7 +10,7 @@ use api::dto::{AxiomIdDto, CommandDto, DocIdDto, RevisionDto, TransactionDto};
 use api::edit::{FieldEditDto, FieldTarget, FieldValueDto, TextItemDto};
 use api::refactor::{
     CheckCode, LabelCase, MovePreview, NewEntityDto, NewEntityPreview, ReparentDto, Separator,
-    fragment, label,
+    default_case, fragment, label,
 };
 use api::source::{InputDto, TextEditDto};
 use api::view::{EntityKindDto, ValueTypeDto};
@@ -111,10 +111,10 @@ fn revision(open: &Open) -> RevisionDto {
     open.core.snapshots().latest().revision().into()
 }
 
-fn execute(open: &Open, label: &str, commands: Vec<CommandDto>) {
+fn execute(open: &Open, label: &'static str, commands: Vec<CommandDto>) {
     open.core
         .execute(TransactionDto {
-            label: label.to_owned(),
+            label: api::foreign(label),
             commands,
             expected: revision(open),
         })
@@ -230,6 +230,7 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
         let applied = edit(
             open,
             FieldTarget::AddToEntity {
+                doc: Some(o.into()),
                 iri: format!("{O}A"),
                 group: "class.subClassOf".to_owned(),
             },
@@ -244,7 +245,7 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
             open,
             FieldTarget::Row {
                 id: added,
-                path: Vec::new(),
+                annotation: None,
                 subject: Some(format!("{O}A")),
             },
             text("p some B"),
@@ -256,12 +257,12 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
             open,
             FieldTarget::AddAnnotation {
                 id: added,
-                path: Vec::new(),
+                annotation: None,
             },
             FieldValueDto::Annotation {
-                property: "rdfs:comment".to_owned(),
-                value: "why".to_owned(),
-                value_type: ValueTypeDto::Plain,
+                property: Some("rdfs:comment".to_owned()),
+                value: Some("why".to_owned()),
+                value_type: Some(ValueTypeDto::Plain),
             },
         );
     });
@@ -365,6 +366,7 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
                 iri: None,
                 parent: None,
                 doc: None,
+                created: None,
             },
             revision(open),
         )
@@ -417,20 +419,32 @@ fn move_in_text_changes_the_text_only() {
 #[test]
 fn name_scheme_camel_case_per_kind() {
     assert_eq!(
-        fragment(EntityKind::Class, "cutting tool", Separator::Camel),
+        fragment(
+            default_case(EntityKind::Class),
+            "cutting tool",
+            Separator::Camel
+        ),
         "CuttingTool"
     );
     assert_eq!(
-        fragment(EntityKind::ObjectProperty, "has part", Separator::Camel),
+        fragment(
+            default_case(EntityKind::ObjectProperty),
+            "has part",
+            Separator::Camel
+        ),
         "hasPart"
     );
     assert_eq!(
-        fragment(EntityKind::DataProperty, "Serial Number", Separator::Camel),
+        fragment(
+            default_case(EntityKind::DataProperty),
+            "Serial Number",
+            Separator::Camel
+        ),
         "serialNumber"
     );
     assert_eq!(
         fragment(
-            EntityKind::AnnotationProperty,
+            default_case(EntityKind::AnnotationProperty),
             "editor note",
             Separator::Camel
         ),
@@ -438,24 +452,32 @@ fn name_scheme_camel_case_per_kind() {
     );
     // Individuals and datatypes use lowerCamelCase too.
     assert_eq!(
-        fragment(EntityKind::NamedIndividual, "press 7", Separator::Camel),
+        fragment(
+            default_case(EntityKind::NamedIndividual),
+            "press 7",
+            Separator::Camel
+        ),
         "press7"
     );
     assert_eq!(
-        fragment(EntityKind::Datatype, "positive Int", Separator::Camel),
+        fragment(
+            default_case(EntityKind::Datatype),
+            "positive Int",
+            Separator::Camel
+        ),
         "positiveInt"
     );
     // The rest of each word stays as typed; white space of any kind joins.
     assert_eq!(
         fragment(
-            EntityKind::Class,
+            default_case(EntityKind::Class),
             "  CNC   machineX\tunit ",
             Separator::Camel
         ),
         "CNCMachineXUnit"
     );
     assert_eq!(
-        fragment(EntityKind::Class, "Machine", Separator::Camel),
+        fragment(default_case(EntityKind::Class), "Machine", Separator::Camel),
         "Machine"
     );
 }
@@ -464,19 +486,35 @@ fn name_scheme_camel_case_per_kind() {
 fn fragment_follows_camel_case_acronyms_and_full_stops() {
     // camelCase in the name gives the same fragment as words.
     assert_eq!(
-        fragment(EntityKind::Class, "cuttingTool", Separator::Camel),
+        fragment(
+            default_case(EntityKind::Class),
+            "cuttingTool",
+            Separator::Camel
+        ),
         "CuttingTool"
     );
     assert_eq!(
-        fragment(EntityKind::ObjectProperty, "HasPart", Separator::Camel),
+        fragment(
+            default_case(EntityKind::ObjectProperty),
+            "HasPart",
+            Separator::Camel
+        ),
         "hasPart"
     );
     assert_eq!(
-        fragment(EntityKind::ObjectProperty, "HTTP server", Separator::Camel),
+        fragment(
+            default_case(EntityKind::ObjectProperty),
+            "HTTP server",
+            Separator::Camel
+        ),
         "httpServer"
     );
     assert_eq!(
-        fragment(EntityKind::Class, "Dr. Smith", Separator::Camel),
+        fragment(
+            default_case(EntityKind::Class),
+            "Dr. Smith",
+            Separator::Camel
+        ),
         "DrSmith"
     );
 }
@@ -484,15 +522,27 @@ fn fragment_follows_camel_case_acronyms_and_full_stops() {
 #[test]
 fn fragment_underscore_separator() {
     assert_eq!(
-        fragment(EntityKind::Class, "cutting tool", Separator::Underscore),
+        fragment(
+            default_case(EntityKind::Class),
+            "cutting tool",
+            Separator::Underscore
+        ),
         "Cutting_Tool"
     );
     assert_eq!(
-        fragment(EntityKind::ObjectProperty, "hasPart", Separator::Underscore),
+        fragment(
+            default_case(EntityKind::ObjectProperty),
+            "hasPart",
+            Separator::Underscore
+        ),
         "has_Part"
     );
     assert_eq!(
-        fragment(EntityKind::Class, "Machine", Separator::Underscore),
+        fragment(
+            default_case(EntityKind::Class),
+            "Machine",
+            Separator::Underscore
+        ),
         "Machine"
     );
 }
@@ -543,6 +593,7 @@ fn prefixed_iri_is_expanded() {
             iri: Some(":Tool".to_owned()),
             parent: None,
             doc: None,
+            created: None,
         })
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(p.iri.as_deref(), Some("http://example.org/o#Tool"));
@@ -580,16 +631,17 @@ fn preview(open: &Open, kind: EntityKindDto, name: &str, parent: Option<&str>) -
             iri: None,
             parent: parent.map(str::to_owned),
             doc: None,
+            created: None,
         })
         .unwrap_or_else(|e| panic!("preview: {e}"))
 }
 
-fn blockers(preview: &NewEntityPreview) -> Vec<&str> {
+fn blockers(preview: &NewEntityPreview) -> Vec<String> {
     preview
         .checks
         .iter()
         .filter(|c| c.blocker)
-        .map(|c| c.message.as_str())
+        .map(|c| c.message.english())
         .collect()
 }
 
@@ -619,6 +671,7 @@ fn edited_iri_wins() {
         iri: Some("http://example.org/other/Tool".to_owned()),
         parent: None,
         doc: None,
+        created: None,
     };
     let p = open
         .core
@@ -671,6 +724,7 @@ fn generated_iri_with_invalid_namespace_is_blocked() {
         iri: None,
         parent: None,
         doc: None,
+        created: None,
     };
     assert!(create(&open, &request, before).is_err());
     assert_eq!(revision(&open), before);
@@ -691,7 +745,7 @@ fn generated_iri_with_invalid_namespace_is_blocked() {
     // No name: asked for, and the namespace still told.
     let p = preview(&open, EntityKindDto::Class, "", None);
     let found = blockers(&p);
-    assert!(found.contains(&"Enter a name"), "{p:?}");
+    assert!(found.contains(&"Enter a name".to_owned()), "{p:?}");
     assert!(
         p.checks
             .iter()
@@ -712,6 +766,7 @@ fn preview_typed(open: &Open, iri: &str) -> NewEntityPreview {
             iri: Some(iri.to_owned()),
             parent: None,
             doc: None,
+            created: None,
         })
         .unwrap_or_else(|e| panic!("preview: {e}"))
 }
@@ -750,6 +805,7 @@ fn label_in_first_content_language() {
             iri: None,
             parent: None,
             doc: None,
+            created: None,
         },
         revision(&open),
     )
@@ -777,6 +833,7 @@ fn creating_an_entity_respects_the_preview_after_a_namespace_change() {
         iri: None,
         parent: None,
         doc: None,
+        created: None,
     };
     let shown = open
         .core
@@ -822,6 +879,7 @@ fn creating_an_entity_asks_again_once_the_label_rules_change() {
         iri: Some("http://example.org/o#Typed".to_owned()),
         parent: None,
         doc: None,
+        created: None,
     };
     let (shown, fresh) = made_only_as_previewed_after(
         &open,
@@ -876,6 +934,7 @@ fn creating_an_entity_asks_again_once_the_separator_changes() {
         iri: None,
         parent: None,
         doc: None,
+        created: None,
     };
     let (shown, fresh) = made_only_as_previewed_after(
         &open,
@@ -897,6 +956,7 @@ fn creating_an_entity_asks_again_only_once_the_namespace_of_its_own_ontology_cha
         iri: None,
         parent: None,
         doc: Some(doc(&open, file).into()),
+        created: None,
     };
     let other = open
         .core
@@ -936,6 +996,7 @@ fn new_entity_goes_to_current_ontology() {
             iri: None,
             parent: None,
             doc: None,
+            created: None,
         },
         revision(&open),
     )
@@ -960,6 +1021,7 @@ fn no_current_ontology_blocks() {
             iri: None,
             parent: None,
             doc: None,
+            created: None,
         },
         revision(&open),
     );
@@ -992,7 +1054,7 @@ fn new_entity_punning_warns() {
     assert!(
         p.checks
             .iter()
-            .any(|c| !c.blocker && c.message.contains("punning")),
+            .any(|c| !c.blocker && c.message.english().contains("punning")),
         "{p:?}"
     );
 }
@@ -1011,6 +1073,7 @@ fn new_entity_is_one_undo_step() {
             iri: None,
             parent: Some(format!("{O}B")),
             doc: None,
+            created: None,
         },
         revision(&open),
     )
@@ -1020,7 +1083,10 @@ fn new_entity_is_one_undo_step() {
         3,
         "declaration, label, SubClassOf"
     );
-    assert_eq!(made.applied.label, "New Class Drill");
+    assert_eq!(
+        made.applied.label.map(|l| l.english()).as_deref(),
+        Some("New Class Drill")
+    );
     let after = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(after.undo_len, before.undo_len + 1);
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
@@ -1040,6 +1106,7 @@ fn a_new_entity_keeps_what_its_ontology_says_about_it_already() {
         iri: Some(format!("{O}Drill")),
         parent: Some(format!("{O}B")),
         doc: None,
+        created: None,
     };
     let shown = preview(&open, EntityKindDto::Class, "drill", Some(&format!("{O}B")));
     assert_eq!(blockers(&shown), Vec::<&str>::new());
@@ -1092,6 +1159,7 @@ fn new_entity_parent_per_kind() {
         iri: None,
         parent: Some(format!("{O}p")),
         doc: None,
+        created: None,
     });
     assert!(matches!(wrong, Err(ApiError::Invalid(_))), "{wrong:?}");
 }
@@ -1152,7 +1220,10 @@ fn move_without_import() {
         .core
         .move_axioms(&[id], o2, false, revision(&open))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied.label, "Move Axiom to o2");
+    assert_eq!(
+        applied.label.map(|l| l.english()).as_deref(),
+        Some("Move Axiom to o2")
+    );
     assert!(keys(&open, o2).iter().any(|k| k.contains("SubClassOf")));
     assert!(!keys(&open, o2).iter().any(|k| k.contains("Import")));
 }
@@ -1182,7 +1253,10 @@ fn move_duplicate_becomes_remove() {
         .core
         .move_axioms(&[a, c], o2, true, revision(&open))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied.label, "Move 2 Axioms to o2");
+    assert_eq!(
+        applied.label.map(|l| l.english()).as_deref(),
+        Some("Move 2 Axioms to o2")
+    );
     assert!(!keys(&open, o).iter().any(|k| k.contains("SubClassOf")));
     let in_o2 = keys(&open, o2);
     assert_eq!(
@@ -1360,7 +1434,7 @@ fn move_cycle_warns() {
     assert!(
         p.checks
             .iter()
-            .any(|c| !c.blocker && c.message.contains("cycle")),
+            .any(|c| !c.blocker && c.message.english().contains("cycle")),
         "{p:?}"
     );
     assert!(p.checks.iter().all(|c| !c.blocker));
@@ -1386,7 +1460,7 @@ fn move_read_only_blocks() {
     assert!(
         p.checks
             .iter()
-            .any(|c| c.blocker && c.message.contains("read-only")),
+            .any(|c| c.blocker && c.message.english().contains("read-only")),
         "{p:?}"
     );
     // Out of one.
@@ -1395,7 +1469,7 @@ fn move_read_only_blocks() {
     assert!(
         p.checks
             .iter()
-            .any(|c| c.blocker && c.message.contains("read-only")),
+            .any(|c| c.blocker && c.message.english().contains("read-only")),
         "{p:?}"
     );
     let result = open.core.move_axioms(&[x], o, false, revision(&open));
@@ -1487,7 +1561,10 @@ fn reparent_replaces_in_place() {
     undoable(&open, "reparent", |open| {
         let applied =
             reparent(open, "A", Some("B"), Some("C"), false).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(applied.label, "Move A under C");
+        assert_eq!(
+            applied.label.map(|l| l.english()).as_deref(),
+            Some("Move A under C")
+        );
         // The same component, now to C: it keeps its id and place.
         let after = find(open, o, &["SubClassOf", "o#A", "o#C"]);
         assert_eq!(after, before);
@@ -1532,7 +1609,7 @@ fn reparent_of_a_class_with_two_parents_adds_one_axiom() {
             } else {
                 "Move A under D"
             };
-            assert_eq!(applied.label, done);
+            assert_eq!(applied.label.map(|l| l.english()).as_deref(), Some(done));
             find(open, o, &["SubClassOf", "o#A", "o#D"]);
             assert_eq!(above(open), if copy { 3 } else { 1 });
         });
@@ -1698,7 +1775,10 @@ fn reparent_to_root_removes() {
     let o = doc(&open, "o.ttl");
     undoable(&open, "to root", |open| {
         let applied = reparent(open, "A", Some("B"), None, false).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(applied.label, "Move A to the Top Level");
+        assert_eq!(
+            applied.label.map(|l| l.english()).as_deref(),
+            Some("Move A to the Top Level")
+        );
         assert!(
             !keys(open, o)
                 .iter()
@@ -1744,7 +1824,10 @@ fn delete_entities_removes_every_mention() {
             .core
             .delete_entities(&iris, revision(open))
             .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(applied.label, "Delete Class B");
+        assert_eq!(
+            applied.label.map(|l| l.english()).as_deref(),
+            Some("Delete Class B")
+        );
         assert!(!keys(open, o).iter().any(|k| k.contains("o#B")));
         find(open, o, &["DeclareClass", "o#A"]);
     });
@@ -1753,7 +1836,10 @@ fn delete_entities_removes_every_mention() {
         .core
         .delete_entities(&two, revision(&open))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied.label, "Delete 2 Entities");
+    assert_eq!(
+        applied.label.map(|l| l.english()).as_deref(),
+        Some("Delete 2 Entities")
+    );
 }
 
 #[test]
@@ -1777,7 +1863,7 @@ fn delete_entities_read_only_warns() {
     assert!(
         p.checks
             .iter()
-            .any(|c| !c.blocker && c.message.contains("read-only")),
+            .any(|c| !c.blocker && c.message.english().contains("read-only")),
         "{p:?}"
     );
 }
@@ -1794,6 +1880,7 @@ fn new_entity_into_a_chosen_ontology() {
         iri: None,
         parent: None,
         doc: Some(o2.into()),
+        created: None,
     };
     let p = open
         .core
@@ -1829,6 +1916,7 @@ fn namespace_default_and_per_ontology() {
                 iri: None,
                 parent: None,
                 doc: Some(doc(&open, file).into()),
+                created: None,
             })
             .unwrap_or_else(|e| panic!("{e}"));
         p.iri.unwrap_or_default()
@@ -1859,6 +1947,7 @@ fn refactor_on_closed_document_reports_not_loaded() {
         iri: None,
         parent: None,
         doc: Some(gone.into()),
+        created: None,
     };
     not_loaded(
         open.core

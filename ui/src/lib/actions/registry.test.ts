@@ -1,24 +1,27 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
-import { cleanUp, mountTest, projectShell, uiSettingsOf } from "../../test/helpers";
+import { cleanUp, mountTest, pressAt, projectShell, uiSettingsOf, windowKeys } from "../../test/helpers";
+import { knownGap } from "../../test/known";
 import type { RecentProject } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { uiSettings } from "../settings.svelte";
+import FieldBox from "../row/FieldBox.svelte";
 import type { MenuEntry } from "../shell/menu";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "../tools/layout.svelte";
-import { type AnyAction, defineAction, definedActions, keyText, nameOf, normalKey } from "./action";
+import { type AnyAction, defineAction, definedActions, type Enabled, keyText, nameOf, normalKey } from "./action";
 import type { Moving, ProjectWindow } from "./context";
 import { RESERVED, dispatch } from "./keymap";
 import { type LayoutItem, entries } from "./menus";
 import { enterPlace, leavePlace } from "./place.svelte";
 import { app } from "./platform.svelte";
 import { ALL_ACTIONS, APP_ACTIONS, appActions, mainMenu, windowContext, shortcutList } from "./registry";
-import { NOUNS, type MenuTarget } from "../view/menus";
+import { type MenuTarget } from "../view/menus";
 import { VIEW_KEY_ACTIONS, VIEW_MENUS, targetEntries, viewMenuContext } from "./row";
 import ShortcutsDialog from "./ShortcutsDialog.svelte";
 import { FOCUS_MENU, TAB_MENU, barContext } from "./tab";
+import { foreign } from "../i18n/i18n.svelte";
 
 /** The actions of the app: those defined before any test defines its own. */
 const APP_DEFINED = [...definedActions()];
@@ -42,7 +45,7 @@ function setup(calls: [string, unknown][] = []) {
   ws.project = {
     revision: 1,
     root: "/p",
-    documents: [0, 1].map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`, "/p"), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: [0, 1].map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`, "/p"), key: `o${id}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } })),
     current: 0,
     name: "p",
     has_settings: true,
@@ -62,7 +65,7 @@ function setup(calls: [string, unknown][] = []) {
   return { ws, own, opening };
 }
 
-const none: Moving = { count: 0, noun: { one: "Axiom", many: "Axioms" }, run: () => {} };
+const none: Moving = { count: 0, noun: "axiom", run: () => {} };
 
 function menu(ws: Workspace, own: ProjectWindow | null, label: string, moving?: Moving): MenuEntry[] {
   const ctx = windowContext(ws, own);
@@ -87,21 +90,21 @@ const labels = (list: MenuEntry[]) => list.map((e) => (e.kind === "separator" ? 
 
 const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { cancelable: true, ...init });
 
-const order = { up: true, down: false, reason: "At the End" };
+const order = { up: true, down: false, reason: foreign("At the End") };
 const info = { canEdit: true, canAnnotate: true, canDelete: true, canCopyTo: true, canMove: true, text: "t", value: "v", canChangeType: true };
 /** One target of each kind a view has, with all it can offer. */
 const TARGETS: MenuTarget[] = [
-  { type: "row", key: "r", info, order, noun: NOUNS.axiom },
+  { type: "row", key: "r", info, order, noun: "axiom" },
   { type: "import", key: "i", iri: "http://e/i", doc: 1, catalog: "/p/c.xml", web: true, cached: true, editable: true, order },
   { type: "indirect", key: "x", iri: "http://e/x", doc: 1, importDoc: 0 },
   { type: "prefix", key: "p", name: "e", namespace: "http://e/", editable: true, builtIn: false, order },
-  { type: "iri", key: "ids", which: "Ontology IRI", value: "http://e/o", editable: true, pinned: false, entity: { kind: "Class", name: "O" } },
+  { type: "iri", key: "ids", which: "ontology", value: "http://e/o", editable: true, pinned: false, entity: { kind: "Class", name: "O" } },
   { type: "path", path: "/p/o0.ttl", relative: "o0.ttl", doc: 0 },
   { type: "catalog", path: "/p/c.xml", relative: "c.xml" },
   { type: "title", id: "s", open: true, add: "Annotations" },
   { type: "reference", target: { type: "entity", iri: "http://e/A" }, iri: "http://e/A", name: "e:A", kind: "Class" },
   { type: "pill", doc: 0, current: false },
-  { type: "selection", keys: ["r"], count: 2, editable: 1, noun: NOUNS.axiom },
+  { type: "selection", keys: ["r"], count: 2, editable: 1, noun: "axiom" },
   { type: "prefixSelection", count: 2, editable: true, text: "t" },
   { type: "empty" },
 ];
@@ -260,22 +263,22 @@ describe("main menu", () => {
 
 describe("one register for every place", () => {
   it("inline_lists_stand_under_their_heading_and_show_why_they_are_off", () => {
-    const list = (enabled: true | string, items: MenuEntry[], shown = true) =>
-      defineAction<unknown>({ id: "test.list", name: "List", group: "Test", scope: "app", enabled: () => enabled, shown: () => shown, items: () => items });
+    const list = (enabled: Enabled, items: MenuEntry[], shown = true) =>
+      defineAction<unknown>({ id: "test.list", name: foreign("List"), group: foreign("Test"), scope: "app", enabled: () => enabled, shown: () => shown, items: () => items });
     const one: MenuEntry = { kind: "item", label: "One", run: () => {} };
     const sub: MenuEntry = { kind: "submenu", label: "Sub", items: [one] };
-    const after = defineAction<unknown>({ id: "test.after", name: "After", group: "Test", scope: "app", run: () => {} });
+    const after = defineAction<unknown>({ id: "test.after", name: foreign("After"), group: foreign("Test"), scope: "app", run: () => {} });
     const show = (...items: LayoutItem<unknown>[]) => labels(entries({ keys: [], items }, null));
     // An empty or hidden list leaves the heading before it for the next entry.
-    expect(show({ heading: "Before" }, { inline: list(true, []), heading: "Own" }, after)).toEqual(["Before", "After"]);
-    expect(show({ heading: "Before" }, { inline: list(true, [one], false), heading: "Own" }, after)).toEqual(["Before", "After"]);
+    expect(show({ heading: foreign("Before") }, { inline: list(true, []), heading: foreign("Own") }, after)).toEqual(["Before", "After"]);
+    expect(show({ heading: foreign("Before") }, { inline: list(true, [one], false), heading: foreign("Own") }, after)).toEqual(["Before", "After"]);
     // With entries its own heading stands over them; without one, an earlier heading does.
-    expect(show({ heading: "Before" }, { inline: list(true, [one]), heading: "Own" })).toEqual(["Own", "One"]);
-    expect(show({ heading: "Before" }, { inline: list(true, [one]) })).toEqual(["Before", "One"]);
+    expect(show({ heading: foreign("Before") }, { inline: list(true, [one]), heading: foreign("Own") })).toEqual(["Own", "One"]);
+    expect(show({ heading: foreign("Before") }, { inline: list(true, [one]) })).toEqual(["Before", "One"]);
     // A separator stands between entries only.
     expect(show(after, "-", { inline: list(true, [one]) })).toEqual(["After", "-", "One"]);
     // Off: every entry grey, its tooltip why.
-    const off = entries({ keys: [], items: [{ inline: list("Not Now", [one, sub]) }] }, null);
+    const off = entries({ keys: [], items: [{ inline: list(foreign("Not Now"), [one, sub]) }] }, null);
     expect(off).toMatchObject([
       { label: "One", disabled: true, title: "Not Now", action: "test.list" },
       { label: "Sub", disabled: true, title: "Not Now" },
@@ -355,7 +358,7 @@ describe("one register for every place", () => {
       ["imports and ontologies", ["ontology.open", "catalog.open", "import.showPaths", "import.refresh", "ontology.makeCurrent", "file.reveal"]],
       ["entities", ["file.newEntity", "entity.newBelow", "entity.newOfKind", "tree.open", "tree.copyIris", "tree.delete"]],
       ["files", ["file.newOntology", "file.newFolder", "file.newTextFile", "file.newCatalog", "file.copyRelativePath"]],
-      ["problems", ["nav.nextProblem", "nav.previousProblem", "edit.quickFixes", "edit.applyFirstFix", "problem.suppressHere", "problem.suppressInFile", "problem.disableRule", "problem.copyMessage"]],
+      ["problems", ["nav.nextProblem", "nav.previousProblem", "edit.quickFixes", "edit.applyFirstFix", "problem.suppressHere", "problem.suppressInFile", "problem.disableRule", "problem.editRule", "problem.learnMore", "problem.copyMessage"]],
       ["settings, help, offline", ["file.settings", "help.documentation", "help.shortcuts", "help.showLog", "cache.offline"]],
     ];
     const ids = new Set(ALL_ACTIONS.map((a) => a.id));
@@ -401,8 +404,8 @@ describe("one register for every place", () => {
     const view = (target: MenuTarget) => labels(targetEntries(viewMenuContext(ws, ws.tab("doc:1"), target, () => {})));
     expect(view({ type: "path", path: "/p/o0.ttl", relative: "o0.ttl", doc: 0 })).toContain("Select in Project Window");
     const canMove = { canEdit: true, canAnnotate: false, canDelete: false, canCopyTo: false, canMove: true, text: "t", value: null, canChangeType: false };
-    expect(view({ type: "row", key: "r", info: canMove, order: null, noun: NOUNS.axiom })).toContain("Move Axiom to Ontology…");
-    expect(view({ type: "selection", keys: ["a", "b"], count: 2, editable: 2, noun: NOUNS.annotation })).toContain("Move 2 Annotations to Ontology…");
+    expect(view({ type: "row", key: "r", info: canMove, order: null, noun: "axiom" })).toContain("Move Axiom to Ontology…");
+    expect(view({ type: "selection", keys: ["a", "b"], count: 2, editable: 2, noun: "annotation" })).toContain("Move 2 Annotations to Ontology…");
     // One move, three counts.
     const move = (count: number) => labels(menu(ws, own, "Refactor", { ...none, count }))[0];
     expect([move(0), move(1), move(3)]).toEqual(["Move Axioms to Ontology…", "Move Axiom to Ontology…", "Move 3 Axioms to Ontology…"]);
@@ -459,6 +462,13 @@ describe("one register for every place", () => {
     expect(dispatch(key({ key: "Tab", code: "Tab", ctrlKey: true }), "app", ctx, APP_ACTIONS)).toBe(true);
   });
 
+  it.each(["Tab", "Unidentified"])("ctrl_shift_tab_goes_to_the_previous_tab: as %s", (name) => {
+    const { ws, own } = setup();
+    ws.openTab({ type: "file", path: "notes.md" });
+    expect(dispatch(key({ key: name, code: "Tab", ctrlKey: true, shiftKey: true }), "app", () => windowContext(ws, own), APP_ACTIONS)).toBe(true);
+    expect(ws.active).toBe("doc:1");
+  });
+
   it("focus_mode_has_its_shortcut", () => {
     const { ws, own } = setup();
     expect(item(menu(ws, own, "View"), "Focus Mode").shortcut).toBe("Ctrl+Shift+F11");
@@ -478,7 +488,7 @@ describe("keys of the window", () => {
     const first = key({ key: "z", code: "KeyZ", ctrlKey: true });
     expect(dispatch(first, "app", () => ctx(), APP_ACTIONS)).toBe(false);
     expect(first.defaultPrevented).toBe(false);
-    ws.undoState = { revision: 1, undo: "Edit", redo: "Edit", undo_len: 1, redo_len: 1 };
+    ws.undoState = { revision: 1, undo: foreign("Edit"), redo: foreign("Edit"), undo_len: 1, redo_len: 1 };
     // On every layout by the letter it types; Ctrl+Shift+Z redoes too.
     for (const init of [
       { key: "z", code: "KeyZ" },
@@ -520,21 +530,33 @@ describe("keys of the window", () => {
     expect(own.toggleTool).toHaveBeenCalledWith("entities");
   });
 
-  it("text_fields_keep_undo_but_save_runs", () => {
-    const calls: [string, unknown][] = [];
-    const { ws, own } = setup(calls);
-    ws.undoState = { revision: 1, undo: "Edit", redo: null, undo_len: 1, redo_len: 0 };
-    const saved = vi.spyOn(ws.saving, "saveAll").mockResolvedValue(true as never);
-    const input = document.body.appendChild(document.createElement("input"));
-    const press = (init: KeyboardEventInit) => {
-      const event = key({ bubbles: true, ...init });
-      input.dispatchEvent(event);
-      return dispatch(event, "app", () => windowContext(ws, own), APP_ACTIONS);
-    };
-    expect(press({ key: "z", code: "KeyZ", ctrlKey: true })).toBe(false);
-    expect(calls.map(([cmd]) => cmd)).not.toContain("undo");
-    expect(press({ key: "s", code: "KeyS", ctrlKey: true })).toBe(true);
-    expect(saved).toHaveBeenCalledOnce();
+  describe("undo and save in a text field", () => {
+    /** Ctrl+Z and Ctrl+S at `at()`, in a window that hears its keys as the app does: what they did. */
+    async function undoAndSave(at: () => HTMLElement) {
+      const calls: [string, unknown][] = [];
+      const { ws, own } = setup(calls);
+      ws.undoState = { revision: 1, undo: foreign("Edit"), redo: null, undo_len: 1, redo_len: 0 };
+      const saved = vi.spyOn(ws.saving, "saveAll").mockResolvedValue(true as never);
+      windowKeys(ws, own);
+      const field = at();
+      pressAt(field, { key: "z", code: "KeyZ", ctrlKey: true });
+      expect(calls.map(([cmd]) => cmd)).not.toContain("undo");
+      pressAt(field, { key: "s", code: "KeyS", ctrlKey: true });
+      return saved;
+    }
+
+    it("a_filter_or_search_keeps_undo_but_save_runs", async () => {
+      expect(await undoAndSave(() => document.body.appendChild(document.createElement("input")))).toHaveBeenCalledOnce();
+    });
+
+    it("a_field_of_a_view_keeps_undo_but_save_runs", async () => {
+      const saved = await undoAndSave(() => {
+        mountTest(FieldBox, { target: document.body, props: { editing: true, text: "Machine", editable: true, label: "Label", onopen: () => ({ doc: null, commit: async () => null }) } });
+        flushSync();
+        return document.querySelector<HTMLElement>('[contenteditable="plaintext-only"]')!;
+      });
+      await knownGap("saved with Ctrl+S", () => expect(saved, "saved with Ctrl+S").toHaveBeenCalledOnce());
+    });
   });
 
   it("window_keys_work_in_text_fields_and_the_source_editor", () => {
@@ -574,7 +596,7 @@ describe("keys of the window", () => {
     const field = tool.appendChild(document.createElement("button"));
     const elsewhere = document.body.appendChild(document.createElement("button"));
     const menuButton = document.body.appendChild(document.createElement("button"));
-    menuButton.setAttribute("aria-label", "Main Menu");
+    menuButton.dataset.menuButton = "main";
     tool.addEventListener("focusin", () => enterPlace(place, tool));
     const findItem = () => item(menu(ws, own, "Edit"), "Find…");
     field.focus();
@@ -621,7 +643,7 @@ describe("keys of the window", () => {
     expect(own.show).toHaveBeenCalledWith("bench");
     // A key of one runs only there.
     const ran = vi.fn();
-    const measure = defineAction<unknown>({ id: "dev.measure", name: "Measure", group: "Tools", keys: ["F9"], scope: "app", developer: true, run: ran });
+    const measure = defineAction<unknown>({ id: "dev.measure", name: foreign("Measure"), group: foreign("Tools"), keys: ["F9"], scope: "app", developer: true, run: ran });
     expect(dispatch(key({ key: "F9", code: "F9" }), "app", () => null, [measure])).toBe(true);
     app.info = { ...app.info, developer: false };
     expect(dispatch(key({ key: "F9", code: "F9" }), "app", () => null, [measure])).toBe(false);
@@ -659,20 +681,36 @@ describe("settings, help and tools", () => {
     await vi.waitFor(() => expect(calls).toContainEqual(["change_ui_setting", { change: { wideTables: "Whole" } }]));
   });
 
-  it("settings_opens_the_user_settings_file", async () => {
-    const calls: [string, unknown][] = [];
-    const { ws, own } = setup(calls);
-    const opened = vi.spyOn(ws, "openFile").mockResolvedValue(undefined);
+  it("settings_opens_the_settings_dialog", () => {
+    const { ws, own } = setup([]);
     expect(item(menu(ws, own, "File"), "Settings…").shortcut).toBe("Ctrl+Alt+S");
+    expect(ws.settingsOpen).toBe(false);
     item(menu(ws, own, "File"), "Settings…").run();
-    await vi.waitFor(() => expect(opened).toHaveBeenCalledWith("/home/u/.config/noesis/settings.toml"));
+    expect(ws.settingsOpen).toBe(true);
   });
 
-  it("documentation_opens_the_repository", async () => {
+  it("documentation_opens_the_website", async () => {
+    app.info = { ...app.info, developer: true };
     const calls: [string, unknown][] = [];
     const { ws, own } = setup(calls);
-    item(menu(ws, own, "Help"), "Documentation").run();
+    const entry = item(menu(ws, own, "Help"), "Documentation");
+    expect(entry.title).toBe("http://127.0.0.1:4321/noesis/");
+    entry.run();
+    await vi.waitFor(() => expect(calls).toContainEqual(["open_link", { href: "http://127.0.0.1:4321/noesis/" }]));
+  });
+
+  it("without_a_published_website_documentation_opens_the_repository", async () => {
+    const calls: [string, unknown][] = [];
+    const { ws, own } = setup(calls);
+    const entry = item(menu(ws, own, "Help"), "Documentation");
+    expect(entry.title).toBe("https://github.com/mrnolte/noesis");
+    entry.run();
     await vi.waitFor(() => expect(calls).toContainEqual(["open_link", { href: "https://github.com/mrnolte/noesis" }]));
+  });
+
+  it("the_log_opens_in_the_file_manager", async () => {
+    const calls: [string, unknown][] = [];
+    const { ws, own } = setup(calls);
     item(menu(ws, own, "Help"), "Show Log in Explorer").run();
     await vi.waitFor(() => expect(calls.map(([cmd]) => cmd)).toContain("reveal_log"));
   });

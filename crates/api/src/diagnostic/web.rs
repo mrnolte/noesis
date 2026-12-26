@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use model::Snapshot;
 use tasks::{Task, TaskCtx, TaskError, TaskKind};
 
-use super::{Diagnostic, RichText, Severity, locate::Locator, rules};
+use super::{Diagnostic, Severity, locate::Locator, rules};
+use crate::message::msg;
 use crate::project::ProjectState;
 
 /// How long the answer of a probe stands. Not the validity of cached imports: a short one would probe at every check.
@@ -110,13 +111,19 @@ impl Probes {
                 doc,
                 part: analysis::HeaderPart::OntologyIri,
             });
-            let mut d = Diagnostic::new(rules::MODELING_NOT_ON_WEB, Severity::Warning, location.clone(), RichText::new().ontology(iri.to_string()).text(" serves neither RDF nor HTML"), RichText::new().text("The ontology IRI should identify a web page or an RDF representation. OOPS! P37. Offline cache misses and transport failures are not reported."));
+            let mut d = Diagnostic::new(
+                rules::MODELING_NOT_ON_WEB,
+                Severity::Warning,
+                location.clone(),
+                msg!("problem-not-on-web", iri = ontology(iri)),
+                Some(msg!("detail-not-on-web")),
+            );
             d.id = format!(
                 "{:016x}",
                 analysis::FindingId::of(d.rule, &format!("{doc:?}|{iri}")).0
             );
             d.origin = super::Origin::Fixed(vec![super::fixes::Planned::go(
-                "Go to Ontology IRI",
+                msg!("fix-go-to-ontology-iri"),
                 location,
             )]);
             out.push(d);
@@ -135,8 +142,8 @@ pub(crate) struct Probing {
 
 impl Task for Probing {
     type Output = ();
-    fn title(&self) -> String {
-        "Check Ontology IRIs on the Web".into()
+    fn title(&self) -> tasks::Words {
+        msg!("task-check-web").into()
     }
     fn kind(&self) -> TaskKind {
         TaskKind::Network
@@ -166,11 +173,11 @@ pub(crate) struct Checking {
 
 impl Task for Checking {
     type Output = ();
-    fn title(&self) -> String {
+    fn title(&self) -> tasks::Words {
         match (self.probes, self.residual) {
-            (true, false) => "Check Ontology IRIs on the Web".into(),
-            (false, _) => "Locate Problems in Source Texts".into(),
-            (true, true) => "Find RDF Statements Without an Axiom".into(),
+            (true, false) => msg!("task-check-web").into(),
+            (false, _) => msg!("task-locate-problems").into(),
+            (true, true) => msg!("task-find-residual").into(),
         }
     }
     fn kind(&self) -> TaskKind {
@@ -200,7 +207,10 @@ impl Task for Checking {
             if let (Some(document), Some(source)) =
                 (self.snapshot.document(doc), self.sources.get(doc))
             {
-                ctx.step(format!("Read {}", crate::names::file_label(document)));
+                ctx.step(msg!(
+                    "task-read",
+                    file = text(crate::names::file_label(document))
+                ));
                 source.residual_triples(document);
             }
         }

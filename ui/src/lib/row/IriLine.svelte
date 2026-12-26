@@ -3,10 +3,11 @@
   import { onDestroy } from "svelte";
   import { CopiedMark } from "./copied.svelte";
   import LockMark from "./LockMark.svelte";
-  import type { FieldError } from "../api/bindings";
+  import type { FieldText } from "../view/context";
   import { icons } from "../icons";
   import FieldBox from "./FieldBox.svelte";
   import { classes, ids, type Mark } from "../problems/anchors";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     label,
@@ -16,7 +17,7 @@
     pinned = null,
     flat = false,
     onpin,
-    oncommit,
+    onopen,
     editing = $bindable(false),
     imported = null,
     mark = null,
@@ -31,7 +32,8 @@
     /** On one line, as above the content. */
     flat?: boolean;
     onpin?: (on: boolean) => void;
-    oncommit?: (text: string) => Promise<FieldError | null>;
+    /** The field opens: what its text is for; without it the line is not edited. */
+    onopen?: () => FieldText;
     editing?: boolean;
     /** The read-only ontology an entity comes from: lock and ontology tag at the right. */
     imported?: { doc: number; name: string; title: string; tag: string } | null;
@@ -57,17 +59,17 @@
     mono
     wide
     {label}
-    placeholder="None"
+    placeholder={t("none")}
     {toolsWidth}
     bind:editing
-    oncommit={oncommit ?? (async () => null)}
+    onopen={onopen ?? (() => ({ doc: null, commit: async () => null }))}
   >
     {#snippet display()}
-      {#if value}<span class="ref k-Iri {classes(mark)}" data-ref={entity ? value : undefined} data-href={value} data-problems={ids(mark)}>{value}</span>{:else}<span class="faint">None</span>{/if}
+      {#if value}<span class="ref k-Iri {classes(mark)}" data-ref={entity ? value : undefined} data-href={value} data-problems={ids(mark)}>{value}</span>{:else}<span class="faint">{t("none")}</span>{/if}
     {/snippet}
     {#snippet tools()}
       {#if value}
-        <button type="button" class="ib sm" title={copied.shown ? "Copied" : `Copy ${label}`} aria-label="Copy {label}" onclick={copy}>{@html copied.shown ? icons.check : icons.copy}</button>
+        <button type="button" class="ib sm" title={copied.shown ? t("copied") : t("copy-something", { what: label })} aria-label={t("copy-something", { what: label })} onclick={copy}>{@html copied.shown ? icons.check : icons.copy}</button>
       {/if}
       {#if pinned !== null}
         <button
@@ -76,15 +78,15 @@
           class:on={pinned}
           class:keep={pinned}
           aria-pressed={pinned}
-          title={pinned ? "Unpin: Let the Line Scroll Away" : "Pin: Keep the Line at the Top While Scrolling"}
-          aria-label="Pin {label}"
+          title={pinned ? t("iri-unpin-tip") : t("iri-pin-tip")}
+          aria-label={t("iri-pin", { what: label })}
           onclick={() => onpin?.(!pinned)}>{@html icons.pin}</button
         >
       {/if}
     {/snippet}
   </FieldBox>
   {#if imported}
-    <span class="imp" title="Imported from {imported.title} · Read-Only">
+    <span class="imp" title={t("iri-imported", { file: imported.title })}>
       <LockMark doc={imported.doc} />
       <span class="ont {imported.tag} ref" data-doc={imported.doc}><span class="od"></span>{imported.name}</span>
     </span>

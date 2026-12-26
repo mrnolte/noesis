@@ -12,6 +12,7 @@ use crate::block_read::Reader;
 use crate::facts::connected_blocks;
 use crate::source::{NextSource, Regions, SourceText, Stale, StaleMarks};
 use crate::spans::{Location, RdfIndex, Span, SpanQuality};
+use crate::write::Mismatch;
 use crate::write::{DocChange, NotWritable, TextEdit, Written, describe, ontology_iri};
 
 use super::broken::overlapping;
@@ -114,22 +115,17 @@ fn analysis(
     plan: Option<InputPlan>,
 ) -> Result<(Analysis, Option<GroupPlan>), NotWritable> {
     if source.tree().language() == SyntaxLanguage::RdfXml {
-        return Err(NotWritable::Check(
-            "input in the RDF/XML source text is not supported".to_owned(),
-        ));
+        return Err(NotWritable::Check(Mismatch::RdfXmlInput));
     }
     let (an, group) = match plan.filter(|plan| plan.fits(edit, rejected)) {
         Some(plan) => (plan.analysis, plan.group),
         None => (
-            analyze(source, store, edit, rejected)
-                .map_err(|err| NotWritable::Check(err.to_string()))?,
+            analyze(source, store, edit, rejected).map_err(|err| NotWritable::Check(err.into()))?,
             None,
         ),
     };
     if an.tree.language() == SyntaxLanguage::Turtle && an.rejected.len() != rejected.len() {
-        return Err(NotWritable::Check(
-            "a rejected range is no statement of the text".to_owned(),
-        ));
+        return Err(NotWritable::Check(Mismatch::NoRejectedStatement));
     }
     Ok((an, group))
 }
@@ -416,9 +412,7 @@ impl Locate<'_, '_> {
                     continue;
                 }
                 let what = self.store.get(key).map(describe).unwrap_or_default();
-                return Err(NotWritable::Check(format!(
-                    "not found after the input: {what}"
-                )));
+                return Err(NotWritable::Check(Mismatch::Missing(what)));
             }
         }
         for key in keys.candidates {
@@ -461,10 +455,7 @@ impl Locate<'_, '_> {
                     if model::says_nothing(comp) {
                         continue;
                     }
-                    return Err(NotWritable::Check(format!(
-                        "the text has a component the model has not: {}",
-                        describe(comp)
-                    )));
+                    return Err(NotWritable::Check(Mismatch::Unknown(describe(comp))));
                 };
                 seen.insert(key);
                 fresh.entry(key).or_default().push(Span {

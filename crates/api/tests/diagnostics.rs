@@ -5,7 +5,10 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use api::dto::ErrorDto;
-use api::{Core, Diagnostic, Event, OpenOptions, QuickFixKind, Severity, rules};
+use api::{
+    Core, Diagnostic, Event, OpenOptions, QuickFixKind, SettingChangeDto, SettingLayer,
+    SettingValueDto, Severity, rules,
+};
 use camino::{Utf8Path, Utf8PathBuf};
 
 const ONTOLOGY: &str = "@prefix : <http://e/o#> .
@@ -113,6 +116,26 @@ fn revision(core: &Core) -> api::dto::RevisionDto {
     core.check()
         .unwrap_or_else(|e| panic!("check: {e}"))
         .revision
+}
+
+// Known gap: all such rows of the list read alike.
+#[test]
+#[should_panic(expected = "the problem does not name its file")]
+fn an_ontology_without_an_iri_is_named_by_its_file() {
+    let fixture = fixture();
+    fs::write(
+        fixture.project.join("nameless.ttl"),
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n[] a owl:Ontology .\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _events) = open(&fixture.project);
+    let problem =
+        find(&core, "project.missing-ontology-iri").unwrap_or_else(|| panic!("no problem"));
+    let told = format!("{:?} {:?}", problem.message, problem.detail);
+    assert!(
+        told.contains("nameless"),
+        "the problem does not name its file"
+    );
 }
 
 /// The datatype of a literal is marked where it is written, not where the text of a literal spells it.
@@ -290,26 +313,19 @@ fn rules_switched_in_the_settings() {
         find(&core, rules::LITERAL_NO_LANGUAGE).map(|d| d.severity),
         Some(Severity::Error)
     );
-    core.set_diagnostic_group("modeling", false)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let off = Some(SettingValueDto::Bool(false));
+    change(&core, vec![entry(GROUPS, "modeling", off)], &[]);
     assert!(
         check(&core)
             .iter()
             .all(|d| !d.rule.starts_with("modeling."))
-    );
-    let listed = core.diagnostic_rules().unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        listed
-            .iter()
-            .any(|r| r.id == rules::PREFIX_UNUSED && !r.enabled)
     );
     // Back to the defaults: the settings file has no table left.
     core.set_diagnostic_rule(rules::PREFIX_UNUSED, true, None)
         .unwrap_or_else(|e| panic!("{e}"));
     core.set_diagnostic_rule(rules::LITERAL_NO_LANGUAGE, true, None)
         .unwrap_or_else(|e| panic!("{e}"));
-    core.set_diagnostic_group("modeling", true)
-        .unwrap_or_else(|e| panic!("{e}"));
+    change(&core, vec![entry(GROUPS, "modeling", None)], &[]);
     let settings = fs::read_to_string(f.project.join(".noesis/settings.toml")).unwrap_or_default();
     assert!(!settings.contains("diagnostics"), "{settings}");
 }
@@ -352,11 +368,7 @@ fn catalog_conflicts_mark_both_entries_and_header() {
     let conflict = find(&core, rules::PROJECT_CATALOG_CONFLICT).expect("conflict");
     assert_eq!(conflict.locations.len(), 2);
     assert_ne!(conflict.locations[0].file, conflict.locations[1].file);
-    let titles: Vec<String> = conflict
-        .fixes
-        .iter()
-        .map(|f| f.title.plain(ToString::to_string))
-        .collect();
+    let titles: Vec<String> = conflict.fixes.iter().map(|f| f.title.english()).collect();
     assert_eq!(
         titles,
         [
@@ -411,7 +423,7 @@ fn rejections_are_response_diagnostics_only() {
     assert_eq!(diagnostic.rule, rules::COMMAND_INVALID);
     assert_eq!(diagnostic.location().and_then(|l| l.axiom), Some(axiom));
     assert!(diagnostic.location().is_some_and(|l| l.range.is_some()));
-    assert!(!diagnostic.detail.is_empty());
+    assert!(diagnostic.detail.is_some());
     let conflict = core.refuse(Rejection::Conflict {
         expected: snapshot.revision(),
         current: snapshot.revision(),
@@ -437,7 +449,7 @@ fn rejections_are_response_diagnostics_only() {
         rules::COMMAND_INVALID
     );
     assert!(
-        ErrorDto::from(&api::ApiError::Invalid("test".into()))
+        ErrorDto::from(&api::ApiError::Invalid(api::foreign("test")))
             .diagnostics
             .is_empty()
     );
@@ -469,18 +481,14 @@ fn undeclared_iris_in_unmapped_rdf_are_located_and_fixable() {
         diagnostics
             .iter()
             .any(|d| d.rule == rules::OWL_UNDECLARED_ENTITY
-                && d.message
-                    .plain(|p| p.to_string())
-                    .contains("unknownProperty")),
+                && d.message.english().contains("unknownProperty")),
         "{diagnostics:#?}"
     );
     let diagnostic = diagnostics
         .iter()
         .find(|d| {
             d.rule == rules::OWL_UNDECLARED_ENTITY
-                && d.message
-                    .plain(|p| p.to_string())
-                    .contains("unknownProperty")
+                && d.message.english().contains("unknownProperty")
         })
         .expect("diagnostic");
     let preview = core
@@ -502,7 +510,7 @@ fn exclude_duplicate_file_and_undo_restores_project() {
     let index = d
         .fixes
         .iter()
-        .position(|f| f.title.plain(|p| p.to_string()).starts_with("Exclude"))
+        .position(|f| f.title.english().starts_with("Exclude"))
         .expect("exclude fix");
     let p = core
         .preview_quick_fix(&d.id, &d.fixes[index].key, None)
@@ -572,7 +580,7 @@ fn rejection_carries_diagnostics_without_error_dto() {
     let snapshot = core.snapshots().latest();
     let doc = snapshot.documents().next().expect("document").id();
     let set = |namespace: &str, expected| TransactionDto {
-        label: "Set prefix".into(),
+        label: api::foreign("Set prefix"),
         expected,
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
@@ -612,7 +620,7 @@ fn rejected_payload_uses_its_command_document() {
         .id();
     let error = core
         .execute(TransactionDto {
-            label: "Invalid namespace".into(),
+            label: api::foreign("Invalid namespace"),
             expected: snapshot.revision().into(),
             commands: vec![CommandDto::SetPrefix {
                 doc: target.into(),
@@ -659,8 +667,7 @@ fn every_occurrence_of_an_iri_is_marked() {
     let diagnostic = check(&core)
         .into_iter()
         .find(|d| {
-            d.rule == rules::OWL_UNDECLARED_ENTITY
-                && d.message.plain(|p| p.to_string()).contains("Repeated")
+            d.rule == rules::OWL_UNDECLARED_ENTITY && d.message.english().contains("Repeated")
         })
         .expect("undeclared");
     assert!(diagnostic.locations.len() >= 2, "{diagnostic:#?}");
@@ -842,11 +849,7 @@ fn repeated_catalog_entry_warns_and_its_fix_removes_the_repetition() {
     assert_eq!(d.locations[0].line, Some(3));
     assert_eq!(d.related[0].line, Some(2));
     assert!(find(&core, rules::PROJECT_CATALOG_DUPLICATE).is_none());
-    let titles: Vec<_> = d
-        .fixes
-        .iter()
-        .map(|f| f.title.plain(|p| p.to_string()))
-        .collect();
+    let titles: Vec<_> = d.fixes.iter().map(|f| f.title.english()).collect();
     assert_eq!(
         titles[0], "Remove Entry in catalog-v001.xml (Line 3)",
         "{titles:?}"
@@ -881,7 +884,7 @@ fn keeping_a_value_keeps_it_also_in_a_read_only_import() {
     fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
-    assert!(d.message.plain(|p| p.to_string()).contains("2 values"));
+    assert!(d.message.english().contains("2 values"));
     let keep = fix_titled(&d, "Keep “A”");
     let labels = |value: &str| {
         let snapshot = core.snapshots().latest();
@@ -924,11 +927,7 @@ fn functional_annotation_fixes_respect_read_only_imports() {
     fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
-    let titles: Vec<_> = d
-        .fixes
-        .iter()
-        .map(|f| f.title.plain(|p| p.to_string()))
-        .collect();
+    let titles: Vec<_> = d.fixes.iter().map(|f| f.title.english()).collect();
     assert!(titles.iter().any(|t| t.contains("Imported")), "{titles:?}");
     assert!(titles.iter().all(|t| !t.contains("Local")), "{titles:?}");
     let p = core
@@ -957,7 +956,7 @@ fn resolver_diagnostic_id_survives_a_source_shift() {
     let before = find(&core, rules::IMPORT_UNRESOLVED).expect("import");
     let doc = before.location().and_then(|l| l.doc).expect("document");
     core.execute(TransactionDto {
-        label: "Add prefix".into(),
+        label: api::foreign("Add prefix"),
         expected: revision(&core),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
@@ -1045,7 +1044,7 @@ fn syntax_and_catalog_diagnostic_ids_survive_a_source_shift() {
         .and_then(|l| l.doc)
         .expect("document");
     core.execute(TransactionDto {
-        label: "Add prefix before the syntax error".into(),
+        label: api::foreign("Add prefix before the syntax error"),
         expected: revision(&core),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
@@ -1322,7 +1321,7 @@ fn problem_summary_groups_project_and_files() {
     let (core, _) = open(&f.project);
     let summary = summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(summary.groups[0].key, ProblemGroupKey::Project);
-    assert_eq!(summary.groups[0].title, "Project");
+    assert_eq!(summary.groups[0].title, "");
     let titles: Vec<&str> = summary.groups[1..]
         .iter()
         .map(|g| g.title.as_str())
@@ -1517,11 +1516,7 @@ fn problem_search_finds_message_rule_and_place() {
                 + group.counts.info
         );
         assert!(page.items.iter().all(|d| {
-            d.rule == some.rule
-                || d.message
-                    .plain(|p| p.to_string())
-                    .to_lowercase()
-                    .contains(some.rule)
+            d.rule == some.rule || d.message.english().to_lowercase().contains(some.rule)
         }));
     }
     // Nothing matches: no groups; blank text: everything.
@@ -1543,6 +1538,76 @@ fn problem_search_finds_message_rule_and_place() {
         count(&summary_of(&core, &blank).unwrap_or_else(|e| panic!("{e}"))),
         total
     );
+}
+
+/// The search looks in the words the window shows: the same problem is found by its German words in a German window
+/// and by its English ones in an English one, and not the other way round.
+#[test]
+fn the_search_looks_in_the_words_of_the_language_shown() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let found = |text: &str, language| {
+        let filter = api::ProblemFilter {
+            text: Some(text.to_owned()),
+            language,
+            ..api::ProblemFilter::default()
+        };
+        !summary_of(&core, &filter)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .groups
+            .is_empty()
+    };
+    let (english, german) = ("is never used", "wird nie verwendet");
+    assert!(found(english, api::Language::English) && !found(english, api::Language::German));
+    assert!(found(german, api::Language::German) && !found(german, api::Language::English));
+}
+
+/// Two windows of the same project, one in English and one in German: the same problems with the same fixes in the same
+/// order, told by the same messages, while the words differ.
+#[test]
+fn problem_ids_do_not_depend_on_the_language() {
+    let f = fixture();
+    let listed = |choice: &str, language| {
+        let user = f.project.with_file_name("user.toml");
+        fs::write(&user, format!("[appearance]\nlanguage = \"{choice}\"\n")).expect("settings");
+        let core = Core::with(api::CoreOptions {
+            user_settings: api::UserSettings::at(user),
+            ..api::CoreOptions::default()
+        })
+        .unwrap_or_else(|e| panic!("core: {e}"));
+        let options = OpenOptions {
+            offline: true,
+            cache: Some(f.project.with_file_name("cache")),
+            ..OpenOptions::default()
+        };
+        core.open_project(&f.project, &options)
+            .unwrap_or_else(|e| panic!("open: {e}"));
+        wait_positioned(&core);
+        let found = check(&core);
+        let words: Vec<String> = found
+            .iter()
+            .flat_map(|d| std::iter::once(&d.message).chain(d.fixes.iter().map(|fix| &fix.title)))
+            .map(|message| message.plain(language, ToString::to_string))
+            .collect();
+        let same: Vec<_> = found
+            .into_iter()
+            .map(|d| {
+                let titles: Vec<api::Message> = d.fixes.into_iter().map(|fix| fix.title).collect();
+                // An axiom gets its number anew each time a project opens, and the id has it.
+                let id = d.locations[0].axiom.is_none().then_some(d.id);
+                (id, d.message.id, titles)
+            })
+            .collect();
+        (same, words)
+    };
+    let (english, english_words) = listed("en", api::Language::English);
+    let (german, german_words) = listed("de", api::Language::German);
+    assert!(english.iter().any(|(id, ..)| id.is_some()));
+    assert_eq!(english, german);
+    for (a, b) in english_words.iter().zip(&german_words) {
+        assert_ne!(a, b, "the same words in both languages");
+    }
 }
 
 fn utf16_slice(text: &str, from: usize, to: usize) -> String {
@@ -1729,15 +1794,16 @@ fn disabling_a_rule_is_undoable() {
     assert!(!shown(&core));
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     // A group the same way.
-    let group = core
-        .diagnostic_rules()
-        .unwrap_or_else(|e| panic!("{e}"))
+    let group = api::rule_catalog()
         .into_iter()
-        .find(|r| r.id == rules::PREFIX_UNUSED)
-        .map(|r| r.group)
+        .find(|group| group.rules.iter().any(|r| r.id == rules::PREFIX_UNUSED))
+        .map(|group| group.id)
         .unwrap_or_else(|| panic!("the rule's group"));
-    core.set_diagnostic_group(&group, false)
-        .unwrap_or_else(|e| panic!("{e}"));
+    change(
+        &core,
+        vec![entry(GROUPS, &group, Some(SettingValueDto::Bool(false)))],
+        &[],
+    );
     assert!(!shown(&core));
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert!(shown(&core));
@@ -1792,25 +1858,791 @@ fn suppress_here_works_with_hash_in_file_name() {
 }
 
 #[test]
-fn unsuppress() {
+fn a_suppressed_axiom_stays_suppressed_when_its_file_moves() {
+    use api::SuppressScope;
+    for (from, to) in [
+        ("main.ttl", "sub/renamed.ttl"),
+        ("a#b.ttl", "c#d#e.ttl"),
+        ("a <b#.ttl", "a.ttl"),
+    ] {
+        // Windows allows no `<` in a name.
+        if cfg!(windows) && from.contains('<') {
+            continue;
+        }
+        let f = fixture();
+        let (old, new) = (f.project.join(from), f.project.join(to));
+        fs::create_dir_all(f.project.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+        fs::rename(f.project.join("main.ttl"), &old).unwrap_or_else(|e| panic!("{e}"));
+        let (core, _) = open(&f.project);
+        let shown = |core: &Core| find(core, rules::OWL_UNDECLARED_ENTITY);
+        let undeclared = shown(&core).unwrap_or_else(|| panic!("undeclared"));
+        core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(shown(&core).is_none());
+        let before = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert!(before.contains(&format!("axiom:{from}#")), "{before}");
+        let reload = |paths: [&Utf8PathBuf; 2]| {
+            core.reload(&paths.map(Clone::clone), &api::ReloadOptions::default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+        reload([&old, &new]);
+        assert!(shown(&core).is_none(), "{from} to {to}: shown again");
+        let after = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert_eq!(after, before.replace(from, to));
+        // Taken back, the entry names the old place again, and counts once the file is back there.
+        let token = core.followed().and_then(|followed| followed.token);
+        core.undo_followed(token.unwrap_or_else(|| panic!("a token")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let undone = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert_eq!(undone, before);
+        assert!(shown(&core).is_some());
+        fs::rename(&new, &old).unwrap_or_else(|e| panic!("{e}"));
+        reload([&new, &old]);
+        assert!(shown(&core).is_none());
+    }
+}
+
+/// A folder renamed takes the entries of its files along, and a name that differs in case alone is another name.
+#[test]
+fn a_suppressed_axiom_stays_suppressed_when_its_folder_or_case_changes() {
+    use api::SuppressScope;
+    for (from, to, file, moved) in [
+        ("sub", "other/deep", "sub/main.ttl", "other/deep/main.ttl"),
+        ("sub", "Sub", "sub/main.ttl", "Sub/main.ttl"),
+        (
+            "sub/main.ttl",
+            "sub/Main.ttl",
+            "sub/main.ttl",
+            "sub/Main.ttl",
+        ),
+    ] {
+        let f = fixture();
+        for folder in ["sub", "other"] {
+            fs::create_dir_all(f.project.join(folder)).unwrap_or_else(|e| panic!("{e}"));
+        }
+        fs::rename(f.project.join("main.ttl"), f.project.join(file))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let (core, _) = open(&f.project);
+        let shown = |core: &Core| find(core, rules::OWL_UNDECLARED_ENTITY);
+        let undeclared = shown(&core).unwrap_or_else(|| panic!("undeclared"));
+        core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let before = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert!(before.contains(&format!("axiom:{file}#")), "{before}");
+        let (old, new) = (f.project.join(from), f.project.join(to));
+        fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+        core.reload(&[old, new], &api::ReloadOptions::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let after = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert_eq!(after, before.replace(file, moved), "{from} to {to}");
+        assert!(shown(&core).is_none(), "{from} to {to}: shown again");
+        assert_eq!(suppressed(&core)[0].stale, None, "{from} to {to}");
+    }
+}
+
+#[test]
+fn the_file_of_a_suppressed_axiom_is_the_one_its_entry_names() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let undeclared =
+        find(&core, rules::OWL_UNDECLARED_ENTITY).unwrap_or_else(|| panic!("undeclared"));
+    core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(core);
+    // An entry whose file was moved while its place still says the old one.
+    let text = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+    let stale = text.replace("axiom:main.ttl#", "axiom:old#place.ttl#");
+    assert_ne!(stale, text);
+    fs::write(suppressions_file(&f), stale).unwrap_or_else(|e| panic!("{e}"));
+    let (again, _) = open(&f.project);
+    assert!(find(&again, rules::OWL_UNDECLARED_ENTITY).is_none());
+}
+
+const RULES: &str = "diagnostics.rules";
+const GROUPS: &str = "diagnostics.groups";
+
+/// A change of the entry `name` of the project's table `key`.
+fn entry(key: &str, name: &str, value: Option<SettingValueDto>) -> SettingChangeDto {
+    SettingChangeDto {
+        layer: SettingLayer::Project,
+        key: key.to_owned(),
+        entry: Some(name.to_owned()),
+        value,
+    }
+}
+
+fn severity(name: &str) -> Option<SettingValueDto> {
+    Some(SettingValueDto::Text(name.to_owned()))
+}
+
+/// Makes `changes` and lifts `unsuppress` in the settings of the open project.
+fn change(
+    core: &Core,
+    changes: Vec<SettingChangeDto>,
+    unsuppress: &[api::SuppressionDto],
+) -> api::dto::AppliedDto {
+    let project = core.settings_state().project.unwrap_or_default();
+    core.change_settings(Some(Utf8Path::new(&project)), changes, unsuppress)
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn suppressed(core: &Core) -> Vec<api::SuppressionDto> {
+    core.suppressions().unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn label(applied: &api::dto::AppliedDto) -> Option<&str> {
+    applied.label.as_ref().map(|label| label.id.as_ref())
+}
+
+#[test]
+fn an_unsuppressed_problem_shows_again() {
     use api::SuppressScope;
     let f = fixture();
     let (core, _) = open(&f.project);
     let unused = unused_prefix(&core);
     core.suppress_diagnostic(&unused.id, SuppressScope::Here)
         .unwrap_or_else(|e| panic!("{e}"));
-    let listed = core.suppressions().unwrap_or_else(|e| panic!("{e}"));
+    let listed = suppressed(&core);
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].rule, rules::PREFIX_UNUSED);
     assert_eq!(listed[0].file, "main.ttl");
-    core.unsuppress(&listed[0])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let applied = change(&core, Vec::new(), &listed);
+    assert_eq!(label(&applied), Some("undo-unsuppress"));
     assert!(check(&core).iter().any(|d| d.id == unused.id));
-    assert!(core.suppressions().unwrap_or_default().is_empty());
-    // Gone: the entry shown before is not there to remove.
-    assert!(core.unsuppress(&listed[0]).is_err());
+    assert!(suppressed(&core).is_empty());
     core.undo().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(core.suppressions().unwrap_or_default().len(), 1);
+    assert_eq!(suppressed(&core), listed);
+    assert!(check(&core).iter().all(|d| d.id != unused.id));
+}
+
+#[test]
+fn a_suppression_already_gone_is_no_error() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let unused = unused_prefix(&core);
+    core.suppress_diagnostic(&unused.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let listed = suppressed(&core);
+    fs::write(suppressions_file(&f), "version = 1\n").unwrap_or_else(|e| panic!("{e}"));
+    assert!(!change(&core, Vec::new(), &listed).effect);
+    // What is changed with it still is.
+    let off = Some(SettingValueDto::Bool(false));
+    let applied = change(
+        &core,
+        vec![entry(RULES, rules::PREFIX_UNUSED, off)],
+        &listed,
+    );
+    assert!(applied.effect);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+}
+
+#[test]
+fn rules_groups_and_suppressions_change_in_one_undo_step() {
+    use api::SuppressScope;
+    let f = fixture();
+    let settings = f.project.join(".noesis/settings.toml");
+    let local = f.project.join(".noesis/settings.local.toml");
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &settings,
+        "version = 1\r\n[diagnostics.rules] # ours\r\n# 🦉\r\n\"no.such-rule\" = false\r\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &local,
+        "[diagnostics.rules]\n\"import.unused\" = \"Error\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let unused = unused_prefix(&core);
+    core.suppress_diagnostic(&unused.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let files = [settings.clone(), local, suppressions_file(&f)];
+    let read = || files.each_ref().map(|file| fs::read(file).ok());
+    let steps = || core.undo_state().unwrap_or_else(|e| panic!("{e}")).undo_len;
+    let (before, count) = (read(), steps());
+    let reset = SettingChangeDto {
+        layer: SettingLayer::ProjectLocal,
+        ..entry(RULES, "import.unused", None)
+    };
+    let applied = change(
+        &core,
+        vec![
+            entry(RULES, rules::LITERAL_NO_LANGUAGE, severity("Error")),
+            entry(GROUPS, "modeling", Some(SettingValueDto::Bool(false))),
+            reset,
+        ],
+        &suppressed(&core),
+    );
+    assert_eq!(label(&applied), Some("undo-change-settings"));
+    assert_eq!(steps(), count + 1);
+    let after = read();
+    assert!(
+        before
+            .iter()
+            .zip(&after)
+            .all(|(before, after)| before != after)
+    );
+    let text = fs::read_to_string(&settings).unwrap_or_default();
+    assert!(
+        text.contains("[diagnostics.rules] # ours\r\n# 🦉\r\n\"no.such-rule\" = false\r\n"),
+        "{text}"
+    );
+    assert_eq!(
+        find(&core, rules::LITERAL_NO_LANGUAGE).map(|d| d.severity),
+        Some(Severity::Error)
+    );
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some());
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read(), before);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read(), after);
+}
+
+#[test]
+fn a_broken_suppressions_file_leaves_the_settings_alone() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let unused = unused_prefix(&core);
+    core.suppress_diagnostic(&unused.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let listed = suppressed(&core);
+    let off = || {
+        let off = Some(SettingValueDto::Bool(false));
+        vec![entry(RULES, rules::PREFIX_UNUSED, off)]
+    };
+    for broken in ["[[suppress\n", "version = 99\n"] {
+        fs::write(suppressions_file(&f), broken).unwrap_or_else(|e| panic!("{e}"));
+        let refused = core.change_settings(Some(&f.project), off(), &listed);
+        assert!(refused.is_err(), "{broken}: {refused:?}");
+        assert!(!f.project.join(".noesis/settings.toml").exists());
+        let left = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert_eq!(left, broken);
+    }
+    // Without that file to change, the rule does.
+    assert!(change(&core, off(), &[]).effect);
+}
+
+/// A core over `project` whose user has the settings `user`.
+fn open_as(project: &Utf8Path, user: &api::UserSettings) -> (Core, Receiver<Event>) {
+    let core = Core::with(api::CoreOptions {
+        user_settings: user.clone(),
+        ..api::CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("core: {e}"));
+    let events = core.subscribe();
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(project.with_file_name("cache")),
+        ..OpenOptions::default()
+    };
+    core.open_project(project, &options)
+        .unwrap_or_else(|e| panic!("{project}: {e}"));
+    (core, events)
+}
+
+/// The settings of a user who turned a rule and a group off, beside the project of `f`, and their file.
+fn picky_user(f: &Fixture) -> (api::UserSettings, Utf8PathBuf) {
+    let file = f.project.with_file_name("user.toml");
+    let text = "version = 1\n[diagnostics.rules]\n\"prefix.unused\" = false\n\"import.unused\" = \"Error\"\n[diagnostics.groups]\nmodeling = false\n";
+    fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+    (api::UserSettings::at(file.clone()), file)
+}
+
+fn of_the_user(change: SettingChangeDto) -> SettingChangeDto {
+    SettingChangeDto {
+        layer: SettingLayer::User,
+        ..change
+    }
+}
+
+fn modeling(core: &Core) -> bool {
+    check(core).iter().any(|d| d.rule.starts_with("modeling."))
+}
+
+#[test]
+fn the_default_severity_removes_the_entry() {
+    let f = fixture();
+    let (user, file) = picky_user(&f);
+    let (core, _) = open_as(&f.project, &user);
+    let on = || Some(SettingValueDto::Bool(true));
+    let applied = change(
+        &core,
+        vec![
+            of_the_user(entry(
+                RULES,
+                "import.unused",
+                severity(default("import.unused")),
+            )),
+            of_the_user(entry(RULES, "prefix.unused", on())),
+            of_the_user(entry(GROUPS, "modeling", on())),
+        ],
+        &[],
+    );
+    // The user's file has no undo.
+    assert!(!applied.effect);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap_or_default(),
+        "version = 1\n"
+    );
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some() && modeling(&core));
+    assert!(!f.project.join(".noesis").exists());
+}
+
+#[test]
+fn the_project_keeps_the_default_against_its_user() {
+    let f = fixture();
+    let settings = f.project.join(".noesis/settings.toml");
+    let (user, _) = picky_user(&f);
+    let (core, _) = open_as(&f.project, &user);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none() && !modeling(&core));
+    let severity_now = || find(&core, rules::PREFIX_UNUSED).map(|d| d.severity.name());
+    let by_itself = Some(default("prefix.unused"));
+    change(
+        &core,
+        vec![
+            entry(RULES, "prefix.unused", severity(default("prefix.unused"))),
+            entry(GROUPS, "modeling", Some(SettingValueDto::Bool(true))),
+        ],
+        &[],
+    );
+    assert_eq!(severity_now(), by_itself);
+    assert!(modeling(&core));
+    let text = fs::read_to_string(&settings).unwrap_or_default();
+    assert!(text.contains("modeling = true"), "{text}");
+    // Only without the entries the user decides again.
+    let reset = [(RULES, "prefix.unused"), (GROUPS, "modeling")];
+    change(
+        &core,
+        reset.map(|(key, name)| entry(key, name, None)).to_vec(),
+        &[],
+    );
+    assert!(severity_now().is_none() && !modeling(&core));
+    // Turned off and on again as the menu of a problem does it.
+    let switch = |on| {
+        core.set_diagnostic_rule("prefix.unused", on, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    switch(true);
+    assert_eq!(severity_now(), by_itself);
+    switch(false);
+    assert!(severity_now().is_none());
+    // Where the user says nothing of it, no entry is left.
+    change(&core, vec![entry(RULES, "prefix.unused", None)], &[]);
+    change(
+        &core,
+        vec![of_the_user(entry(RULES, "prefix.unused", None))],
+        &[],
+    );
+    switch(false);
+    switch(true);
+    let text = fs::read_to_string(&settings).unwrap_or_default();
+    assert!(!text.contains("prefix.unused"), "{text}");
+}
+
+#[test]
+fn a_project_can_leave_out_what_its_user_says_of_rules() {
+    let f = fixture();
+    let (user, _) = picky_user(&f);
+    let (core, _) = open_as(&f.project, &user);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    let use_them = |on| SettingChangeDto {
+        layer: SettingLayer::Project,
+        key: "diagnostics.user_rules".to_owned(),
+        entry: None,
+        value: Some(SettingValueDto::Bool(on)),
+    };
+    change(&core, vec![use_them(false)], &[]);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some() && modeling(&core));
+    // What the user says is still told.
+    let state = core.settings_state();
+    let told = state
+        .options
+        .iter()
+        .filter(|option| [RULES, GROUPS].contains(&option.key.as_str()))
+        .flat_map(|option| &option.entries)
+        .filter(|entry| entry.layer == SettingLayer::User)
+        .count();
+    assert_eq!(told, 3);
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none() && !modeling(&core));
+}
+
+/// What is wrong with rules of the user that the project leaves out is no problem of the project: its problems are the
+/// same on every computer.
+#[test]
+fn rules_of_the_user_left_out_have_no_problems_in_the_project() {
+    let f = fixture();
+    let file = f.project.with_file_name("user.toml");
+    fs::write(
+        &file,
+        "[diagnostics.rules]\n\"prefix.unused\" = \"Nope\"\n[diagnostics.groups]\nmodeling = 5\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let invalid = |core: &Core| {
+        let all = check(core);
+        all.iter().filter(|d| d.rule == "settings.invalid").count()
+    };
+    let (core, _) = open_as(&f.project, &api::UserSettings::at(file));
+    assert_eq!(invalid(&core), 2);
+    let leave_out = SettingChangeDto {
+        layer: SettingLayer::Project,
+        key: "diagnostics.user_rules".to_owned(),
+        entry: None,
+        value: Some(SettingValueDto::Bool(false)),
+    };
+    change(&core, vec![leave_out], &[]);
+    assert_eq!(invalid(&core), 0);
+}
+
+/// The settings of this computer count over those of the project: a change there would seem to work and do nothing.
+#[test]
+fn a_rule_set_on_this_computer_is_not_switched_in_the_project() {
+    let f = fixture();
+    let local = f.project.join(".noesis/settings.local.toml");
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &local,
+        "[diagnostics.rules]\n\"prefix.unused\" = \"Error\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let refused = core
+        .set_diagnostic_rule("prefix.unused", false, None)
+        .err()
+        .map(|err| err.message().id.to_string());
+    assert_eq!(refused.as_deref(), Some("error-rule-set-here"));
+    assert!(!f.project.join(".noesis/settings.toml").exists());
+    core.set_diagnostic_rule("import.unused", false, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_rule_of_the_user_counts_in_every_open_project_at_once() {
+    let (one, two) = (fixture(), fixture());
+    let user = api::UserSettings::at(one.project.with_file_name("user.toml"));
+    let (first, _) = open_as(&one.project, &user);
+    let (second, events) = open_as(&two.project, &user);
+    for core in [&first, &second] {
+        assert!(find(core, rules::PREFIX_UNUSED).is_some());
+    }
+    while events.try_recv().is_ok() {}
+    let off = Some(SettingValueDto::Bool(false));
+    change(
+        &first,
+        vec![of_the_user(entry(RULES, "prefix.unused", off))],
+        &[],
+    );
+    let deadline = Instant::now() + GUARD;
+    let mut told = false;
+    while !told && Instant::now() < deadline {
+        told = matches!(
+            events.recv_timeout(Duration::from_millis(50)),
+            Ok(Event::DiagnosticsChanged(changed)) if changed.all
+        );
+    }
+    assert!(told, "the other window was not told");
+    for core in [&first, &second] {
+        assert!(find(core, rules::PREFIX_UNUSED).is_none());
+    }
+}
+
+/// The severity `rule` has by itself.
+fn default(rule: &str) -> &'static str {
+    analysis::rule_info(rule).map_or("", |rule| rule.severity.name())
+}
+
+#[test]
+fn a_local_value_is_listed_and_can_be_reset() {
+    let f = fixture();
+    let local = f.project.join(".noesis/settings.local.toml");
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &local,
+        "version = 1\n[diagnostics.rules]\n\"prefix.unused\" = false\n\"no.such\" = \"Info\"\n\"import.unused\" = \"Nope\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        "[diagnostics.rules]\n\"prefix.unused\" = \"Error\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let state = || {
+        let state = core.settings_state();
+        let found = state.options.into_iter().find(|option| option.key == RULES);
+        found.unwrap_or_else(|| panic!("the rules"))
+    };
+    let listed = |layer: SettingLayer, name: &str, value| api::SettingEntryDto {
+        layer,
+        name: name.to_owned(),
+        value,
+        outside: false,
+    };
+    let text = |text: &str| SettingValueDto::Text(text.to_owned());
+    let (project, here) = (SettingLayer::Project, SettingLayer::ProjectLocal);
+    let now = state();
+    assert_eq!(
+        now.entries,
+        [
+            listed(project, "prefix.unused", text("Error")),
+            listed(here, "no.such", text("Info")),
+            listed(here, "prefix.unused", SettingValueDto::Bool(false)),
+        ]
+    );
+    let mut problems: Vec<_> = now
+        .problems
+        .iter()
+        .map(|problem| {
+            let id = problem.message.id.to_string();
+            (problem.layer, problem.entry.as_deref(), id)
+        })
+        .collect();
+    problems.sort_by_key(|(_, entry, _)| *entry);
+    assert_eq!(
+        problems,
+        [
+            (here, Some("import.unused"), "setting-entry".to_owned()),
+            (here, Some("no.such"), "setting-no-rule".to_owned()),
+        ]
+    );
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    // Where the project says otherwise, the default is a value to write.
+    let local_entry = |name, value| SettingChangeDto {
+        layer: SettingLayer::ProjectLocal,
+        ..entry(RULES, name, value)
+    };
+    let by_itself = local_entry("prefix.unused", severity(default("prefix.unused")));
+    change(&core, vec![by_itself], &[]);
+    assert_eq!(
+        find(&core, rules::PREFIX_UNUSED).map(|d| d.severity.name()),
+        Some(default("prefix.unused"))
+    );
+    let all = ["prefix.unused", "no.such", "import.unused"].map(|name| local_entry(name, None));
+    change(&core, all.to_vec(), &[]);
+    assert_eq!(
+        find(&core, rules::PREFIX_UNUSED).map(|d| d.severity),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        fs::read_to_string(&local).unwrap_or_default(),
+        "version = 1\n"
+    );
+    let now = state();
+    assert_eq!((now.entries.len(), now.problems.len()), (1, 0));
+}
+
+#[test]
+fn an_entry_that_does_not_fit_is_refused() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let off = || Some(SettingValueDto::Bool(false));
+    let of_a_document = SettingChangeDto {
+        layer: SettingLayer::Document,
+        ..entry(GROUPS, "modeling", off())
+    };
+    for (change, why) in [
+        (entry(RULES, "no.such", off()), "setting-no-rule"),
+        (entry(RULES, "", off()), "setting-no-rule"),
+        (
+            entry(RULES, "import.unused", severity("Nope")),
+            "error-setting-value",
+        ),
+        (entry(GROUPS, "nothing", off()), "setting-no-group"),
+        (
+            entry(GROUPS, "modeling", severity("Error")),
+            "error-setting-value",
+        ),
+        (entry("write.read_back", "x", off()), "error-setting-value"),
+        (of_a_document, "error-setting-layer"),
+    ] {
+        let refused = core.change_settings(Some(&f.project), vec![change.clone()], &[]);
+        assert_eq!(
+            refused.map_err(|e| e.message().id.to_string()).err(),
+            Some(why.to_owned()),
+            "{change:?}"
+        );
+    }
+    assert!(!f.project.join(".noesis").exists());
+}
+
+/// Writes `entries` to the suppressions, each a rule, a file and a place in it; without one it is the whole file.
+fn write_suppressions(f: &Fixture, entries: &[(&str, &str, Option<&str>)]) {
+    let mut text = "version = 1\n".to_owned();
+    for (rule, file, at) in entries {
+        text += &format!("\n[[suppress]]\nrule = '{rule}'\nfile = '{file}'\n");
+        if let Some(at) = at {
+            text += &format!("at = '{at}'\n");
+        }
+    }
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(suppressions_file(f), text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The place of each suppression in English, and why it is orphaned.
+fn places(core: &Core) -> Vec<(String, Option<String>)> {
+    suppressed(core)
+        .iter()
+        .map(|shown| {
+            let stale = shown.stale.as_ref().map(|why| why.id.to_string());
+            (shown.place.english(), stale)
+        })
+        .collect()
+}
+
+const PLACED: &str = "@prefix : <http://e/o#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix prov: <http://www.w3.org/ns/prov#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n<http://e/o> a owl:Ontology ; owl:versionIRI <http://e/o/1> ; owl:imports <http://e/other> .\n:Pump a owl:Class ; rdfs:subClassOf :𝔐achine .\n";
+
+#[test]
+fn suppressions_name_their_place() {
+    use api::SuppressScope;
+    let f = fixture();
+    fs::write(f.project.join("main.ttl"), PLACED).unwrap_or_else(|e| panic!("{e}"));
+    let rule = rules::PREFIX_UNUSED;
+    let in_main = |at| (rule, "main.ttl", at);
+    write_suppressions(
+        &f,
+        &[
+            None,
+            Some("prefix:prov"),
+            Some("prefix:"),
+            Some("import:http://e/other"),
+            Some("header:ontology-iri"),
+            Some("header:version-iri"),
+            Some("entity:http://e/o#Pump"),
+            Some("document"),
+            Some("later:kind"),
+        ]
+        .map(in_main),
+    );
+    let (core, _) = open(&f.project);
+    let undeclared =
+        find(&core, rules::OWL_UNDECLARED_ENTITY).unwrap_or_else(|| panic!("undeclared"));
+    core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let expected = [
+        "Whole file",
+        "Prefix `prov`",
+        "Default prefix",
+        "Import <http://e/other>",
+        "Ontology IRI",
+        "Version IRI",
+        "<http://e/o#Pump>",
+        "Ontology",
+        "`later:kind`",
+        "<http://e/o#𝔐achine> in `Pump SubClassOf 𝔐achine`",
+    ];
+    assert_eq!(
+        places(&core),
+        expected.map(|place| (place.to_owned(), None))
+    );
+}
+
+#[test]
+fn a_suppression_without_its_place_is_orphaned() {
+    let f = fixture();
+    let bare = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n[] a owl:Ontology .\n";
+    fs::write(f.project.join("main.ttl"), bare).unwrap_or_else(|e| panic!("{e}"));
+    let rule = rules::PREFIX_UNUSED;
+    let axiom = format!("axiom:main.ttl#{}", "0".repeat(64));
+    let about = format!("{axiom}~2 <http://e/o#x>");
+    let gone = "suppression-stale-place";
+    let cases = [
+        ("no.such-rule", "main.ttl", None, "suppression-stale-rule"),
+        (rule, "gone.ttl", None, "suppression-stale-file"),
+        (rule, "gone.ttl", Some("prefix:a"), "suppression-stale-file"),
+        (rule, "main.ttl", Some("prefix:prov"), gone),
+        (rule, "main.ttl", Some("import:http://e/other"), gone),
+        (rule, "main.ttl", Some("header:ontology-iri"), gone),
+        (rule, "main.ttl", Some("header:version-iri"), gone),
+        (rule, "main.ttl", Some("entity:http://e/o#Pump"), gone),
+        (rule, "main.ttl", Some(axiom.as_str()), gone),
+        (rule, "main.ttl", Some(about.as_str()), gone),
+        (rule, "main.ttl", Some("axiom:"), gone),
+    ];
+    write_suppressions(&f, &cases.map(|(rule, file, at, _)| (rule, file, at)));
+    let (core, _) = open(&f.project);
+    let found: Vec<_> = places(&core).into_iter().map(|(_, stale)| stale).collect();
+    assert_eq!(found, cases.map(|(.., why)| Some(why.to_owned())));
+}
+
+#[test]
+fn a_suppression_of_a_disabled_rule_is_not_orphaned() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    core.suppress_diagnostic(&unused_prefix(&core).id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let off = Some(SettingValueDto::Bool(false));
+    change(&core, vec![entry(RULES, rules::PREFIX_UNUSED, off)], &[]);
+    assert_eq!(suppressed(&core)[0].stale, None);
+}
+
+#[test]
+fn a_file_not_loaded_is_not_judged() {
+    let f = fixture();
+    fs::write(f.project.join("apart.ttl"), PLACED).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join("broken.ttl"),
+        "@prefix : <http://e/b#> .\n:a :b",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let rule = rules::PREFIX_UNUSED;
+    let at = format!("axiom:apart.ttl#{}", "0".repeat(64));
+    write_suppressions(
+        &f,
+        &[
+            (rule, "apart.ttl", Some("prefix:nothing")),
+            (rule, "apart.ttl", Some(at.as_str())),
+            (rule, "broken.ttl", Some("prefix:nothing")),
+            (rule, "broken.ttl", None),
+        ],
+    );
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        "[project]\nexclude = [\"apart.ttl\"]\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let expected = [
+        "Prefix `nothing`",
+        "An axiom",
+        "Prefix `nothing`",
+        "Whole file",
+    ];
+    assert_eq!(
+        places(&core),
+        expected.map(|place| (place.to_owned(), None))
+    );
+}
+
+/// The text of a locked file is mapped only when it is shown; until then nobody knows whether parts of it do not read.
+#[test]
+fn a_locked_file_not_mapped_yet_is_not_judged() {
+    let f = fixture();
+    let broken = format!("{PLACED}\n@prefix late: <http://e/late#> .\nlate:a late:b ;;; [ .\n");
+    fs::write(f.project.join("locked.ttl"), broken).unwrap_or_else(|e| panic!("{e}"));
+    let rule = rules::PREFIX_UNUSED;
+    let at = format!("axiom:locked.ttl#{}", "0".repeat(64));
+    write_suppressions(
+        &f,
+        &[
+            (rule, "locked.ttl", Some("entity:http://e/late#a")),
+            (rule, "locked.ttl", Some(at.as_str())),
+        ],
+    );
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        "[project]\nlocked = [\"locked.ttl\"]\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let stale: Vec<_> = suppressed(&core).into_iter().map(|of| of.stale).collect();
+    assert_eq!(stale, [None, None]);
 }
 
 #[test]
@@ -1857,14 +2689,17 @@ fn external_change_of_suppressions_rechecks() {
     )
     .expect("write");
     let deadline = Instant::now() + GUARD;
-    let mut all = false;
-    while !all && Instant::now() < deadline {
+    let mut hidden = false;
+    while !hidden && Instant::now() < deadline {
+        // One may still tell of what came before.
         if let Ok(Event::DiagnosticsChanged(e)) = events.recv_timeout(Duration::from_millis(100)) {
-            all = e.all;
+            hidden = e.all && find(&core, rules::PREFIX_UNUSED).is_none();
         }
     }
-    assert!(all, "DiagnosticsChanged with all");
-    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    assert!(
+        hidden,
+        "DiagnosticsChanged with all, and the problem is hidden"
+    );
 }
 
 #[test]
@@ -2114,7 +2949,7 @@ fn duplicate_statement_is_warned_at_the_second_and_can_be_turned_off() {
         .unwrap_or_else(|| panic!("no warning about the duplicate statement"));
     assert_eq!(duplicate.severity, Severity::Warning);
     assert_eq!(
-        duplicate.message.plain(|p| p.to_string()),
+        duplicate.message.english(),
         format!("This statement is the same as the one in line {first}")
     );
     assert_eq!(duplicate.location().and_then(|l| l.line), Some(second));
@@ -2123,7 +2958,7 @@ fn duplicate_statement_is_warned_at_the_second_and_can_be_turned_off() {
         .fixes
         .first()
         .unwrap_or_else(|| panic!("no quick fix"));
-    assert_eq!(fix.title.plain(|p| p.to_string()), "Go to First Statement");
+    assert_eq!(fix.title.english(), "Go to First Statement");
     match &fix.kind {
         QuickFixKind::Navigate { location } => assert_eq!(location.line, Some(first)),
         other => panic!("{other:?}"),
@@ -2161,11 +2996,7 @@ fn version_after_fix(iri: &str) -> String {
     let index = d
         .fixes
         .iter()
-        .position(|fix| {
-            fix.title
-                .plain(|p| p.to_string())
-                .starts_with("Set the version IRI")
-        })
+        .position(|fix| fix.title.english().starts_with("Set the version IRI"))
         .unwrap_or_else(|| panic!("missing IRI fix"));
     let preview = core
         .preview_quick_fix(&d.id, &d.fixes[index].key, None)
@@ -2218,7 +3049,7 @@ fn removing_unused_prefixes_keeps_obo_and_urn_bindings() {
     let index = d
         .fixes
         .iter()
-        .position(|fix| fix.title.plain(|p| p.to_string()).starts_with("Remove All"))
+        .position(|fix| fix.title.english().starts_with("Remove All"))
         .expect("bulk fix");
     let preview = core
         .preview_quick_fix(&d.id, &d.fixes[index].key, None)
@@ -2261,7 +3092,11 @@ fn duplicate_detail_distinguishes_fresh_blank_nodes() {
         &format!("{ONTOLOGY}\n:i :p [ a :A ] .\n:i :p [ a :A ] .\n"),
         2,
     );
-    let detail = d.detail.plain(|p| p.to_string());
+    let detail = d
+        .detail
+        .as_ref()
+        .map(api::Message::english)
+        .unwrap_or_default();
     assert!(
         !detail.contains("one anonymous individual, not two"),
         "detail merges the two anonymous individuals: {detail}"
@@ -2332,22 +3167,20 @@ fn repeated_catalog_entries_on_one_line_have_distinct_ids() {
 
 #[test]
 fn duplicate_rule_help_allows_distinct_blank_nodes() {
-    let f = fixture();
-    let (core, _) = open(&f.project);
-    let rule = core
-        .diagnostic_rules()
-        .expect("rules")
+    let rule = api::rule_catalog()
         .into_iter()
+        .flat_map(|group| group.rules)
         .find(|r| r.id == rules::SYNTAX_DUPLICATE_STATEMENT)
         .expect("rule");
     assert!(
         !rule
             .description
+            .english()
             .contains("one anonymous individual, not two"),
         "rule help merges fresh blank nodes: {}",
         rule.description
     );
-    assert!(rule.description.contains("fresh one in each"));
+    assert!(rule.description.english().contains("fresh one in each"));
 }
 
 #[test]
@@ -2447,7 +3280,7 @@ fn unsuppress_preserves_other_rules_after_external_reordering() {
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].rule, rules::PREFIX_UNUSED);
     fs::write(&path, format!("{b}{a}")).expect("reorder");
-    let result = core.unsuppress(&shown[0]);
+    change(&core, Vec::new(), &shown[..1]);
     let remaining = core.suppressions().expect("reread");
     assert!(
         remaining
@@ -2456,9 +3289,7 @@ fn unsuppress_preserves_other_rules_after_external_reordering() {
         "unsuppress removed the other rule: {:?}",
         remaining.iter().map(|s| &s.rule).collect::<Vec<_>>()
     );
-    if result.is_ok() {
-        assert_eq!(remaining.len(), 1);
-    }
+    assert_eq!(remaining.len(), 1);
 }
 
 #[test]
@@ -2467,7 +3298,7 @@ fn functional_annotation_counts_distinct_values() {
     imported_labels(&f);
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
-    let message = d.message.plain(|p| p.to_string());
+    let message = d.message.english();
     assert_eq!(d.locations.len(), 3);
     assert!(
         message.contains("2 values"),
@@ -2498,7 +3329,7 @@ fn keeping_a_label_preserves_matching_imported_assertions() {
     let keep = d
         .fixes
         .iter()
-        .position(|fix| fix.title.plain(|p| p.to_string()) == "Keep “A”")
+        .position(|fix| fix.title.english() == "Keep “A”")
         .expect("keep A");
     let ids: Vec<_> = d
         .locations
@@ -2546,7 +3377,7 @@ fn three_labels() -> (Fixture, Core, Diagnostic) {
 fn fix_titled<'a>(d: &'a Diagnostic, title: &str) -> &'a api::QuickFix {
     d.fixes
         .iter()
-        .find(|fix| fix.title.plain(|p| p.to_string()) == title)
+        .find(|fix| fix.title.english() == title)
         .unwrap_or_else(|| panic!("no {title}: {:?}", d.fixes))
 }
 
@@ -2582,7 +3413,7 @@ fn keep_does_not_change_value_after_an_intervening_removal() {
         label_axiom(&core, &d, "C"),
     );
     core.execute(TransactionDto {
-        label: "Remove A".into(),
+        label: api::foreign("Remove A"),
         expected: revision(&core),
         commands: vec![CommandDto::RemoveComponent { id: a.into() }],
     })
@@ -2630,16 +3461,16 @@ fn a_fix_does_not_remove_a_component_that_changed_after_its_preview() {
     core.edit_field(FieldEditDto {
         target: FieldTarget::Row {
             id: a.into(),
-            path: Vec::new(),
+            annotation: None,
             subject: None,
         },
         value: FieldValueDto::Annotation {
-            property: "rdfs:label".to_owned(),
+            property: Some("rdfs:label".to_owned()),
             // Sorted where it was.
-            value: "AA".to_owned(),
-            value_type: ValueTypeDto::Language {
+            value: Some("AA".to_owned()),
+            value_type: Some(ValueTypeDto::Language {
                 tag: "en".to_owned(),
-            },
+            }),
         },
         expected: revision(&core),
     })
@@ -2666,7 +3497,7 @@ fn a_change_elsewhere_between_planning_and_the_writer_lets_the_fix_apply() {
         let applying = scope.spawn(|| core.apply_quick_fix(&d.id, &keep.key, None, &preview.key));
         assert!(hold.reached(GUARD));
         core.execute(TransactionDto {
-            label: "Prefix x".into(),
+            label: api::foreign("Prefix x"),
             expected: revision(&core),
             commands: vec![CommandDto::SetPrefix {
                 doc: doc.into(),
@@ -2685,6 +3516,47 @@ fn a_change_elsewhere_between_planning_and_the_writer_lets_the_fix_apply() {
         find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).map(|d| d.id),
         None
     );
+}
+
+#[test]
+fn a_fix_of_a_file_never_reaches_a_project_opened_meanwhile() {
+    let (f, other) = (fixture(), fixture());
+    fs::write(f.project.join("again.ttl"), ONTOLOGY).expect("write");
+    let (core, _) = open(&f.project);
+    let (d, fix) = check(&core)
+        .into_iter()
+        .find_map(|d| {
+            let fix = d
+                .fixes
+                .iter()
+                .find(|fix| fix.title.id.starts_with("fix-exclude"))?
+                .clone();
+            Some((d, fix))
+        })
+        .expect("a fix that excludes a file");
+    let preview = core
+        .preview_quick_fix(&d.id, &fix.key, None)
+        .expect("preview");
+    let hold = tasks::pause::hold("quick_fix.planned");
+    let refused = std::thread::scope(|scope| {
+        let applying = scope.spawn(|| core.apply_quick_fix(&d.id, &fix.key, None, &preview.key));
+        assert!(hold.reached(GUARD));
+        core.close_project(&api::CloseOptions {
+            discard_unsaved: true,
+        })
+        .expect("close");
+        core.open_project(&other.project, &OpenOptions::default())
+            .expect("open");
+        hold.release();
+        applying.join().expect("thread")
+    });
+    assert_eq!(
+        refused.map_err(|e| e.message().id.to_string()).err(),
+        Some("error-other-project".to_owned())
+    );
+    for project in [&f.project, &other.project] {
+        assert!(!project.join(".noesis/settings.toml").exists());
+    }
 }
 
 #[test]
@@ -2724,7 +3596,7 @@ fn a_change_between_planning_and_the_writer_is_not_taken_as_previewed() {
         assert!(hold.reached(GUARD));
         // C goes while the fix, planned to remove A and C, is on its way to the writer.
         core.execute(TransactionDto {
-            label: "Remove C".into(),
+            label: api::foreign("Remove C"),
             expected: revision(&core),
             commands: vec![CommandDto::RemoveComponent { id: c.into() }],
         })
@@ -2816,7 +3688,7 @@ fn a_header_conflict_of_both_iris_points_at_the_ontology() {
     let doc = doc_of(&core);
     let expected = revision(&core);
     let set = |s: &str| TransactionDto {
-        label: "Header".into(),
+        label: api::foreign("Header"),
         expected,
         commands: vec![
             CommandDto::SetOntologyIri {
@@ -2850,8 +3722,7 @@ fn residual_object_location_skips_a_literal_in_the_same_statement() {
     let d = check(&core)
         .into_iter()
         .find(|d| {
-            d.rule == rules::OWL_UNDECLARED_ENTITY
-                && d.message.plain(|p| p.to_string()).contains("#Missing")
+            d.rule == rules::OWL_UNDECLARED_ENTITY && d.message.english().contains("#Missing")
         })
         .expect("missing");
     let range = d.locations[0].range.clone().expect("range");
@@ -2871,7 +3742,7 @@ fn version_conflict_points_at_the_version_iri() {
     let doc = doc_of(&core);
     let expected = revision(&core);
     let set = |s: &str| TransactionDto {
-        label: "Version".into(),
+        label: api::foreign("Version"),
         expected,
         commands: vec![CommandDto::SetVersionIri {
             doc: doc.into(),
@@ -2918,7 +3789,7 @@ fn unknown_revision_keeps_the_command_document() {
         .id();
     let err = core
         .execute(TransactionDto {
-            label: "Prefix".into(),
+            label: api::foreign("Prefix"),
             expected: RevisionDto(revision(&core).0 + 100),
             commands: vec![CommandDto::SetPrefix {
                 doc: target.into(),
@@ -2965,4 +3836,85 @@ fn each_second_mapping_of_an_iri_is_a_problem_of_its_own() {
         core.preview_quick_fix(&problem.id, &fix.key, None)
             .unwrap_or_else(|e| panic!("{e}"));
     }
+}
+
+/// What stands in the settings of this computer in vain can be removed there, though it cannot be set there.
+#[test]
+fn an_option_that_does_not_belong_in_a_file_of_the_project_can_be_removed_from_it() {
+    let f = fixture();
+    let (shared, local) = (
+        f.project.join(".noesis/settings.toml"),
+        f.project.join(".noesis/settings.local.toml"),
+    );
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &local,
+        "version = 1\n[project]\nname = \"P\"\nexclude = [\"b.ttl\"]\n[[language.target]]\nfile = \"a.ttl\"\nontology = \"EL\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let of_local = |key: &str, value| SettingChangeDto {
+        layer: SettingLayer::ProjectLocal,
+        key: key.to_owned(),
+        entry: None,
+        value,
+    };
+    let set = of_local(
+        "project.exclude",
+        Some(SettingValueDto::List(vec!["b.ttl".to_owned()])),
+    );
+    let refused = core.change_settings(Some(&f.project), vec![set], &[]);
+    assert!(refused.is_err(), "{refused:?}");
+    let keys = ["project.name", "project.exclude", "language.target"];
+    let left = || {
+        let state = core.settings_state();
+        let of_them = |option: &&api::SettingStateDto| keys.contains(&option.key.as_str());
+        let found = state.options.iter().filter(of_them);
+        found.map(|option| option.problems.len()).sum::<usize>()
+    };
+    assert_eq!(left(), 3);
+    let removals = keys.map(|key| of_local(key, None)).to_vec();
+    assert!(change(&core, removals, &[]).effect);
+    assert_eq!(left(), 0);
+    assert!(!shared.exists());
+}
+
+/// The targets of a file outside the project folder cannot be set, only removed, and are told apart.
+#[test]
+fn targets_outside_the_project_can_only_be_removed() {
+    let f = fixture();
+    let far = f.project.with_file_name("far.ttl").to_string();
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        format!(
+            "[[language.target]]\nfile = \"a.ttl\"\nontology = \"EL\"\n\n[[language.target]]\nfile = '{far}'\nontology = 5\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let entries = || {
+        let state = core.settings_state();
+        let found = state
+            .options
+            .into_iter()
+            .find(|o| o.key == "language.target");
+        let entries = found.map(|option| option.entries).unwrap_or_default();
+        let told = entries.into_iter().map(|entry| (entry.name, entry.outside));
+        told.collect::<Vec<_>>()
+    };
+    let key = far.replace('\\', "/");
+    assert_eq!(
+        entries(),
+        [("a.ttl".to_owned(), false), (key.clone(), true)]
+    );
+    let to = SettingValueDto::Targets {
+        ontology: Some(vec!["QL".to_owned()]),
+        closure: None,
+    };
+    let set = vec![entry("language.target", &key, Some(to))];
+    let refused = core.change_settings(Some(&f.project), set, &[]);
+    assert!(refused.is_err(), "{refused:?}");
+    change(&core, vec![entry("language.target", &key, None)], &[]);
+    assert_eq!(entries(), [("a.ttl".to_owned(), false)]);
 }

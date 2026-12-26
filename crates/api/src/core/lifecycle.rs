@@ -98,7 +98,7 @@ impl Core {
             .take();
         let docs: BTreeSet<DocId> = state.documents.iter().map(|info| info.id).collect();
         self.inner.mapping.forget(&docs);
-        let label = format!("Close {}", self.display_name(&state));
+        let label = msg!("undo-close-project", name = text(self.display_name(&state)));
         let revision = self.request(|reply| Request::Remove {
             docs,
             label,
@@ -145,7 +145,7 @@ impl Core {
                 let docs = documents.iter().map(|info| info.id).collect();
                 self.request(|reply| Request::Remove {
                     docs,
-                    label: format!("Close {}", self.display_name(&state)),
+                    label: msg!("undo-close-project", name = text(self.display_name(&state))),
                     new_history: false,
                     reply,
                 })?;
@@ -174,6 +174,7 @@ impl Core {
         // The settings were read before loading; what changed since, while no project could hear it, counts now,
         // once the source texts are on their way like after any other opening.
         self.refresh_settings(true);
+        self.refresh_suppressions(&state);
         // The answer is of this opening alone, whatever opened since.
         let snapshot = self.inner.snapshots.latest();
         let current = snapshot
@@ -194,7 +195,7 @@ impl Core {
         &self,
         target: &Utf8Path,
         options: &OpenOptions,
-        title: String,
+        title: Message,
         group: &tasks::TaskGroup,
     ) -> Result<(ProjectState, Vec<DocumentRecord>, Revision, Vec<Pending>), ApiError> {
         let settings = project::settings_of(self.inner.user_settings.layer(), target);
@@ -209,7 +210,7 @@ impl Core {
         );
         // The last place to cancel: once the writer has the documents, the project is open.
         group.checkpoint().map_err(|_| ApiError::Cancelled)?;
-        group.step("Add Loaded Ontologies to the Model");
+        group.step(msg!("task-add-loaded"));
         let (documents, revision, pending) = self.request(|reply| Request::Load {
             documents: loaded.documents,
             current,
@@ -284,12 +285,7 @@ impl Core {
                 && let Ok(state) = core.project()
             {
                 core.refresh_settings(true);
-                if state
-                    .settings_file(settings::SUPPRESSIONS)
-                    .is_some_and(|file| changes.noted.contains(&file))
-                {
-                    core.diagnostics_reset();
-                }
+                core.refresh_suppressions(&state);
             }
             if changes.paths.is_empty() {
                 return;

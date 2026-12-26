@@ -1,12 +1,15 @@
-// Window-local notifications remain in history after their popup closes.
+// Window-local notifications remain in history after their popup closes; they hold messages, so they follow a change of
+// the language.
 // Info popups expire unless held; the first action is displayed as the quick fix unless it is secondary.
 
+import type { Message } from "../api/bindings";
+import { sameMessage } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 
 type NotificationKind = "error" | "warning" | "info";
 
 export interface NotificationAction {
-  label: string;
+  label: Message;
   run: () => void;
   /** Not a fix (Copy): never shown as the quick fix. */
   secondary?: boolean;
@@ -15,7 +18,7 @@ export interface NotificationAction {
 export interface Notification {
   id: number;
   kind: NotificationKind;
-  text: string;
+  text: Message;
   /** When it came last, in milliseconds since 1970. */
   time: number;
   /** The quick fix first. */
@@ -52,9 +55,9 @@ export class Notifications {
   }
 
   /** Adds a notification; the same text and kind as the newest shown one counts up instead. */
-  add(kind: NotificationKind, text: string, actions: NotificationAction[] = []): Notification {
+  add(kind: NotificationKind, text: Message, actions: NotificationAction[] = []): Notification {
     const newest = this.list[0];
-    if (newest && newest.shown && newest.kind === kind && newest.text === text) {
+    if (newest && newest.shown && newest.kind === kind && sameMessage(newest.text, text)) {
       newest.count++;
       newest.time = Date.now();
       newest.actions = actions;

@@ -96,7 +96,7 @@ fn move_to_turtle(open: &Open, name: &str) -> Result<api::dto::AppliedDto, ApiEr
 
 fn move_all_to_turtle(open: &Open, names: &[&str]) -> Result<api::dto::AppliedDto, ApiError> {
     open.core.execute(TransactionDto {
-        label: "Move".to_owned(),
+        label: api::foreign("Move"),
         commands: vec![CommandDto::MoveComponents {
             ids: names.iter().map(|name| axiom(open, name)).collect(),
             to: DocIdDto::from(doc(open, "t.ttl")),

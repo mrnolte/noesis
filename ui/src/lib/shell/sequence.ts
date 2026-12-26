@@ -75,16 +75,16 @@ export async function projectSequence({ ws, layout, theme }: SequenceContext) {
     await shoot("problems");
     layout.hide("problems");
   } else await shoot("metrics");
-  click('[aria-label="Main Menu"]');
+  click('[data-menu-button="main"]');
   await shoot("main-menu");
   escape();
-  click('[aria-label="Entities Options"]');
+  click('[data-menu-button="entities"]');
   await shoot("tool-menu");
   escape();
   const rename = ws.dialog.replace({ type: "renameProject" });
   await shoot("rename-project");
   ws.dialog.close(rename);
-  dragTo('[aria-label^="Project ("]', window.innerWidth - 120, 160);
+  dragTo('[data-tool-button="project"]', window.innerWidth - 120, 160);
   await shoot("drag-tool");
   escape();
   // The tab bar: more tabs than fit, the list of the hidden ones, the gap while a tab is dragged
@@ -94,7 +94,7 @@ export async function projectSequence({ ws, layout, theme }: SequenceContext) {
   ws.active = ws.editors.group(ws.editors.focused)?.tabs[2] ?? null;
   await sleep(800);
   await shoot("tab-overflow");
-  click('[title="Hidden Tabs"]');
+  click('[data-menu-button="hidden-tabs"]');
   await shoot("tab-hidden-list");
   document.querySelector(".back")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   const strip = document.querySelector(".tstrip")?.getBoundingClientRect();

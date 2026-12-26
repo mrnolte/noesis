@@ -25,6 +25,7 @@ pub mod names;
 pub mod owlapi;
 pub mod prefixes;
 pub mod rdf;
+pub mod reading;
 pub mod revision;
 pub mod serialize;
 pub mod snapshot;

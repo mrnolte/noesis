@@ -5,7 +5,8 @@ use commands::{ConflictCause, Rejection, Touch, ViolationKind};
 use model::{DocId, Snapshot};
 use syntax::Sources;
 
-use super::{Diagnostic, QuickFix, QuickFixKind, RichText, Severity, locate::Locator, rules};
+use super::{Diagnostic, QuickFix, QuickFixKind, Severity, locate::Locator, rules};
+use crate::message::{Message, msg};
 
 /// Where `t` is. A changed header does not say which field changed: it is the one the rejected `commands` set, the
 /// ontology as a whole if they set both or none.
@@ -87,8 +88,8 @@ pub(crate) fn diagnostics(
             .current_ontology()
             .or_else(|| snapshot.documents().next().map(|d| d.id()))
     };
-    let make = |rule, targets: Vec<Target>, detail: String| {
-        let key = format!("{targets:?}|{detail}");
+    let make = |rule, targets: Vec<Target>, detail: Message| {
+        let key = format!("{targets:?}|{}", detail.key());
         let mut locations = distinct(targets.iter().map(|t| locator.locate(t)).collect());
         if locations.is_empty() {
             if let Some(doc) = fallback() {
@@ -101,17 +102,17 @@ pub(crate) fn diagnostics(
             rule,
             Severity::Error,
             locations[0].clone(),
-            RichText::new().text(match rule {
-                rules::COMMAND_READ_ONLY => "The command changes read-only documents",
-                rules::COMMAND_CONFLICT => "The command conflicts with newer changes",
-                _ => "The command was rejected",
-            }),
-            RichText::new().code(detail),
+            match rule {
+                rules::COMMAND_READ_ONLY => msg!("problem-command-read-only"),
+                rules::COMMAND_CONFLICT => msg!("problem-command-conflict"),
+                _ => msg!("problem-command-invalid"),
+            },
+            Some(detail),
         );
         d.id = format!("{:016x}", analysis::FindingId::of(rule, &key).0);
         d.locations = locations;
         d.fixes.push(QuickFix::new(
-            RichText::new().text("Go to Command Target"),
+            msg!("fix-go-to-command-target"),
             QuickFixKind::Navigate {
                 location: d.locations[0].clone(),
             },
@@ -130,14 +131,18 @@ pub(crate) fn diagnostics(
                     violation(&v.kind)
                         .map(|target| vec![target])
                         .unwrap_or_else(|| commands.get(v.command).cloned().unwrap_or_default()),
-                    format!("Command {}: {:?}: {}", v.command, v.kind, v.kind),
+                    msg!(
+                        "detail-command",
+                        command = text(v.command.to_string()),
+                        why = message(crate::refusal::violation(&v.kind))
+                    ),
                 )
             })
             .collect(),
         Rejection::ReadOnly(read_only) => vec![make(
             rules::COMMAND_READ_ONLY,
             docs(read_only.iter().map(|d| d.doc).collect()),
-            rejection.to_string(),
+            crate::refusal::rejection(rejection),
         )],
         Rejection::Conflict { cause, .. } => vec![make(
             rules::COMMAND_CONFLICT,
@@ -147,17 +152,17 @@ pub(crate) fn diagnostics(
                 }
                 ConflictCause::HistoryExpired => asked(),
             },
-            cause.to_string(),
+            crate::refusal::conflict(cause),
         )],
         Rejection::UnknownRevision { .. } => vec![make(
             rules::COMMAND_CONFLICT,
             asked(),
-            rejection.to_string(),
+            crate::refusal::rejection(rejection),
         )],
         Rejection::SourcePending(doc) => vec![make(
             rules::COMMAND_INVALID,
             docs(vec![*doc]),
-            rejection.to_string(),
+            crate::refusal::rejection(rejection),
         )],
     }
 }

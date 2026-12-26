@@ -78,7 +78,7 @@ fn text_of(writer: &Writer, doc: DocId) -> String {
 
 fn apply(writer: &mut Writer, label: &str, commands: Vec<Command>) -> Result<(), String> {
     let tx = Transaction {
-        label: label.to_owned(),
+        label: label.into(),
         commands,
         expected: writer.revision(),
     };

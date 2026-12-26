@@ -6,10 +6,16 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { type Component, type ComponentType, mount, type MountOptions, type SvelteComponent, tick, unmount } from "svelte";
 import { expect, vi } from "vitest";
 import type { ProjectWindow } from "../lib/actions/context";
+import { app } from "../lib/actions/platform.svelte";
 import { windowKeydown } from "../lib/actions/registry";
-import type { CoreEventKind, UiSettingsDto } from "../lib/api/bindings";
+import type { CoreEventKind, Message, UiSettingsDto } from "../lib/api/bindings";
+import { website } from "../lib/docs";
+import { worded } from "../lib/i18n/i18n.svelte";
 import { uiSettings } from "../lib/settings.svelte";
 import type { Workspace } from "../lib/shell/workspace.svelte";
+
+// As before it is published, whatever this build links to; a test of the links says otherwise.
+website.address = null;
 
 type Mounted = Record<string, unknown>;
 
@@ -77,8 +83,8 @@ export async function unmountTest(component: Mounted): Promise<void> {
 
 /**
  * After each test (`afterEach(cleanUp)`): unmounts what `mountTest` mounted, runs `afterUnmount` (e.g. stopping a
- * workspace), lets pending callbacks of the components run out, removes the Tauri mocks, forgets the user's settings
- * and empties the page.
+ * workspace), lets pending callbacks of the components run out, removes the Tauri mocks, forgets the user's settings,
+ * that it was a development build and the website, and empties the page.
  */
 export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = {}): Promise<void> {
   for (const component of [...mounted]) await unmount(component);
@@ -88,6 +94,8 @@ export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = 
   await new Promise((resolve) => setTimeout(resolve, 10));
   clearMocks();
   uiSettings.current = null;
+  app.info = { ...app.info, developer: false };
+  website.address = null;
   document.body.innerHTML = "";
 }
 
@@ -112,6 +120,8 @@ export async function emitCore<K extends CoreEventKind["type"]>(type: K, payload
 export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDto {
   return {
     theme: "System",
+    language: "English",
+    animations: true,
     externalDrop: null,
     autoSave: { onFocusLoss: true, afterIdle: null },
     offline: false,
@@ -130,4 +140,9 @@ export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDt
 /** A text of `length` characters: the text before changes a test makes, where only its length matters. */
 export function textOf(length: number): Text {
   return Text.of(["x".repeat(length)]);
+}
+
+/** What the status bar of `ws` says, in English; empty without a notice. */
+export function noticeText(ws: { notice: { text: Message } | null } | null): string {
+  return ws?.notice ? worded(ws.notice.text, "en") : "";
 }

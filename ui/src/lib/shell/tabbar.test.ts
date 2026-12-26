@@ -10,7 +10,7 @@ import { copyPath, TAB_MENU, barContext } from "../actions/tab";
 import { grow, hiddenTabs, motion, overflowMenu, revealScroll, tabsToClose, toggleCorners, type BarTab } from "./tabbar";
 import TabBar from "./TabBar.svelte";
 import { PREVIEW, Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest, projectShell, stubClipboard } from "../../test/helpers";
+import { cleanUp, mountTest, noticeText, projectShell, stubClipboard } from "../../test/helpers";
 
 const restore: (() => void)[] = [];
 
@@ -39,7 +39,7 @@ function project(docs: number[]): ProjectInfo {
   return {
     revision: 1,
     root: "/p",
-    documents: docs.map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`, "/p"), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: docs.map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`, "/p"), key: `o${id}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } })),
     current: docs[0] ?? null,
     name: "p",
     has_settings: true,
@@ -580,6 +580,24 @@ describe("tab bar", () => {
     expect(ws.editors.groupOf("doc:0")?.id).toBe("g1");
   });
 
+  // Without a `contextmenu` event: not every system sends one for the key.
+  it.each([
+    ["F10", true],
+    ["ContextMenu", false],
+  ])("the_menu_of_a_tab_opens_with_the_key_%s_and_takes_the_focus", async (key, shiftKey) => {
+    const ws = workspace(3);
+    const tab = bar(ws).querySelector<HTMLElement>('[data-tab="doc:0"] [role="tab"]')!;
+    tab.focus();
+    const event = new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true });
+    tab.dispatchEvent(event);
+    await vi.waitFor(() => expect(document.querySelector(".menu-pop")?.contains(document.activeElement)).toBe(true));
+    // Else the system sends `contextmenu` as well.
+    expect(event.defaultPrevented).toBe(true);
+    // The menu of the tab with the focus, not of the active one.
+    menuItem("Close Tabs to the Right").click();
+    expect(ws.tabs.map(({ id }) => id)).toEqual(["doc:0"]);
+  });
+
   it("move_to_opposite_group_only_with_two_groups", () => {
     mockIPC(() => null);
     const ws = workspace(3);
@@ -665,7 +683,7 @@ describe("tab bar", () => {
     iri = null;
     await ws.copyIri("doc:0");
     expect(copied.length).toBe(3);
-    expect(ws.notice?.text).toBe("No Ontology IRI");
+    expect(noticeText(ws)).toBe("No Ontology IRI");
   });
 
   it("a_refused_copy_is_reported", async () => {

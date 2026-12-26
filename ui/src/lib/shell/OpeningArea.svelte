@@ -4,6 +4,7 @@
   import ProgressBar from "./ProgressBar.svelte";
   import TabButton from "./TabButton.svelte";
   import type { TabKind, Workspace } from "./workspace.svelte";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let { ws, name, oncancel }: { ws: Workspace; name: string; oncancel: () => void } = $props();
 
@@ -26,7 +27,7 @@
 <div class="area">
   <div class="island">
     {#if tabs.length > 0 && !ws.restoringFocus}
-      <div class="otabs" role="tablist" aria-label="Tabs">
+      <div class="otabs" role="tablist" aria-label={t("menu-tabs")}>
         {#each tabs as tab, i (i)}
           <div class="otab"><TabButton {tab} active={ws.restoring[i]?.active ?? i === 0} first={i === 0} pinned={false} onactivate={() => {}} onclose={() => {}} onunpin={() => {}} /></div>
         {/each}
@@ -34,10 +35,10 @@
     {/if}
     <Skeleton shape="entity" delay={0} />
     <div class="card" role="status">
-      <p>Opening {name}…</p>
-      <div class="bar"><ProgressBar value={progress} label="Opening {name}" /></div>
-      {#if task?.step}<p class="step">{task.step}</p>{/if}
-      <button type="button" class="btn" onclick={oncancel}>Cancel</button>
+      <p>{t("opening-dots", { name })}</p>
+      <div class="bar"><ProgressBar value={progress} label={t("opening", { name })} /></div>
+      {#if task?.step}<p class="step">{worded(task.step)}</p>{/if}
+      <button type="button" class="btn" onclick={oncancel}>{t("button-cancel")}</button>
     </div>
   </div>
 </div>

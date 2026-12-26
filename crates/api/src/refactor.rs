@@ -1,21 +1,25 @@
 //! Plans entity creation, declaration, deletion, hierarchy changes and moves between ontologies.
 //! Previews report blockers and warnings; execution replans against the current snapshot and produces one transaction.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use commands::{Command, Transaction, ViolationKind};
 use model::annotation::{self as ann, ValueType};
 use model::hierarchy::{declaration, sub_entity_of};
 use model::names::{is_acronym, words};
-use model::vocab::RDFS_LABEL;
-use model::wellformed::{Malformed, is_absolute_iri};
+use model::vocab::{DCTERMS_CREATED, DCTERMS_CREATOR, RDFS_LABEL};
+use model::wellformed::{Malformed, is_absolute_iri, is_full_iri};
 use model::{AxiomId, Comp, DocId, Document, EntityKind, Snapshot, component_iris, tokens};
 use serde::{Deserialize, Serialize};
+use settings::{Choice, Collision};
 use specta::Type;
 use syntax::Sources;
 
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
+use crate::message::{Message, kind_case, msg};
+use crate::new_entity::{NoNumber, Numbering};
 use crate::project::ProjectState;
 use crate::view::{EntityKindDto, Imports, TokenDto, document_name, token_dtos};
 
@@ -28,7 +32,7 @@ pub struct Check {
     /// Whether it blocks.
     pub blocker: bool,
     /// What is wrong, in one sentence.
-    pub message: String,
+    pub message: Message,
 }
 
 /// What kind of finding a [`Check`] is.
@@ -73,19 +77,19 @@ pub enum CheckCode {
 }
 
 impl Check {
-    pub(crate) fn blocker(code: CheckCode, message: impl Into<String>) -> Check {
+    pub(crate) fn blocker(code: CheckCode, message: Message) -> Check {
         Check {
             code,
             blocker: true,
-            message: message.into(),
+            message,
         }
     }
 
-    pub(crate) fn warning(code: CheckCode, message: impl Into<String>) -> Check {
+    pub(crate) fn warning(code: CheckCode, message: Message) -> Check {
         Check {
             code,
             blocker: false,
-            message: message.into(),
+            message,
         }
     }
 }
@@ -102,9 +106,12 @@ pub struct NewEntityDto {
     pub iri: Option<String>,
     /// The entity it goes below, from the context the dialog was opened in (same kind).
     pub parent: Option<String>,
-    /// The ontology it goes to; `None` for the current one.
+    /// The ontology it goes to; `None` for the one the settings name for the kind, else the current one.
     #[serde(default)]
     pub doc: Option<DocIdDto>,
+    /// When it is made, as the preview gave it; `None` for now.
+    #[serde(default)]
+    pub created: Option<String>,
 }
 
 /// What a new entity would be.
@@ -112,7 +119,7 @@ pub struct NewEntityDto {
 pub struct NewEntityPreview {
     /// The revision it was planned on.
     pub revision: RevisionDto,
-    /// The ontology it goes to: the chosen one, else the current one.
+    /// The ontology it goes to: the chosen one, else that of the settings for the kind, else the current one.
     pub doc: Option<DocIdDto>,
     /// The IRI the settings make of the name, if they make one.
     pub generated: Option<String>,
@@ -123,6 +130,8 @@ pub struct NewEntityPreview {
     pub iri: Option<String>,
     /// The components it would add, as the rows show them.
     pub axioms: Vec<Vec<TokenDto>>,
+    /// When it is made, if that is added: goes along with the request to make it, so that what was shown is written.
+    pub created: Option<String>,
     /// What blocks it or should be known.
     pub checks: Vec<Check>,
     /// What the preview shows, as a key: [`Core::new_entity`](crate::Core::new_entity) makes the entity only while
@@ -139,15 +148,31 @@ pub struct NewEntityApplied {
     pub iri: String,
 }
 
-pub use settings::{LabelCase, Separator};
+pub use settings::{LabelCase, NameCase, Separator};
 
 /// Naming and display rules from the project settings `[new_entities]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewEntityRules {
     /// Whether the name becomes an `rdfs:label`.
     pub label: bool,
+    /// The language of the label; `None` for the first content language of the project.
+    pub label_language: Option<String>,
+    /// Whether `dcterms:creator` is added.
+    pub creator: bool,
+    /// The IRI of the user, who is the creator.
+    pub creator_iri: Option<String>,
+    /// Whether `dcterms:created` is added.
+    pub created: bool,
     /// How the words join in the fragment.
     pub separator: Separator,
+    /// How new entities are numbered; `None` if their IRIs come from their names.
+    pub numbering: Option<Numbering>,
+    /// How names begin in the fragment, by the name of the kind.
+    pub name_case: Vec<(String, String)>,
+    /// The ontologies entities go to, by the name of the kind; the ontology by a key as in `namespaces`.
+    pub targets: Vec<(String, String)>,
+    /// What to do when the IRI is taken.
+    pub collision: Collision,
     /// How the label is written.
     pub label_case: LabelCase,
     /// Whether the dialog shows IRIs as prefixed names where it can.
@@ -170,17 +195,48 @@ impl NewEntityRules {
     /// The rules `settings` give.
     pub(crate) fn from_settings(settings: &settings::Settings) -> NewEntityRules {
         use settings::options::{
-            NEW_ENTITIES_IRI_DISPLAY, NEW_ENTITIES_LABEL_CASE, NEW_ENTITIES_NAMESPACE,
-            NEW_ENTITIES_NAMESPACES, NEW_ENTITIES_SEPARATOR,
+            NEW_ENTITIES_COLLISION, NEW_ENTITIES_CREATED, NEW_ENTITIES_CREATOR,
+            NEW_ENTITIES_CREATOR_IRI, NEW_ENTITIES_IRI_DISPLAY, NEW_ENTITIES_LABEL,
+            NEW_ENTITIES_LABEL_CASE, NEW_ENTITIES_LABEL_LANGUAGE, NEW_ENTITIES_NAME_CASE,
+            NEW_ENTITIES_NAMESPACE, NEW_ENTITIES_NAMESPACES, NEW_ENTITIES_SEPARATOR,
+            NEW_ENTITIES_TARGETS,
         };
         NewEntityRules {
             separator: settings.get(&NEW_ENTITIES_SEPARATOR),
+            numbering: Numbering::from_settings(settings),
+            name_case: settings.get(&NEW_ENTITIES_NAME_CASE),
+            targets: settings.get(&NEW_ENTITIES_TARGETS),
+            collision: settings.get(&NEW_ENTITIES_COLLISION),
             label_case: settings.get(&NEW_ENTITIES_LABEL_CASE),
             prefixed: settings.get(&NEW_ENTITIES_IRI_DISPLAY) == settings::IriDisplay::Prefixed,
             namespace: settings.get(&NEW_ENTITIES_NAMESPACE),
             namespaces: settings.get(&NEW_ENTITIES_NAMESPACES),
-            label: true,
+            label: settings.get(&NEW_ENTITIES_LABEL),
+            // What does not fit counts in the files all the same; the settings report it, no entity gets it.
+            label_language: settings
+                .get(&NEW_ENTITIES_LABEL_LANGUAGE)
+                .filter(|tag| ann::is_language_tag(tag)),
+            creator: settings.get(&NEW_ENTITIES_CREATOR),
+            creator_iri: settings
+                .get(&NEW_ENTITIES_CREATOR_IRI)
+                .filter(|iri| is_absolute_iri(iri)),
+            created: settings.get(&NEW_ENTITIES_CREATED),
         }
+    }
+
+    /// How the name of an entity of `kind` begins in its fragment.
+    fn case_of(&self, kind: EntityKind) -> NameCase {
+        crate::new_entity::for_kind(&self.name_case, kind)
+            .and_then(NameCase::of_name)
+            .unwrap_or_else(|| default_case(kind))
+    }
+}
+
+/// How the name of an entity of `kind` begins in its fragment without a setting.
+pub fn default_case(kind: EntityKind) -> NameCase {
+    match kind {
+        EntityKind::Class => NameCase::Upper,
+        _ => NameCase::Lower,
     }
 }
 
@@ -199,20 +255,19 @@ fn with_first(word: &str, upper: bool) -> String {
     out
 }
 
-/// The IRI fragment of the name `name` for an entity of `kind` (scheme `name`): the first
-/// word with a capital for classes, else small (an acronym all small); every further word
-/// with a capital; the rest of each word as typed. Joined as `separator` says.
-pub fn fragment(kind: EntityKind, name: &str, separator: Separator) -> String {
+/// The IRI fragment of the name `name`: the first word begins as `case` says (small, an acronym is all small), every
+/// further word with a capital; the rest of each word as typed. Joined as `separator` says.
+pub fn fragment(case: NameCase, name: &str, separator: Separator) -> String {
     let parts: Vec<String> = words(name)
         .into_iter()
         .enumerate()
         .map(|(index, word)| {
-            if index > 0 || kind == EntityKind::Class {
-                with_first(word, true)
-            } else if is_acronym(word) {
-                word.to_lowercase()
-            } else {
-                with_first(word, false)
+            let case = if index > 0 { NameCase::Upper } else { case };
+            match case {
+                NameCase::Upper => with_first(word, true),
+                NameCase::Lower if is_acronym(word) => word.to_lowercase(),
+                NameCase::Lower => with_first(word, false),
+                NameCase::AsTyped => word.to_owned(),
             }
         })
         .collect();
@@ -258,41 +313,74 @@ fn shown_iri(iri: &str, document: &Document) -> String {
     }
 }
 
-/// The value of `namespace` that means the target ontology's own namespace.
-const ONTOLOGY: &str = "ontology";
+/// What a namespace in the settings means.
+enum NamespaceText<'a> {
+    /// `ontology`: the target ontology's own.
+    Ontology,
+    /// This one.
+    Iri(&'a str),
+    /// That of this prefix, given with or without `:`.
+    Prefix(&'a str),
+}
 
-/// Where the IRIs of new entities in `target` begin by the settings:
-/// the entry of `namespaces` for `target` if there is one, else `namespace`. `ontology` is the target's own namespace
-/// ([`namespace`]); a prefixed name (`SOMA:`) takes the prefix of the target, else of any loaded document. `Err` names
-/// a prefix nobody declares.
+impl NamespaceText<'_> {
+    fn of(text: &str) -> NamespaceText<'_> {
+        if text == "ontology" {
+            NamespaceText::Ontology
+        } else if is_full_iri(text) {
+            NamespaceText::Iri(text)
+        } else {
+            NamespaceText::Prefix(text.strip_suffix(':').unwrap_or(text))
+        }
+    }
+}
+
+/// Whether `text` can say in the settings where the IRIs of new entities begin, as far as its form goes: whether
+/// anybody declares its prefix shows with the documents.
+pub(crate) fn is_namespace_text(text: &str) -> bool {
+    match NamespaceText::of(text) {
+        NamespaceText::Ontology => true,
+        NamespaceText::Iri(iri) => is_absolute_iri(&format!("{iri}a")),
+        NamespaceText::Prefix(prefix) => model::prefixes::is_prefix_name(prefix),
+    }
+}
+
+/// Whether the settings mean `document` by `key`: its ontology IRI, file name or name without extension.
+fn is_named(document: &Document, key: &str) -> bool {
+    let file = document.path().file_name().unwrap_or_default();
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let mut ids = document.store().ontology_ids();
+    key == file || key == stem || ids.any(|(_, id)| id.iri.as_deref() == Some(key))
+}
+
+/// Where the IRIs of new entities in `target` begin by the settings: the entry of `namespaces` for `target` if there
+/// is one, else `namespace`. `ontology` is the target's own namespace ([`namespace`]); a prefix (`SOMA:`) is that of
+/// the target, else of any loaded document. `Err` names a prefix nobody declares.
 fn namespace_for(
     rules: &NewEntityRules,
     snapshot: &Snapshot,
     target: &Document,
-) -> Result<Option<String>, String> {
-    let file = target.path().file_name().unwrap_or_default();
-    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    let iri = target
-        .store()
-        .ontology_ids()
-        .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string));
+) -> Result<Option<String>, Message> {
     let value = rules
         .namespaces
         .iter()
-        .find(|(key, _)| key == file || key == stem || iri.as_deref() == Some(key.as_str()))
+        .find(|(key, _)| is_named(target, key))
         .map_or(rules.namespace.as_str(), |(_, value)| value.as_str());
-    if value == ONTOLOGY {
-        return Ok(namespace(target));
-    }
-    if value.contains("://") || value.starts_with("urn:") {
-        return Ok(Some(value.to_owned()));
-    }
-    let prefix = value.strip_suffix(':').unwrap_or(value);
+    let prefix = match NamespaceText::of(value) {
+        NamespaceText::Ontology => return Ok(namespace(target)),
+        NamespaceText::Iri(iri) => return Ok(Some(iri.to_owned())),
+        NamespaceText::Prefix(prefix) => prefix,
+    };
     std::iter::once(target)
         .chain(snapshot.documents().map(|d| &**d))
         .find_map(|d| d.prefixes().get(prefix).map(str::to_owned))
         .map(Some)
-        .ok_or_else(|| format!("The namespace {value} of the settings names no known prefix"))
+        .ok_or_else(|| {
+            msg!(
+                "check-settings-namespace",
+                namespace = text(value.to_owned())
+            )
+        })
 }
 
 /// Where the IRIs of new entities of `document` begin: its default prefix, else its ontology IRI with `#`.
@@ -325,19 +413,95 @@ fn declared_kinds(snapshot: &Snapshot, iri: &str) -> BTreeMap<String, (EntityKin
     found
 }
 
+/// `iri`, which is taken, with the smallest number from 2 that no loaded document mentions; after a digit it is set
+/// apart.
+fn with_free_number(snapshot: &Snapshot, iri: &str) -> String {
+    let apart = if iri.ends_with(char::is_numeric) {
+        "_"
+    } else {
+        ""
+    };
+    let mut number = 2_u64;
+    loop {
+        let numbered = format!("{iri}{apart}{number}");
+        let as_iri = model::iri(&numbered);
+        if !snapshot.documents().any(|d| d.store().mentions(&as_iri)) {
+            return numbered;
+        }
+        number += 1;
+    }
+}
+
 /// The components and checks of a new entity: the plan of [`preview_new_entity`] and [`plan_new_entity`].
 struct Planned {
     preview: NewEntityPreview,
     components: Vec<model::Component>,
 }
 
+/// Adds the declarations of the annotation properties `used` that neither `target` nor its imports closure declares
+/// to `components`: without them, some formats read the annotations back as something else. Tells where one is a
+/// property of another kind there.
+fn declare_used(
+    imports: &Imports<'_>,
+    snapshot: &Snapshot,
+    target: &Document,
+    used: &[&str],
+    components: &mut Vec<model::Component>,
+    checks: &mut Vec<Check>,
+) {
+    if used.is_empty() {
+        return;
+    }
+    let closure = imports.closure(target.id());
+    for property in used {
+        let iri = model::iri(property);
+        let mut kinds = BTreeMap::new();
+        for document in closure.iter().filter_map(|doc| snapshot.document(*doc)) {
+            for (kind, _) in document.store().declarations(&iri) {
+                kinds.entry(kind).or_insert_with(|| document_name(document));
+            }
+        }
+        let declares = declaration(EntityKind::AnnotationProperty, property);
+        if kinds.contains_key(&EntityKind::AnnotationProperty) || components.contains(&declares) {
+            continue;
+        }
+        components.push(declares);
+        for kind in [EntityKind::ObjectProperty, EntityKind::DataProperty] {
+            checks.extend(kinds.remove(&kind).map(|file| {
+                Check::warning(
+                    CheckCode::Punning,
+                    msg!(
+                        "check-punning",
+                        entity = text(tokens::short_name(property, target.prefixes())),
+                        file = text(file),
+                        kind = case(kind_case(kind))
+                    ),
+                )
+            }));
+        }
+    }
+}
+
+/// `named`: the label as it is, if it is not made from the name `request` gives the IRI.
 fn plan(
     state: &ProjectState,
     snapshot: &Snapshot,
+    sources: &Sources,
     request: &NewEntityDto,
+    named: Option<&str>,
     rules: &NewEntityRules,
 ) -> Result<Planned, ApiError> {
     let kind = EntityKind::from(request.kind);
+    let created = match &request.created {
+        Some(time) if !crate::new_entity::is_time(time) => {
+            return Err(ApiError::Invalid(msg!(
+                "error-no-time",
+                time = text(time.clone())
+            )));
+        }
+        Some(time) => time.clone(),
+        None => crate::new_entity::now(),
+    };
     let mut checks = Vec::new();
     let target = match request.doc {
         Some(doc) => Some(
@@ -345,9 +509,31 @@ fn plan(
                 .document(doc.into())
                 .ok_or(ApiError::UnknownDocument(doc.into()))?,
         ),
-        None => snapshot
-            .current_ontology()
-            .and_then(|doc| snapshot.document(doc)),
+        None => match crate::new_entity::for_kind(&rules.targets, kind) {
+            Some(name) => {
+                let mut found = snapshot.documents().filter(|d| is_named(d, name));
+                let only = found.next().filter(|_| found.next().is_none());
+                if only.is_none() {
+                    checks.push(Check::blocker(
+                        CheckCode::Settings,
+                        msg!("check-target-unclear", name = text(name.to_owned())),
+                    ));
+                }
+                only
+            }
+            None => {
+                let current = snapshot
+                    .current_ontology()
+                    .and_then(|doc| snapshot.document(doc));
+                if current.is_none() {
+                    checks.push(Check::blocker(
+                        CheckCode::NoCurrentOntology,
+                        msg!("check-no-current-ontology"),
+                    ));
+                }
+                current
+            }
+        },
     };
     let mut preview = NewEntityPreview {
         revision: snapshot.revision().into(),
@@ -356,14 +542,11 @@ fn plan(
         generated_shown: None,
         iri: None,
         axioms: Vec::new(),
+        created: rules.created.then(|| created.clone()),
         checks: Vec::new(),
         key: String::new(),
     };
     let Some(target) = target else {
-        checks.push(Check::blocker(
-            CheckCode::NoCurrentOntology,
-            "No current ontology; choose one in the status bar",
-        ));
         preview.checks = checks;
         return Ok(Planned {
             preview,
@@ -373,30 +556,8 @@ fn plan(
     if target.check_editable().is_err() {
         checks.push(Check::blocker(
             CheckCode::ReadOnly,
-            format!("{} is read-only", document_name(target)),
+            msg!("check-read-only", file = text(document_name(target))),
         ));
-    }
-    let name = request.name.trim();
-    let fragment = fragment(kind, name, rules.separator);
-    let namespace = match namespace_for(rules, snapshot, target) {
-        Ok(ns) => ns,
-        Err(message) => {
-            checks.push(Check::warning(CheckCode::Settings, message));
-            namespace(target)
-        }
-    };
-    let generated = namespace.as_deref().map(|ns| format!("{ns}{fragment}"));
-    if generated.is_none() && request.iri.is_none() {
-        checks.push(Check::blocker(
-            CheckCode::NoNamespace,
-            format!(
-                "{} has no IRI and no default prefix; give the full IRI",
-                document_name(target)
-            ),
-        ));
-    }
-    if name.is_empty() {
-        checks.push(Check::blocker(CheckCode::NameMissing, "Enter a name"));
     }
     let typed_text = request
         .iri
@@ -404,6 +565,70 @@ fn plan(
         .map(str::trim)
         .filter(|iri| !iri.is_empty());
     let typed = typed_text.is_some();
+    let name = request.name.trim();
+    let fragment = fragment(rules.case_of(kind), name, rules.separator);
+    let namespace = match namespace_for(rules, snapshot, target) {
+        Ok(ns) => ns,
+        Err(message) => {
+            checks.push(Check::warning(CheckCode::Settings, message));
+            namespace(target)
+        }
+    };
+    let mut unnumbered = false;
+    let mut generated = match (&rules.numbering, &namespace) {
+        (Some(numbering), Some(ns)) => {
+            let iris = snapshot.documents().flat_map(|d| d.store().iris());
+            match numbering.next_id(|key| is_named(target, key), ns, iris.map(AsRef::as_ref)) {
+                Ok(id) => Some(format!("{ns}{id}")),
+                Err(why) => {
+                    unnumbered = true;
+                    if !typed {
+                        checks.push(Check::blocker(
+                            CheckCode::Settings,
+                            no_number(why, document_name(target)),
+                        ));
+                    }
+                    None
+                }
+            }
+        }
+        (None, Some(ns)) => Some(format!("{ns}{fragment}")),
+        (_, None) => None,
+    };
+    if rules.numbering.is_none()
+        && rules.collision == Collision::Number
+        && !name.is_empty()
+        && let Some(taken) = &generated
+        && let Some((_, document)) = declared_kinds(snapshot, taken)
+            .into_values()
+            .find(|(other, _)| *other == kind)
+    {
+        let free = with_free_number(snapshot, taken);
+        if !typed {
+            checks.push(Check::warning(
+                CheckCode::Exists,
+                msg!(
+                    "check-entity-numbered",
+                    entity = text(tokens::short_name(taken, target.prefixes())),
+                    file = text(document),
+                    new = text(tokens::short_name(&free, target.prefixes()))
+                ),
+            ));
+        }
+        generated = Some(free);
+    }
+    if generated.is_none() && request.iri.is_none() && !unnumbered {
+        checks.push(Check::blocker(
+            CheckCode::NoNamespace,
+            msg!("check-no-namespace", file = text(document_name(target))),
+        ));
+    }
+    if name.is_empty() {
+        checks.push(Check::blocker(
+            CheckCode::NameMissing,
+            msg!("check-name-missing"),
+        ));
+    }
     // A typed IRI is read as a field reads one, so that the same text means the same entity in both; one that does
     // not read gives no IRI, not the generated one.
     let iri = match typed_text {
@@ -439,18 +664,20 @@ fn plan(
         if other == kind {
             checks.push(Check::blocker(
                 CheckCode::Exists,
-                format!(
-                    "{} already exists in {document}",
-                    tokens::short_name(&iri, target.prefixes())
+                msg!(
+                    "check-entity-exists",
+                    entity = text(tokens::short_name(&iri, target.prefixes())),
+                    file = text(document)
                 ),
             ));
         } else {
             checks.push(Check::warning(
                 CheckCode::Punning,
-                format!(
-                    "{} is already a {} in {document} (punning)",
-                    tokens::short_name(&iri, target.prefixes()),
-                    crate::view::kind_label(other)
+                msg!(
+                    "check-punning",
+                    entity = text(tokens::short_name(&iri, target.prefixes())),
+                    file = text(document),
+                    kind = case(kind_case(other))
                 ),
             ));
         }
@@ -462,26 +689,66 @@ fn plan(
     };
     let mut components = vec![declaration(kind, &iri)];
     if rules.label && !name.is_empty() {
-        let value_type = match state.project_languages.first() {
-            Some(lang) => ValueType::Language(lang.clone()),
+        let value_type = match label_language(state, rules) {
+            Some(lang) => ValueType::Language(lang.to_owned()),
             None => ValueType::Plain,
         };
-        let named = ann::build(RDFS_LABEL, &label(name, rules.label_case), &value_type);
-        components.extend(Some(ann::assertion(&iri, named)).filter(|c| !stated(c)));
+        let named = ann::build(
+            RDFS_LABEL,
+            &named.map_or_else(|| label(name, rules.label_case), str::to_owned),
+            &value_type,
+        );
+        let named = read_in(target, ann::assertion(&iri, named));
+        components.extend(Some(named).filter(|c| !stated(c)));
+    }
+    if !rules.label && rules.numbering.is_some() && !name.is_empty() {
+        checks.push(Check::warning(CheckCode::Settings, msg!("check-name-lost")));
+    }
+    if rules.creator && rules.creator_iri.is_none() {
+        checks.push(Check::warning(
+            CheckCode::Settings,
+            msg!("check-no-creator"),
+        ));
+    }
+    let creator = rules.creator_iri.as_ref().filter(|_| rules.creator);
+    let date = ValueType::Datatype(model::xsd!("dateTime").to_owned());
+    let mut used = Vec::new();
+    for (property, value, value_type) in [
+        (DCTERMS_CREATOR, creator, &ValueType::Iri),
+        (DCTERMS_CREATED, rules.created.then_some(&created), &date),
+    ] {
+        let Some(value) = value else {
+            continue;
+        };
+        let said = ann::assertion(&iri, ann::build(property, value, value_type));
+        if !stated(&said) {
+            components.push(said);
+            used.push(property);
+        }
     }
     if let Some(parent) = request.parent.as_deref() {
         let parent_kinds = declared_kinds(snapshot, parent);
         if !parent_kinds.values().any(|(k, _)| *k == kind) {
-            return Err(ApiError::Invalid(format!(
-                "{parent} is not a {} and cannot be the parent",
-                crate::view::kind_label(kind)
+            return Err(ApiError::Invalid(msg!(
+                "error-parent-kind",
+                parent = text(parent.to_owned()),
+                kind = case(kind_case(kind))
             )));
         }
         components.extend(sub_entity_of(kind, &iri, parent).filter(|c| !stated(c)));
     }
+    let imports = Imports::new(state, snapshot, sources);
+    declare_used(
+        &imports,
+        snapshot,
+        target,
+        &used,
+        &mut components,
+        &mut checks,
+    );
     // What applying checks before anything changes blocks here too.
     let draft = Transaction {
-        label: String::new(),
+        label: commands::Label::default(),
         commands: add_commands(target.id(), &components),
         expected: snapshot.revision(),
     };
@@ -491,7 +758,7 @@ fn plan(
                 CheckCode::IriInvalid,
                 iri_blocker(typed, namespace.as_deref()),
             ),
-            other => (CheckCode::Violation, other.to_string()),
+            other => (CheckCode::Violation, crate::refusal::violation(other)),
         };
         if !checks.iter().any(|c| c.blocker && c.message == message) {
             checks.push(Check::blocker(code, message));
@@ -511,16 +778,37 @@ fn plan(
     })
 }
 
+/// Why a new entity of the ontology in the file `file` gets no number.
+fn no_number(why: NoNumber, file: String) -> Message {
+    match why {
+        NoNumber::NoFirstId => msg!("check-no-first-id", file = text(file)),
+        NoNumber::UnreadRange => msg!("check-range-unread"),
+        NoNumber::FullRange(range) => msg!("check-range-full", range = text(range)),
+        NoNumber::UsedUp(last) => msg!("check-digits-used-up", last = text(last)),
+    }
+}
+
 /// Why the IRI of a new entity is not an absolute IRI: the typed IRI, else the namespace (when any name would
 /// fail with it) or the name.
-fn iri_blocker(typed: bool, namespace: Option<&str>) -> String {
+fn iri_blocker(typed: bool, namespace: Option<&str>) -> Message {
     match namespace {
-        _ if typed => "The IRI is not an absolute IRI".to_owned(),
+        _ if typed => msg!("check-iri-not-absolute"),
         Some(ns) if !is_absolute_iri(&format!("{ns}a")) => {
-            format!("The namespace {ns} is not an absolute IRI")
+            msg!(
+                "check-namespace-not-absolute",
+                namespace = text(ns.to_owned())
+            )
         }
-        _ => "The name has characters an IRI does not take".to_owned(),
+        _ => msg!("check-name-characters"),
     }
+}
+
+/// `component` as `document` holds it once it is added.
+fn read_in(document: &Document, component: model::Component) -> model::Component {
+    let comp = ann::annotated(component, model::Annotations::new());
+    model::reading::as_read(document.format(), &comp)
+        .unwrap_or(comp)
+        .component
 }
 
 /// The commands adding `components` to `doc`.
@@ -538,9 +826,11 @@ fn add_commands(doc: DocId, components: &[model::Component]) -> Vec<Command> {
 pub(crate) fn preview_new_entity(
     state: &ProjectState,
     snapshot: &Snapshot,
+    sources: &Sources,
     request: &NewEntityDto,
 ) -> Result<NewEntityPreview, ApiError> {
-    let mut preview = plan(state, snapshot, request, &state.new_entities())?.preview;
+    let rules = state.new_entities();
+    let mut preview = plan(state, snapshot, sources, request, None, &rules)?.preview;
     preview.key = new_entity_key(&preview);
     Ok(preview)
 }
@@ -559,35 +849,96 @@ pub(crate) fn preview_key(shown: &str) -> String {
     model::ContentHash::of(shown.as_bytes()).to_string()
 }
 
+/// What makes a new entity.
+pub(crate) struct Made {
+    pub(crate) doc: DocId,
+    pub(crate) iri: String,
+    pub(crate) commands: Vec<Command>,
+    /// When it says it was made, if the settings have it say so.
+    pub(crate) created: Option<String>,
+    /// What the checks warn of.
+    pub(crate) warnings: Vec<Message>,
+}
+
+impl Planned {
+    /// What makes the entity; the message of the first check that blocks it as an error.
+    fn made(self) -> Result<Made, ApiError> {
+        let preview = self.preview;
+        let mut warnings = Vec::new();
+        for check in preview.checks {
+            if check.blocker {
+                return Err(ApiError::Invalid(check.message));
+            }
+            warnings.push(check.message);
+        }
+        let (Some(doc), Some(iri)) = (preview.doc, preview.iri) else {
+            return Err(ApiError::Invalid(msg!("error-nothing-to-make")));
+        };
+        let doc = DocId::from(doc);
+        Ok(Made {
+            doc,
+            iri,
+            commands: add_commands(doc, &self.components),
+            created: preview.created,
+            warnings,
+        })
+    }
+}
+
+/// What makes the new entity `request` on `snapshot` as the settings say, as part of a larger step; an error if a check
+/// blocks it. `named` is its label as it is, given the language that is written in, if it is not made from the name
+/// `request` gives the IRI.
+pub(crate) fn make(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    request: &NewEntityDto,
+    named: impl FnOnce(Option<&str>) -> Option<String>,
+) -> Result<Made, ApiError> {
+    let rules = state.new_entities();
+    let named = named(label_language(state, &rules));
+    plan(state, snapshot, sources, request, named.as_deref(), &rules)?.made()
+}
+
+/// The language the label of a new entity is written in; `None`: without one.
+fn label_language<'a>(state: &'a ProjectState, rules: &'a NewEntityRules) -> Option<&'a str> {
+    let language = rules.label_language.as_ref();
+    language
+        .or(state.project_languages.first())
+        .map(String::as_str)
+}
+
 /// The transaction of a new entity and its IRI; an error if a check blocks it, and [`ApiError::PreviewChanged`] if
 /// the request no longer means the preview `key` the user saw.
 pub(crate) fn plan_new_entity(
     state: &ProjectState,
     snapshot: &Snapshot,
+    sources: &Sources,
     request: &NewEntityDto,
     expected: RevisionDto,
     key: &str,
 ) -> Result<(Transaction, String), ApiError> {
-    let planned = plan(state, snapshot, request, &state.new_entities())?;
+    let rules = state.new_entities();
+    let planned = plan(state, snapshot, sources, request, None, &rules)?;
     if new_entity_key(&planned.preview) != key {
         return Err(ApiError::PreviewChanged);
     }
-    if let Some(blocker) = planned.preview.checks.iter().find(|c| c.blocker) {
-        return Err(ApiError::Invalid(blocker.message.clone()));
-    }
-    let (Some(doc), Some(iri)) = (planned.preview.doc, planned.preview.iri) else {
-        return Err(ApiError::Invalid("Nothing to make".to_owned()));
-    };
-    let doc = DocId::from(doc);
+    let Made {
+        doc, iri, commands, ..
+    } = planned.made()?;
     let short = snapshot
         .document(doc)
         .map(|d| tokens::short_name(&iri, d.prefixes()))
         .unwrap_or_else(|| iri.clone());
     let kind = EntityKind::from(request.kind);
-    let commands = add_commands(doc, &planned.components);
     Ok((
         Transaction {
-            label: format!("New {} {short}", crate::view::kind_label(kind)),
+            label: msg!(
+                "undo-new-entity",
+                entity = text(short),
+                kind = case(kind_case(kind))
+            )
+            .into(),
             commands,
             expected: expected.into(),
         },
@@ -607,9 +958,7 @@ pub(crate) fn plan_declare(
         .document(doc)
         .ok_or(ApiError::UnknownDocument(doc))?;
     if !target.editable().is_editable() {
-        return Err(ApiError::Invalid(
-            "The ontology cannot be changed".to_owned(),
-        ));
+        return Err(ApiError::Invalid(msg!("error-ontology-not-editable")));
     }
     let entity = model::iri(iri);
     let mut kinds: Vec<EntityKind> = snapshot
@@ -635,16 +984,15 @@ pub(crate) fn plan_declare(
         })
         .collect();
     if commands.is_empty() {
-        return Err(ApiError::Invalid(
-            "The ontology declares it already".to_owned(),
-        ));
+        return Err(ApiError::Invalid(msg!("error-declared-already")));
     }
     Ok(Transaction {
-        label: format!(
-            "Declare {} in {}",
-            tokens::short_name(iri, target.prefixes()),
-            document_name(target)
-        ),
+        label: msg!(
+            "undo-declare",
+            entity = text(tokens::short_name(iri, target.prefixes())),
+            file = text(document_name(target))
+        )
+        .into(),
         commands,
         expected: expected.into(),
     })
@@ -699,7 +1047,7 @@ fn plan_move_of(
     if target.check_editable().is_err() {
         checks.push(Check::blocker(
             CheckCode::ReadOnly,
-            format!("{} is read-only", document_name(target)),
+            msg!("check-read-only", file = text(document_name(target))),
         ));
     }
     let mut moved = Vec::new();
@@ -711,15 +1059,15 @@ fn plan_move_of(
     let mut used: BTreeMap<DocId, BTreeSet<model::Iri>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
     // What the target has after the move, of the axioms moved so far.
-    let mut coming: BTreeSet<&Comp> = BTreeSet::new();
+    let mut coming: BTreeSet<Cow<'_, Comp>> = BTreeSet::new();
     for id in ids {
         let id = AxiomId::from(*id);
         if !seen.insert(id) {
             continue;
         }
-        let comp: &Comp = snapshot
+        let comp = snapshot
             .component(id)
-            .ok_or_else(|| ApiError::Invalid("An axiom is gone".to_owned()))?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-axiom-gone")))?;
         if id.doc == to {
             unchanged.push(id.into());
             continue;
@@ -727,7 +1075,7 @@ fn plan_move_of(
         if matches!(comp.component, model::Component::OntologyID(_)) {
             checks.push(Check::blocker(
                 CheckCode::OntologyIri,
-                "The ontology IRI belongs to its document and cannot move",
+                msg!("check-ontology-iri-stays"),
             ));
             continue;
         }
@@ -739,11 +1087,12 @@ fn plan_move_of(
         }
         let anonymous = !model::rdf::anonymous_names(comp).is_empty();
         // An anonymous individual is one only within its document: an axiom about one is no other document's.
-        let has = !anonymous && target.store().find(comp).is_some();
+        let becomes = model::reading::read_as(target.format(), comp);
+        let has = !anonymous && target.store().find(&becomes).is_some();
         if !has {
             used.entry(id.doc).or_default().extend(component_iris(comp));
         }
-        let there = has || (!anonymous && !coming.insert(comp));
+        let there = has || (!anonymous && !coming.insert(becomes.clone()));
         if there {
             removed.push(id.into());
         } else {
@@ -751,13 +1100,13 @@ fn plan_move_of(
         }
         axioms.push((
             there,
-            token_dtos(tokens::component(comp, source.prefixes())),
+            token_dtos(tokens::component(&becomes, source.prefixes())),
         ));
     }
     for name in read_only {
         checks.push(Check::blocker(
             CheckCode::ReadOnly,
-            format!("{name} is read-only; its axioms cannot move (copy them instead)"),
+            msg!("check-read-only-move", name = text(name)),
         ));
     }
     // The imports the target needs: entities declared in the closure of a source, not in the target's.
@@ -803,10 +1152,14 @@ fn plan_move_of(
             Some(iri) => {
                 let cycle = source_closure.contains(&to);
                 if cycle {
-                    checks.push(Check::warning(CheckCode::ImportCycle, format!(
-                        "Importing {name} into {} closes an import cycle",
-                        document_name(target)
-                    )));
+                    checks.push(Check::warning(
+                        CheckCode::ImportCycle,
+                        msg!(
+                            "check-import-cycle",
+                            name = text(name.clone()),
+                            file = text(document_name(target))
+                        ),
+                    ));
                 }
                 suggestions.push(ImportSuggestion {
                     from: (*source).into(),
@@ -815,19 +1168,20 @@ fn plan_move_of(
                     cycle,
                 });
             }
-            None => checks.push(Check::warning(CheckCode::NotImportable, format!(
-                "{name} has no ontology IRI and cannot be imported; entities it declares stay undeclared in {}",
-                document_name(target)
-            ))),
+            None => checks.push(Check::warning(
+                CheckCode::NotImportable,
+                msg!(
+                    "check-not-importable",
+                    name = text(name),
+                    file = text(document_name(target))
+                ),
+            )),
         }
     }
     if moved.is_empty() && removed.is_empty() {
         checks.push(Check::blocker(
             CheckCode::NothingToDo,
-            format!(
-                "Nothing to move: the axioms are in {} already",
-                document_name(target)
-            ),
+            msg!("check-nothing-to-move", file = text(document_name(target))),
         ));
     }
     // Moved first, then removed, each in the order given.
@@ -899,14 +1253,7 @@ pub(crate) fn plan_move(
         .map(|d| document_name(d))
         .unwrap_or_default();
     Ok(Transaction {
-        label: format!(
-            "Move {} to {name}",
-            if count == 1 {
-                "Axiom".to_owned()
-            } else {
-                format!("{count} Axioms")
-            }
-        ),
+        label: msg!("undo-move-axioms", count = number(count), file = text(name)).into(),
         commands,
         expected: expected.into(),
     })
@@ -946,10 +1293,10 @@ pub(crate) fn preview_delete_entities(
         if document.check_editable().is_err() {
             checks.push(Check::warning(
                 CheckCode::ReadOnly,
-                format!(
-                    "{} is read-only; its {} stay",
-                    document_name(document),
-                    count_axioms(keys.len())
+                msg!(
+                    "check-read-only-stays",
+                    file = text(document_name(document)),
+                    count = number(keys.len())
                 ),
             ));
             continue;
@@ -969,7 +1316,7 @@ pub(crate) fn preview_delete_entities(
     if removed.is_empty() {
         checks.push(Check::blocker(
             CheckCode::NothingToDo,
-            "Nothing to delete in an editable ontology",
+            msg!("check-nothing-to-delete-entities"),
         ));
     }
     Ok(DeletePreview {
@@ -978,15 +1325,6 @@ pub(crate) fn preview_delete_entities(
         per_document,
         checks,
     })
-}
-
-/// Formats the axiom count for preview messages.
-fn count_axioms(n: usize) -> String {
-    if n == 1 {
-        "1 axiom".to_owned()
-    } else {
-        format!("{n} axioms")
-    }
 }
 
 /// The transaction that deletes the entities `iris`.
@@ -1012,14 +1350,18 @@ pub(crate) fn plan_delete_entities(
                 .map(|d| tokens::short_name(one, d.prefixes()))
                 .unwrap_or_else(|| one.clone());
             match kind {
-                Some(kind) => format!("Delete {} {short}", crate::view::kind_label(kind)),
-                None => format!("Delete {short}"),
+                Some(kind) => msg!(
+                    "undo-delete-entity",
+                    entity = text(short),
+                    kind = case(kind_case(kind))
+                ),
+                None => msg!("undo-delete", name = text(short)),
             }
         }
-        many => format!("Delete {} Entities", many.len()),
+        many => msg!("undo-delete-entities", count = number(many.len())),
     };
     Ok(Transaction {
-        label,
+        label: label.into(),
         commands: preview
             .removed
             .iter()
@@ -1096,9 +1438,9 @@ pub(crate) fn plan_reparent(
         }
         let kind = EntityKind::from(m.kind);
         if sub_entity_of(kind, &m.child, &m.child).is_none() {
-            return Err(ApiError::Invalid(format!(
-                "{} have no hierarchy",
-                crate::view::kind_label(kind)
+            return Err(ApiError::Invalid(msg!(
+                "error-no-hierarchy",
+                kind = case(kind_case(kind))
             )));
         }
         if m.from.as_deref() == to {
@@ -1106,9 +1448,9 @@ pub(crate) fn plan_reparent(
         }
         if let Some(to) = to {
             if descendants(snapshot, kind, &m.child).contains(to) {
-                return Err(ApiError::Invalid(format!(
-                    "{} cannot go below itself or one of its descendants",
-                    short(&m.child)
+                return Err(ApiError::Invalid(msg!(
+                    "error-below-itself",
+                    entity = text(short(&m.child))
                 )));
             }
             let declared = model::iri(to);
@@ -1116,10 +1458,10 @@ pub(crate) fn plan_reparent(
                 .documents()
                 .any(|d| d.store().declarations(&declared).any(|(k, _)| k == kind))
             {
-                return Err(ApiError::Invalid(format!(
-                    "{} is not a {}",
-                    short(to),
-                    crate::view::kind_label(kind)
+                return Err(ApiError::Invalid(msg!(
+                    "error-other-kind",
+                    entity = text(short(to)),
+                    kind = case(kind_case(kind))
                 )));
             }
         }
@@ -1132,11 +1474,11 @@ pub(crate) fn plan_reparent(
             for document in snapshot.documents() {
                 for key in document.store().logically_equal(&component) {
                     if document.check_editable().is_err() {
-                        return Err(ApiError::Invalid(format!(
-                            "{} is below {} in the read-only {}",
-                            short(&m.child),
-                            short(from),
-                            document_name(document)
+                        return Err(ApiError::Invalid(msg!(
+                            "error-below-in-read-only",
+                            entity = text(short(&m.child)),
+                            parent = text(short(from)),
+                            file = text(document_name(document))
                         )));
                     }
                     old.push(AxiomId {
@@ -1146,10 +1488,10 @@ pub(crate) fn plan_reparent(
                 }
             }
             if old.is_empty() {
-                return Err(ApiError::Invalid(format!(
-                    "{} is below {} through another axiom (an equivalence or intersection); edit it in its view",
-                    short(&m.child),
-                    short(from)
+                return Err(ApiError::Invalid(msg!(
+                    "error-below-by-other-axiom",
+                    entity = text(short(&m.child)),
+                    parent = text(short(from))
                 )));
             }
         }
@@ -1167,7 +1509,7 @@ pub(crate) fn plan_reparent(
             let mut comp = snapshot
                 .component(id)
                 .cloned()
-                .ok_or_else(|| ApiError::Invalid("An axiom is gone".to_owned()))?;
+                .ok_or_else(|| ApiError::Invalid(msg!("error-axiom-gone")))?;
             comp.component = component.clone();
             replacing.push((id, comp));
         }
@@ -1176,23 +1518,21 @@ pub(crate) fn plan_reparent(
         }
         if present {
             if copy {
-                return Err(ApiError::Invalid(format!(
-                    "{} is below {} already",
-                    short(&m.child),
-                    to.map(short).unwrap_or_default()
+                return Err(ApiError::Invalid(msg!(
+                    "error-below-already",
+                    entity = text(short(&m.child)),
+                    parent = text(to.map(short).unwrap_or_default())
                 )));
             }
             continue;
         }
         let Some(target) = current else {
-            return Err(ApiError::Invalid(
-                "No current ontology; choose one in the status bar".to_owned(),
-            ));
+            return Err(ApiError::Invalid(msg!("check-no-current-ontology")));
         };
         target.check_editable().map_err(|_| {
-            ApiError::Invalid(format!(
-                "The current ontology {} is read-only",
-                document_name(target)
+            ApiError::Invalid(msg!(
+                "error-current-read-only",
+                file = text(document_name(target))
             ))
         })?;
         let comp = ann::annotated(component, model::Annotations::new());
@@ -1237,20 +1577,28 @@ pub(crate) fn plan_reparent(
         });
     }
     if commands.is_empty() {
-        return Err(ApiError::Invalid("Nothing changes".to_owned()));
+        return Err(ApiError::Invalid(msg!("error-nothing-changes")));
     }
     let children: BTreeSet<&String> = moves.iter().map(|m| &m.child).collect();
     let what = match children.first() {
-        Some(one) if children.len() == 1 => short(one),
-        _ => format!("{} Entities", children.len()),
+        Some(one) if children.len() == 1 => msg!("undo-one", name = text(short(one))),
+        _ => msg!("undo-entities", count = number(children.len())),
     };
     let label = match (to, copy) {
-        (Some(to), true) => format!("Add {what} under {}", short(to)),
-        (Some(to), false) => format!("Move {what} under {}", short(to)),
-        (None, _) => format!("Move {what} to the Top Level"),
+        (Some(to), true) => msg!(
+            "undo-add-under",
+            what = message(what),
+            parent = text(short(to))
+        ),
+        (Some(to), false) => msg!(
+            "undo-move-under",
+            what = message(what),
+            parent = text(short(to))
+        ),
+        (None, _) => msg!("undo-move-to-top", what = message(what)),
     };
     Ok(Transaction {
-        label,
+        label: label.into(),
         commands,
         expected: expected.into(),
     })

@@ -27,7 +27,7 @@ function setup(): Workspace {
   ws.project = {
     revision: 1,
     root: "/p",
-    documents: [0, 1].map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: [0, 1].map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } })),
     current: 0,
     name: "p",
     has_settings: true,

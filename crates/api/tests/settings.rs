@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use api::{Core, CoreOptions, Event, Layer, OpenOptions, SettingValueDto, UserSettings, options};
+use api::{
+    Core, CoreOptions, Event, Layer, NameLangDto, NameSourceDto, OpenOptions, SettingChangeDto,
+    SettingLayer, SettingValueDto, SettingsChanged, SettingsStateDto, UserSettings, options,
+};
 use camino::{Utf8Path, Utf8PathBuf};
 #[path = "../../resolver/tests/common/mod.rs"]
 mod web_common;
@@ -83,15 +86,20 @@ fn open(core: &Core, target: &Utf8Path, watch: bool) {
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// The keys of the next `SettingsChanged`, or `None` if none comes within `wait`.
-fn changed_keys(events: &Receiver<Event>, wait: Duration) -> Option<Vec<String>> {
+/// The next `SettingsChanged`, or `None` if none comes within `wait`.
+fn settings_changed(events: &Receiver<Event>, wait: Duration) -> Option<SettingsChanged> {
     let end = Instant::now() + wait;
     while let Some(left) = end.checked_duration_since(Instant::now()) {
         if let Ok(Event::SettingsChanged(event)) = events.recv_timeout(left) {
-            return Some(event.keys);
+            return Some(event);
         }
     }
     None
+}
+
+/// The keys of the next `SettingsChanged`, or `None` if none comes within `wait`.
+fn changed_keys(events: &Receiver<Event>, wait: Duration) -> Option<Vec<String>> {
+    settings_changed(events, wait).map(|event| event.keys)
 }
 
 /// Forgets the events so far.
@@ -593,6 +601,20 @@ fn schema_export_is_current() {
     insta::assert_snapshot!(schema);
 }
 
+#[test]
+fn rules_export_is_current() {
+    let rules =
+        serde_json::to_string_pretty(&api::rule_catalog()).unwrap_or_else(|e| panic!("{e}"));
+    insta::assert_snapshot!(rules);
+}
+
+#[test]
+fn pages_export_is_current() {
+    let pages =
+        serde_json::to_string_pretty(&api::settings_pages()).unwrap_or_else(|e| panic!("{e}"));
+    insta::assert_snapshot!(pages);
+}
+
 fn set_user(core: &Core, key: &str, value: Option<SettingValueDto>) {
     core.set_setting(Layer::User, key, value)
         .unwrap_or_else(|e| panic!("{key}: {e}"));
@@ -824,7 +846,8 @@ fn cached_import_after_server_error_reports_the_request_accurately() {
             .find(|d| d.rule == api::rules::CATALOG_NO_LOCAL_COPY)
             .expect("web import diagnostic")
             .detail
-            .plain(|p| p.to_string())
+            .map(|detail| detail.english())
+            .unwrap_or_default()
     };
     assert!(detail(false).contains("fetched now"));
     assert_eq!(requests(&server, "/a"), 1);
@@ -960,7 +983,7 @@ fn going_online_probes_the_ontology_iris_again() {
         .tasks()
         .tasks
         .iter()
-        .any(|task| task.title == "Check Ontology IRIs on the Web")
+        .any(|task| task.title.english() == "Check Ontology IRIs on the Web")
     {
         assert!(Instant::now() < deadline, "the offline probe ends");
         std::thread::sleep(Duration::from_millis(20));
@@ -1041,6 +1064,15 @@ fn ui_changes_reach_the_options_they_belong_to() {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(UserSettings::at(file.clone()).ui().theme, theme);
     }
+    for language in [
+        api::LanguageChoice::German,
+        api::LanguageChoice::English,
+        api::LanguageChoice::System,
+    ] {
+        user.change_ui(api::UiSettingChange::Language(language))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().language, language);
+    }
     for answer in [
         Some(api::ExternalDrop::CopyIntoProject),
         Some(api::ExternalDrop::OpenAsProject),
@@ -1072,6 +1104,7 @@ fn ui_settings_follow_wide_tables_compact_and_marking() {
     assert_eq!(defaults.wide_tables, api::WideTables::Scroll);
     assert!(defaults.compact_empty_sections);
     assert!(defaults.mark_declared);
+    assert!(defaults.animations, "the app moves unless told not to");
     let heard = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&heard);
     let _listening = user.on_change(move || {
@@ -1095,6 +1128,12 @@ fn ui_settings_follow_wide_tables_compact_and_marking() {
     assert!(!again.mark_declared);
     assert_eq!(user.ui(), again, "the handle reads its own change");
     assert_eq!(heard.load(Ordering::SeqCst), 5, "each change is told once");
+    user.set_value(
+        "appearance.animations",
+        Some(api::SettingValueDto::Bool(false)),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!user.ui().animations);
     let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
     assert!(
         text.contains("wide_tables = \"scroll\"")
@@ -1135,6 +1174,7 @@ fn ui_settings_follow_the_user_file() {
     let user = UserSettings::at(f.user.clone());
     let defaults = user.ui();
     assert_eq!(defaults.theme, api::Theme::System);
+    assert_eq!(defaults.language, api::LanguageChoice::System);
     assert_eq!(defaults.external_drop, None);
     assert_eq!(
         defaults.auto_save,
@@ -1152,6 +1192,10 @@ fn ui_settings_follow_the_user_file() {
     for (key, value) in [
         ("appearance.theme", SettingValueDto::Text("dark".to_owned())),
         (
+            "appearance.language",
+            SettingValueDto::Text("de".to_owned()),
+        ),
+        (
             "editor.external_drop",
             SettingValueDto::Text("open_as_project".to_owned()),
         ),
@@ -1168,6 +1212,7 @@ fn ui_settings_follow_the_user_file() {
     }
     let set = user.ui();
     assert_eq!(set.theme, api::Theme::Dark);
+    assert_eq!(set.language, api::LanguageChoice::German);
     assert_eq!(set.external_drop, Some(api::ExternalDrop::OpenAsProject));
     assert_eq!(set.auto_save.after_idle, Some(15));
     assert!(set.offline);
@@ -1208,14 +1253,1154 @@ fn problems_outside_catalogs_lead_to_their_file_by_its_name() {
             .iter()
             .filter(|d| d.rule == rule)
             .flat_map(|d| &d.fixes)
-            .map(|fix| fix.title.plain(ToString::to_string))
+            .map(|fix| fix.title.english())
             .collect()
     };
-    for (rule, title) in [
-        ("settings.invalid", "Go to Setting"),
-        ("settings.unknown", "Go to Setting"),
-        ("project.target-unusable", "Go to File"),
+    for (rule, expected) in [
+        ("settings.invalid", &["Go to Setting"][..]),
+        ("settings.unknown", &["Go to Setting"]),
+        ("project.target-unusable", &["Remove Target", "Go to File"]),
     ] {
-        assert_eq!(titles(rule), [title], "{rule}: {found:#?}");
+        assert_eq!(titles(rule), expected, "{rule}: {found:#?}");
+    }
+}
+
+#[test]
+fn a_relative_cache_folder_is_refused_when_set() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    let refused = user
+        .set_value(
+            options::CACHE_FOLDER.key(),
+            Some(SettingValueDto::Text("cache".to_owned())),
+        )
+        .map_err(|e| e.message())
+        .err()
+        .unwrap_or_else(|| panic!("a relative folder is set"));
+    assert_eq!(refused.id, "setting-relative-cache-folder");
+    // The option is an argument, so that the dialog can say its title.
+    assert!(refused.args.get("key").is_some(), "{refused:?}");
+    assert!(!f.user.exists());
+    // An empty one leaves the user's.
+    user.set_value(
+        options::CACHE_FOLDER.key(),
+        Some(SettingValueDto::Text(String::new())),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_name_source_that_names_nothing_is_refused_when_set() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let names = |list: &[&str]| {
+        let list = list.iter().map(|name| (*name).to_owned()).collect();
+        core.set_setting(
+            Layer::Project,
+            options::RENDERING_NAMES.key(),
+            Some(SettingValueDto::List(list)),
+        )
+    };
+    assert_eq!(
+        names(&["fragment", "no source"]).map_err(|e| e.message().id.to_string()),
+        Err("setting-no-name-source".to_owned())
+    );
+    assert!(!project_settings(&f.project).exists());
+    names(&["fragment", "rdfs:label@en"]).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_name_source_of_the_file_shows_in_its_parts() {
+    let f = fixture();
+    write(
+        &f.user,
+        "[rendering]\nnames = [\"RDFS:label@de\", \"rdfs:label@DE\", \"skos:prefLabel@*\", \"<http://e/a@b>\", \"Iri\"]\n",
+    );
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let state = core.settings_state();
+    let names = option(&state, options::RENDERING_NAMES.key());
+    assert_eq!(
+        names.value,
+        Some(SettingValueDto::Names(vec![
+            NameSourceDto::Unread("RDFS:label@de".to_owned()),
+            NameSourceDto::Label(NameLangDto::Tag("de".to_owned())),
+            NameSourceDto::PrefLabel(NameLangDto::Any),
+            NameSourceDto::Property {
+                iri: "http://e/a@b".to_owned(),
+                lang: NameLangDto::Untagged,
+            },
+            NameSourceDto::Iri,
+        ]))
+    );
+    // The entry that names nothing is told by its place.
+    let at: Vec<_> = names
+        .problems
+        .iter()
+        .map(|p| (p.index, p.message.id.to_string()))
+        .collect();
+    assert_eq!(at, [(Some(0), "setting-no-name-source".to_owned())]);
+}
+
+#[test]
+fn names_and_lists_keep_their_order_and_characters_beyond_the_bmp() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    write(
+        &project_settings(&f.project),
+        "version = 1\n[rendering]\nnames = [\n    \"rdfs:label@de-CH\", # Swiss\n    \"fragment\",\n]\n",
+    );
+    open(&core, &f.project, false);
+    let property = NameSourceDto::Property {
+        iri: "http://e/𝔘@名".to_owned(),
+        lang: NameLangDto::Tag("en".to_owned()),
+    };
+    let names = SettingValueDto::Names(vec![
+        NameSourceDto::Fragment,
+        NameSourceDto::Label(NameLangDto::Tag("de-ch".to_owned())),
+        property,
+    ]);
+    let files = SettingValueDto::List(vec!["z/𝔘.ttl".to_owned(), "a.ttl".to_owned()]);
+    let table = SettingValueDto::Map(vec![
+        ("🦉.ttl".to_owned(), "http://e/z#".to_owned()),
+        ("a.ttl".to_owned(), "http://e/a#".to_owned()),
+    ]);
+    let keys = [
+        options::RENDERING_NAMES.key(),
+        options::PROJECT_LOCKED.key(),
+        options::NEW_ENTITIES_NAMESPACES.key(),
+    ];
+    let values = [names, files, table];
+    let changes = keys
+        .iter()
+        .zip(&values)
+        .map(|(key, value)| change(SettingLayer::Project, key, Some(value.clone())))
+        .collect();
+    core.change_settings(Some(&f.project), changes, &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let state = core.settings_state();
+    for (key, value) in keys.iter().zip(&values) {
+        assert_eq!(option(&state, key).value.as_ref(), Some(value), "{key}");
+    }
+    // What the file has already stays as it is spelled.
+    let text = fs::read_to_string(project_settings(&f.project)).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        text.contains("names = [\n    \"fragment\",\n    \"rdfs:label@de-CH\", # Swiss\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_empty_list_is_set_and_a_reset_removes_it() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let key = options::PROJECT_LANGUAGES.key();
+    let set = |value| {
+        core.set_setting(Layer::Project, key, value)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let state = core.settings_state();
+        option(&state, key).clone()
+    };
+    let list = |list: &[&str]| {
+        SettingValueDto::List(list.iter().map(|entry| (*entry).to_owned()).collect())
+    };
+    // An empty entry is none.
+    assert_eq!(set(Some(list(&["de", " "]))).value, Some(list(&["de"])));
+    let empty = set(Some(list(&[])));
+    assert_eq!(empty.value, Some(list(&[])));
+    assert_eq!(empty.origin, SettingLayer::Project);
+    assert_eq!(set(None).origin, SettingLayer::Default);
+}
+
+/// The places and message ids of what does not fit.
+fn faults(key: &str, value: SettingValueDto) -> Vec<(Option<u32>, String)> {
+    api::check_setting(key, value)
+        .faults
+        .into_iter()
+        .map(|fault| (fault.index, fault.message.id.to_string()))
+        .collect()
+}
+
+#[test]
+fn each_entry_that_does_not_fit_is_named_by_its_place() {
+    let list = |list: &[&str]| {
+        SettingValueDto::List(list.iter().map(|entry| (*entry).to_owned()).collect())
+    };
+    let at = |found: &[(u32, &str)]| -> Vec<(Option<u32>, String)> {
+        found
+            .iter()
+            .map(|(at, id)| (Some(*at), (*id).to_owned()))
+            .collect()
+    };
+    let languages = options::PROJECT_LANGUAGES.key();
+    assert_eq!(faults(languages, list(&["de", "zh-Hant"])), []);
+    // Counted as given, also behind an empty entry.
+    assert_eq!(
+        faults(languages, list(&["de_DE", "", "en", "𝔘"])),
+        at(&[(0, "setting-no-language"), (3, "setting-no-language")])
+    );
+    let property = |iri: &str| NameSourceDto::Property {
+        iri: iri.to_owned(),
+        lang: NameLangDto::Untagged,
+    };
+    let tag = |tag: &str| NameSourceDto::Label(NameLangDto::Tag(tag.to_owned()));
+    let names = options::RENDERING_NAMES.key();
+    assert_eq!(
+        faults(
+            names,
+            SettingValueDto::Names(vec![
+                property(" "),
+                property("label"),
+                property("http://e/p"),
+                property("http://e/p@en"),
+                tag(""),
+                tag("d"),
+                tag(" de "),
+            ])
+        ),
+        at(&[
+            (0, "setting-property-missing"),
+            (1, "setting-no-property"),
+            (4, "setting-language-missing"),
+            (5, "setting-no-language"),
+        ])
+    );
+    let unread = NameSourceDto::Unread("nothing".to_owned());
+    assert_eq!(
+        faults(
+            names,
+            SettingValueDto::Names(vec![NameSourceDto::Fragment, unread])
+        ),
+        at(&[(1, "setting-no-name-source")])
+    );
+    // What fits in no source and what names none are told at once, in the order of the entries.
+    let unread = || NameSourceDto::Unread("nothing".to_owned());
+    assert_eq!(
+        faults(
+            names,
+            SettingValueDto::Names(vec![unread(), tag("d"), tag("de"), unread(), property(" ")])
+        ),
+        at(&[
+            (0, "setting-no-name-source"),
+            (1, "setting-no-language"),
+            (3, "setting-no-name-source"),
+            (4, "setting-property-missing"),
+        ])
+    );
+    // A value of another kind does not fit as a whole.
+    let whole = vec![(None, "error-setting-value".to_owned())];
+    assert_eq!(faults(languages, SettingValueDto::Bool(true)), whole);
+    assert_eq!(faults(languages, SettingValueDto::Names(Vec::new())), whole);
+}
+
+#[test]
+fn a_value_checked_is_the_one_the_file_then_gives() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let own = |text: &&str| (*text).to_owned();
+    let list = |list: &[&str]| SettingValueDto::List(list.iter().map(own).collect());
+    let tag = |tag: &str| NameLangDto::Tag(tag.to_owned());
+    let property = |iri: &str, lang| NameSourceDto::Property {
+        iri: iri.to_owned(),
+        lang,
+    };
+    for (key, value, normal) in [
+        (
+            options::RENDERING_NAMES.key(),
+            SettingValueDto::Names(vec![
+                NameSourceDto::Label(tag(" de-CH ")),
+                property("<http://e/p>", tag("EN")),
+                property(
+                    " http://www.w3.org/2000/01/rdf-schema#label ",
+                    NameLangDto::Any,
+                ),
+                property(
+                    "<http://www.w3.org/2004/02/skos/core#prefLabel>",
+                    NameLangDto::Untagged,
+                ),
+                property("tag:example.org,2020:label", NameLangDto::System),
+                property("<e:p>", NameLangDto::Project),
+                NameSourceDto::Fragment,
+            ]),
+            SettingValueDto::Names(vec![
+                NameSourceDto::Label(tag("de-ch")),
+                property("http://e/p", tag("en")),
+                NameSourceDto::Label(NameLangDto::Any),
+                NameSourceDto::PrefLabel(NameLangDto::Untagged),
+                property("tag:example.org,2020:label", NameLangDto::System),
+                property("<e:p>", NameLangDto::Project),
+                NameSourceDto::Fragment,
+            ]),
+        ),
+        (
+            options::PROJECT_LANGUAGES.key(),
+            list(&[" de-CH ", ""]),
+            list(&["de-CH"]),
+        ),
+        (
+            options::NEW_ENTITIES_NAMESPACES.key(),
+            SettingValueDto::Map(vec![(" a.ttl ".to_owned(), " x: ".to_owned())]),
+            SettingValueDto::Map(vec![("a.ttl".to_owned(), "x:".to_owned())]),
+        ),
+        (
+            options::NEW_ENTITIES_NAMESPACE.key(),
+            SettingValueDto::Text(" x: ".to_owned()),
+            SettingValueDto::Text("x:".to_owned()),
+        ),
+    ] {
+        let checked = api::check_setting(key, value.clone());
+        assert_eq!(checked.faults, [], "{key}");
+        assert_eq!(checked.value.as_ref(), Some(&normal), "{key}");
+        core.set_setting(Layer::Project, key, Some(value))
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+        let state = core.settings_state();
+        assert_eq!(option(&state, key).value.as_ref(), Some(&normal), "{key}");
+        // The normal form is its own.
+        assert_eq!(api::check_setting(key, normal.clone()).value, Some(normal));
+    }
+}
+
+#[test]
+fn a_namespace_that_can_be_none_is_named_before_it_is_used() {
+    let one = options::NEW_ENTITIES_NAMESPACE.key();
+    let table = options::NEW_ENTITIES_NAMESPACES.key();
+    for (value, fits) in [
+        ("ontology", true),
+        ("http://e/a#", true),
+        ("urn:e:", true),
+        ("tag:example.org,2020:", true),
+        ("x:", true),
+        ("doi:", true),
+        ("SOMA", true),
+        (":", true),
+        ("x-𝔘:", true),
+        ("foo bar", false),
+        ("http://e/a b#", false),
+        ("http//e/a#", false),
+        ("1x:", false),
+        ("x:y", false),
+    ] {
+        let expected = |index| -> Vec<(Option<u32>, String)> {
+            match fits {
+                true => Vec::new(),
+                false => vec![(index, "setting-no-namespace".to_owned())],
+            }
+        };
+        let text = SettingValueDto::Text(value.to_owned());
+        assert_eq!(faults(one, text), expected(None), "{value}");
+        let entries = [("a.ttl", "x:"), ("b.ttl", value)];
+        let map = entries.map(|(name, text)| (name.to_owned(), text.to_owned()));
+        let map = SettingValueDto::Map(map.to_vec());
+        assert_eq!(faults(table, map), expected(Some(1)), "{value}");
+    }
+}
+
+#[test]
+fn a_table_with_a_name_twice_or_without_one_is_refused() {
+    let table = |entries: &[(&str, &str)]| {
+        let own = |text: &&str| (*text).to_owned();
+        SettingValueDto::Map(entries.iter().map(|(a, b)| (own(a), own(b))).collect())
+    };
+    let key = options::NEW_ENTITIES_NAMESPACES.key();
+    let bad = table(&[
+        ("a.ttl", "x:"),
+        (" a.ttl ", "y:"),
+        ("", "z:"),
+        ("b.ttl", " "),
+    ]);
+    let expected = [
+        (1, "setting-entry-twice"),
+        (2, "setting-entry-nameless"),
+        (3, "setting-entry-empty"),
+    ];
+    assert_eq!(
+        faults(key, bad.clone()),
+        expected.map(|(at, id)| (Some(at), id.to_owned()))
+    );
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let refused = core.set_setting(Layer::Project, key, Some(bad));
+    assert_eq!(
+        refused.map_err(|e| e.message().id.to_string()).err(),
+        Some("setting-entry-twice".to_owned())
+    );
+    assert!(!project_settings(&f.project).exists());
+}
+
+#[test]
+fn a_language_that_is_none_is_a_problem_and_does_not_count() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    write(
+        &project_settings(&f.project),
+        "[project]\nlanguages = [\"de_DE\", \"fr\"]\n",
+    );
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    let problems = &option(&state, options::PROJECT_LANGUAGES.key()).problems;
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].index, Some(0));
+    assert_eq!(problems[0].message.id, "setting-no-language");
+    let languages = api::view::Languages::new(
+        Some(core.settings().get(&options::PROJECT_LANGUAGES)),
+        &["en-US".to_owned()],
+    );
+    assert_eq!(languages.content(), ["fr"]);
+}
+
+fn change(layer: SettingLayer, key: &str, value: Option<SettingValueDto>) -> SettingChangeDto {
+    SettingChangeDto {
+        layer,
+        key: key.to_owned(),
+        entry: None,
+        value,
+    }
+}
+
+/// Two options of the project: one set, one removed.
+fn two_of_the_project() -> Vec<SettingChangeDto> {
+    vec![
+        change(
+            SettingLayer::Project,
+            options::WRITE_READ_BACK.key(),
+            Some(SettingValueDto::Bool(false)),
+        ),
+        change(
+            SettingLayer::Project,
+            options::WRITE_MISSING_DECLARATIONS.key(),
+            None,
+        ),
+    ]
+}
+
+const COMMENTED: &str = "# ours\r\n[project]\r\nname = \"Acme\" # shown\r\n\r\n[write]\r\n# asked too often\r\nmissing_declarations = \"add\"\r\n";
+
+#[test]
+fn several_options_change_a_file_in_one_step() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    let (core, events) = core_with(user);
+    write(&project_settings(&f.project), COMMENTED);
+    open(&core, &f.project, false);
+    drain(&events);
+    let mut changes = two_of_the_project();
+    changes.extend([
+        change(
+            SettingLayer::User,
+            options::POPUPS_TOOLTIP.key(),
+            Some(SettingValueDto::Int(1234)),
+        ),
+        change(
+            SettingLayer::User,
+            options::CACHE_OFFLINE.key(),
+            Some(SettingValueDto::Bool(true)),
+        ),
+    ]);
+    let applied = core
+        .change_settings(Some(&f.project), changes, &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        applied.label.map(|label| label.id.to_string()),
+        Some("undo-change-settings".to_owned())
+    );
+    assert_eq!(undo_len(&core), 1);
+    // One event for each file.
+    let changed = |wait| changed_keys(&events, wait);
+    assert_eq!(
+        changed(GUARD),
+        Some(vec![
+            "cache.offline".to_owned(),
+            "popups.tooltip".to_owned()
+        ])
+    );
+    assert_eq!(
+        changed(GUARD),
+        Some(vec![
+            "write.missing_declarations".to_owned(),
+            "write.read_back".to_owned()
+        ])
+    );
+    assert_eq!(changed(Duration::from_millis(300)), None);
+    let settings = core.settings();
+    assert!(!settings.get(&options::WRITE_READ_BACK));
+    assert!(settings.get(&options::CACHE_OFFLINE));
+}
+
+#[test]
+fn one_undo_takes_back_all_options_of_a_change() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    let file = project_settings(&f.project);
+    write(&file, COMMENTED);
+    open(&core, &f.project, false);
+    core.change_settings(Some(&f.project), two_of_the_project(), &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let after = fs::read(&file).unwrap_or_default();
+    assert_ne!(after, COMMENTED.as_bytes());
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read(&file).unwrap_or_default(), COMMENTED.as_bytes());
+    assert!(core.settings().get(&options::WRITE_READ_BACK));
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read(&file).unwrap_or_default(), after);
+}
+
+#[test]
+fn comments_and_other_options_stay_when_several_change() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    let file = project_settings(&f.project);
+    write(&file, COMMENTED);
+    open(&core, &f.project, false);
+    core.change_settings(Some(&f.project), two_of_the_project(), &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = fs::read_to_string(&file).unwrap_or_default();
+    for kept in [
+        "# ours\r\n",
+        "name = \"Acme\" # shown\r\n",
+        "# asked too often\r\n",
+        "read_back = false\r\n",
+    ] {
+        assert!(text.contains(kept), "{kept}: {text}");
+    }
+    assert!(!text.contains("missing_declarations"), "{text}");
+    assert!(!text.replace("\r\n", "").contains('\n'), "{text:?}");
+    // Read back.
+    let read = settings::Settings::read(None, Some(&f.project), settings::Checks::default());
+    assert_eq!(read.problems().count(), 0);
+    assert_eq!(read.get(&options::PROJECT_NAME), Some("Acme".to_owned()));
+}
+
+/// The files are compared byte for byte, so that no reader has to be trusted. A byte order mark means nothing in TOML
+/// and is not written again; undo brings it back.
+#[test]
+fn characters_beyond_the_bmp_stay_and_undo_brings_a_mark_at_the_start_back() {
+    let f = fixture();
+    write(
+        &f.user,
+        "\u{FEFF}# 𝔘𝔫𝔦 🦉\r\n[appearance]\r\ntheme = \"dark\" # 🌙\r\n",
+    );
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let file = project_settings(&f.project);
+    let before = "\u{FEFF}# 🦉 ours\r\n[project]\r\nname = \"𝔄cme 🏭\" # 𝔰hown\r\n\r\n[write]\r\nmissing_declarations = \"add\" # 🙃\r\n";
+    write(&file, before);
+    open(&core, &f.project, false);
+    let mut changes = two_of_the_project();
+    changes.push(change(
+        SettingLayer::Project,
+        options::NEW_ENTITIES_NAMESPACE.key(),
+        Some(SettingValueDto::Text("https://e.org/𝔫#".to_owned())),
+    ));
+    changes.push(change(
+        SettingLayer::User,
+        options::APPEARANCE_THEME.key(),
+        Some(SettingValueDto::Text("light".to_owned())),
+    ));
+    core.change_settings(Some(&f.project), changes, &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let read = |path: &Utf8Path| fs::read_to_string(path).unwrap_or_default();
+    assert_eq!(
+        read(&file),
+        "version = 1\r\n# 🦉 ours\r\n[project]\r\nname = \"𝔄cme 🏭\" # 𝔰hown\r\n\r\n[write]\r\nread_back = false\r\n\r\n[new_entities]\r\nnamespace = \"https://e.org/𝔫#\"\r\n"
+    );
+    assert_eq!(
+        read(&f.user),
+        "version = 1\r\n# 𝔘𝔫𝔦 🦉\r\n[appearance]\r\ntheme = \"light\" # 🌙\r\n"
+    );
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read(&file), before);
+}
+
+/// Two options of the project and one of the user.
+fn on_both_layers() -> Vec<SettingChangeDto> {
+    let mut changes = two_of_the_project();
+    changes.push(change(
+        SettingLayer::User,
+        options::CACHE_OFFLINE.key(),
+        Some(SettingValueDto::Bool(true)),
+    ));
+    changes
+}
+
+#[test]
+fn a_file_that_cannot_be_changed_keeps_the_others_as_they_are() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let file = project_settings(&f.project);
+    open(&core, &f.project, false);
+    // Newer, no TOML, another thing where the change goes; the project has not read any of it.
+    for text in ["version = 99\n", "[write\n", "write = 1\n"] {
+        write(&file, text);
+        assert!(
+            core.change_settings(Some(&f.project), on_both_layers(), &[])
+                .is_err(),
+            "{text}"
+        );
+        assert!(!f.user.exists(), "{text}");
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), text);
+    }
+}
+
+#[test]
+fn what_was_written_before_a_file_failed_stays_and_counts() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let file = project_settings(&f.project);
+    open(&core, &f.project, false);
+    let hold = tasks::pause::hold("user_settings.planned");
+    let changing = {
+        let (core, project) = (core.clone(), f.project.clone());
+        std::thread::spawn(move || core.change_settings(Some(&project), on_both_layers(), &[]))
+    };
+    assert!(hold.reached(GUARD));
+    // Broken after every file was looked at.
+    write(&file, "[write\n");
+    hold.release();
+    let failed = changing.join().unwrap_or_else(|_| panic!("panicked"));
+    assert!(failed.is_err());
+    assert!(core.settings().get(&options::CACHE_OFFLINE));
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), "[write\n");
+    assert_eq!(undo_len(&core), 0);
+}
+
+#[test]
+fn a_change_never_reaches_a_project_opened_meanwhile() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    let other = f.project.with_file_name("other");
+    write(&other.join("main.ttl"), ONTOLOGY);
+    let several = |core: &Core, project: &Utf8Path| {
+        core.change_settings(Some(project), two_of_the_project(), &[])
+            .map(drop)
+    };
+    let one = |core: &Core, _: &Utf8Path| {
+        core.set_setting(
+            Layer::Project,
+            options::WRITE_READ_BACK.key(),
+            Some(SettingValueDto::Bool(false)),
+        )
+        .map(drop)
+    };
+    for set in [several as fn(&Core, &Utf8Path) -> _, one] {
+        open(&core, &f.project, false);
+        write(&project_settings(&f.project), COMMENTED);
+        let hold = tasks::pause::hold("settings.planned");
+        let changing = {
+            let (core, project) = (core.clone(), f.project.clone());
+            std::thread::spawn(move || set(&core, &project))
+        };
+        assert!(hold.reached(GUARD));
+        core.close_project(&api::CloseOptions {
+            discard_unsaved: true,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        open(&core, &other, false);
+        hold.release();
+        let refused = changing.join().unwrap_or_else(|_| panic!("panicked"));
+        assert_eq!(
+            refused.map_err(|e| e.message().id.to_string()),
+            Err("error-other-project".to_owned())
+        );
+        assert_eq!(
+            fs::read_to_string(project_settings(&f.project)).unwrap_or_default(),
+            COMMENTED
+        );
+        assert!(!project_settings(&other).exists());
+        assert_eq!(undo_len(&core), 0);
+        core.close_project(&api::CloseOptions {
+            discard_unsaved: true,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+#[test]
+fn one_invalid_option_writes_nothing() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    drain(&events);
+    for (layer, key, value) in [
+        (
+            SettingLayer::User,
+            options::CACHE_FOLDER.key(),
+            SettingValueDto::Text("relative".to_owned()),
+        ),
+        (
+            SettingLayer::User,
+            options::POPUPS_TOOLTIP.key(),
+            SettingValueDto::Int(-1),
+        ),
+        (
+            SettingLayer::Project,
+            options::APPEARANCE_THEME.key(),
+            SettingValueDto::Text("dark".to_owned()),
+        ),
+        (
+            SettingLayer::Default,
+            options::WRITE_READ_BACK.key(),
+            SettingValueDto::Bool(true),
+        ),
+        (
+            SettingLayer::User,
+            "write.nothing",
+            SettingValueDto::Bool(true),
+        ),
+    ] {
+        let mut changes = two_of_the_project();
+        changes.push(change(
+            SettingLayer::User,
+            options::CACHE_OFFLINE.key(),
+            Some(SettingValueDto::Bool(true)),
+        ));
+        changes.push(change(layer, key, Some(value)));
+        assert!(
+            core.change_settings(Some(&f.project), changes, &[])
+                .is_err(),
+            "{key}"
+        );
+    }
+    assert!(!f.user.exists());
+    assert!(!project_settings(&f.project).exists());
+    assert_eq!(changed_keys(&events, Duration::from_millis(300)), None);
+}
+
+#[test]
+fn a_change_for_a_project_no_longer_open_is_refused() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let user_too = || {
+        let mut changes = two_of_the_project();
+        changes.push(change(
+            SettingLayer::User,
+            options::CACHE_OFFLINE.key(),
+            Some(SettingValueDto::Bool(true)),
+        ));
+        changes
+    };
+    assert!(matches!(
+        core.change_settings(Some(&f.project), user_too(), &[]),
+        Err(api::ApiError::NoProject)
+    ));
+    let other = f.project.with_file_name("other");
+    write(&other.join("main.ttl"), ONTOLOGY);
+    open(&core, &other, false);
+    for project in [Some(f.project.as_path()), None] {
+        let refused = core.change_settings(project, user_too(), &[]);
+        assert_eq!(
+            refused.map(|_| ()).map_err(|e| e.message().id.to_string()),
+            Err("error-other-project".to_owned())
+        );
+    }
+    // Nothing was written, not even for the user.
+    assert!(!f.user.exists());
+    assert!(!project_settings(&f.project).exists());
+    assert!(!project_settings(&other).exists());
+    // The user's options belong to no project.
+    core.change_settings(
+        Some(&f.project),
+        vec![change(
+            SettingLayer::User,
+            options::CACHE_OFFLINE.key(),
+            Some(SettingValueDto::Bool(true)),
+        )],
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.settings().get(&options::CACHE_OFFLINE));
+}
+
+/// What `state` says of the option `key`.
+fn option<'a>(state: &'a SettingsStateDto, key: &str) -> &'a api::SettingStateDto {
+    state
+        .options
+        .iter()
+        .find(|option| option.key == key)
+        .unwrap_or_else(|| panic!("{key}"))
+}
+
+/// Why nothing can be set on the layer `layer`, by the id of the message.
+fn locked(state: &SettingsStateDto, layer: SettingLayer) -> Option<String> {
+    state
+        .files
+        .iter()
+        .find(|file| file.layer == layer)
+        .unwrap_or_else(|| panic!("{layer:?}"))
+        .locked
+        .as_ref()
+        .map(|why| why.id.to_string())
+}
+
+#[test]
+fn the_state_names_the_origin_and_the_value_of_each_layer() {
+    let f = fixture();
+    write(
+        &f.user,
+        "[write]\nread_back = false\n[popups]\ntooltip = 700\n",
+    );
+    write(&project_settings(&f.project), "[write]\nread_back = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let state = core.settings_state();
+    assert_eq!(state.project, None);
+    assert_eq!(locked(&state, SettingLayer::User), None);
+    assert_eq!(
+        locked(&state, SettingLayer::Project),
+        Some("settings-without-project".to_owned())
+    );
+    let read_back = option(&state, "write.read_back");
+    assert_eq!(read_back.value, Some(SettingValueDto::Bool(false)));
+    assert_eq!(read_back.origin, SettingLayer::User);
+
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    assert_eq!(state.project.as_deref(), Some(f.project.as_str()));
+    assert_eq!(locked(&state, SettingLayer::Project), None);
+    assert_eq!(state.options.len(), api::settings_schema().len());
+    let read_back = option(&state, "write.read_back");
+    assert_eq!(read_back.value, Some(SettingValueDto::Bool(true)));
+    assert_eq!(read_back.origin, SettingLayer::Project);
+    let set: Vec<_> = read_back
+        .set
+        .iter()
+        .map(|at| (at.layer, at.value.clone()))
+        .collect();
+    assert_eq!(
+        set,
+        [
+            (SettingLayer::User, SettingValueDto::Bool(false)),
+            (SettingLayer::Project, SettingValueDto::Bool(true))
+        ]
+    );
+    let theme = option(&state, "appearance.theme");
+    assert_eq!(theme.origin, SettingLayer::Default);
+    assert!(theme.set.is_empty());
+    assert_eq!(option(&state, "diagnostics.rules").value, None);
+
+    // A single file has no settings of its own.
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    open(&core, &f.project.join("main.ttl"), false);
+    let state = core.settings_state();
+    assert_eq!(state.project, None);
+    assert_eq!(
+        locked(&state, SettingLayer::Project),
+        Some("settings-of-single-file".to_owned())
+    );
+}
+
+#[test]
+fn a_broken_file_blocks_its_layer_with_the_reason() {
+    let f = fixture();
+    write(&f.user, "version = 99\n[popups]\ntooltip = 700\n");
+    write(&project_settings(&f.project), "[write\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    assert_eq!(
+        locked(&state, SettingLayer::User),
+        Some("setting-newer".to_owned())
+    );
+    assert_eq!(
+        locked(&state, SettingLayer::Project),
+        Some("setting-no-toml".to_owned())
+    );
+    // What a newer file says still counts.
+    assert_eq!(
+        option(&state, "popups.tooltip").value,
+        Some(SettingValueDto::Int(700))
+    );
+    for layer in [SettingLayer::User, SettingLayer::Project] {
+        let refused = core.change_settings(
+            Some(&f.project),
+            vec![change(
+                layer,
+                options::WRITE_READ_BACK.key(),
+                Some(SettingValueDto::Bool(false)),
+            )],
+            &[],
+        );
+        assert!(refused.is_err(), "{layer:?}");
+    }
+}
+
+#[test]
+fn an_invalid_value_shows_with_its_option() {
+    let f = fixture();
+    write(&f.user, "[write]\nread_back = false\n");
+    write(
+        &project_settings(&f.project),
+        "[write]\nread_back = \"no\"\n",
+    );
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    let read_back = option(&state, "write.read_back");
+    // The layer before counts.
+    assert_eq!(read_back.value, Some(SettingValueDto::Bool(false)));
+    assert_eq!(read_back.origin, SettingLayer::User);
+    let problems: Vec<_> = read_back
+        .problems
+        .iter()
+        .map(|problem| (problem.layer, problem.message.id.to_string()))
+        .collect();
+    assert_eq!(
+        problems,
+        [(SettingLayer::Project, "setting-form".to_owned())]
+    );
+    assert_eq!(locked(&state, SettingLayer::Project), None);
+    // Removing it takes the problem away.
+    core.change_settings(
+        Some(&f.project),
+        vec![change(
+            SettingLayer::Project,
+            options::WRITE_READ_BACK.key(),
+            None,
+        )],
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        option(&core.settings_state(), "write.read_back")
+            .problems
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_user_value_below_a_project_value_is_told() {
+    let f = fixture();
+    write(&project_settings(&f.project), "[write]\nread_back = true\n");
+    let user = UserSettings::at(f.user.clone());
+    user.watch();
+    let (core, events) = core_with(user);
+    open(&core, &f.project, false);
+    drain(&events);
+    let below = SettingsChanged {
+        keys: Vec::new(),
+        layers: vec!["write.read_back".to_owned()],
+    };
+    set_user(
+        &core,
+        options::WRITE_READ_BACK.key(),
+        Some(SettingValueDto::Bool(false)),
+    );
+    assert_eq!(settings_changed(&events, GUARD), Some(below));
+    // A file that cannot be changed any more is told for every option of its layer.
+    write(&f.user, "[write\n");
+    let broken = settings_changed(&events, GUARD).unwrap_or_else(|| panic!("nothing told"));
+    assert!(broken.keys.is_empty(), "{:?}", broken.keys);
+    assert!(broken.layers.contains(&"cache.offline".to_owned()));
+    assert!(!broken.layers.contains(&"project.name".to_owned()));
+}
+
+/// The dialog offers no change of a file that cannot be changed, also of that of this computer.
+#[test]
+fn a_locked_file_of_this_computer_is_told() {
+    let f = fixture();
+    let local = project_settings(&f.project).with_file_name("settings.local.toml");
+    let locked = |core: &Core| {
+        let files = core.settings_state().files;
+        let file = files
+            .into_iter()
+            .find(|file| file.layer == SettingLayer::ProjectLocal)
+            .unwrap_or_else(|| panic!("the file of this computer"));
+        (
+            file.path.map(Utf8PathBuf::from),
+            file.locked.map(|why| why.id.to_string()),
+        )
+    };
+    let (core, _events) = core_with(UserSettings::none());
+    assert_eq!(
+        locked(&core),
+        (None, Some("settings-without-project".to_owned()))
+    );
+    write(&local, "version = 99\n");
+    open(&core, &f.project, false);
+    let (path, why) = locked(&core);
+    assert_eq!(path.as_ref(), Some(&local));
+    assert!(why.is_some());
+    write(&local, "version = 1\n");
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    assert_eq!(locked(&core).1, None);
+}
+
+/// Each side of a target that is wrong is told by itself, so that the dialog can say which one is mended.
+#[test]
+fn a_wrong_side_of_a_target_is_told_with_its_entry() {
+    let f = fixture();
+    write(
+        &project_settings(&f.project),
+        "[[language.target]]\nfile = \"main.ttl\"\nontology = \"ALX\"\nclosure = [\"NO\", \"EL\"]\n\n\
+         [[language.target]]\nfile = \"gone.ttl\"\nontology = \"EL\"\nclosure = 5\n",
+    );
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    let mut told: Vec<_> = option(&state, options::LANGUAGE_TARGETS.key())
+        .problems
+        .iter()
+        .map(|p| {
+            (
+                p.entry.as_deref().unwrap_or(""),
+                p.side.map(|side| format!("{side:?}")),
+                &*p.message.id,
+            )
+        })
+        .collect();
+    told.sort();
+    let side = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        told,
+        [
+            ("gone.ttl", None, "target-no-file"),
+            ("gone.ttl", side("Closure"), "setting-entry"),
+            ("main.ttl", side("Closure"), "target-no-name"),
+            ("main.ttl", side("Ontology"), "target-no-name"),
+        ]
+    );
+    let unusable = |d: &&api::Diagnostic| d.rule == "project.target-unusable";
+    let found = core.check().unwrap_or_else(|e| panic!("{e}")).diagnostics;
+    assert_eq!(found.iter().filter(unusable).count(), 2, "{found:#?}");
+}
+
+#[test]
+fn entries_of_file_lists_tell_whether_the_project_has_a_file() {
+    let f = fixture();
+    write(
+        &f.project.join("sub/c.ttl"),
+        "<http://e/c> a <http://www.w3.org/2002/07/owl#Ontology> .",
+    );
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let there = |option: &str, entries: &[&str]| {
+        let entries: Vec<_> = entries.iter().map(|entry| (*entry).to_owned()).collect();
+        core.entries_with_file(option, &entries)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    // An excluded file is one file; the others are also folders, or names anywhere.
+    assert_eq!(
+        there(
+            options::PROJECT_EXCLUDE.key(),
+            &["sub/c.ttl", "./sub/c.ttl", "c.ttl", "sub"]
+        ),
+        [true, true, false, false]
+    );
+    for option in [
+        options::PROJECT_LOCKED.key(),
+        options::DIAGNOSTICS_EXCLUDE.key(),
+    ] {
+        assert_eq!(
+            there(
+                option,
+                &["sub/c.ttl", "c.ttl", "sub", "sub/", "su", "x/c.ttl", ""]
+            ),
+            [true, true, true, true, false, false, false],
+            "{option}"
+        );
+    }
+}
+
+/// The numbers of one person stay on their computer.
+#[test]
+fn a_range_goes_to_the_local_file_and_stays_out_of_git() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let key = options::NEW_ENTITIES_ID_RANGE.key();
+    let set = |layer| SettingChangeDto {
+        layer,
+        key: key.to_owned(),
+        entry: None,
+        value: Some(SettingValueDto::Text("2000-2999".to_owned())),
+    };
+    for layer in [SettingLayer::Project, SettingLayer::User] {
+        let refused = core.change_settings(Some(&f.project), vec![set(layer)], &[]);
+        assert!(refused.is_err(), "{layer:?}: {refused:?}");
+    }
+    core.change_settings(Some(&f.project), vec![set(SettingLayer::ProjectLocal)], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let local = f.project.join(".noesis/settings.local.toml");
+    let text = fs::read_to_string(&local).unwrap_or_default();
+    assert!(text.contains("id_range = \"2000-2999\""), "{text}");
+    assert!(!project_settings(&f.project).exists());
+    let ignore = fs::read_to_string(f.project.join(".noesis/.gitignore")).unwrap_or_default();
+    assert!(ignore.contains("settings.local.toml"), "{ignore}");
+    let range = || core.settings().get(&options::NEW_ENTITIES_ID_RANGE);
+    assert_eq!(range().as_deref(), Some("2000-2999"));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(range(), None);
+}
+
+/// What the options of new entities take, and what not, is the same when a file is read, a value typed and one set.
+#[test]
+fn each_new_check_holds_for_reading_and_setting() {
+    let text = |text: &str| SettingValueDto::Text(text.to_owned());
+    let entry = |name: &str, of: &str| SettingValueDto::Map(vec![(name.to_owned(), of.to_owned())]);
+    let (project, local, user) = (Layer::Project, Layer::ProjectLocal, Layer::User);
+    for (layer, key, good, wrong) in [
+        (project, "first_id", text("MFG_01"), text("MFG_")),
+        (project, "first_id", text("a1"), text("a b1")),
+        (project, "first_ids", entry("o", "M1"), entry("o", "M")),
+        (local, "id_range", text("7 - 7"), text("3-2")),
+        (
+            project,
+            "name_case",
+            entry("class", "lower"),
+            entry("classes", "lower"),
+        ),
+        (
+            project,
+            "name_case",
+            entry("datatype", "as_typed"),
+            entry("class", "Lower"),
+        ),
+        (
+            project,
+            "targets",
+            entry("individual", "a.ttl"),
+            entry("thing", "a.ttl"),
+        ),
+        (project, "label_language", text("en-GB"), text("en_GB")),
+        (user, "creator_iri", text("https://e.org/me"), text("me")),
+    ] {
+        let key = format!("new_entities.{key}");
+        for (value, fits) in [(good, true), (wrong, false)] {
+            let checked = api::check_setting(&key, value.clone());
+            assert_eq!(checked.faults.is_empty(), fits, "{key}: {checked:?}");
+            // Setting.
+            let f = fixture();
+            let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+            open(&core, &f.project, false);
+            let set = core.set_setting(layer, &key, Some(value.clone()));
+            assert_eq!(set.is_ok(), fits, "{key}: {set:?}");
+            // Reading.
+            let written = match &value {
+                SettingValueDto::Map(map) => {
+                    format!("version = 1\n[{key}]\n{} = \"{}\"\n", map[0].0, map[0].1)
+                }
+                SettingValueDto::Text(text) => format!("version = 1\n{key} = \"{text}\"\n"),
+                _ => String::new(),
+            };
+            let f = fixture();
+            let file = match layer {
+                Layer::User => f.user.clone(),
+                Layer::ProjectLocal => f.project.join(".noesis/settings.local.toml"),
+                _ => project_settings(&f.project),
+            };
+            write(&file, &written);
+            let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+            open(&core, &f.project, false);
+            let state = core.settings_state();
+            let problems = &option(&state, &key).problems;
+            assert_eq!(problems.is_empty(), fits, "{key}: {problems:?}");
+            if fits {
+                assert_eq!(option(&state, &key).value, checked.value, "{key}");
+            }
+        }
     }
 }

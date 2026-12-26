@@ -5,6 +5,8 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events, type UiSettingChange, type UiSettingsDto } from "./api/bindings";
 import { call } from "./api/core";
 import { Requests } from "./async/requests";
+import { language } from "./i18n/i18n.svelte";
+import { applyMotion } from "./theme/motion.svelte";
 import { applyTheme } from "./theme/theme";
 
 /** The settings this page follows; `null` until the first answer. */
@@ -19,7 +21,7 @@ export interface Following {
 }
 
 /** Follows the user's settings: the first answer, then each change heard from any window; each value taken applies
- *  its theme. */
+ *  its theme and whether it moves, and names its language to the page (hyphenation, screen readers). */
 export function followUiSettings(): Following {
   let taken: () => void = () => {};
   let failed: (err: unknown) => void = () => {};
@@ -30,6 +32,8 @@ export function followUiSettings(): Following {
   const take = (settings: UiSettingsDto) => {
     uiSettings.current = settings;
     applyTheme(settings.theme);
+    applyMotion(settings.animations);
+    document.documentElement.lang = language();
     taken();
   };
   const requests = new Requests();

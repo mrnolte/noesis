@@ -1,4 +1,4 @@
-//! Changing one option in a settings file: [`plan`] gives the new bytes for an undoable step, [`write_planned`]
+//! Changing options in a settings file: [`plan`] and [`plan_values`] give the new bytes for an undoable step, [`write_planned`]
 //! writes them over the bytes they were planned on.
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -6,8 +6,11 @@ use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 
 use crate::SettingsError;
 use crate::document::{Planned, SettingsDocument, set};
-use crate::schema::Setting;
-use crate::value::{SettingValue, Value};
+use crate::entries::set_list;
+use crate::key::FileKey;
+use crate::language::set_sides;
+use crate::schema::{Kind, Setting};
+use crate::value::{SettingValue, TargetSides, Value};
 
 /// The name of the user settings file in its folder.
 pub const USER_SETTINGS: &str = "settings.toml";
@@ -28,34 +31,165 @@ pub fn plan<T: SettingValue>(
     setting: &Setting<T>,
     value: Option<&T>,
 ) -> Result<Planned, SettingsError> {
-    plan_value(path, setting.key(), value.map(SettingValue::to_value))
+    plan_values(
+        path,
+        None,
+        &[Change::of(setting.key(), value.map(SettingValue::to_value))],
+    )
 }
 
-/// As [`plan`], for the option `key` in the shared form; `value` must be of the option's kind.
-pub fn plan_value(
-    path: &Utf8Path,
-    key: &str,
-    value: Option<Value>,
-) -> Result<Planned, SettingsError> {
-    let mut doc = SettingsDocument::open(path)?;
-    let parts: Vec<&str> = key.split('.').collect();
-    let Some((last, tables)) = parts.split_last() else {
-        return Ok(doc.unchanged());
-    };
-    let other = doc.remove_other_spellings(&parts, false);
-    match value.and_then(item) {
-        Some(item) => set(doc.table_mut(tables)?, last, item),
-        None => {
-            let removed = doc
-                .existing_table_mut(tables)?
-                .and_then(|table| table.remove(last));
-            if removed.is_none() && !other {
-                return Ok(doc.unchanged());
-            }
-            doc.prune(tables);
+/// A change of an option in a settings file, or of one entry of an option that is a table or the language targets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// The option.
+    pub key: &'static str,
+    /// The name of the entry, for targets the file; `None` for the option as a whole.
+    pub entry: Option<String>,
+    /// The value in the shared form, for an entry a [`Value::Bool`], a [`Value::Text`] or
+    /// [`Value::TargetSides`]; `None` removes it.
+    pub value: Option<Value>,
+}
+
+impl Change {
+    /// A change of the option `key` as a whole.
+    pub fn of(key: &'static str, value: Option<Value>) -> Change {
+        Change {
+            key,
+            entry: None,
+            value,
         }
     }
-    doc.planned()
+
+    /// A change of the entry `name` of the option `key`.
+    pub fn entry(key: &'static str, name: &str, value: Option<Value>) -> Change {
+        Change {
+            entry: Some(name.to_owned()),
+            ..Change::of(key, value)
+        }
+    }
+}
+
+/// As [`plan`], for several options and entries at once. Of two changes of the same the later counts; an option
+/// changes as a whole before its entries do. `root`, the project folder, makes the names of files in the file.
+pub fn plan_values(
+    path: &Utf8Path,
+    root: Option<&Utf8Path>,
+    changes: &[Change],
+) -> Result<Planned, SettingsError> {
+    let mut doc = SettingsDocument::open(path)?;
+    let mut changed = false;
+    for Change { key, value, .. } in changes.iter().filter(|change| change.entry.is_none()) {
+        changed |= change(&mut doc, key, value.clone())?;
+    }
+    for Change { key, entry, value } in changes {
+        if let Some(name) = entry {
+            changed |= match crate::options::spec(key).map(|spec| spec.kind) {
+                Some(Kind::Targets) => {
+                    let root = root.unwrap_or(Utf8Path::new(""));
+                    change_target(&mut doc, root, name, value.as_ref())?
+                }
+                _ => change_entry(&mut doc, key, name, value.clone())?,
+            };
+        }
+    }
+    if changed {
+        doc.planned()
+    } else {
+        Ok(doc.unchanged())
+    }
+}
+
+/// Sets the targets of the file `name` in the project folder `root` as `value` says, on what `doc` has of them; without
+/// one its entry goes. `false` if that changes nothing.
+fn change_target(
+    doc: &mut SettingsDocument,
+    root: &Utf8Path,
+    name: &str,
+    value: Option<&Value>,
+) -> Result<bool, SettingsError> {
+    let none = TargetSides {
+        ontology: Some(Vec::new()),
+        closure: Some(Vec::new()),
+    };
+    let sides = match value {
+        Some(Value::TargetSides(sides)) => sides,
+        _ => &none,
+    };
+    set_sides(doc, root, &FileKey::of_entry(root, name), sides)
+}
+
+/// Sets the option `key` in `doc` to `value` or removes it; `false` if there was nothing to remove.
+fn change(
+    doc: &mut SettingsDocument,
+    key: &str,
+    value: Option<Value>,
+) -> Result<bool, SettingsError> {
+    let parts: Vec<&str> = key.split('.').collect();
+    let Some((last, tables)) = parts.split_last() else {
+        return Ok(false);
+    };
+    let other = doc.remove_other_spellings(&parts, false);
+    match value {
+        Some(Value::List(list)) => {
+            let table = doc.table_mut(tables)?;
+            if !table.get(last).is_some_and(Item::is_array) {
+                set(table, last, toml_edit::value(Array::new()));
+            }
+            if let Some(array) = table.get_mut(last).and_then(Item::as_array_mut) {
+                set_list(array, &list);
+            }
+        }
+        Some(Value::Map(map)) => {
+            let table = doc.table_mut(tables)?;
+            if table.get(last).is_some_and(|item| !item.is_table_like()) {
+                table.remove(last);
+            }
+            doc.set_table(&parts, &map)?;
+            // A table without entries says nothing: those of the layers before count beside its own.
+            if map.is_empty() {
+                doc.prune(&parts);
+            }
+        }
+        value => match value.and_then(item) {
+            Some(item) => set(doc.table_mut(tables)?, last, item),
+            None => {
+                let removed = doc
+                    .existing_table_mut(tables)?
+                    .and_then(|table| table.remove(last));
+                if removed.is_none() && !other {
+                    return Ok(false);
+                }
+                doc.prune(tables);
+            }
+        },
+    }
+    Ok(true)
+}
+
+/// Sets the entry `name` of the table that is the option `key` in `doc` to `value` or removes it, with a table left
+/// empty; `false` if there was nothing to remove.
+fn change_entry(
+    doc: &mut SettingsDocument,
+    key: &str,
+    name: &str,
+    value: Option<Value>,
+) -> Result<bool, SettingsError> {
+    let table: Vec<&str> = key.split('.').collect();
+    let parts: Vec<&str> = table.iter().copied().chain([name]).collect();
+    // The names of entries are read without spaces around.
+    let other = doc.remove_other_spellings(&parts, true);
+    if let Some(item) = value.and_then(item) {
+        set(doc.table_mut(&table)?, name, item);
+        return Ok(true);
+    }
+    let removed = doc
+        .existing_table_mut(&table)?
+        .and_then(|table| table.remove(name));
+    if removed.is_none() && !other {
+        return Ok(false);
+    }
+    doc.prune(&table);
+    Ok(true)
 }
 
 /// Writes the plan `planned` of the file `path` atomically under `policy`, only over the bytes it was planned on:
@@ -87,21 +221,15 @@ pub fn write_planned(
     }
 }
 
-/// How `value` is written; `None` for a value that is written as no entry (an empty text).
+/// How `value` is written; `None` for an empty text, which is written as no entry. A list, the entries of a
+/// table and the targets of a file change in place instead.
 fn item(written: Value) -> Option<Item> {
     Some(match written {
         Value::Bool(on) => value(on),
         Value::Int(n) => value(n),
         Value::Text(text) if text.trim().is_empty() => return None,
         Value::Text(text) => toml_edit::value(text),
-        Value::List(list) => toml_edit::value(list.iter().map(String::as_str).collect::<Array>()),
-        Value::Map(map) => {
-            let mut table = Table::new();
-            for (key, text) in map {
-                table.insert(&key, toml_edit::value(text));
-            }
-            Item::Table(table)
-        }
+        Value::List(_) | Value::Map(_) | Value::TargetSides(_) => return None,
         Value::Rules(rules) => {
             let mut table = Table::new();
             for (rule, setting) in rules {

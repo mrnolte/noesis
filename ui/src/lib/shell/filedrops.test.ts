@@ -1,15 +1,15 @@
-import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AddSource, ExternalDrop, PathInfo, SkippedEntry } from "../api/bindings";
 import { dragging } from "../drag/drag.svelte";
+import { shownAt } from "../fixtures";
+import { worded } from "../i18n/i18n.svelte";
 import { Workspace } from "./workspace.svelte";
 import { editorItems, FileDrops, folderUnder } from "./filedrops.svelte";
 import type { TabDrop } from "./tabdrop";
 import { uiSettings } from "../settings.svelte";
 import { cleanUp, uiSettingsOf, until } from "../../test/helpers";
-
 
 afterEach(() =>
   cleanUp({
@@ -97,7 +97,7 @@ function setup(core: Core, target: TabDrop | null = { type: "move", group: "g1",
   ws.project = {
     revision: 1,
     root: "/p",
-    documents: [0, 1].map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: [0, 1].map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } })),
     current: 0,
     name: "p",
     has_settings: true,
@@ -277,7 +277,7 @@ describe("files from the Explorer", () => {
       </div>`;
     setElement(document.getElementById("folder"));
     await drops.drop(["/far/pack"], at);
-    expect(ws.notifications.list.map((n) => [n.kind, n.text])).toEqual([
+    expect(ws.notifications.list.map((n) => [n.kind, worded(n.text)])).toEqual([
       ["warning", "Not Copied: loop (Link to a Folder), broken.txt (Unreadable)"],
     ]);
     // Nothing skipped: nothing to tell.
@@ -367,7 +367,7 @@ describe("drops one after another", () => {
     const { ws, drops } = setup(core);
     await drops.drop(["/far/first.ttl", "/p/local.txt"], at);
     expect(keys(ws)).toEqual(["doc:0", "file:local.txt", "doc:1"]);
-    expect(ws.notifications.list.some((n) => n.text.includes("disk full"))).toBe(true);
+    expect(ws.notifications.list.some((n) => worded(n.text).includes("disk full"))).toBe(true);
   });
 
   it("does_not_open_a_dropped_folder_after_the_project_closed", async () => {

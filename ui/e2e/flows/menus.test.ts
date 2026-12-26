@@ -1,11 +1,10 @@
-// The menus act on settings of the user: a switch in one window holds in every window and lands in the settings file,
-// which File › Settings… opens as a text tab.
+// The menus act on settings of the user: a switch in one window holds in every window and lands in the settings file.
 
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { leaveFocusMode, openEntity, tabTitles } from "../support/project";
-import { actionItem, byLabel, byText, choose, chooseIn, dismiss, fileHolds, mainMenu, menuItem, switchTo, switchToShowing, until } from "../support/ui";
+import { leaveFocusMode, openEntity } from "../support/project";
+import { actionItem, byLabel, choose, chooseIn, dismiss, fileHolds, menuItem, switchTo, switchToShowing, until } from "../support/ui";
 
 const MACHINE = '[role="tree"][aria-label="Maschine"]';
 
@@ -67,14 +66,4 @@ test("menu_toggles_follow_settings_in_all_windows", async () => {
   await chooseIn(b, "view.wideTables", "Scroll Whole View");
   await switchTo(b, "main");
   await until(b, async () => (await madeWideTables(b, () => viewMenu(b))) === "Scroll Whole View", "the project window follows");
-});
-
-test("settings_entry_opens_the_file_tab", async () => {
-  const b = app.browser;
-  await switchTo(b, "main");
-  await mainMenu(b, "View", "view.compactEmptySections");
-  await fileHolds(b, SETTINGS(), (text) => text.includes("compact_empty_sections"), "kept as a setting");
-  await mainMenu(b, "File", "file.settings");
-  await until(b, async () => (await tabTitles(b)).some((t) => t.startsWith("settings.toml")), "a tab of settings.toml");
-  await byText(b, ".cm-content", "compact_empty_sections");
 });

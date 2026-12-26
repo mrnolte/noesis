@@ -5,8 +5,11 @@
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import { tab } from "../view/context";
   import Lock from "./icons/Lock.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
-  let { doc, title = "Read-Only", small = false }: { doc: number; title?: string; small?: boolean } = $props();
+  let { doc, title, small = false }: { doc: number; title?: string; small?: boolean } = $props();
+  /** Why it is locked. */
+  const why = $derived(title ?? t("read-only"));
   const ctx = tab();
 
   const online = $derived(ctx.ws.infos().some((d) => d.id === doc && d.origin.type === "Web"));
@@ -15,25 +18,25 @@
   function open(event: MouseEvent) {
     menu = {
       entries: [
-        { kind: "heading", label: "Quick Fix" },
+        { kind: "heading", label: t("quick-fix") },
         {
           kind: "item",
-          label: "Create Local Copy and Edit",
-          title: "Copies the ontology into the project (imports folder) and maps its IRI to the copy in the catalog",
+          label: t("lock-local-copy"),
+          title: t("lock-local-copy-tip"),
           run: () => void call(commands.makeLocalCopy(doc)).catch((err) => ctx.ws.report(err)),
         },
       ],
       ...menuAt({ x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement),
-      label: "Read-Only Ontology",
+      label: t("lock-ontology"),
     };
   }
 </script>
 
 {#if online}
-  <button type="button" class="lock fix" class:small title="{title} · Click for a Quick Fix" aria-label="Read-Only, Quick Fix" aria-haspopup="menu" onclick={open}><Lock /></button>
+  <button type="button" class="lock fix" class:small title={t("lock-click", { why })} aria-label={t("lock-read-only-fix")} aria-haspopup="menu" onclick={open}><Lock /></button>
   {#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
 {:else}
-  <span class="lock" class:small {title} aria-label="Read-Only"><Lock /></span>
+  <span class="lock" class:small title={why} role="img" aria-label={t("read-only")}><Lock /></span>
 {/if}
 
 <style>

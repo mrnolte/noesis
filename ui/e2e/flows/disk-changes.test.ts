@@ -1,5 +1,6 @@
 // Changes on disk and project switches while the app runs: a question about a file changed on disk goes when the file
-// is as it was and asks again for a newer version only; a quick fix whose preview no longer holds when it is applied
+// is as it was and asks again for a newer version only; merging keeps what the other program wrote and asks before it
+// loses own text; a quick fix whose preview no longer holds when it is applied
 // changes nothing; undo after a project switch takes back the step of the open project only; the file of a project of
 // one file is back in the project when it is made again; a tool window start of the project before that fails late
 // leaves the tool window of the next project as it is. Each test starts its own app, as they need their own settings
@@ -9,7 +10,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { withApp } from "../support/app";
-import { openFromProject, showTool, toolButton, treeRow } from "../support/project";
+import { openEntity, openFromProject, showTool, toolButton, treeRow } from "../support/project";
 import { actionItem, byLabel, byText, choose, chooseIn, contextMenu, dialogButton, fileHolds, Key, mainMenu, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
 
 type Browser = WebdriverIO.Browser;
@@ -74,6 +75,231 @@ test("a_question_about_a_file_changed_on_disk_goes_with_the_change_and_asks_agai
     await fileHolds(b, file, (text) => text.includes('"2.3.1"') && !text.includes("and a third time"), "mine saved over theirs");
     await b.pause(3_000);
     expect(await shown(), "asked about the own save").toBe(false);
+  });
+});
+
+test("merging_keeps_the_comments_of_the_file_and_asks_before_it_loses_an_own_one", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg-de.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openFromProject(b, "mfg-de.ttl");
+    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    const source = b.$(".cm-content");
+    const openSource = async () => {
+      await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
+      await source.waitForDisplayed({ timeout: 10_000 });
+      await source.click();
+      await shortcut(b, [Key.Ctrl, Key.End]);
+    };
+    const merge = async () => (await byText(b, `${CHANGED} button`, "Merge")).click();
+    const shown = () => b.$(CHANGED).isExisting();
+    // An axiom and a comment, typed into the source text.
+    await openSource();
+    await shortcut(b, [Key.Enter]);
+    await type(b, "<https://w3id.org/acme/mfg-de> rdfs:comment \"mine\"@en .");
+    await shortcut(b, [Key.Enter]);
+    await type(b, "# my note");
+    await until(b, async () => (await textOf(await source.getElement())).includes("# my note"), "comment typed");
+
+    const theirs = base.replace('"2.3.0"', '"2.3.5"') + "\n# checked by another program\n";
+    expect(theirs).not.toBe(`${base}\n# checked by another program\n`);
+    writeOver(file, theirs);
+    await until(b, shown, "asked about the change on disk");
+    await merge();
+    const losing = '[role="dialog"][aria-label="Merge mfg-de.ttl and Lose Text?"]';
+    await until(b, () => b.$(losing).isExisting(), "asked before the own comment goes");
+    expect(await textOf(await b.$(losing).getElement())).toContain("# my note");
+    await (await dialogButton(b, "Cancel")).click();
+    await until(b, async () => !(await b.$(losing).isExisting()), "nothing merged");
+    expect(await textOf(await source.getElement())).toContain("# my note");
+
+    // Saving asks again; agreed to, both changes and the comment of the other program are there.
+    await shortcut(b, [Key.Ctrl, "s"]);
+    await until(b, shown, "asked again");
+    await merge();
+    await (await dialogButton(b, "Merge Anyway")).click();
+    // The editor shows only the lines in sight: the comments are at the end.
+    const endHolds = (text: string, what: string) =>
+      until(b, async () => {
+        await source.click();
+        await shortcut(b, [Key.Ctrl, Key.End]);
+        return (await textOf(await source.getElement())).includes(text);
+      }, what);
+    await until(b, async () => !(await b.$('[role="dialog"]').isExisting()), "no question left");
+    await endHolds("# checked by another program", "merged");
+    // One step takes the merge back, own comment and all: the file is another program's again, which is asked about and
+    // not written over. Redone, saving asks nothing.
+    await shortcut(b, [Key.Ctrl, "z"]);
+    await until(b, shown, "asked again, as the merge is undone");
+    await shortcut(b, [Key.Escape]);
+    await until(b, async () => !(await shown()), "put off");
+    await endHolds("# my note", "merge undone");
+    await shortcut(b, [Key.Ctrl, "s"]);
+    await until(b, shown, "asked by the save");
+    expect(readFileSync(file, "utf8")).toBe(theirs);
+    await shortcut(b, [Key.Escape]);
+    await until(b, async () => !(await shown()), "put off");
+    await source.click();
+    await shortcut(b, [Key.Ctrl, "y"]);
+    await endHolds("# checked by another program", "merge redone");
+    await shortcut(b, [Key.Ctrl, "s"]);
+    await fileHolds(b, file, (text) => text.includes('"mine"@en'), "saved");
+    const saved = readFileSync(file, "utf8");
+    // Every line of the other program, in its order, with the own one between them.
+    const kept = saved.split("\n").filter((line) => !line.includes('"mine"@en'));
+    expect(kept.join("\n")).toBe(theirs);
+    expect(await b.$('[role="dialog"]').isExisting(), "asked while saving").toBe(false);
+  });
+});
+
+test("a_merge_names_the_label_both_replaced", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openEntity(b, "Classes", "Machine", "Maschine");
+    await (await b.$('[role="group"][aria-label="skos:altLabel equipment"] [aria-label="Edit Annotation Value"]')).click();
+    await shortcut(b, [Key.Ctrl, "a"]);
+    await type(b, "own gear");
+    await shortcut(b, [Key.Enter]);
+    await byLabel(b, "skos:altLabel own gear", "group");
+    const theirs = base.replace('"equipment"@en', '"their gear"@en');
+    expect(theirs).not.toBe(base);
+    writeOver(file, theirs);
+    const shown = () => b.$(CHANGED).isExisting();
+    await until(b, shown, "asked about the change on disk");
+    await (await byText(b, `${CHANGED} button`, "Merge")).click();
+
+    const merged = '[role="dialog"][aria-label="mfg.ttl Merged"]';
+    await until(b, () => b.$(merged).isExisting(), "said what both replaced");
+    expect(await textOf(await b.$(merged).getElement())).toMatch(/skos:altLabel\s+"own gear"@en \(yours\), "their gear"@en \(file\)/);
+    await (await dialogButton(b, "OK")).click();
+    await byLabel(b, "skos:altLabel own gear", "group");
+    await byLabel(b, "skos:altLabel their gear", "group");
+  });
+});
+
+test("a_field_keeps_its_text_when_its_row_and_a_name_change_on_disk", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openEntity(b, "Classes", "Machine", "Maschine");
+    await (await b.$('[role="group"][aria-label="skos:altLabel equipment"] [aria-label="Edit Annotation Value"]')).click();
+    await shortcut(b, [Key.Ctrl, "a"]);
+    await type(b, "typed here");
+    const field = b.$('[aria-label="Annotation Value"][contenteditable]');
+    const holds = async () => (await field.isExisting()) && (await textOf(await field.getElement())) === "typed here";
+    expect(await holds()).toBe(true);
+
+    // The row goes, and names change with it: the core makes the list of names anew.
+    writeOver(file, base.replace('"equipment"@en', '"gear"@en').replace('"machine"@en', '"machinery"@en'));
+    await until(b, async () => (await textOf(await b.$(".edhint").getElement())).includes("Changed on Disk"), "the field says so");
+    await b.pause(3_000);
+    expect(await holds(), "the text being typed").toBe(true);
+
+    // Escape takes the file, and the keys go on in the view.
+    await shortcut(b, [Key.Escape]);
+    await byLabel(b, "skos:altLabel gear", "group");
+    await byLabel(b, "rdfs:label machinery", "group");
+    await until(b, () => b.execute(() => document.activeElement?.hasAttribute("data-focus") ?? false), "a row has the focus");
+  });
+});
+
+test("a_text_refused_after_its_field_was_left_is_told_and_one_scrolled_away_stays", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg-de.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openFromProject(b, "mfg-de.ttl");
+    const version = '[role="group"][aria-label^="owl:versionInfo"] [aria-label="Edit Annotation Value"]';
+    await (await b.$(version)).click();
+    await shortcut(b, [Key.Ctrl, "a"]);
+    await type(b, "typed far away");
+    const field = b.$('[aria-label="Annotation Value"][contenteditable]');
+    const holds = async () => (await field.isExisting()) && (await textOf(await field.getElement())) === "typed far away";
+    const scroll = (top: number) =>
+      b.execute((top) => {
+        const list = document.querySelector("[contenteditable]")!.closest(".viewport")!;
+        list.scrollTop = top < 0 ? list.scrollHeight : top;
+        return list.scrollTop;
+      }, top);
+    // Down to the end of the view, and typed on there: the field is where it was, with the focus.
+    expect(await scroll(-1)).toBeGreaterThan(300);
+    await b.pause(500);
+    expect(await b.$('[role="group"][aria-label^="dcterms:title"]').isExisting(), "the row before it is not in the page").toBe(false);
+    expect(await holds(), "scrolled away").toBe(true);
+    expect(await b.execute(() => document.activeElement?.hasAttribute("contenteditable"))).toBe(true);
+    await scroll(0);
+    expect(await holds(), "scrolled back").toBe(true);
+
+    // The row goes on disk; a click into another field leaves the first, whose text the core refuses.
+    const theirs = base.replace(/owl:versionInfo "[^"]*"/, 'owl:versionInfo "9.9.9"');
+    expect(theirs).not.toBe(base);
+    writeOver(file, theirs);
+    await until(b, async () => (await textOf(await b.$(".edhint").getElement())).includes("Changed on Disk"), "the field says so");
+    await (await b.$('[aria-label="Edit Version IRI"]')).click();
+    await byLabel(b, "owl:versionInfo 9.9.9", "group");
+    await until(b, () => b.execute(() => document.body.innerText.includes("typed far away")), "the refused text is told");
+    expect(await b.execute(() => document.querySelector(".edhint")?.textContent?.includes("Changed on Disk") ?? false), "the next field inherits the hint").toBe(false);
+  });
+});
+
+test("a_prefix_being_edited_keeps_its_text_when_it_goes_on_disk", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg-de.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openFromProject(b, "mfg-de.ttl");
+    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    const edit = '[data-table="prefixes"][aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]';
+    await until(b, () => b.execute((of) => {
+      document.querySelector(".editor .viewport")!.scrollTop += 150;
+      return document.querySelector(of) !== null;
+    }, edit), "the prefix is in sight", 10_000);
+    await b.$(edit).click();
+    await shortcut(b, [Key.Ctrl, "a"]);
+    await type(b, "typed");
+    const field = b.$('[aria-label="Prefix Name"][contenteditable]');
+    expect(await textOf(await field.getElement())).toBe("typed");
+
+    writeOver(file, base.replaceAll("bfo:", "obo:"));
+    await until(b, async () => (await field.isExisting()) && (await textOf(await b.$(".edhint").getElement())).includes("Changed on Disk"), "the field says so", 15_000);
+    await b.pause(2_000);
+    expect(await textOf(await field.getElement()), "the text being typed").toBe("typed");
+
+    await shortcut(b, [Key.Escape]);
+    await b.$('[data-table="prefixes"][aria-label="Prefix obo:"]').waitForExist({ timeout: 10_000 });
+    expect(await b.$(edit).isExisting()).toBe(false);
+  });
+});
+
+test("the_views_beside_the_source_of_a_deleted_ontology_follow_the_change", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg-de.ttl");
+    await switchTo(b, "main");
+    // The source text first, so that the entity hears of the change after it.
+    await openFromProject(b, "mfg-de.ttl");
+    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
+    await b.$(".cm-content").waitForDisplayed({ timeout: 10_000 });
+    await openEntity(b, "Classes", "Machine", "Maschine");
+    await byLabel(b, "rdfs:label Maschine", "group");
+
+    // Moved out of the project with the app: the tab of the source closes with its document.
+    await contextMenu(b, await treeRow(b, "Project", "mfg-de.ttl"));
+    await choose(b, "tree.delete");
+    await (await dialogButton(b, "Delete")).click();
+    await until(b, async () => !existsSync(file), "the file is gone");
+    await until(b, async () => !(await b.$('[role="group"][aria-label="rdfs:label Maschine"]').isExisting()), "its axioms went");
+    await byLabel(b, "rdfs:label machine", "group");
   });
 });
 

@@ -3,12 +3,13 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { ChangeSet, Text } from "@codemirror/state";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, noticeText, until } from "../../test/helpers";
 import type { DocRef, ModelChanged, ProjectInfo } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
 import { Workspace } from "./workspace.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -22,7 +23,7 @@ afterEach(() => cleanUp({
 function change(revision: number, parts: Partial<ModelChanged>): ModelChanged {
   return {
     revision,
-    label: "External Change",
+    label: msg("undo-external-change"),
     changed_docs: [],
     changed_iris: [],
     headers: [],
@@ -86,10 +87,10 @@ class Host {
         const docs = (args as { docs: number[] }).docs;
         const undecided = docs.filter((doc) => this.toDecide.has(doc));
         if (undecided.length > 0) {
-          return { revision: 5, saved: [], failed: undecided.map((doc) => ({ doc, code: "ExternallyDeleted", message: "gone", disk: { hash: null } })) };
+          return { revision: 5, saved: [], failed: undecided.map((doc) => ({ doc, code: "ExternallyDeleted", message: foreign("gone"), disk: { hash: null } })) };
         }
         if (this.saves) for (const doc of docs) this.gone.delete(doc);
-        return { revision: 5, saved: [], failed: this.saves ? [] : docs.map((doc) => ({ doc, code: "Io", message: "no folder", disk: null })) };
+        return { revision: 5, saved: [], failed: this.saves ? [] : docs.map((doc) => ({ doc, code: "Io", message: foreign("no folder"), disk: null })) };
       }
       case "reload_documents":
         this.calls.push([cmd, args]);
@@ -104,7 +105,7 @@ function project(): ProjectInfo {
   return {
     revision: 4,
     root: "/a",
-    documents: [0, 1, 2].map((id) => ({ id, path: shownAt(`/a/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: [0, 1, 2].map((id) => ({ id, path: shownAt(`/a/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } })),
     current: 0,
     name: "a",
     has_settings: true,
@@ -169,6 +170,35 @@ describe("tabs of deleted ontologies", () => {
     expect(host.shown.slice(1)).toEqual([[0, 1, 2], [1, 2]]);
   });
 
+  it("input_the_core_did_not_take_keeps_its_ontology_shown", async () => {
+    const host = new Host();
+    mockIPC((cmd, args) => host.answer(cmd, args), { shouldMockEvents: true });
+    mockWindows("main");
+    const w = (ws = new Workspace());
+    w.project = project();
+    w.know([0, 1, 2].map((id) => host.ref(id)));
+    w.openTab({ type: "ontology", doc: 0 });
+    w.openTab({ type: "ontology", doc: 1 });
+    await w.listen();
+    const refuse = async () => ({ diagnostics: [], seq: 1, version: 5, applied: false, resync: null, joined: [], drafts: [], message: foreign("no") });
+    const queue = new InputQueue(1, 1, 5, refuse, () => false);
+    w.inputs.add(queue);
+    w.sourceInputs.set("doc:1", queue);
+    queue.push(ChangeSet.of({ from: 0, insert: "d" }, 0), Text.empty);
+    await expect(queue.settle()).rejects.toThrow("Input Not Taken");
+    expect(queue.holdsUntaken()).toBe(true);
+    // Its tab goes only after the user agreed to lose it; until then the app knows it as shown.
+    w.closeTab("doc:1");
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    await until(() => host.shown.length > 0);
+    expect(host.shown).toEqual([[0, 1]]);
+    w.saving.answerCloseUntaken();
+    await until(() => host.shown.length === 2);
+    expect(host.shown[1]).toEqual([0]);
+    expect(w.tab("doc:1")).toBeUndefined();
+    expect(queue.holdsUntaken() && w.inputs.has(queue)).toBe(false);
+  });
+
   it("closing_its_last_tab_asks_and_saving_creates_the_file", async () => {
     const host = new Host();
     const w = await deletedElsewhere(host);
@@ -227,7 +257,7 @@ describe("tabs of deleted ontologies", () => {
     for (const late of [false, true]) {
       const host = new Host();
       const w = await deletedElsewhere(host);
-      const changed = () => emitCore("ModelChanged", change(8, { label: "Typing", changed_docs: [1] }));
+      const changed = () => emitCore("ModelChanged", change(8, { label: foreign("Typing"), changed_docs: [1] }));
       const queue = new InputQueue(1, 1, 5, async () => {
         if (!late) await changed();
         return { diagnostics: [], seq: 1, version: 8, applied: true, resync: null, joined: [], drafts: [], message: null };
@@ -274,11 +304,11 @@ describe("tabs of deleted ontologies", () => {
     await until(() => w.saving.dialog !== null);
     let heard = false;
     w.subscribe(() => (heard = true));
-    await emitCore("ModelChanged", change(8, { label: "Edit", changed_docs: [1] }));
+    await emitCore("ModelChanged", change(8, { label: foreign("Edit"), changed_docs: [1] }));
     await until(() => heard);
     await w.saving.answerCloseText(false);
     expect(w.tab("doc:1")).toBeDefined();
-    expect(w.notice?.text).toBe("o1.ttl Changed Meanwhile: Its Tab Stays Open");
+    expect(noticeText(w)).toBe("o1.ttl Changed Meanwhile: Its Tab Stays Open");
     // Another window shows it by now: only the tab goes.
     w.closeTab("doc:1");
     await until(() => w.saving.dialog !== null);

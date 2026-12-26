@@ -1,7 +1,7 @@
 // The context menus of the views: what was right-clicked, as a target, and what an entry asks the view to do. The
 // entries themselves come from the actions (`actions/row.ts`).
 
-import type { EntityKindDto } from "../api/bindings";
+import type { EntityKindDto, Message } from "../api/bindings";
 import type { HoverTarget } from "../popup/hover.svelte";
 
 /** What a statement row offers (its buttons and fields). */
@@ -25,21 +25,14 @@ export interface RowInfo {
 export interface Order {
   up: boolean;
   down: boolean;
-  reason: string | null;
+  reason: Message | null;
 }
 
-/** What rows of statements are called, for one and for more. */
-export interface RowNoun {
-  one: string;
-  many: string;
-}
+/** What rows of statements are: axioms, annotations, general class axioms; it chooses the words. */
+export type RowNoun = "axiom" | "annotation" | "gca";
 
-/** The nouns of rows: axioms, annotations, general class axioms. */
-export const NOUNS = {
-  axiom: { one: "Axiom", many: "Axioms" },
-  annotation: { one: "Annotation", many: "Annotations" },
-  gca: { one: "GCA", many: "GCAs" },
-} as const satisfies Record<string, RowNoun>;
+/** Which IRI a line shows: of the ontology, of its version, of an entity. */
+export type IriLineKind = "ontology" | "version" | "entity";
 
 /** Whether a row is a general class axiom, and whether it is an annotation. */
 export interface RowKind {
@@ -50,9 +43,9 @@ export interface RowKind {
 /** What rows of the kinds `rows` are called together: GCAs where all are general class axioms, annotations where all
  *  are annotations, else axioms. */
 export function nounOf(rows: RowKind[]): RowNoun {
-  if (rows.length > 0 && rows.every((r) => r.gca)) return NOUNS.gca;
-  if (rows.length > 0 && rows.every((r) => r.annotation)) return NOUNS.annotation;
-  return NOUNS.axiom;
+  if (rows.length > 0 && rows.every((r) => r.gca)) return "gca";
+  if (rows.length > 0 && rows.every((r) => r.annotation)) return "annotation";
+  return "axiom";
 }
 
 /** What a row of the kind `row` is called. */
@@ -75,11 +68,11 @@ export type MenuTarget =
     }
   | { type: "indirect"; key: string; iri: string; doc: number | null; importDoc: number }
   | { type: "prefix"; key: string; name: string; namespace: string; editable: boolean; builtIn: boolean; order: Order | null }
-  /** The IRI line of an ontology (its two IRIs) or of an entity (`IRI`, not editable here). */
+  /** The IRI line of an ontology (its two IRIs) or of an entity (not editable here). */
   | {
       type: "iri";
       key: string;
-      which: "Ontology IRI" | "Version IRI" | "IRI";
+      which: IriLineKind;
       value: string | null;
       editable: boolean;
       pinned: boolean | null;

@@ -70,14 +70,12 @@ pub enum ProblemKind {
     /// The file could not be read or loaded as a whole (unreadable, or a syntax error).
     LoadFailed {
         /// What went wrong.
-        message: String,
-        /// The file could not be read at all (`project.unreadable`), not just not parsed.
-        unreadable: bool,
+        why: LoadFailure,
     },
     /// The catalog is not a well-formed OASIS catalog.
     CatalogUnreadable {
         /// What is wrong.
-        message: String,
+        problem: syntax::CatalogProblem,
     },
     /// A `uri` entry maps to a file that does not exist, or a `nextCatalog` names a missing catalog
     /// (`catalog.target-missing`).
@@ -120,6 +118,23 @@ pub enum ProblemKind {
         /// Where the content came from.
         source: WebSource,
     },
+}
+
+/// Why a file did not load.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LoadFailure {
+    /// It could not be read at all (`project.unreadable`), with what the system says.
+    #[error("{0}")]
+    Unreadable(String),
+    /// The task that read it failed, with what it says.
+    #[error("{0}")]
+    Task(String),
+    /// The reader rejected it.
+    #[error(transparent)]
+    Load(#[from] model::LoadError),
+    /// The parser failed.
+    #[error(transparent)]
+    Parse(#[from] syntax::ParseError),
 }
 
 /// One failed step of resolving an import.

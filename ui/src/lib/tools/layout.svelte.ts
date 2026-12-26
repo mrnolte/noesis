@@ -1,9 +1,10 @@
 // Tool visibility, slot order and geometry. Components render this state; persistence stores it.
 
-import type { EntityKindDto } from "../api/bindings";
+import type { EntityKindDto, Message } from "../api/bindings";
 import { keyText } from "../actions/action";
 import { app } from "../actions/platform.svelte";
-import { KINDS } from "../kinds";
+import { pluralOf } from "../kinds";
+import { msg, worded } from "../i18n/i18n.svelte";
 
 /** Tool IDs shared by layout, persistence, stripes and native tool windows. */
 export type ToolId =
@@ -41,7 +42,7 @@ export interface Box {
 
 interface ToolInfo {
   id: ToolId;
-  title: string;
+  title: Message;
   /** Alt+1, Alt+2; `null` for those without. */
   shortcut: string | null;
   /** For the tool windows of one entity kind: the kind. */
@@ -49,39 +50,39 @@ interface ToolInfo {
 }
 
 export const TOOLS: ToolInfo[] = [
-  { id: "entities", title: "Entities", shortcut: "Alt+1" },
-  { id: "classes", title: KINDS.Class.plural, shortcut: null, kind: "Class" },
-  { id: "objectProperties", title: KINDS.ObjectProperty.plural, shortcut: null, kind: "ObjectProperty" },
-  { id: "dataProperties", title: KINDS.DataProperty.plural, shortcut: null, kind: "DataProperty" },
-  { id: "annotationProperties", title: KINDS.AnnotationProperty.plural, shortcut: null, kind: "AnnotationProperty" },
-  { id: "individuals", title: KINDS.NamedIndividual.plural, shortcut: null, kind: "NamedIndividual" },
-  { id: "datatypes", title: KINDS.Datatype.plural, shortcut: null, kind: "Datatype" },
-  { id: "project", title: "Project", shortcut: "Alt+2" },
-  { id: "notifications", title: "Notifications", shortcut: null },
-  { id: "problems", title: "Problems", shortcut: "Alt+6" },
-  { id: "language", title: "Language", shortcut: null },
+  { id: "entities", title: msg("tool-entities"), shortcut: "Alt+1" },
+  { id: "classes", title: pluralOf("Class"), shortcut: null, kind: "Class" },
+  { id: "objectProperties", title: pluralOf("ObjectProperty"), shortcut: null, kind: "ObjectProperty" },
+  { id: "dataProperties", title: pluralOf("DataProperty"), shortcut: null, kind: "DataProperty" },
+  { id: "annotationProperties", title: pluralOf("AnnotationProperty"), shortcut: null, kind: "AnnotationProperty" },
+  { id: "individuals", title: pluralOf("NamedIndividual"), shortcut: null, kind: "NamedIndividual" },
+  { id: "datatypes", title: pluralOf("Datatype"), shortcut: null, kind: "Datatype" },
+  { id: "project", title: msg("tool-project"), shortcut: "Alt+2" },
+  { id: "notifications", title: msg("tool-notifications"), shortcut: null },
+  { id: "problems", title: msg("menu-problems"), shortcut: "Alt+6" },
+  { id: "language", title: msg("language-window"), shortcut: null },
 ];
 
 /** The title of a tool window with its shortcut, for tooltips. */
 function toolTitle(tool: ToolInfo): string {
-  return tool.shortcut ? `${tool.title} (${keyText(tool.shortcut, app.info.platform)})` : tool.title;
+  return tool.shortcut ? `${worded(tool.title)} (${keyText(tool.shortcut, app.info.platform)})` : worded(tool.title);
 }
 
-export const SLOTS: [Slot, string][] = [
-  ["lt", "Left Top"],
-  ["lb", "Left Bottom"],
-  ["rt", "Right Top"],
-  ["rb", "Right Bottom"],
-  ["bl", "Bottom Left"],
-  ["br", "Bottom Right"],
+export const SLOTS: [Slot, Message][] = [
+  ["lt", msg("slot-left-top")],
+  ["lb", msg("slot-left-bottom")],
+  ["rt", msg("slot-right-top")],
+  ["rb", msg("slot-right-bottom")],
+  ["bl", msg("slot-bottom-left")],
+  ["br", msg("slot-bottom-right")],
 ];
 
-export const MODES: [Mode, string][] = [
-  ["pinned", "Dock Pinned"],
-  ["unpinned", "Dock Unpinned"],
-  ["undock", "Undock"],
-  ["float", "Float"],
-  ["window", "Window"],
+export const MODES: [Mode, Message][] = [
+  ["pinned", msg("mode-pinned")],
+  ["unpinned", msg("mode-unpinned")],
+  ["undock", msg("mode-undock")],
+  ["float", msg("mode-float")],
+  ["window", msg("mode-window")],
 ];
 
 /** The sizes of the docked areas (260 px left, 280 px right, 190 px bottom) and the share of the top part. */

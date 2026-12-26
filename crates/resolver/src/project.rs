@@ -19,12 +19,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use camino::{Utf8Path, Utf8PathBuf};
 use model::{Editable, Format, LoadError, LoadOptions, ParsedOntology, ReadOnlyReason, detect};
 use syntax::{Header, LoadingTree, PendingSource, ReadError, SyntaxLanguage};
-use tasks::{Outcome, Task, TaskCtx, TaskError, TaskGroup, TaskKind};
+use tasks::{Outcome, Task, TaskCtx, TaskError, TaskGroup, TaskKind, Words};
 
 use crate::cache::{Bytes, Cache};
 use crate::catalogs::{CatalogFile, Catalogs};
 use crate::path::{CATALOG_FILE, absolute, file_path, is_catalog, is_project_path, project_files};
-use crate::problem::{Attempt, Problem, ProblemKind, WebSource};
+use crate::problem::{Attempt, LoadFailure, Problem, ProblemKind, WebSource};
 use crate::web::{Web, WebOptions};
 
 /// How to open a project.
@@ -248,11 +248,9 @@ pub(crate) enum State {
     /// Loaded before and unchanged: its ontology id, imports and declarations.
     Known(Arc<ParsedOntology>),
     Failed {
-        message: String,
+        why: LoadFailure,
         line: Option<usize>,
         column: Option<usize>,
-        /// The file could not be read at all (`project.unreadable`), not just not parsed.
-        unreadable: bool,
     },
 }
 
@@ -394,7 +392,7 @@ impl Loader {
                         let iri = iri.clone();
                         // The size is not known before; a fetch weighs as a small file.
                         (
-                            format!("Fetch {iri}"),
+                            Doing::Fetch(iri.clone()).title(),
                             1,
                             move |cancelled: &dyn Fn() -> bool| web.get_unless(&iri, cancelled),
                         )
@@ -490,7 +488,7 @@ impl Loader {
                     .as_ref()
                     .filter(|_| !u.reread)
                     .map(|b| Arc::clone(&b.parsed));
-                let title = format!("Load {}", path.file_name().unwrap_or(path.as_str()));
+                let title = Doing::load(&path);
                 let size = match &given {
                     Some(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
                     None => fs::metadata(&path).map_or(1, |m| m.len()),
@@ -502,8 +500,7 @@ impl Loader {
             .collect();
         for (&unit, state) in pending.iter().zip(run_all(group, jobs)) {
             let state = state.unwrap_or_else(|message| State::Failed {
-                unreadable: false,
-                message,
+                why: LoadFailure::Task(message),
                 line: None,
                 column: None,
             });
@@ -746,8 +743,7 @@ impl Loader {
                 else {
                     continue;
                 };
-                let path = &self.units[unit].path;
-                let title = format!("Load {}", path.file_name().unwrap_or(path.as_str()));
+                let title = Doing::load(&self.units[unit].path);
                 let size = u64::try_from(parsed.tree().text().len())
                     .unwrap_or(u64::MAX)
                     .max(1);
@@ -757,8 +753,7 @@ impl Loader {
             }
             for (&unit, state) in ready.iter().zip(run_all(group, jobs)) {
                 let state = state.unwrap_or_else(|message| State::Failed {
-                    unreadable: false,
-                    message,
+                    why: LoadFailure::Task(message),
                     line: None,
                     column: None,
                 });
@@ -973,21 +968,12 @@ impl Loader {
                 (failed @ State::Failed { .. }, None) => failed,
                 _ => continue,
             };
-            let State::Failed {
-                message,
-                line,
-                column,
-                unreadable,
-            } = failed
-            else {
+            let State::Failed { why, line, column } = failed else {
                 continue;
             };
             if reached.contains(&unit) {
                 problems.push(Problem {
-                    kind: ProblemKind::LoadFailed {
-                        message: message.clone(),
-                        unreadable: *unreadable,
-                    },
+                    kind: ProblemKind::LoadFailed { why: why.clone() },
                     file: u.path.clone(),
                     line: *line,
                     column: *column,
@@ -1055,10 +1041,9 @@ fn scan(path: &Utf8Path, given: Option<&[u8]>, before: Option<Arc<ParsedOntology
         Ok(bytes) => bytes,
         Err(err) => {
             return State::Failed {
-                message: err.to_string(),
+                why: LoadFailure::Unreadable(err.to_string()),
                 line: None,
                 column: None,
-                unreadable: true,
             };
         }
     };
@@ -1088,8 +1073,7 @@ fn scan(path: &Utf8Path, given: Option<&[u8]>, before: Option<Arc<ParsedOntology
                 }
                 Ok(loading) => read(loading, format, &[]),
                 Err(err) => State::Failed {
-                    unreadable: false,
-                    message: err.to_string(),
+                    why: err.into(),
                     line: None,
                     column: None,
                 },
@@ -1121,8 +1105,7 @@ fn read(loading: LoadingTree, format: Format, imports: &[Arc<ParsedOntology>]) -
         }
         Err(ReadError::Load(err)) => failed(text.to_string().as_bytes(), err),
         Err(ReadError::Parse(err)) => State::Failed {
-            unreadable: false,
-            message: err.to_string(),
+            why: err.into(),
             line: None,
             column: None,
         },
@@ -1148,16 +1131,38 @@ fn failed(bytes: &[u8], err: LoadError) -> State {
         _ => (None, None),
     };
     State::Failed {
-        unreadable: false,
-        message: err.to_string(),
+        why: err.into(),
         line,
         column,
     }
 }
 
+/// What a task of the resolver does: the origin of its title ([`Words::origin`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Doing {
+    /// Reads the file or address with this name.
+    Load(String),
+    /// Fetches this address.
+    Fetch(String),
+}
+
+impl Doing {
+    fn load(path: &Utf8Path) -> Words {
+        Doing::Load(path.file_name().unwrap_or(path.as_str()).to_owned()).title()
+    }
+
+    pub(crate) fn title(self) -> Words {
+        let text = match &self {
+            Doing::Load(name) => format!("Load {name}"),
+            Doing::Fetch(address) => format!("Fetch {address}"),
+        };
+        Words::with_origin(text, self)
+    }
+}
+
 /// A closure run as a loading task; it is told how to see whether the task was cancelled.
 struct Job<F> {
-    title: String,
+    title: Words,
     work: F,
 }
 
@@ -1168,7 +1173,7 @@ where
 {
     type Output = Mutex<Option<T>>;
 
-    fn title(&self) -> String {
+    fn title(&self) -> Words {
         self.title.clone()
     }
 
@@ -1184,10 +1189,7 @@ where
 }
 
 /// Runs `jobs` (title, weight, work) as children of `group` in parallel and returns their results in order.
-pub(crate) fn run_all<F, T>(
-    group: &TaskGroup,
-    jobs: Vec<(String, u64, F)>,
-) -> Vec<Result<T, String>>
+pub(crate) fn run_all<F, T>(group: &TaskGroup, jobs: Vec<(Words, u64, F)>) -> Vec<Result<T, String>>
 where
     F: FnOnce(&dyn Fn() -> bool) -> T + Send + 'static,
     T: Send + 'static,
@@ -1204,7 +1206,7 @@ where
                 .unwrap_or_else(PoisonError::into_inner)
                 .take()
                 .ok_or_else(|| "the task result was taken".to_owned()),
-            Outcome::Failed(message) => Err(message),
+            Outcome::Failed(message) => Err(message.to_string()),
             Outcome::Cancelled => Err("cancelled".to_owned()),
             Outcome::Pending | Outcome::Partial(_) => Err("the task did not end".to_owned()),
         })

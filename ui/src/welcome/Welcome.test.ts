@@ -6,6 +6,8 @@ import Welcome from "./Welcome.svelte";
 import { app } from "../lib/actions/platform.svelte";
 import { uiSettings } from "../lib/settings.svelte";
 import { cleanUp, mountTest, pressAt, uiSettingsOf, until } from "../test/helpers";
+import { foreign } from "../lib/i18n/i18n.svelte";
+import { knownGap } from "../test/known";
 
 beforeEach(() => {
   app.info = { version: "0.1.0", platform: "windows", developer: false };
@@ -17,13 +19,13 @@ function recent(path: string, missing = false): RecentProject {
 }
 
 /** The welcome window with `projects` as the recent ones; every call recorded. */
-function welcome(projects: RecentProject[], answers: Record<string, unknown> = {}) {
+function welcome(projects: RecentProject[], answers: Record<string, unknown> = {}, list: () => unknown = () => projects) {
   const calls: [string, unknown][] = [];
   mockWindows("welcome");
   mockIPC(
     (cmd, args) => {
       calls.push([cmd, args]);
-      if (cmd === "recent_projects") return projects;
+      if (cmd === "recent_projects") return list();
       const answer = answers[cmd] ?? null;
       return typeof answer === "function" ? answer() : answer;
     },
@@ -67,6 +69,15 @@ describe("welcome window", () => {
     expect(calls).toContainEqual(["open_from_welcome", { path: "/work/acme-mfg" }]);
     search("nothing");
     expect(document.body.textContent).toContain("No Matching Projects");
+  });
+
+  it("escape_clears_the_search", async () => {
+    welcome([recent("/work/go"), recent("/work/acme-mfg")]);
+    await until(() => rows().length === 2);
+    const input = search("acme");
+    pressAt(input, { key: "Escape" });
+    flushSync();
+    await knownGap("the search after Escape", () => expect(input.value, "the search after Escape").toBe(""));
   });
 
   it("enter_during_composition_opens_no_project", async () => {
@@ -122,7 +133,14 @@ describe("welcome window", () => {
   });
 
   it("failed_opening_says_why", async () => {
-    welcome([], { welcome_error: "/b: access denied" });
+    welcome([], { welcome_error: foreign("/b: access denied") });
+    await until(() => document.querySelector('[role="alert"]') !== null);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("/b: access denied");
+  });
+
+  it("the_reason_shows_also_without_the_recent_projects", async () => {
+    // The window stays until its page has read the reason.
+    welcome([], { welcome_error: foreign("/b: access denied") }, () => Promise.reject("no list"));
     await until(() => document.querySelector('[role="alert"]') !== null);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("/b: access denied");
   });
@@ -141,12 +159,37 @@ describe("welcome window", () => {
   });
 
   it("a_theme_that_cannot_be_set_says_why", async () => {
-    welcome([], { change_ui_setting: () => Promise.reject({ code: "Io", message: "settings.toml: access denied" }) });
+    welcome([], { change_ui_setting: () => Promise.reject({ code: "Io", message: foreign("settings.toml: access denied") }) });
     await tick();
     [...document.querySelectorAll<HTMLButtonElement>(".wn")].find((b) => b.textContent === "Customize")?.click();
     await until(() => document.querySelector('[title="Use Islands Light"]') !== null);
     document.querySelector<HTMLButtonElement>('[title="Use Islands Light"]')?.click();
     await until(() => document.querySelector('[role="alert"]') !== null);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("settings.toml: access denied");
+  });
+});
+
+describe("learn", () => {
+  const learn = () => [...document.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => b.textContent === "Learn");
+
+  it("learn_opens_the_website_from_the_welcome_window", async () => {
+    app.info = { ...app.info, developer: true };
+    const refuse = () => {
+      throw { diagnostics: [], code: "Other", message: foreign("no browser"), rejection: null, field: null, unsaved: null, path: null };
+    };
+    const calls = welcome([], { open_link: refuse });
+    // What the window asks for when it opens comes first.
+    await until(() => calls.some(([cmd]) => cmd === "welcome_error"));
+    await tick();
+    learn()?.click();
+    await until(() => calls.some(([cmd]) => cmd === "open_link"));
+    expect(calls).toContainEqual(["open_link", { href: "http://127.0.0.1:4321/noesis/" }]);
+    await until(() => document.querySelector('[role="alert"]')?.textContent?.includes("no browser") === true);
+  });
+
+  it("learn_is_hidden_without_a_website", () => {
+    welcome([]);
+    flushSync();
+    expect(learn()).toBeUndefined();
   });
 });

@@ -172,7 +172,7 @@ impl Catalogs {
                 Err(err) => {
                     problems.push(Problem {
                         kind: ProblemKind::CatalogUnreadable {
-                            message: err.message.clone(),
+                            problem: err.problem.clone(),
                         },
                         file: file.path.clone(),
                         line: Some(err.line),
