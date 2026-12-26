@@ -10,7 +10,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { withApp } from "../support/app";
-import { openFromProject, showTool, toolButton, treeRow } from "../support/project";
+import { openEntity, openFromProject, showTool, toolButton, treeRow } from "../support/project";
 import { actionItem, byLabel, byText, choose, chooseIn, contextMenu, dialogButton, fileHolds, Key, mainMenu, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
 
 type Browser = WebdriverIO.Browser;
@@ -141,6 +141,57 @@ test("merging_keeps_the_comments_of_the_file_and_asks_before_it_loses_an_own_one
     const kept = saved.split("\n").filter((line) => !line.includes('"mine"@en'));
     expect(kept.join("\n")).toBe(theirs);
     expect(await b.$('[role="dialog"]').isExisting(), "asked while saving").toBe(false);
+  });
+});
+
+test("a_field_keeps_its_text_when_its_row_and_a_name_change_on_disk", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openEntity(b, "Classes", "Machine", "Maschine");
+    await (await b.$('[role="group"][aria-label="skos:altLabel equipment"] [aria-label="Edit Annotation Value"]')).click();
+    await shortcut(b, [Key.Ctrl, "a"]);
+    await type(b, "typed here");
+    const field = b.$('[aria-label="Annotation Value"][contenteditable]');
+    const holds = async () => (await field.isExisting()) && (await textOf(await field.getElement())) === "typed here";
+    expect(await holds()).toBe(true);
+
+    // The row goes, and names change with it: the core makes the list of names anew.
+    writeOver(file, base.replace('"equipment"@en', '"gear"@en').replace('"machine"@en', '"machinery"@en'));
+    await until(b, async () => (await textOf(await b.$(".edhint").getElement())).includes("Changed on Disk"), "the field says so");
+    await b.pause(3_000);
+    expect(await holds(), "the text being typed").toBe(true);
+
+    // Escape takes the file, and the keys go on in the view.
+    await shortcut(b, [Key.Escape]);
+    await byLabel(b, "skos:altLabel gear", "group");
+    await byLabel(b, "rdfs:label machinery", "group");
+    await until(b, () => b.execute(() => document.activeElement?.hasAttribute("data-focus") ?? false), "a row has the focus");
+  });
+});
+
+test("the_views_beside_the_source_of_a_deleted_ontology_follow_the_change", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg-de.ttl");
+    await switchTo(b, "main");
+    // The source text first, so that the entity hears of the change after it.
+    await openFromProject(b, "mfg-de.ttl");
+    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
+    await b.$(".cm-content").waitForDisplayed({ timeout: 10_000 });
+    await openEntity(b, "Classes", "Machine", "Maschine");
+    await byLabel(b, "rdfs:label Maschine", "group");
+
+    // Moved out of the project with the app: the tab of the source closes with its document.
+    await contextMenu(b, await treeRow(b, "Project", "mfg-de.ttl"));
+    await choose(b, "tree.delete");
+    await (await dialogButton(b, "Delete")).click();
+    await until(b, async () => !existsSync(file), "the file is gone");
+    await until(b, async () => !(await b.$('[role="group"][aria-label="rdfs:label Maschine"]').isExisting()), "its axioms went");
+    await byLabel(b, "rdfs:label machine", "group");
   });
 });
 
