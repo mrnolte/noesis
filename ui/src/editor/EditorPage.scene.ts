@@ -1,12 +1,13 @@
 // An editor window: the view of a class in a window of its own, with its title
 // bar and the tab, in both themes and languages. And the view of a property with characteristics of every kind.
 
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import EditorPage from "./EditorPage.svelte";
 import type { EntityView } from "../lib/api/bindings";
 import { machineView, row, withIds } from "../lib/fixtures";
 import { msg } from "../lib/i18n/i18n.svelte";
+import { knownGap } from "../test/known";
 import { coreMock, LOOKS, MFG, mockApp, mounted, settled, shoot, until } from "../lib/scene";
 
 for (const look of LOOKS) {
@@ -60,27 +61,43 @@ function property(): EntityView {
   });
 }
 
+/** The editor window with that property. */
+async function withProperty(look: (typeof LOOKS)[number], run: () => Promise<void>) {
+  mockApp(
+    look,
+    (cmd, args) => {
+      if (cmd === "claim_tab_drop") return 10_000;
+      if (cmd === "answer_tab_drop") return true;
+      if (cmd === "editor_startup") return {
+        owner: "main", drop_id: 1, part: null,
+        tabs: [{ target: { type: "Entity", iri: `${MFG}hasPart`, name: "hasPart", kind: "ObjectProperty" }, mode: "editor", unsaved: null, view: null }],
+      };
+      if (cmd === "view_entity") return property();
+      return coreMock(cmd, args);
+    },
+    "editor-1",
+  );
+  await mounted(EditorPage, {}, async () => {
+    await until(() => document.querySelectorAll(".cc").length === 5, "the characteristics");
+    await run();
+  });
+}
+
 for (const look of LOOKS) {
   test(`scene_property_characteristics_${look.name}`, async () => {
-    mockApp(
-      look,
-      (cmd, args) => {
-        if (cmd === "claim_tab_drop") return 10_000;
-        if (cmd === "answer_tab_drop") return true;
-        if (cmd === "editor_startup") return {
-          owner: "main", drop_id: 1, part: null,
-          tabs: [{ target: { type: "Entity", iri: `${MFG}hasPart`, name: "hasPart", kind: "ObjectProperty" }, mode: "editor", unsaved: null, view: null }],
-        };
-        if (cmd === "view_entity") return property();
-        return coreMock(cmd, args);
-      },
-      "editor-1",
-    );
-    await mounted(EditorPage, {}, async () => {
-      await until(() => document.querySelectorAll(".cc").length === 5, "the characteristics");
+    await withProperty(look, async () => {
       document.querySelector<HTMLElement>(".cc.on:not(:disabled)")?.focus();
       await settled();
       await shoot(page.getByRole("group").filter({ hasText: document.querySelector(".cc")?.textContent?.trim() ?? "" }), `property-characteristics-${look.name}`);
     });
   });
 }
+
+test("a_characteristic_that_cannot_be_switched_off_shows_a_lock_and_why", async () => {
+  await withProperty(LOOKS[0], async () => {
+    await knownGap("without a lock: expected [ 'Irreflexive: Remove Irreflexive' ]", () => {
+      const open = [...document.querySelectorAll<HTMLElement>(".cc.on:disabled")].filter((chip) => !chip.querySelector(".lk"));
+      expect(open.map((chip) => `${chip.textContent?.trim()}: ${chip.title}`), "without a lock").toEqual([]);
+    });
+  });
+});

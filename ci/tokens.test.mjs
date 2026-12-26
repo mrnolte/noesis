@@ -252,3 +252,27 @@ test("constants_of_the_scripts_equal_the_tokens_they_repeat", () => {
     assert.equal(value, tokenPixels(css, token), `${file}: ${name} against ${token}`);
   }
 });
+
+/** The value of custom property `token` in `css`. */
+const tokenText = (css, token) => css.match(new RegExp(`${token}\\s*:\\s*([^;]+);`))?.[1].trim();
+
+/** The families written out in `text` instead of taken from a token. */
+const ownFamilies = (text) =>
+  [...text.matchAll(/(?:font-family|fontFamily)\s*:\s*["'`]?([^;"'`][^;{}]*)/g)].map((m) => m[1].trim()).filter((value) => !/^(?:var\(--font-(?:ui|mono)[,)]|inherit)/.test(value));
+
+test("fonts_and_radii_are_those_of_the_design", () => {
+  const css = read(TOKENS);
+  assert.match(tokenText(css, "--font-ui"), /^-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui\b/);
+  assert.match(tokenText(css, "--font-mono"), /^"JetBrains Mono",/);
+  const sizes = { "--size-ui": 13, "--size-mono": 12.5, "--size-list": 12, "--radius-control": 5, "--radius-popup": 8, "--radius-island": 10 };
+  for (const [token, value] of Object.entries(sizes)) assert.equal(tokenPixels(css, token), value, token);
+  // The page starts from the font and size of the UI.
+  assert.match(css, /font-family: var\(--font-ui\);\s*font-size: var\(--size-ui\);/);
+  assert.deepEqual(ownFamilies('.a { font-family: Arial; font-family: var(--font-ui); font: inherit; }'), ["Arial"]);
+  const own = [...files(sources)].flatMap((path) => {
+    const name = relative(sources, path).replaceAll("\\", "/");
+    return ownFamilies(readFileSync(path, "utf8")).map((value) => `${name}: ${value.split(",")[0]}`);
+  });
+  // The names of description logics are set in a mathematical font.
+  assert.deepEqual(own, ['lib/row/DlName.svelte: Cambria Math"']);
+});
