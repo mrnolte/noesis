@@ -1,26 +1,30 @@
 //! Merging a file changed on disk into its document with unsaved changes („Merge“ in the conflict dialog):
 //! three-way on the level of components, with the version last read or written as the base.
 //!
-//! In two steps, so that the writer does not compute the diff: [`External::new`] compares the base with the file
-//! read again (on a task), [`Writer::merge_external`](crate::Writer::merge_external) maps that onto the document
-//! as it is then and applies it as one transaction. Components are matched by value, not by key; where the
+//! In three steps, so that the writer computes neither the diff nor the text: [`External::new`] compares the base with
+//! the file read again, [`External::plan`] maps that onto the document as it is then (both on a task), and
+//! [`Writer::apply_merge`] applies the plan as one transaction. Components are matched by value, not by key; where the
 //! document changed or removed what the file changed or removed, the document wins and the merge counts a
 //! conflict. The ontology IRI and the version IRI are merged one by one like prefixes, and a declaration that one side
 //! removed stays while the other side uses it. A declaration that came from an import the document removed does not
 //! come back: the merge is refused then.
+//!
+//! The text is the one of the file, with its comments, order and layout, and the changes of the document written into
+//! it. What the document's own text holds beside its components is not in it; the plan names it ([`Plan::lost`]).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use model::prefixes::{name_fits, namespace_fits};
 use model::wellformed::Malformed;
 use model::{
-    AxiomId, Comp, Component, DocDiff, DocId, Document, EntityKind, FileState, Iri, OntologyId,
-    ParsedOntology, Revision,
+    AxiomId, Comp, Component, DocDiff, DocId, Document, EntityKind, Format, Iri, OntologyId,
+    ParsedOntology, Prefixes, Revision,
 };
+use syntax::{DocChange, PendingSource, PrefixChange, SourceText, Text, TextEdit};
 
 use crate::apply::is_ontology_id;
-use crate::{Command, Rejection, ViolationKind};
+use crate::{Command, Rejection, Transaction, Violation, ViolationKind, Writer};
 
 /// The label of the transaction a merge applies.
 pub const LABEL: &str = "Merge External Changes";
@@ -33,6 +37,8 @@ pub struct Base {
     /// The first revision with this base. Each base comes with a revision of its own, so it tells the bases of a
     /// document apart, and whether something made at a revision started from this one.
     pub(crate) since: Revision,
+    /// The text of the file, if the document keeps its source text.
+    pub(crate) text: Option<Text>,
 }
 
 impl Base {
@@ -42,50 +48,282 @@ impl Base {
     }
 }
 
+/// The text of a file read again.
+#[derive(Debug)]
+pub enum ReadText {
+    /// Of a language Noesis keeps the source text of.
+    Source(PendingSource),
+    /// Of any other format, for its comments.
+    Plain(String),
+}
+
 /// What changed in a file against the version of its document last read or written: the external side of a merge.
 #[derive(Debug)]
 pub struct External {
-    /// The document.
-    pub doc: DocId,
+    pub(crate) doc: DocId,
     /// The base the diff starts from; the merge is refused if it is not the writer's base any more (the document
     /// was saved or reloaded meanwhile).
-    pub base: Base,
+    pub(crate) base: Base,
     /// The components of the file against `base`.
-    pub diff: DocDiff,
+    diff: DocDiff,
     /// The prefixes of the file, if its reader reports them.
-    pub prefixes: Option<Vec<(String, String)>>,
-    /// The state of the file as read.
-    pub file: FileState,
+    prefixes: Option<Vec<(String, String)>>,
+    /// The file as a version of the document: the base of the next merge.
+    pub(crate) theirs: Arc<Document>,
+    /// The source text of `theirs`.
+    pub(crate) text: Option<Arc<SourceText>>,
+    /// The comments of a file without source text.
+    comments: Vec<String>,
+    unread: Option<usize>,
 }
 
 impl External {
-    /// The file read again as `theirs`, compared with `base` (the first two stages of the diff). Takes time on a large
-    /// document: call it on a task.
-    pub fn new(base: Base, theirs: ParsedOntology) -> External {
-        let diff = model::diff(base.version.store(), theirs.components);
+    /// The file read again as `parsed` from `text`, compared with `base` (the first two stages of the diff). Takes time
+    /// on a large document: call it on a task.
+    pub fn new(base: Base, mut parsed: ParsedOntology, text: ReadText) -> External {
+        if parsed.prefixes.is_none()
+            && let ReadText::Source(source) = &text
+        {
+            parsed.prefixes = Some(source.prefixes());
+        }
+        let components = parsed.components.clone();
+        let diff = model::diff(base.version.store(), parsed.components);
+        let mut theirs = (*base.version).clone();
+        if diff.apply(theirs.store_mut()).is_err() {
+            // The diff was computed on this store, so it fits; a version without it only costs a dirty flag.
+            tracing::warn!(doc = %theirs.id(), "cannot rebuild the file's version for the merge base");
+        }
+        if let Some(prefixes) = &parsed.prefixes {
+            *theirs.prefixes_mut() = prefixes.iter().cloned().collect();
+        }
+        theirs.set_file(parsed.file);
+        theirs.set_dirty(false);
+        let mut unread = None;
+        let mut comments = Vec::new();
+        let text = match text {
+            ReadText::Source(source) => {
+                let store = theirs.store();
+                let source =
+                    source.into_source_text(&components, |comp| store.find(comp), &|| false);
+                unread = match &source {
+                    // Not a clean text either.
+                    None => Some(1),
+                    Some(source) => unread_line(source),
+                };
+                source.map(Arc::new)
+            }
+            ReadText::Plain(text) => {
+                comments = syntax::comments(theirs.format(), &text);
+                None
+            }
+        };
         External {
-            doc: base.version.id(),
+            doc: theirs.id(),
             base,
             diff,
-            prefixes: theirs.prefixes,
-            file: theirs.file,
+            prefixes: parsed.prefixes,
+            theirs: Arc::new(theirs),
+            text,
+            comments,
+            unread,
         }
     }
 
-    /// The file as a version of the document: `base` with the diff applied, the file's prefixes and state. It is
-    /// the base of the next merge.
-    pub(crate) fn theirs(&self) -> Document {
-        let mut theirs = (*self.base.version).clone();
-        if self.diff.apply(theirs.store_mut()).is_err() {
-            // The diff was computed on this store, so it fits; a version without it only costs a dirty flag.
-            tracing::warn!(doc = %self.doc, "cannot rebuild the file's version for the merge base");
+    /// The line (from 1) of the first region of the file that did not read. What it holds would look removed on disk:
+    /// such a file must not be merged.
+    pub fn unread_line(&self) -> Option<usize> {
+        self.unread
+    }
+
+    /// Plans the merge into the document as `trial`, a writer on its latest state ([`Writer::trial`]), has it. Takes
+    /// time on a large document: call it on a task.
+    pub fn plan(self: &Arc<Self>, trial: &Writer) -> Result<Plan, MergeRejection> {
+        let doc = self.doc;
+        trial.check_base(self)?;
+        if trial.is_pending(doc) {
+            return Err(MergeRejection::Rejected(Rejection::SourcePending(doc)));
         }
-        if let Some(prefixes) = &self.prefixes {
-            *theirs.prefixes_mut() = prefixes.iter().cloned().collect();
+        let (snapshot, sources) = (trial.snapshot(), trial.sources());
+        let mine = snapshot.document(doc).ok_or(MergeRejection::Stale(doc))?;
+        mine.check_editable()
+            .map_err(|why| MergeRejection::Rejected(Rejection::ReadOnly(vec![why])))?;
+        let source = sources.get(doc);
+        // Its text is in no component, and the merged text would not have it.
+        if let Some(line) = source.and_then(|source| unread_line(source)) {
+            return Err(MergeRejection::Unread { doc, line });
         }
-        theirs.set_file(self.file.clone());
-        theirs.set_dirty(false);
-        theirs
+        if source.is_some() && self.text.is_none() {
+            return Err(MergeRejection::NoText(doc));
+        }
+        let (mut commands, mut conflicts) = self.commands(mine);
+        let written = loop {
+            let tx = Transaction {
+                label: LABEL.into(),
+                commands: commands.clone(),
+                expected: snapshot.revision(),
+            };
+            let mut round = trial.trial();
+            let result = round.apply(tx).and_then(|_| {
+                let merged = round.snapshot();
+                match (merged.document(doc), source, &self.text) {
+                    (Some(merged), Some(_), Some(theirs)) => self
+                        .write(theirs, merged, with_prefixes(mine, &commands))
+                        .map(Some),
+                    _ => Ok(None),
+                }
+            });
+            match result {
+                Ok(written) => break written,
+                Err(rejection) => match self.settle(mine, &mut commands, &rejection) {
+                    None => return Err(self.refused(mine, &commands, rejection)),
+                    Some(settled) => {
+                        conflicts += settled;
+                    }
+                },
+            }
+        };
+        let mut edits = Vec::new();
+        let mut merged = None;
+        if let (Some(written), Some(source)) = (written, source) {
+            // Namespaces the text declares on its own, first, as in `commands`.
+            let implicit = written.prefixes.into_iter().filter_map(|prefix| {
+                Some(Command::SetPrefix {
+                    doc,
+                    prefix: prefix.name,
+                    namespace: prefix.new?,
+                })
+            });
+            commands.splice(0..0, implicit);
+            edits = TextEdit::by_lines(
+                &source.text().to_contiguous(),
+                &written.source.text().to_contiguous(),
+            );
+            merged = Some(written.source);
+        }
+        let lost = self.lost(mine, source.map(|source| &**source), merged.as_ref());
+        Ok(Plan {
+            external: Arc::clone(self),
+            mine: Arc::clone(mine),
+            source: source.cloned(),
+            commands,
+            edits,
+            conflicts,
+            lost,
+        })
+    }
+
+    /// The text of the file, `theirs`, changed to hold the components of `merged` and `prefixes`.
+    fn write(
+        &self,
+        theirs: &SourceText,
+        merged: &Document,
+        prefixes: Prefixes,
+    ) -> Result<syntax::Written, Rejection> {
+        let refused = |reason| {
+            let kind = ViolationKind::NotWritable {
+                doc: self.doc,
+                reason,
+            };
+            Rejection::Invalid(vec![Violation { command: 0, kind }])
+        };
+        let before = &*self.theirs;
+        let mut after = before.clone();
+        let components = merged
+            .store()
+            .iter_shared()
+            .map(|(_, comp)| Arc::clone(comp));
+        let diff = model::diff(before.store(), components);
+        let added = diff.apply(after.store_mut()).map_err(|_| {
+            // The diff was computed on this store, so it fits.
+            refused(syntax::NotWritable::NoForm(syntax::NoForm::NoSource))
+        })?;
+        let names: BTreeSet<&str> = before
+            .prefixes()
+            .iter()
+            .chain(prefixes.iter())
+            .map(|(name, _)| name)
+            .collect();
+        let changed = names
+            .into_iter()
+            .map(|name| PrefixChange {
+                name: name.to_owned(),
+                old: before.prefixes().get(name).map(str::to_owned),
+                new: prefixes.get(name).map(str::to_owned),
+            })
+            .filter(|change| change.old != change.new)
+            .collect();
+        *after.prefixes_mut() = prefixes;
+        let mut change = DocChange {
+            removed: diff.removed,
+            added: added.into_iter().zip(diff.added).collect(),
+            prefixes: changed,
+        };
+        for changed in diff.changed {
+            change.removed.push((changed.key, changed.old));
+            change.added.push((changed.key, changed.new));
+        }
+        syntax::write_document(theirs, before, &after, &change).map_err(refused)
+    }
+
+    /// What of the texts of `mine` (`source`) and of the file goes with the merge into `merged`, beside components:
+    /// comments either side has against the base, and own statements that state no component.
+    fn lost(
+        &self,
+        mine: &Document,
+        source: Option<&SourceText>,
+        merged: Option<&SourceText>,
+    ) -> Vec<String> {
+        let of =
+            |text: Option<&SourceText>| text.map_or_else(Vec::new, |text| text.tree().comments());
+        let theirs = match &self.text {
+            Some(text) => text.tree().comments(),
+            None => self.comments.clone(),
+        };
+        // No one types into RDF/XML: what `mine` has more there, Noesis wrote with an element.
+        let own = match mine.format() {
+            Format::RdfXml => Vec::new(),
+            _ => of(source),
+        };
+        let merged_comments = of(merged);
+        let missing = |side: &[String]| !without(side, &merged_comments).is_empty();
+        let mut lost = Vec::new();
+        let base = self.base.text.as_ref().map(Text::to_contiguous);
+        if missing(&own) || missing(&theirs) {
+            let base = base
+                .as_ref()
+                .map_or_else(Vec::new, |text| syntax::comments(mine.format(), text));
+            let kept = without(&merged_comments, &base);
+            for side in [&own, &theirs] {
+                for comment in without(&without(side, &base), &kept) {
+                    if !lost.contains(&comment) {
+                        lost.push(comment);
+                    }
+                }
+            }
+        }
+        if let (Some(source), Some(merged), Some(text), Format::Turtle | Format::NTriples) =
+            (source, merged, &self.text, mine.format())
+        {
+            let there: HashSet<_> = text
+                .residual_triples(&self.theirs)
+                .into_iter()
+                .map(|residual| residual.triple)
+                .collect();
+            for residual in source.residual_triples(mine) {
+                let statement = source.text().slice(residual.statement.clone());
+                let elsewhere = there.contains(&residual.triple)
+                    || base.as_ref().is_some_and(|base| base.contains(&*statement))
+                    || merged
+                        .text()
+                        .find_in(0..merged.text().len(), &statement)
+                        .is_some();
+                let statement = statement.into_owned();
+                if !elsewhere && !lost.contains(&statement) {
+                    lost.push(statement);
+                }
+            }
+        }
+        lost
     }
 
     /// The commands that bring the changes of the file into `mine`, and the number of conflicts, where `mine`
@@ -383,6 +621,50 @@ impl External {
     }
 }
 
+/// The line (from 1) of the first region of `source` that does not read.
+fn unread_line(source: &SourceText) -> Option<usize> {
+    let broken = source.broken().first()?;
+    Some(broken.line(source.text()))
+}
+
+/// The prefixes of `mine` after `commands`.
+fn with_prefixes(mine: &Document, commands: &[Command]) -> Prefixes {
+    let mut prefixes = mine.prefixes().clone();
+    for command in commands {
+        match command {
+            Command::SetPrefix {
+                prefix, namespace, ..
+            } => {
+                prefixes.set(prefix.clone(), namespace.clone());
+            }
+            Command::RemovePrefix { prefix, .. } => {
+                prefixes.remove(prefix);
+            }
+            _ => {}
+        }
+    }
+    prefixes
+}
+
+/// `texts` without those of `others`, each taken out as often as it is there.
+fn without(texts: &[String], others: &[String]) -> Vec<String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for other in others {
+        *counts.entry(other).or_default() += 1;
+    }
+    texts
+        .iter()
+        .filter(|text| match counts.get_mut(text.as_str()) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
+
 fn declares(comp: &Comp, kind: EntityKind, iri: &Iri) -> bool {
     model::declared(&comp.component) == Some((kind, iri))
 }
@@ -439,6 +721,30 @@ fn still_used(mine: &Document, commands: &[Command]) -> Vec<(EntityKind, Iri)> {
         .collect()
 }
 
+/// A merge worked out for a document as it was then ([`External::plan`]), for [`Writer::apply_merge`].
+#[derive(Debug)]
+pub struct Plan {
+    pub(crate) external: Arc<External>,
+    /// The document it was planned on.
+    pub(crate) mine: Arc<Document>,
+    /// The source text it was planned on.
+    pub(crate) source: Option<Arc<SourceText>>,
+    pub(crate) commands: Vec<Command>,
+    /// What makes the merged text of `source`.
+    pub(crate) edits: Vec<TextEdit>,
+    pub(crate) conflicts: usize,
+    lost: Vec<String>,
+}
+
+impl Plan {
+    /// The text that goes with the merge and that no component holds: comments and statements typed in the document
+    /// since its base, and comments of the file where its text is not kept or a change of the document takes them
+    /// along. The user has to agree.
+    pub fn lost(&self) -> &[String] {
+        &self.lost
+    }
+}
+
 /// What a merge did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Merged {
@@ -454,6 +760,20 @@ pub enum MergeRejection {
     /// The document was saved, reloaded or removed since the file was compared: compare again.
     #[error("{0} was saved or reloaded since its file was compared")]
     Stale(DocId),
+    /// The document changed since the merge was planned: plan again.
+    #[error("{0} changed since its merge was planned")]
+    Changed(DocId),
+    /// The document has a source text, and the file is one Noesis cannot keep the text of (another encoding).
+    #[error("the file of {0} has no source text")]
+    NoText(DocId),
+    /// The document's own text has a region that does not read, which the merged text would not have.
+    #[error("the text of {doc} has a syntax error in line {line}")]
+    Unread {
+        /// The document.
+        doc: DocId,
+        /// The line, counted from 1.
+        line: usize,
+    },
     /// The file holds a malformed component that the merge would have to add.
     #[error(
         "the file holds {component}, which is malformed ({reason}); correct it there, or take the file"

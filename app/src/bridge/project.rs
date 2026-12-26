@@ -226,16 +226,21 @@ pub async fn keep_mine(
     blocking(&windows, &window, move |core| core.keep_mine(&seen)).await
 }
 
-/// „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts.
+/// „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts. `agreed`: the text
+/// the user agreed to lose, as an earlier report named it.
 #[tauri::command]
 #[specta::specta]
 pub async fn merge_external(
     window: WebviewWindow,
     windows: State<'_, Windows>,
     docs: Vec<DocIdDto>,
+    agreed: Vec<api::MergeLoss>,
 ) -> Result<MergeReport, ErrorDto> {
     let docs: Vec<api::DocId> = docs.into_iter().map(Into::into).collect();
-    blocking(&windows, &window, move |core| core.merge_external(&docs)).await
+    blocking(&windows, &window, move |core| {
+        core.merge_external(&docs, &agreed)
+    })
+    .await
 }
 
 /// Fetches the web imports fetched at `address` anew into the cache and reloads them („Refresh“).

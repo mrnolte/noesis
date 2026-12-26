@@ -1,5 +1,6 @@
 // Changes on disk and project switches while the app runs: a question about a file changed on disk goes when the file
-// is as it was and asks again for a newer version only; a quick fix whose preview no longer holds when it is applied
+// is as it was and asks again for a newer version only; merging keeps what the other program wrote and asks before it
+// loses own text; a quick fix whose preview no longer holds when it is applied
 // changes nothing; undo after a project switch takes back the step of the open project only; the file of a project of
 // one file is back in the project when it is made again; a tool window start of the project before that fails late
 // leaves the tool window of the next project as it is. Each test starts its own app, as they need their own settings
@@ -74,6 +75,72 @@ test("a_question_about_a_file_changed_on_disk_goes_with_the_change_and_asks_agai
     await fileHolds(b, file, (text) => text.includes('"2.3.1"') && !text.includes("and a third time"), "mine saved over theirs");
     await b.pause(3_000);
     expect(await shown(), "asked about the own save").toBe(false);
+  });
+});
+
+test("merging_keeps_the_comments_of_the_file_and_asks_before_it_loses_an_own_one", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg-de.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openFromProject(b, "mfg-de.ttl");
+    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    const source = b.$(".cm-content");
+    const openSource = async () => {
+      await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
+      await source.waitForDisplayed({ timeout: 10_000 });
+      await source.click();
+      await shortcut(b, [Key.Ctrl, Key.End]);
+    };
+    const merge = async () => (await byText(b, `${CHANGED} button`, "Merge")).click();
+    const shown = () => b.$(CHANGED).isExisting();
+    // An axiom and a comment, typed into the source text.
+    await openSource();
+    await shortcut(b, [Key.Enter]);
+    await type(b, "<https://w3id.org/acme/mfg-de> rdfs:comment \"mine\"@en .");
+    await shortcut(b, [Key.Enter]);
+    await type(b, "# my note");
+    await until(b, async () => (await textOf(await source.getElement())).includes("# my note"), "comment typed");
+
+    const theirs = base.replace('"2.3.0"', '"2.3.5"') + "\n# checked by another program\n";
+    expect(theirs).not.toBe(`${base}\n# checked by another program\n`);
+    writeOver(file, theirs);
+    await until(b, shown, "asked about the change on disk");
+    await merge();
+    const losing = '[role="dialog"][aria-label="Merge mfg-de.ttl and Lose Text?"]';
+    await until(b, () => b.$(losing).isExisting(), "asked before the own comment goes");
+    expect(await textOf(await b.$(losing).getElement())).toContain("# my note");
+    await (await dialogButton(b, "Cancel")).click();
+    await until(b, async () => !(await b.$(losing).isExisting()), "nothing merged");
+    expect(await textOf(await source.getElement())).toContain("# my note");
+
+    // Saving asks again; agreed to, both changes and the comment of the other program are there.
+    await shortcut(b, [Key.Ctrl, "s"]);
+    await until(b, shown, "asked again");
+    await merge();
+    await (await dialogButton(b, "Merge Anyway")).click();
+    // The editor shows only the lines in sight: the comments are at the end.
+    const endHolds = (text: string, what: string) =>
+      until(b, async () => {
+        await source.click();
+        await shortcut(b, [Key.Ctrl, Key.End]);
+        return (await textOf(await source.getElement())).includes(text);
+      }, what);
+    await until(b, async () => !(await b.$('[role="dialog"]').isExisting()), "no question left");
+    await endHolds("# checked by another program", "merged");
+    // One step takes the merge back, own comment and all; redone, saving asks nothing.
+    await shortcut(b, [Key.Ctrl, "z"]);
+    await endHolds("# my note", "merge undone");
+    await shortcut(b, [Key.Ctrl, "y"]);
+    await endHolds("# checked by another program", "merge redone");
+    await shortcut(b, [Key.Ctrl, "s"]);
+    await fileHolds(b, file, (text) => text.includes('"mine"@en'), "saved");
+    const saved = readFileSync(file, "utf8");
+    // Every line of the other program, in its order, with the own one between them.
+    const kept = saved.split("\n").filter((line) => !line.includes('"mine"@en'));
+    expect(kept.join("\n")).toBe(theirs);
+    expect(await b.$('[role="dialog"]').isExisting(), "asked while saving").toBe(false);
   });
 });
 

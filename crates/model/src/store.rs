@@ -252,7 +252,7 @@ impl ComponentStore {
     }
 
     /// All shared components in key order.
-    pub(crate) fn iter_shared(&self) -> impl Iterator<Item = (AxiomKey, &Arc<Comp>)> {
+    pub fn iter_shared(&self) -> impl Iterator<Item = (AxiomKey, &Arc<Comp>)> {
         self.comps.iter().map(|(key, comp)| (*key, comp))
     }
 

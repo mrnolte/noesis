@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use commands::merge::{External, MergeRejection, Merged};
+use commands::merge::{External, MergeRejection, Merged, Plan, ReadText};
 use commands::save::SaveRecord;
 use commands::{Command, Writer};
-use model::{Comp, DocId, Document, FileState, Format, ParsedOntology};
+use model::{AxiomId, Comp, DocId, Document, FileState, Format, ParsedOntology};
 use proptest::prelude::*;
 
 mod common;
@@ -23,19 +23,32 @@ fn version(writer: &Writer, doc: DocId) -> Arc<Document> {
         .unwrap_or_else(|| panic!("no {doc}"))
 }
 
-/// The file of `doc` read again as `theirs`, compared with the writer's base.
-fn external(writer: &Writer, doc: DocId, theirs: ParsedOntology) -> External {
+/// The file of `doc` read again as `theirs`, a document without source text, compared with the writer's base.
+fn external(writer: &Writer, doc: DocId, theirs: ParsedOntology) -> Arc<External> {
+    compared(writer, doc, theirs, ReadText::Plain(String::new()))
+}
+
+fn compared(writer: &Writer, doc: DocId, theirs: ParsedOntology, text: ReadText) -> Arc<External> {
     let base = writer
         .saved_version(doc)
         .unwrap_or_else(|| panic!("no base"));
-    External::new(base, theirs)
+    Arc::new(External::new(base, theirs, text))
+}
+
+fn plan(writer: &Writer, external: &Arc<External>) -> Plan {
+    external
+        .plan(&writer.trial())
+        .unwrap_or_else(|r| panic!("{r}"))
+}
+
+fn apply_plan(writer: &mut Writer, plan: &Plan) -> Merged {
+    writer.apply_merge(plan).unwrap_or_else(|r| panic!("{r}"))
 }
 
 fn merge(writer: &mut Writer, doc: DocId, theirs: ParsedOntology) -> Merged {
     let external = external(writer, doc, theirs);
-    writer
-        .merge_external(&external)
-        .unwrap_or_else(|r| panic!("{r}"))
+    let plan = plan(writer, &external);
+    apply_plan(writer, &plan)
 }
 
 fn comps(writer: &Writer, doc: DocId) -> BTreeSet<String> {
@@ -237,11 +250,8 @@ fn a_prefix_the_format_does_not_allow_does_not_stop_the_merge() {
             component: declare_class("X"),
         }],
     );
-    let theirs = text_file(
-        syntax::SyntaxLanguage::RdfXml,
-        &text(" xmlns:was=\"rel#\" xmlns:new=\"onto#\"", &class),
-    );
-    let merged = merge(&mut writer, doc, theirs);
+    let theirs = text(" xmlns:was=\"rel#\" xmlns:new=\"onto#\"", &class);
+    let merged = merge_text(&mut writer, doc, Format::RdfXml, &theirs);
     assert_eq!(merged.conflicts, 2);
     assert!(has(&writer, doc, &declare_class("C")), "the file's class");
     assert!(has(&writer, doc, &declare_class("X")), "mine");
@@ -334,7 +344,9 @@ fn merge_on_a_changed_base_is_stale() {
     merge(&mut writer, a, file("Declaration(Class(:A))\n"));
     let before = writer.revision();
     assert_eq!(
-        writer.merge_external(&old).err(),
+        old.plan(&writer.trial())
+            .and_then(|p| writer.apply_merge(&p))
+            .err(),
         Some(MergeRejection::Stale(a))
     );
     assert_eq!(writer.revision(), before);
@@ -365,7 +377,9 @@ fn merge_planned_before_a_same_content_reload_is_stale() {
         .unwrap_or_else(|r| panic!("{r}"));
     let before = writer.revision();
     assert_eq!(
-        writer.merge_external(&old).err(),
+        old.plan(&writer.trial())
+            .and_then(|p| writer.apply_merge(&p))
+            .err(),
         Some(MergeRejection::Stale(a))
     );
     assert_eq!(writer.revision(), before);
@@ -397,7 +411,9 @@ fn merge_planned_before_a_save_is_stale() {
     let saved = FileState::of(&job.bytes);
     assert_eq!(writer.mark_saved(&job, saved.clone()), SaveRecord::Recorded);
     assert_eq!(
-        writer.merge_external(&old).err(),
+        old.plan(&writer.trial())
+            .and_then(|p| writer.apply_merge(&p))
+            .err(),
         Some(MergeRejection::Stale(doc))
     );
     assert_eq!(version(&writer, doc).file(), &saved);
@@ -408,7 +424,7 @@ fn merge_planned_before_a_save_is_stale() {
 fn merge_without_base_change_still_applies() {
     let (mut writer, a, _, _) = writer();
     let planned = external(&writer, a, file("Declaration(Class(:A))\n"));
-    let file_state = planned.file.clone();
+    let file_state = file("Declaration(Class(:A))\n").file;
     apply(
         &mut writer,
         vec![Command::AddComponent {
@@ -416,9 +432,8 @@ fn merge_without_base_change_still_applies() {
             component: declare_class("X"),
         }],
     );
-    let merged = writer
-        .merge_external(&planned)
-        .unwrap_or_else(|r| panic!("{r}"));
+    let plan = plan(&writer, &planned);
+    let merged = apply_plan(&mut writer, &plan);
     assert_eq!(merged.conflicts, 0);
     assert_eq!(version(&writer, a).file(), &file_state);
     assert!(version(&writer, a).dirty(), "X is not in the file");
@@ -439,12 +454,7 @@ fn merge_into_turtle_text() {
         }],
     );
     let file_text = text.replace(":B a owl:Class .\n", ":C a owl:Class .\n");
-    let (mut theirs, source) =
-        syntax::read_tolerant(syntax::SyntaxLanguage::Turtle, &file_text, &[])
-            .unwrap_or_else(|e| panic!("{e}"));
-    theirs.prefixes = Some(source.prefixes());
-    theirs.file = FileState::of(file_text.as_bytes());
-    let merged = merge(&mut writer, doc, theirs);
+    let merged = merge_text(&mut writer, doc, Format::Turtle, &file_text);
     assert_eq!(merged.conflicts, 0);
     let written = text_of(&writer, doc);
     assert!(written.contains(":X"), "{written}");
@@ -452,6 +462,396 @@ fn merge_into_turtle_text() {
     assert!(!written.contains(":B a owl:Class"), "{written}");
     assert_model_follows_text(&writer, doc);
     assert!(version(&writer, doc).dirty());
+}
+
+/// A file in each format whose source text the writer keeps, in parts: the same ontology with :A and :B, and a class
+/// :D another program adds.
+struct Sample {
+    format: Format,
+    head: &'static str,
+    a: &'static str,
+    b: &'static str,
+    d: &'static str,
+    foot: &'static str,
+}
+
+const SAMPLES: [Sample; 5] = [
+    Sample {
+        format: Format::Turtle,
+        head: "@prefix : <http://example.org/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<http://example.org/o0> a owl:Ontology .\n",
+        a: ":A a owl:Class .\n",
+        b: ":B a owl:Class .\n",
+        d: ":D a owl:Class .\n",
+        foot: "",
+    },
+    Sample {
+        format: Format::NTriples,
+        head: "<http://example.org/o0> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Ontology> .\n",
+        a: "<http://example.org/A> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .\n",
+        b: "<http://example.org/B> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .\n",
+        d: "<http://example.org/D> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .\n",
+        foot: "",
+    },
+    Sample {
+        format: Format::Functional,
+        head: "Prefix(:=<http://example.org/>)\nOntology(<http://example.org/o0>\n",
+        a: "Declaration(Class(:A))\n",
+        b: "Declaration(Class(:B))\n",
+        d: "Declaration(Class(:D))\n",
+        foot: ")\n",
+    },
+    Sample {
+        format: Format::Manchester,
+        head: "Prefix: : <http://example.org/>\nOntology: <http://example.org/o0>\n\n",
+        a: "Class: :A\n\n",
+        b: "Class: :B\n\n",
+        d: "Class: :D\n\n",
+        foot: "",
+    },
+    Sample {
+        format: Format::RdfXml,
+        head: "<?xml version=\"1.0\"?>\n<rdf:RDF xmlns=\"http://example.org/\"\n     xmlns:owl=\"http://www.w3.org/2002/07/owl#\"\n     xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n    <owl:Ontology rdf:about=\"http://example.org/o0\"/>\n",
+        a: "    <owl:Class rdf:about=\"http://example.org/A\"/>\n",
+        b: "    <owl:Class rdf:about=\"http://example.org/B\"/>\n",
+        d: "    <owl:Class rdf:about=\"http://example.org/D\"/>\n",
+        foot: "</rdf:RDF>\n",
+    },
+];
+
+impl Sample {
+    /// A line with the comment `text`.
+    fn comment(&self, text: &str) -> String {
+        match self.format {
+            Format::RdfXml => format!("    <!-- {text} -->\n"),
+            _ => format!("# {text}\n"),
+        }
+    }
+
+    fn file(&self, parts: &[&str]) -> String {
+        format!("{}{}{}", self.head, parts.concat(), self.foot)
+    }
+}
+
+/// The components of `text` as Horned-OWL reads the file, without the source text layer.
+fn read_alone(format: Format, text: &str) -> BTreeSet<String> {
+    let options = model::LoadOptions {
+        format: Some(format),
+        ..Default::default()
+    };
+    model::load(text.as_bytes(), &options)
+        .unwrap_or_else(|e| panic!("{e}\n{text}"))
+        .components
+        .iter()
+        .map(|comp| format!("{comp:?}"))
+        .collect()
+}
+
+/// The lines of `part` stand in `whole` in the same order, byte for byte.
+fn assert_lines_kept(part: &str, whole: &str) {
+    let mut lines = whole.split_inclusive('\n');
+    for line in part.split_inclusive('\n') {
+        assert!(lines.any(|l| l == line), "{line:?} of\n{part}\nin\n{whole}");
+    }
+}
+
+/// `text`, the file of `doc` as another program wrote it, read and compared as in the app.
+fn compared_text(writer: &Writer, doc: DocId, format: Format, text: &str) -> Arc<External> {
+    let Some(language) = syntax::SyntaxLanguage::for_format(format) else {
+        panic!("no source text for {format}");
+    };
+    let tree = syntax::parse(language, text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let (parsed, source) =
+        syntax::read_tree_pending(tree, &[]).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let file = FileState::of(text.as_bytes());
+    let parsed = ParsedOntology {
+        format,
+        file,
+        ..parsed
+    };
+    compared(writer, doc, parsed, ReadText::Source(source))
+}
+
+fn merge_text(writer: &mut Writer, doc: DocId, format: Format, text: &str) -> Merged {
+    let plan = plan(writer, &compared_text(writer, doc, format, text));
+    assert_eq!(plan.lost(), [] as [&str; 0], "{format}");
+    apply_plan(writer, &plan)
+}
+
+fn add_class(writer: &mut Writer, doc: DocId, name: &str) {
+    let component = declare_class(name);
+    apply(writer, vec![Command::AddComponent { doc, component }]);
+}
+
+fn remove_class(writer: &mut Writer, doc: DocId, name: &str) {
+    let declared = declare_class(name);
+    let key = version(writer, doc)
+        .store()
+        .find(&declared)
+        .unwrap_or_else(|| panic!("no {name}"));
+    let id = AxiomId { doc, key };
+    apply(writer, vec![Command::RemoveComponent { id }]);
+}
+
+#[test]
+fn a_merge_keeps_every_line_of_the_file_and_undo_every_byte_of_mine() {
+    for sample in &SAMPLES {
+        for (eol, bom) in [("\n", ""), ("\r\n", ""), ("\r\n", "\u{feff}")] {
+            let on_disk = |text: String| format!("{bom}{}", text.replace('\n', eol));
+            let format = sample.format;
+            let mut writer = Writer::new();
+            let base = on_disk(sample.file(&[sample.a, sample.b]));
+            let doc = read_document(&mut writer, format, &base);
+            add_class(&mut writer, doc, "X");
+            let mine = text_of(&writer, doc);
+            // The other program orders the file anew, comments it and adds a class.
+            let (first, second) = (
+                sample.comment("reviewed 😀 – done"),
+                sample.comment("not yet"),
+            );
+            let theirs = on_disk(sample.file(&[
+                &first,
+                sample.b,
+                sample.d,
+                &second,
+                sample.a,
+                &sample.comment("end"),
+            ]));
+            let merged = merge_text(&mut writer, doc, format, &theirs);
+            assert_eq!(merged.conflicts, 0, "{format}");
+            let written = text_of(&writer, doc);
+            assert_lines_kept(&theirs, &written);
+            assert_eq!(
+                written.matches('\n').count(),
+                written.matches(eol).count(),
+                "{format}: line ends"
+            );
+            assert_model_follows_text(&writer, doc);
+            let mut expected = read_alone(format, &theirs);
+            expected.insert(format!("{:?}", declare_class("X")));
+            assert_eq!(
+                read_alone(format, &written),
+                expected,
+                "{format}\n{written}"
+            );
+            assert_eq!(comps(&writer, doc), expected, "{format}");
+            assert!(
+                version(&writer, doc).dirty(),
+                "{format}: X is not in the file"
+            );
+
+            writer.undo().unwrap_or_else(|r| panic!("{format}: {r}"));
+            assert_eq!(text_of(&writer, doc), mine, "{format}: undone");
+            assert_model_follows_text(&writer, doc);
+            writer.redo().unwrap_or_else(|r| panic!("{format}: {r}"));
+            assert_eq!(text_of(&writer, doc), written, "{format}: redone");
+            assert_model_follows_text(&writer, doc);
+        }
+    }
+}
+
+#[test]
+fn a_merge_of_a_comment_alone_is_an_undo_step() {
+    for sample in &SAMPLES {
+        let format = sample.format;
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, &sample.file(&[sample.a, sample.b]));
+        add_class(&mut writer, doc, "X");
+        let mine = text_of(&writer, doc);
+        let theirs = sample.file(&[sample.a, &sample.comment("checked"), sample.b]);
+        let merged = merge_text(&mut writer, doc, format, &theirs);
+        assert!(merged.applied.changed.texts.contains(&doc), "{format}");
+        let written = text_of(&writer, doc);
+        assert_lines_kept(&theirs, &written);
+        assert!(has(&writer, doc, &declare_class("X")), "{format}");
+        assert_eq!(
+            writer.undo_state().undo.as_deref(),
+            Some(commands::merge::LABEL),
+            "{format}"
+        );
+        writer.undo().unwrap_or_else(|r| panic!("{format}: {r}"));
+        assert_eq!(text_of(&writer, doc), mine, "{format}");
+        writer.redo().unwrap_or_else(|r| panic!("{format}: {r}"));
+        assert_eq!(text_of(&writer, doc), written, "{format}");
+        // The step goes with the document's others when its file is taken.
+        assert_eq!(writer.forget_undo(&BTreeSet::from([doc])), 2, "{format}");
+    }
+}
+
+/// Plans the merge of `theirs` into `mine`, typed over `base` as input.
+fn plan_typed(
+    format: Format,
+    base: &str,
+    mine: &str,
+    theirs: &str,
+) -> Result<Plan, MergeRejection> {
+    let mut writer = Writer::new();
+    let doc = read_document(&mut writer, format, base);
+    common::input::input(&mut writer, doc, syntax::TextEdit::between(base, mine));
+    compared_text(&writer, doc, format, theirs).plan(&writer.trial())
+}
+
+#[test]
+fn a_merge_names_the_own_text_it_would_lose() {
+    for sample in SAMPLES.iter().filter(|s| s.format != Format::RdfXml) {
+        let format = sample.format;
+        let (old, own) = (sample.comment("old"), sample.comment("my note 😀"));
+        let base = sample.file(&[&old, sample.a, &old, sample.b]);
+        let lost = |mine: &[&str], theirs: &[&str]| {
+            let plan = plan_typed(format, &base, &sample.file(mine), &sample.file(theirs));
+            plan.unwrap_or_else(|r| panic!("{format}: {r}"))
+                .lost()
+                .to_vec()
+        };
+        let mine = [&*old, sample.a, &own, &old, sample.b];
+        assert_eq!(
+            lost(&mine, &[&old, sample.a, &old, sample.b, sample.d]),
+            ["# my note 😀"],
+            "{format}"
+        );
+        // Both wrote it; another program took comments of the base out.
+        assert!(
+            lost(&mine, &[&own, sample.a, sample.b, sample.d]).is_empty(),
+            "{format}"
+        );
+        // The same words as one that is there, written once more.
+        let twice = [&*old, sample.a, &old, &old, sample.b];
+        assert_eq!(
+            lost(&twice, &[&old, sample.a, &old, sample.b, sample.d]),
+            ["# old"],
+            "{format}"
+        );
+        // Taken out here: the file still has it, so nothing goes.
+        assert!(
+            lost(
+                &[sample.a, sample.b],
+                &[&old, sample.a, &old, sample.b, sample.d]
+            )
+            .is_empty(),
+            "{format}"
+        );
+    }
+}
+
+#[test]
+fn a_merge_names_own_statements_that_state_no_axiom() {
+    let base = format!("{OBJECTS}\n:B :unknown [ :p 1 ] .\n");
+    let own = "[] <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> 7 .";
+    let mine = format!("{base}{own}\n");
+    let theirs = format!("{base}:D a owl:Class .\n");
+    let mut writer = Writer::new();
+    let doc = read_document(&mut writer, Format::Turtle, &mine);
+    let source = writer
+        .sources()
+        .get(doc)
+        .cloned()
+        .unwrap_or_else(|| panic!("no text"));
+    let residual = source.residual_triples(&version(&writer, doc));
+    assert!(!residual.is_empty(), "the statement states an axiom");
+    let plan = |mine: &str| {
+        plan_typed(Format::Turtle, &base, mine, &theirs).unwrap_or_else(|r| panic!("{r}"))
+    };
+    assert_eq!(plan(&mine).lost(), [own]);
+    assert!(plan(&format!("{base}:E a owl:Class .\n")).lost().is_empty());
+}
+
+#[test]
+fn a_merge_is_refused_while_the_own_text_does_not_read() {
+    for sample in SAMPLES.iter().filter(|s| s.format != Format::RdfXml) {
+        let format = sample.format;
+        let broken = match format {
+            Format::Manchester => "Class: :Half\n    SubClassOf: :A and\n\n",
+            Format::Functional => "Declaration(Class(:Half\n",
+            _ => ":Half a \n",
+        };
+        let base = sample.file(&[sample.a, sample.b]);
+        let mine = sample.file(&[sample.a, broken, sample.b]);
+        let refused = plan_typed(
+            format,
+            &base,
+            &mine,
+            &sample.file(&[sample.a, sample.b, sample.d]),
+        );
+        assert!(
+            matches!(refused, Err(MergeRejection::Unread { .. })),
+            "{format}: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_merge_names_the_comments_of_a_file_whose_text_is_not_kept() {
+    let mut parsed = file("Declaration(Class(:A))\n");
+    parsed.format = Format::OwlXml;
+    let mut writer = Writer::new();
+    let doc = writer.add_document("o.owx".into(), Default::default(), parsed.clone());
+    add_class(&mut writer, doc, "X");
+    let text = "<Ontology><!-- checked --></Ontology>".to_owned();
+    let compared = compared(&writer, doc, parsed, ReadText::Plain(text));
+    assert_eq!(plan(&writer, &compared).lost(), ["<!-- checked -->"]);
+}
+
+#[test]
+fn a_merge_planned_before_another_change_is_planned_again() {
+    let sample = &SAMPLES[0];
+    let mut writer = Writer::new();
+    let doc = read_document(&mut writer, sample.format, &sample.file(&[sample.a]));
+    let theirs = sample.file(&[&sample.comment("checked"), sample.a, sample.d]);
+    let external = compared_text(&writer, doc, sample.format, &theirs);
+    let old = plan(&writer, &external);
+    // A comment alone changes no axiom, and yet the text.
+    let end = text_of(&writer, doc).len();
+    let edit = syntax::TextEdit {
+        range: end..end,
+        text: "# mine\n".to_owned(),
+    };
+    common::input::input(&mut writer, doc, edit);
+    let before = writer.revision();
+    assert_eq!(
+        writer.apply_merge(&old).err(),
+        Some(MergeRejection::Changed(doc))
+    );
+    assert_eq!(writer.revision(), before);
+    assert_eq!(plan(&writer, &external).lost(), ["# mine"]);
+}
+
+#[test]
+fn a_document_that_is_the_file_after_the_merge_is_clean() {
+    for sample in &SAMPLES {
+        let format = sample.format;
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, &sample.file(&[sample.a]));
+        add_class(&mut writer, doc, "B");
+        let theirs = sample.file(&[sample.a, &sample.comment("mine too"), sample.b]);
+        merge_text(&mut writer, doc, format, &theirs);
+        assert_eq!(text_of(&writer, doc), theirs, "{format}");
+        assert!(!version(&writer, doc).dirty(), "{format}");
+        writer.undo().unwrap_or_else(|r| panic!("{format}: {r}"));
+        assert!(
+            version(&writer, doc).dirty(),
+            "{format}: not the file any more"
+        );
+    }
+}
+
+#[test]
+fn a_conflict_keeps_mine_in_the_text_of_the_file() {
+    let head = format!(
+        "Prefix(:=<{EX}>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<{EX}o0>\n"
+    );
+    let text = |a: &str, rest: &str| {
+        format!("{head}Declaration(Annotation(rdfs:comment \"{a}\") Class(:A))\n{rest})\n")
+    };
+    let mut writer = Writer::new();
+    let doc = read_document(&mut writer, Format::Functional, &text("base", ""));
+    common::input::type_over(&mut writer, doc, "\"base\"", "\"mine\"");
+    let theirs = text("theirs", "# checked\nDeclaration(Class(:D))\n");
+    let merged = merge_text(&mut writer, doc, Format::Functional, &theirs);
+    assert_eq!(merged.conflicts, 1);
+    assert_eq!(
+        text_of(&writer, doc),
+        theirs.replace("\"theirs\"", "\"mine\"")
+    );
+    assert_model_follows_text(&writer, doc);
 }
 
 /// The ontology IRI and version IRI of `doc`.
@@ -574,10 +974,11 @@ fn a_declaration_removed_on_disk_stays_while_mine_uses_it() {
             component: uses_p(),
         }],
     );
-    let merged = merge(
+    let merged = merge_text(
         &mut writer,
         doc,
-        turtle_file(&format!("{OBJECTS}\n:C a owl:Class .\n")),
+        Format::Turtle,
+        &format!("{OBJECTS}\n:C a owl:Class .\n"),
     );
     assert_eq!(merged.conflicts, 1);
     assert!(has(&writer, doc, &uses_p()), "mine");
@@ -604,10 +1005,11 @@ fn a_declaration_removed_in_mine_comes_back_with_what_the_file_adds() {
             id: model::AxiomId { doc, key },
         }],
     );
-    let merged = merge(
+    let merged = merge_text(
         &mut writer,
         doc,
-        turtle_file(&format!("{OBJECTS}{PROPERTY}{USE}\n:C a owl:Class .\n")),
+        Format::Turtle,
+        &format!("{OBJECTS}{PROPERTY}{USE}\n:C a owl:Class .\n"),
     );
     assert_eq!(merged.conflicts, 1);
     assert!(has(&writer, doc, &uses_p()), "the file's axiom");
@@ -618,7 +1020,6 @@ fn a_declaration_removed_in_mine_comes_back_with_what_the_file_adds() {
 #[test]
 fn a_frame_removed_on_one_side_stays_while_the_other_uses_it() {
     const HEAD: &str = "Prefix: : <http://example.org/>\nOntology: <http://example.org/o0>\n";
-    let read = |text: &str| text_file(syntax::SyntaxLanguage::Manchester, text);
     let both = format!("{HEAD}Class: :A\n\nClass: :B\n");
     let sub = sub_class_of("A", "B");
     // The file removes the frame; mine has an entry for it.
@@ -626,8 +1027,12 @@ fn a_frame_removed_on_one_side_stays_while_the_other_uses_it() {
     let doc = read_document(&mut writer, Format::Manchester, &both);
     let component = Arc::clone(&sub);
     apply(&mut writer, vec![Command::AddComponent { doc, component }]);
-    let theirs = read(&format!("{HEAD}Class: :B\n\nClass: :C\n"));
-    let merged = merge(&mut writer, doc, theirs);
+    let merged = merge_text(
+        &mut writer,
+        doc,
+        Format::Manchester,
+        &format!("{HEAD}Class: :B\n\nClass: :C\n"),
+    );
     assert_eq!(merged.conflicts, 1);
     assert!(has(&writer, doc, &sub), "mine");
     assert!(has(&writer, doc, &declare_class("C")), "the rest");
@@ -637,10 +1042,12 @@ fn a_frame_removed_on_one_side_stays_while_the_other_uses_it() {
     let doc = read_document(&mut writer, Format::Manchester, &both);
     let id = key_of(&writer.snapshot(), doc, &declare_class("A"));
     apply(&mut writer, vec![Command::RemoveComponent { id }]);
-    let theirs = read(&format!(
-        "{HEAD}Class: :A\n    SubClassOf: :B\n\nClass: :B\n\nClass: :C\n"
-    ));
-    let merged = merge(&mut writer, doc, theirs);
+    let merged = merge_text(
+        &mut writer,
+        doc,
+        Format::Manchester,
+        &format!("{HEAD}Class: :A\n    SubClassOf: :B\n\nClass: :B\n\nClass: :C\n"),
+    );
     assert_eq!(merged.conflicts, 1);
     assert!(has(&writer, doc, &sub), "the file's axiom");
     assert!(has(&writer, doc, &declare_class("C")), "the rest");
@@ -651,10 +1058,12 @@ fn a_frame_removed_on_one_side_stays_while_the_other_uses_it() {
     let doc = read_document(&mut writer, Format::Manchester, &format!("{both}\n{note}"));
     let id = key_of(&writer.snapshot(), doc, &declare_class("A"));
     apply(&mut writer, vec![Command::RemoveComponent { id }]);
-    let theirs = read(&format!(
-        "{HEAD}Class: :A\n    Annotations: :note :B\n\n{note}\nClass: :C\n"
-    ));
-    let merged = merge(&mut writer, doc, theirs);
+    let merged = merge_text(
+        &mut writer,
+        doc,
+        Format::Manchester,
+        &format!("{HEAD}Class: :A\n    Annotations: :note :B\n\n{note}\nClass: :C\n"),
+    );
     assert_eq!(merged.conflicts, 1);
     assert!(has(&writer, doc, &declare_class("A")), "the frame");
     assert!(!has(&writer, doc, &declare_class("B")), "only mentioned");
@@ -678,9 +1087,9 @@ fn a_declaration_annotated_on_disk_comes_back_as_the_file_has_it() {
         owl:annotatedProperty <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ;\n    \
         owl:annotatedTarget owl:ObjectProperty ;\n    \
         <http://www.w3.org/2000/01/rdf-schema#comment> \"c\" .\n";
-    let theirs = turtle_file(&format!("{OBJECTS}{PROPERTY}{USE}\n{annotated}"));
-    let expected = theirs.components.clone();
-    let merged = merge(&mut writer, doc, theirs);
+    let theirs = format!("{OBJECTS}{PROPERTY}{USE}\n{annotated}");
+    let expected = turtle_file(&theirs).components;
+    let merged = merge_text(&mut writer, doc, Format::Turtle, &theirs);
     assert_eq!(merged.conflicts, 1);
     for comp in &expected {
         assert!(has(&writer, doc, comp), "{comp:?}");
@@ -705,7 +1114,94 @@ fn subset(mask: u16) -> Vec<Arc<Comp>> {
         .collect()
 }
 
+/// A text of `sample` from `parts`: below 5 the declaration of a class (once), else a comment.
+fn text_of_parts(sample: &Sample, parts: &[usize]) -> String {
+    let mut classes = BTreeSet::new();
+    let parts: Vec<String> = parts
+        .iter()
+        .filter_map(|&part| match part {
+            0..5 if classes.insert(part) => {
+                let name = ["P", "Q", "R", "S", "T"][part];
+                let block = sample.a.replace("/A", &format!("/{name}"));
+                Some(block.replace(":A", &format!(":{name}")))
+            }
+            0..5 => None,
+            _ => Some(sample.comment(&format!("note {part}"))),
+        })
+        .collect();
+    sample.file(&parts.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
 proptest! {
+    #[test]
+    fn no_text_goes_with_a_merge_unsaid(
+        format in 0usize..5,
+        texts in prop::array::uniform3(prop::collection::vec(0usize..9, 0..9)),
+    ) {
+        let sample = &SAMPLES[format];
+        let format = sample.format;
+        let mut texts = texts;
+        if format == Format::RdfXml {
+            // No one types into this text: it has the comments of the base.
+            let notes: Vec<usize> = texts[0].iter().copied().filter(|&part| part >= 5).collect();
+            texts[1].retain(|&part| part < 5);
+            texts[1].extend(notes);
+        }
+        let [base, mine, theirs] = texts.map(|parts| text_of_parts(sample, &parts));
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, &base);
+        if format == Format::RdfXml {
+            let (now, then) = (read_alone(format, &base), read_alone(format, &mine));
+            for name in ["P", "Q", "R", "S", "T"] {
+                let declares = |comps: &BTreeSet<String>| {
+                    comps.iter().any(|comp| comp.contains(&format!("example.org/{name}\"")))
+                };
+                match (declares(&now), declares(&then)) {
+                    (false, true) => add_class(&mut writer, doc, name),
+                    (true, false) => remove_class(&mut writer, doc, name),
+                    _ => {}
+                }
+            }
+        } else if base != mine {
+            common::input::input(&mut writer, doc, syntax::TextEdit::between(&base, &mine));
+        }
+        let mine = text_of(&writer, doc);
+        let plan = plan(&writer, &compared_text(&writer, doc, format, &theirs));
+        apply_plan(&mut writer, &plan);
+        let merged = text_of(&writer, doc);
+
+        let [in_base, in_mine, in_theirs, in_merged] =
+            [&base, &mine, &theirs, &merged].map(|text| read_alone(format, text));
+        let expected: BTreeSet<String> = in_base
+            .iter()
+            .chain(&in_mine)
+            .chain(&in_theirs)
+            .filter(|comp| {
+                let [base, mine, theirs] =
+                    [&in_base, &in_mine, &in_theirs].map(|comps| comps.contains(*comp));
+                if theirs == base { mine } else { theirs }
+            })
+            .cloned()
+            .collect();
+        prop_assert_eq!(in_merged, expected);
+        for note in 5..9 {
+            let note = sample.comment(&format!("note {note}")).trim().to_owned();
+            let [base, mine, theirs, merged] =
+                [&base, &mine, &theirs, &merged].map(|text| text.matches(&note).count());
+            let written = mine.max(theirs);
+            prop_assert!(
+                written <= base || merged >= written || plan.lost().contains(&note),
+                "{} went from {}:\n{}", note, format, merged
+            );
+        }
+        if merged != mine {
+            writer.undo().unwrap_or_else(|e| panic!("{e}"));
+            prop_assert_eq!(text_of(&writer, doc), mine);
+            writer.redo().unwrap_or_else(|e| panic!("{e}"));
+            prop_assert_eq!(text_of(&writer, doc), merged);
+        }
+    }
+
     #[test]
     fn merge_without_own_changes_yields_theirs(base in 0u16..256, theirs in 0u16..256) {
         let mut parsed = ontology(0, &[]);

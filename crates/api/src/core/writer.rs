@@ -317,8 +317,11 @@ pub(super) fn run_writer(
             Request::SavedVersion { doc, reply } => {
                 let _ = reply.send(writer.saved_version(doc));
             }
-            Request::Merge { external, reply } => {
-                let result = writer.merge_external(&external);
+            Request::Trial(reply) => {
+                let _ = reply.send(writer.trial());
+            }
+            Request::Merge { plan, reply } => {
+                let result = writer.apply_merge(&plan);
                 if let Ok(merged) = &result {
                     let set = &merged.applied.changed;
                     changed(

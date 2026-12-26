@@ -22,7 +22,7 @@ use crate::apply::{self, Move, Progress};
 use crate::history::History;
 use crate::input::{InputHint, PlannedInput};
 use crate::merge;
-use crate::save::{SaveJob, SaveRecord};
+use crate::save::{SaveJob, SaveRecord, SavedText};
 use crate::undo::{Entry, Restore, Side, TextStep, UndoStack};
 use crate::{
     Accept, Applied, ChangeSet, Coalesce, Command, ConflictCause, ExternalApplied, ExternalChange,
@@ -43,11 +43,10 @@ pub struct Writer {
     undo: UndoStack,
     sources: Sources,
     /// Each document as last read or written: a document without source text is clean when its content equals
-    /// this version again. Also the base of the three-way merge.
-    saved: BTreeMap<DocId, merge::Base>,
-    /// The fingerprint of each source text as last read or written: a document with a source text is clean when its
-    /// text has this fingerprint again.
-    saved_texts: BTreeMap<DocId, Fingerprint>,
+    /// this version again; with the first revision it was the last one at ([`merge::Base`]).
+    saved: BTreeMap<DocId, (Arc<Document>, Revision)>,
+    /// Each source text as last read or written: a document with a source text is clean when it has this one again.
+    saved_texts: BTreeMap<DocId, SavedText>,
     /// The documents whose source text is still being mapped: commands on them are refused.
     pending: BTreeSet<DocId>,
     /// The import closure of a document, whose declarations count for writing it.
@@ -78,6 +77,27 @@ impl Writer {
             saved_texts: BTreeMap::new(),
             pending: BTreeSet::new(),
             imports: Arc::new(|_, doc| vec![doc]),
+        }
+    }
+
+    /// A writer of its own on the latest state, for trying out transactions on another thread: what it applies changes
+    /// nothing here. It has no undo steps.
+    pub fn trial(&self) -> Writer {
+        let ws = Workspace::from_snapshot(self.ws.snapshot());
+        let sources = self.sources();
+        Writer {
+            published: Snapshots(Arc::new(RwLock::new(Published {
+                model: ws.snapshot(),
+                sources: sources.clone(),
+            }))),
+            ws,
+            history: History::default(),
+            undo: UndoStack::default(),
+            sources,
+            saved: self.saved.clone(),
+            saved_texts: self.saved_texts.clone(),
+            pending: self.pending.clone(),
+            imports: Arc::clone(&self.imports),
         }
     }
 
@@ -182,7 +202,7 @@ impl Writer {
             .file()
             .matches_chunks(text.text().chunks().map(str::as_bytes))
         {
-            self.saved_texts.insert(doc, text.fingerprint());
+            self.saved_texts.insert(doc, SavedText::of(&text));
         }
         self.pending.remove(&doc);
         self.sources.insert(doc, Arc::new(text));
@@ -437,7 +457,7 @@ impl Writer {
     /// if its content is the one before's.
     fn set_saved(&mut self, doc: DocId, version: Arc<Document>) {
         let since = self.ws.revision();
-        self.saved.insert(doc, merge::Base { version, since });
+        self.saved.insert(doc, (version, since));
     }
 
     /// Forgets what the writer keeps beside the model for the removed document `doc`.
@@ -479,7 +499,7 @@ impl Writer {
                 .file()
                 .matches_chunks(text.text().chunks().map(str::as_bytes))
             {
-                self.saved_texts.insert(doc, text.fingerprint());
+                self.saved_texts.insert(doc, SavedText::of(&text));
             }
             self.sources.insert(doc, Arc::new(text));
         }
@@ -592,19 +612,19 @@ impl Writer {
         if self
             .saved
             .get(&doc)
-            .is_some_and(|base| base.since > job.revision)
+            .is_some_and(|(_, since)| *since > job.revision)
         {
             tracing::debug!(%doc, "the file was read again since it was written; the save is not recorded");
             return SaveRecord::Superseded;
         }
-        let dirty = match (self.sources.get(doc), job.fingerprint) {
-            (Some(source), Some(written)) => source.fingerprint() != written,
+        let dirty = match (self.sources.get(doc), &job.text) {
+            (Some(source), Some(written)) => source.fingerprint() != written.fingerprint,
             (Some(source), None) => !file.matches_chunks(source.text().chunks().map(str::as_bytes)),
             (None, _) => !current.same_content(&job.version),
         };
-        match job.fingerprint {
+        match &job.text {
             Some(written) => {
-                self.saved_texts.insert(doc, written);
+                self.saved_texts.insert(doc, written.clone());
             }
             None => {
                 self.saved_texts.remove(&doc);
@@ -628,52 +648,96 @@ impl Writer {
 
     /// The version of `doc` as last read or written: the base of a merge.
     pub fn saved_version(&self, doc: DocId) -> Option<merge::Base> {
-        self.saved.get(&doc).cloned()
+        let (version, since) = self.saved.get(&doc)?;
+        Some(merge::Base {
+            version: Arc::clone(version),
+            since: *since,
+            text: self.saved_texts.get(&doc).map(|saved| saved.text.clone()),
+        })
     }
 
-    /// Merges the file of a document, compared with its base on a task ([`merge::External::new`]), into the
-    /// document as it is now: one transaction „Merge External Changes“, an undo
-    /// step, written into the source text like any other. Afterwards the file is the document's base and file
-    /// state, so the next save overwrites it without [`SaveError::ExternallyChanged`](crate::save::SaveError); the
-    /// document stays dirty unless it equals the file. Undo steps stay (no version is discarded).
-    pub fn merge_external(
-        &mut self,
+    /// Refuses `external` if it was compared with another base than the document has now.
+    pub(crate) fn check_base(
+        &self,
         external: &merge::External,
-    ) -> Result<merge::Merged, merge::MergeRejection> {
-        let doc = external.doc;
-        let stale = merge::MergeRejection::Stale(doc);
-        let base = self.saved.get(&doc).ok_or(stale.clone())?;
-        if base.since != external.base.since {
-            return Err(stale);
+    ) -> Result<(), merge::MergeRejection> {
+        match self.saved.get(&external.doc) {
+            Some((_, since)) if *since == external.base.since => Ok(()),
+            _ => Err(merge::MergeRejection::Stale(external.doc)),
         }
-        let mine = self.ws.snapshot().document(doc).cloned().ok_or(stale)?;
-        let (mut commands, mut conflicts) = external.commands(&mine);
-        let mut applied = loop {
-            let tx = Transaction {
-                label: merge::LABEL.into(),
-                commands: commands.clone(),
-                expected: self.revision(),
-            };
-            match self.apply(tx) {
-                Ok(applied) => break applied,
-                Err(rejection) => match external.settle(&mine, &mut commands, &rejection) {
-                    None => return Err(external.refused(&mine, &commands, rejection)),
-                    Some(settled) => conflicts += settled,
-                },
-            }
+    }
+
+    /// Applies a merge of a file changed on disk ([`merge::External::plan`]): one transaction „Merge External
+    /// Changes“, an undo step, whose text is the one planned. Afterwards the file is the document's base and file
+    /// state, so the next save overwrites it without [`SaveError::ExternallyChanged`](crate::save::SaveError); the
+    /// document is clean if it is the file now. Undo steps stay (no version is discarded).
+    ///
+    /// Refused if the document changed since the plan ([`merge::MergeRejection::Changed`]): plan again; or if its base
+    /// did ([`merge::MergeRejection::Stale`]): compare again.
+    pub fn apply_merge(
+        &mut self,
+        plan: &merge::Plan,
+    ) -> Result<merge::Merged, merge::MergeRejection> {
+        let doc = plan.external.doc;
+        self.check_base(&plan.external)?;
+        let same_text = match (self.sources.get(doc), &plan.source) {
+            (Some(now), Some(planned)) => Arc::ptr_eq(now, planned),
+            (now, planned) => now.is_none() && planned.is_none(),
         };
-        let theirs = Arc::new(external.theirs());
+        let snapshot = self.ws.snapshot();
+        if !same_text
+            || !snapshot
+                .document(doc)
+                .is_some_and(|now| Arc::ptr_eq(now, &plan.mine))
+        {
+            return Err(merge::MergeRejection::Changed(doc));
+        }
+        let tx = Transaction {
+            label: merge::LABEL.into(),
+            commands: plan.commands.clone(),
+            expected: self.revision(),
+        };
+        let texts = Restore {
+            text: plan
+                .source
+                .iter()
+                .map(|source| TextStep {
+                    doc,
+                    after: source.fingerprint(),
+                    edits: plan.edits.clone(),
+                })
+                .collect(),
+            exact: true,
+            ..Restore::default()
+        };
+        let (mut applied, restore) = self
+            .try_apply(tx, Some(&texts), None, &Accept::Nothing)
+            .map_err(merge::MergeRejection::Rejected)?;
+        if applied.changed.changes_documents() {
+            self.undo
+                .record(Entry::new(applied.inverse.clone(), restore), None, |_| {});
+        }
+        let theirs = &plan.external.theirs;
+        match &plan.external.text {
+            Some(text) => self.saved_texts.insert(doc, SavedText::of(text)),
+            None => self.saved_texts.remove(&doc),
+        };
+        let text = self.sources.get(doc).map(|source| source.fingerprint());
         let mut change = self.ws.change();
         if let Some(document) = change.document_mut(doc) {
-            document.set_file(external.file.clone());
-            // The text written last is not the file any more; one without a text is clean if it equals the file.
-            let dirty = self.sources.get(doc).is_some() || !document.same_content(&theirs);
-            document.set_dirty(dirty);
+            document.set_file(theirs.file().clone());
+            document.set_dirty(match text {
+                Some(text) => self
+                    .saved_texts
+                    .get(&doc)
+                    .is_none_or(|saved| saved.fingerprint != text),
+                None => !document.same_content(theirs),
+            });
         }
         let snapshot = change.commit();
         applied.revision = snapshot.revision();
-        self.saved_texts.remove(&doc);
-        self.set_saved(doc, theirs);
+        self.set_saved(doc, Arc::clone(theirs));
+        let conflicts = plan.conflicts;
         tracing::debug!(%doc, conflicts, revision = %snapshot.revision(), "merged the file");
         self.publish(
             snapshot,
@@ -895,6 +959,7 @@ impl Writer {
             }
             if changed.is_empty()
                 && progress.moves.is_empty()
+                && !replay.is_some_and(|replay| changes_texts(replay, &self.sources))
                 && inputs.values().all(|input| input.edit.is_noop())
             {
                 if refused {
@@ -1313,6 +1378,7 @@ fn write_sources(
     let mut docs = changed.documents();
     docs.extend(inputs.keys().copied());
     docs.extend(moves.iter().map(|(doc, _, _)| *doc));
+    docs.extend(replay.text.iter().map(|step| step.doc));
     for doc in docs {
         let doc_moves: Vec<&Move> = moves.iter().filter(|(d, _, _)| *d == doc).collect();
         let (Some(source), Some(before), Some(after)) =
@@ -1360,10 +1426,12 @@ fn write_sources(
             });
             continue;
         }
-        if doc_change.is_empty() && doc_moves.is_empty() {
+        let steps: Vec<&TextStep> = replay.text.iter().filter(|s| s.doc == doc).collect();
+        let edits = replayed_edits(source, &steps);
+        if doc_change.is_empty() && doc_moves.is_empty() && edits.as_ref().is_none_or(Vec::is_empty)
+        {
             continue;
         }
-        let steps: Vec<&TextStep> = replay.text.iter().filter(|s| s.doc == doc).collect();
         if !doc_moves.is_empty() {
             // The model commands first, then the moves on the text they wrote. The inverse moves come
             // from the text; undo and redo replay the text step where it fits, which keeps split lists as they were.
@@ -1386,7 +1454,7 @@ fn write_sources(
                 written = then(source, written, next).map_err(|err| (doc, err))?;
             }
             moved.reverse();
-            if let Some(replayed) = replayed_edits(source, &steps).and_then(|edits| {
+            if let Some(replayed) = edits.and_then(|edits| {
                 syntax::replay_document(source, before, after, &doc_change, &edits).ok()
             }) {
                 written = replayed;
@@ -1400,16 +1468,17 @@ fn write_sources(
             });
             continue;
         }
-        let replayed =
-            replayed_edits(source, &steps).and_then(|edits| {
-                match syntax::replay_document(source, before, after, &doc_change, &edits) {
-                    Ok(written) => Some(written),
-                    Err(err) => {
-                        tracing::debug!(%doc, %err, "replaying the text step failed; writing anew");
-                        None
-                    }
-                }
-            });
+        let replayed = match edits
+            .map(|edits| syntax::replay_document(source, before, after, &doc_change, &edits))
+        {
+            Some(Err(err)) if replay.exact => return Err((doc, err)),
+            Some(Err(err)) => {
+                tracing::debug!(%doc, %err, "replaying the text step failed; writing anew");
+                None
+            }
+            Some(Ok(written)) => Some(written),
+            None => None,
+        };
         let written = match replayed {
             Some(written) => written,
             None => syntax::write_document(source, before, after, &doc_change)
@@ -1470,15 +1539,15 @@ fn then(
 
 /// Sets the dirty flag of each of `docs` in `change`. A document with a source text is dirty
 /// if the text (the new one, whose fingerprint is in `texts`, else the one in `sources`) is not the file as last
-/// read or written (its fingerprint in `saved_texts`); one without, if its content differs from the version in
+/// read or written (in `saved_texts`); one without, if its content differs from the version in
 /// `saved`. So undo back to the saved state makes it clean.
 fn update_dirty(
     change: &mut Change<'_>,
     docs: &BTreeSet<DocId>,
     texts: &BTreeMap<DocId, Fingerprint>,
     sources: &Sources,
-    saved: &BTreeMap<DocId, merge::Base>,
-    saved_texts: &BTreeMap<DocId, Fingerprint>,
+    saved: &BTreeMap<DocId, (Arc<Document>, Revision)>,
+    saved_texts: &BTreeMap<DocId, SavedText>,
 ) {
     for &doc in docs {
         let Some(document) = change.document(doc) else {
@@ -1489,10 +1558,12 @@ fn update_dirty(
             .copied()
             .or_else(|| sources.get(doc).map(|source| source.fingerprint()));
         let dirty = match text {
-            Some(text) => saved_texts.get(&doc) != Some(&text),
+            Some(text) => saved_texts
+                .get(&doc)
+                .is_none_or(|saved| saved.fingerprint != text),
             None => saved
                 .get(&doc)
-                .is_none_or(|base| !document.same_content(&base.version)),
+                .is_none_or(|(version, _)| !document.same_content(version)),
         };
         if document.edited() != dirty
             && let Some(document) = change.document_mut(doc)
@@ -1726,6 +1797,16 @@ fn doc_change(
         added,
         prefixes,
     }
+}
+
+/// Whether the text steps of `replay` change a text of `sources` they fit.
+fn changes_texts(replay: &Restore, sources: &Sources) -> bool {
+    replay.text.iter().any(|step| {
+        sources
+            .get(step.doc)
+            .and_then(|source| replayed_edits(source, &[step]))
+            .is_some_and(|edits| !edits.is_empty())
+    })
 }
 
 /// The edit that replays `steps` on `source`, if it finds the text it expects. The writer records one text step per

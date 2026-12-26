@@ -471,7 +471,7 @@ describe("saving", () => {
         case "reload_documents":
           return 6;
         case "merge_external":
-          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }], failed: [] };
+          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }], failed: [], losses: [] };
         case "save":
           return report([], [1]);
         default:
@@ -497,7 +497,7 @@ describe("saving", () => {
     flushSync();
     button("Merge").click();
     await until(() => title() === "a.ttl Merged");
-    expect(calls.at(-1)).toEqual(["merge_external", { docs: [1] }]);
+    expect(calls.at(-1)).toEqual(["merge_external", { docs: [1], agreed: [] }]);
     expect(document.body.textContent).toContain("2 changes on disk touched what you changed too");
 
     // A deleted file cannot be merged; keeping mine recreates it.
@@ -591,7 +591,7 @@ describe("saving", () => {
       // The file changed again before the answer went out: the core knows it, and merges what it reads.
       w.saving.externally({ revision: 6, changed: [at("h2")], resolved: [] });
       w.saving.externally({ revision: 7, changed: [], resolved: [at("h2")] });
-      return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] };
+      return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [], losses: [] };
     });
     w.externallyChanged = [1];
     w.saving.externally({ revision: 5, changed: [at("h1")], resolved: [] });
@@ -604,7 +604,7 @@ describe("saving", () => {
     const calls: string[] = [];
     mockIPC((cmd) => {
       calls.push(cmd);
-      if (cmd === "merge_external") return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] };
+      if (cmd === "merge_external") return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [], losses: [] };
       return cmd === "save" ? report([], [1]) : null;
     });
     const w = opened();
@@ -639,7 +639,7 @@ describe("saving", () => {
   it("a_document_merge_could_not_take_stays_to_be_decided", async () => {
     mockIPC((cmd) =>
       cmd === "merge_external"
-        ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [{ ...failure(2, "Io"), message: foreign("o.ofn does not read at line 3") }] }
+        ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [{ ...failure(2, "Io"), message: foreign("o.ofn does not read at line 3") }], losses: [] }
         : null,
     );
     const w = opened();
@@ -651,9 +651,69 @@ describe("saving", () => {
     expect(w.externallyChanged).toEqual([2]);
   });
 
+  it("a_merge_that_would_lose_text_asks_and_loses_only_what_was_agreed_to", async () => {
+    const losses = [{ doc: 1, texts: ["# my note"] }];
+    const asked: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd !== "merge_external") return null;
+      asked.push(args);
+      const agreed = (args as { agreed: unknown[] }).agreed.length > 0;
+      return { revision: 7, merged: agreed ? [{ doc: 1, conflicts: 0 }] : [], failed: [], losses: agreed ? [] : losses };
+    });
+    const w = opened();
+    w.externallyChanged = [1];
+    await w.saving.merge([1]);
+    flushSync();
+    expect(title()).toBe("Merge a.ttl and Lose Text?");
+    expect(document.body.textContent).toContain("# my note");
+    // Not merged, so still to be decided about.
+    expect(w.externallyChanged).toEqual([1]);
+    button("Merge Anyway").click();
+    await until(() => w.externallyChanged.length === 0);
+    expect(asked).toEqual([{ docs: [1], agreed: [] }, { docs: [1], agreed: losses }]);
+    expect(w.saving.dialog).toBeNull();
+  });
+
+  it("a_merge_takes_what_was_just_typed_along", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return cmd === "merge_external" ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [], losses: [] } : null;
+    });
+    const w = opened();
+    const send = async (): Promise<InputResult> => {
+      calls.push("input_text");
+      return { diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], drafts: [], message: null };
+    };
+    const queue = new InputQueue(1, 1, 4, send, () => false);
+    w.inputs.add(queue);
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    await w.saving.merge([1]);
+    expect(calls).toEqual(["input_text", "merge_external"]);
+  });
+
+  it("a_document_with_typed_text_the_core_did_not_take_is_not_merged", async () => {
+    const asked: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd !== "merge_external") return null;
+      asked.push(args);
+      return { revision: 7, merged: [{ doc: 2, conflicts: 0 }], failed: [], losses: [] };
+    });
+    const w = opened();
+    const queue = refusedInput(w);
+    w.externallyChanged = [1, 2];
+    await w.saving.merge([1, 2]);
+    flushSync();
+    expect(asked).toEqual([{ docs: [2], agreed: [] }]);
+    expect(title()).toBe("a.ttl Not Merged");
+    expect(document.body.textContent).toContain("not taken yet");
+    expect(w.externallyChanged).toEqual([1]);
+    expect(queue.holdsUntaken()).toBe(true);
+  });
+
   it("a_question_that_comes_while_another_is_answered_stays", async () => {
     const answers: { click: string; command: string; answer: unknown }[] = [
-      { click: "Merge", command: "merge_external", answer: { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] } },
+      { click: "Merge", command: "merge_external", answer: { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [], losses: [] } },
       { click: "Take External Changes and Discard Mine", command: "reload_documents", answer: null },
     ];
     for (const { click, command, answer } of answers) {

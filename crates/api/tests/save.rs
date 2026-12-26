@@ -10,9 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use api::dto::{CommandDto, RevisionDto, TaskEventDto, TaskKindDto, TransactionDto};
+use api::source::{InputDto, TextEditDto};
 use api::{
-    AutoSave, Core, CoreOptions, DiskChange, DocId, Event, FileVersionDto, Layer, ModelChanged,
-    OpenOptions, ProjectInfo, ReloadOptions, SaveErrorCode, SaveReport, SaveRequest,
+    AutoSave, Core, CoreOptions, DiskChange, DocId, Event, FileVersionDto, Layer, MergeLoss,
+    ModelChanged, OpenOptions, ProjectInfo, ReloadOptions, SaveErrorCode, SaveReport, SaveRequest,
     SettingValueDto, UserSettings, options,
 };
 use camino::{Utf8Path, Utf8PathBuf};
@@ -490,7 +491,9 @@ fn merge_external_in_core() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(core.externally_changed(), vec![a]);
     let events = core.subscribe();
-    let report = core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    let report = core
+        .merge_external(&[a], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
     let [merged] = &report.merged[..] else {
         panic!("{report:?}")
     };
@@ -513,9 +516,7 @@ fn merge_external_in_core() {
     assert_eq!(folder.read("a.ttl"), merged_text);
 }
 
-// Known gap: what is no axiom goes, and nothing says so.
 #[test]
-#[should_panic(expected = "the comment written on disk is gone")]
 fn a_merge_keeps_the_comments_of_the_file_or_says_that_they_go() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
     let core = core();
@@ -528,11 +529,115 @@ fn a_merge_keeps_the_comments_of_the_file_or_says_that_they_go() {
     );
     core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
         .unwrap_or_else(|e| panic!("{e}"));
-    let report = core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    let report = core
+        .merge_external(&[a], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(text(&core, a).contains(":D a owl:Class"));
     assert!(
         text(&core, a).contains("# checked by a colleague") || !report.failed.is_empty(),
         "the comment written on disk is gone"
+    );
+}
+
+#[test]
+fn a_merge_that_would_lose_an_own_comment_asks_first() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let opened = core
+        .open_source(a, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let end = text(&core, a).len();
+    let input = InputDto {
+        editor: opened.editor,
+        seq: 1,
+        base: opened.view.version,
+        edits: vec![TextEditDto {
+            from: end,
+            to: end,
+            text: "# my note\n".to_owned(),
+        }],
+    };
+    core.input_text(input, "main")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let theirs = format!("{}# checked by a colleague\n", with_d(A_TTL));
+    let path = folder.write("a.ttl", &theirs);
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let before = (text(&core, a), latest(&core));
+    let merge = |agreed: &[MergeLoss]| {
+        core.merge_external(&[a], agreed)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let report = merge(&[]);
+    let loss = |text: &str| MergeLoss {
+        doc: a.into(),
+        texts: vec![text.to_owned()],
+    };
+    assert_eq!(report.losses, [loss("# my note")]);
+    assert!(
+        report.merged.is_empty() && report.failed.is_empty(),
+        "{report:?}"
+    );
+    assert_eq!((text(&core, a), latest(&core)), before);
+    assert_eq!(core.externally_changed(), vec![a]);
+    // Agreeing to something else is no agreement.
+    assert_eq!(merge(&[loss("# another")]).losses, report.losses);
+
+    let agreed = merge(&report.losses);
+    assert!(
+        agreed.losses.is_empty() && agreed.failed.is_empty(),
+        "{agreed:?}"
+    );
+    assert_eq!(agreed.merged.len(), 1);
+    let merged = text(&core, a);
+    assert!(merged.contains("# checked by a colleague") && !merged.contains("# my note"));
+    assert!(merged.contains("@prefix ex:"), "{merged}");
+    assert!(core.externally_changed().is_empty());
+    // Undo brings the own comment back; the file is merged with all the same, so saving asks nothing.
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text(&core, a), before.0);
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text(&core, a), merged);
+    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+    assert_eq!(folder.read("a.ttl"), merged);
+}
+
+#[test]
+fn a_merge_into_a_format_written_anew_names_the_comments_of_the_file() {
+    let owx = |class: &str, comment: &str| {
+        format!(
+            r#"<?xml version="1.0"?>
+<Ontology xmlns="http://www.w3.org/2002/07/owl#" ontologyIRI="http://example.org/o">{comment}
+    <Declaration><Class IRI="http://example.org/o#A"/></Declaration>{class}
+</Ontology>
+"#
+        )
+    };
+    let folder = project(&[("o.owx", &owx("", "")), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let o = doc(&info, "o.owx");
+    change(&core, o);
+    let class = r#"<Declaration><Class IRI="http://example.org/o#D"/></Declaration>"#;
+    let path = folder.write("o.owx", &owx(class, "<!-- checked -->"));
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let merge = |agreed: &[MergeLoss]| {
+        core.merge_external(&[o], agreed)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let report = merge(&[]);
+    assert_eq!(report.losses.len(), 1, "{report:?}");
+    assert_eq!(report.losses[0].texts, ["<!-- checked -->"]);
+    let agreed = merge(&report.losses);
+    assert_eq!(
+        (agreed.merged.len(), agreed.losses.len()),
+        (1, 0),
+        "{agreed:?}"
     );
 }
 
@@ -694,7 +799,9 @@ fn recording_a_save_keeps_a_newer_external_change() {
 fn an_external_change_found_while_a_save_is_recorded_merges_with_mine() {
     let (core, folder, a) = save_across_external_change(false);
     let theirs = folder.read("a.ttl");
-    let report = core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    let report = core
+        .merge_external(&[a], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.merged.len(), 1, "{report:?}");
     let merged = text(&core, a);
     assert!(merged.contains(":D a owl:Class"), "{merged}");
@@ -761,7 +868,7 @@ fn a_merge_while_a_save_is_recorded_keeps_its_base() {
     saving.changed_outside(&theirs);
     let report = saving
         .core
-        .merge_external(&[saving.a])
+        .merge_external(&[saving.a], &[])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.merged.len(), 1, "{report:?}");
     let (core, folder, a) = saving.record();
@@ -967,7 +1074,9 @@ fn what_settles_a_change_on_disk_names_its_version() {
     type Settle = fn(&Core, DocId);
     let settles: [(&str, Settle); 2] = [
         ("merge", |core, a| {
-            let report = core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+            let report = core
+                .merge_external(&[a], &[])
+                .unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(report.merged.len(), 1, "{report:?}");
         }),
         ("take", |core, a| {
@@ -1073,7 +1182,7 @@ fn a_conflict_a_save_finds_during_a_merge_stays() {
     let hold = tasks::pause::hold("merge.read");
     let merging = {
         let core = core.clone();
-        thread::spawn(move || core.merge_external(&[a]))
+        thread::spawn(move || core.merge_external(&[a], &[]))
     };
     assert!(hold.reached(GUARD), "the merge did not read the file");
     let newer = with_d(A_TTL).replace(":D a", ":E a");
@@ -1088,7 +1197,9 @@ fn a_conflict_a_save_finds_during_a_merge_stays() {
     assert_eq!(report.merged.len(), 1, "{report:?}");
     assert_eq!(core.externally_changed(), vec![a], "newer conflict lost");
     // It is still there to be decided.
-    let report = core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    let report = core
+        .merge_external(&[a], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.merged.len(), 1, "{report:?}");
     assert!(text(&core, a).contains(":E a owl:Class"));
     assert!(core.externally_changed().is_empty());
@@ -1424,7 +1535,8 @@ fn merge_then_save_with_watcher() {
         Event::ExternallyChanged(changed) => Some(changed),
         _ => None,
     });
-    core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    core.merge_external(&[a], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
     let (done, wait) = std::sync::mpsc::channel();
     let saver = core.clone();
     thread::spawn(move || {
@@ -1453,7 +1565,7 @@ fn merge_reports_a_base_changed_while_reading() {
         let hold = tasks::pause::hold(point);
         let merging = {
             let core = core.clone();
-            thread::spawn(move || core.merge_external(&[a]))
+            thread::spawn(move || core.merge_external(&[a], &[]))
         };
         assert!(hold.reached(GUARD), "{point}");
         // Meanwhile the user keeps theirs and saves: the base is new.
@@ -1502,7 +1614,9 @@ fn merge_stops_at_a_file_that_does_not_read_whole() {
         let path = folder.write(name, &broken);
         core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
             .unwrap_or_else(|e| panic!("{e}"));
-        let report = core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+        let report = core
+            .merge_external(&[a], &[])
+            .unwrap_or_else(|e| panic!("{e}"));
         assert!(report.merged.is_empty(), "{name}: {report:?}");
         let [failed] = &report.failed[..] else {
             panic!("{name}: {report:?}")
@@ -1536,7 +1650,7 @@ fn merge_of_several_files_reports_each() {
     // b.ttl goes before the merge reads it.
     fs::remove_file(&pb).unwrap_or_else(|e| panic!("{e}"));
     let report = core
-        .merge_external(&[a, b])
+        .merge_external(&[a, b], &[])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         report.merged.iter().map(|m| m.doc).collect::<Vec<_>>(),
@@ -1640,7 +1754,9 @@ fn merge_says_why_a_file_did_not_read() {
     core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
         .unwrap_or_else(|e| panic!("{e}"));
     let merge = || {
-        let report = core.merge_external(&[c]).unwrap_or_else(|e| panic!("{e}"));
+        let report = core
+            .merge_external(&[c], &[])
+            .unwrap_or_else(|e| panic!("{e}"));
         assert!(report.merged.is_empty(), "{report:?}");
         match &report.failed[..] {
             [failed] => failed.message.english(),

@@ -89,8 +89,8 @@ pub use resolver::absolute as absolute_path;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use save::SaveHold;
 pub use save::{
-    AutoSave, DiskChange, FileVersionDto, MergeReport, MergedDocument, SaveErrorCode, SaveErrorDto,
-    SaveReport, SaveRequest,
+    AutoSave, DiskChange, FileVersionDto, MergeLoss, MergeReport, MergedDocument, SaveErrorCode,
+    SaveErrorDto, SaveReport, SaveRequest,
 };
 pub use settings::{Layer, USER_SETTINGS, UnsavedOnClose, options, user_settings_file};
 pub use settings_dto::{

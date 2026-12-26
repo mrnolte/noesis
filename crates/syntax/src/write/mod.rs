@@ -243,6 +243,51 @@ impl TextEdit {
         difference(old, new)
     }
 
+    /// The edits that turn `old` into `new`, sorted and apart, each of whole lines: what the texts share between
+    /// distant changes is in none of them. Lines are matched by those that stand once in each text.
+    pub fn by_lines(old: &str, new: &str) -> Vec<TextEdit> {
+        let olds: Vec<&str> = old.split_inclusive('\n').collect();
+        let news: Vec<&str> = new.split_inclusive('\n').collect();
+        // How often a line stands in each text, and where last.
+        let mut seen: HashMap<&str, [(usize, usize); 2]> = HashMap::new();
+        for (side, lines) in [&olds, &news].into_iter().enumerate() {
+            for (i, line) in lines.iter().enumerate() {
+                let entry = &mut seen.entry(line).or_default()[side];
+                *entry = (entry.0 + 1, i);
+            }
+        }
+        let anchors: Vec<(usize, usize)> = olds
+            .iter()
+            .filter_map(|line| match seen[line] {
+                [(1, i), (1, j)] => Some((i, j)),
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        let (mut i, mut j, mut at) = (0, 0, 0);
+        let ends = std::iter::once((olds.len(), news.len()));
+        for (next_i, next_j) in longest_rising(&anchors).into_iter().chain(ends) {
+            let (gone, came) = (&olds[i..next_i], &news[j..next_j]);
+            let same =
+                |a: &mut dyn Iterator<Item = (&&str, &&str)>| a.take_while(|(a, b)| a == b).count();
+            let head = same(&mut gone.iter().zip(came));
+            let tail = same(&mut gone[head..].iter().rev().zip(came[head..].iter().rev()));
+            let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
+            let start = at + length(&gone[..head]);
+            let changed = &gone[head..gone.len() - tail];
+            let edit = TextEdit {
+                range: start..start + length(changed),
+                text: came[head..came.len() - tail].concat(),
+            };
+            if !edit.is_noop() {
+                out.push(edit);
+            }
+            at += length(gone);
+            (i, j) = (next_i, next_j);
+        }
+        out
+    }
+
     /// The one edit that does what `edits` do together. They all refer to `text` and must be sorted and must not
     /// overlap; insertions at the same place keep their order. The result leaves out what the edits leave as it
     /// was at the ends of the region they span; it takes time in proportion to that region.
@@ -1004,6 +1049,27 @@ pub(crate) fn difference(old: &str, new: &str) -> TextEdit {
     }
 }
 
+/// The longest run of `pairs`, sorted by their first value, whose second values rise too.
+fn longest_rising(pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    // For each length, the pair with the smallest second value that ends a run of it; for each pair, the one before.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = Vec::with_capacity(pairs.len());
+    for (n, (_, second)) in pairs.iter().enumerate() {
+        let length = ends.partition_point(|&end| pairs[end].1 < *second);
+        before.push(length.checked_sub(1).map(|l| ends[l]));
+        if length == ends.len() {
+            ends.push(n);
+        } else {
+            ends[length] = n;
+        }
+    }
+    let mut run: Vec<(usize, usize)> = std::iter::successors(ends.last().copied(), |&n| before[n])
+        .map(|n| pairs[n])
+        .collect();
+    run.reverse();
+    run
+}
+
 /// Sorts `edits`, merges touching ones and drops those without effect. Deletions may overlap: neighbours that both go
 /// each take the blank line between them. Other overlapping edits are a bug of the caller.
 fn normalize<T: EditTarget + ?Sized>(
@@ -1628,6 +1694,41 @@ mod tests {
             TextEdit::combine("abcde", &[edit(1..4, "bXd")]).unwrap(),
             edit(2..3, "X")
         );
+    }
+
+    #[test]
+    fn edits_by_lines_make_the_new_text_and_leave_shared_lines_alone() {
+        let old = "a\nb\nc\nd\ne\nf\n";
+        let edits = TextEdit::by_lines(old, "x\na\nb\nc\nd\ny\nf\n");
+        let edit = |range, text: &str| TextEdit {
+            range,
+            text: text.to_owned(),
+        };
+        assert_eq!(edits, [edit(0..0, "x\n"), edit(8..10, "y\n")]);
+        let texts = [
+            "",
+            "a",
+            "a\n",
+            "a\nb\nc",
+            "c\nb\na\n",
+            "a\na\nb\na\n",
+            "a\na\na\n",
+            "a\r\nb\r\n",
+            "\u{feff}a\nb\n",
+            "ä\n😀\nb\n",
+            old,
+        ];
+        for old in texts {
+            for new in texts {
+                let edits = TextEdit::by_lines(old, new);
+                assert!(
+                    edits.windows(2).all(|w| w[0].range.end < w[1].range.start),
+                    "{edits:?}"
+                );
+                let edit = TextEdit::combine(old, &edits).unwrap();
+                assert_eq!(edit.apply(old), new, "{old:?}");
+            }
+        }
     }
 
     #[test]

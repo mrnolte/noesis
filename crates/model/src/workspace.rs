@@ -21,6 +21,17 @@ impl Workspace {
         Workspace::default()
     }
 
+    /// A workspace that goes on from `snapshot` on its own: for trying out changes. Documents added to it may get ids
+    /// the workspace of the snapshot gave to others.
+    pub fn from_snapshot(snapshot: Snapshot) -> Workspace {
+        let next_doc = snapshot
+            .documents()
+            .map(|document| document.id().raw() + 1)
+            .max()
+            .unwrap_or_default();
+        Workspace { snapshot, next_doc }
+    }
+
     /// The latest revision.
     pub fn revision(&self) -> Revision {
         self.snapshot.revision()

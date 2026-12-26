@@ -81,20 +81,26 @@ impl Core {
 
     /// Merges the files of `docs`, changed on disk, into the documents with their unsaved changes
     /// („Merge“): three-way on components with the version last read or written as the base; where a document
-    /// changed what its file changed, the document is kept. One undo step „Merge External Changes“ per document;
+    /// changed what its file changed, the document is kept. The text is that of the file with the changes of the
+    /// document written into it; what goes with that and is no component is not merged unless `agreed` names it
+    /// ([`MergeReport::losses`]). One undo step „Merge External Changes“ per document;
     /// afterwards the next save overwrites the file. The files are read on tasks of the group „Merge …“. Call it
     /// outside the task pools.
     ///
     /// Each document is merged or reported in [`MergeReport::failed`]: all are checked first (still there, in their
     /// format, read without errors), and one that fails later does not take back those merged before it. The bases
     /// are taken before the files are read, so that a file saved meanwhile is never merged as an older read.
-    pub fn merge_external(&self, docs: &[DocId]) -> Result<MergeReport, ApiError> {
-        let report = self.merge(docs)?;
+    pub fn merge_external(
+        &self,
+        docs: &[DocId],
+        agreed: &[MergeLoss],
+    ) -> Result<MergeReport, ApiError> {
+        let report = self.merge(docs, agreed)?;
         self.let_go();
         Ok(report)
     }
 
-    fn merge(&self, docs: &[DocId]) -> Result<MergeReport, ApiError> {
+    fn merge(&self, docs: &[DocId], agreed: &[MergeLoss]) -> Result<MergeReport, ApiError> {
         let _one = self
             .inner
             .reloading
@@ -159,40 +165,11 @@ impl Core {
             }
         };
         tasks::pause::point("merge.read");
-        // What did not read would look removed on disk: each text is checked on a task, all before any is merged.
-        let mut read: HashMap<Utf8PathBuf, (ParsedOntology, Option<usize>)> = HashMap::new();
-        let mut checks = Vec::new();
-        for loaded in found.changed {
-            let mut parsed = loaded.parsed;
-            if parsed.prefixes.is_none()
-                && let Some(source) = &loaded.source
-            {
-                parsed.prefixes = Some(source.prefixes());
-            }
-            match loaded.source {
-                Some(source) => {
-                    let components = parsed.components.clone();
-                    let file = crate::names::path_label(&loaded.path).to_owned();
-                    let handle = group.submit(
-                        Work {
-                            title: msg!("task-check", file = text(file)),
-                            kind: TaskKind::Reload,
-                            work: Box::new(move || source.first_unread_line(&components)),
-                        },
-                        1,
-                    );
-                    checks.push((loaded.path, parsed, handle));
-                }
-                None => {
-                    read.insert(loaded.path, (parsed, None));
-                }
-            }
-        }
-        for (path, parsed, handle) in checks {
-            // A check that did not end is a failure to read, not a clean text.
-            let unread = crate::task::taken(&handle).unwrap_or(Some(1));
-            read.insert(path, (parsed, unread));
-        }
+        let mut read: HashMap<Utf8PathBuf, resolver::LoadedDocument> = found
+            .changed
+            .into_iter()
+            .map(|loaded| (loaded.path.clone(), loaded))
+            .collect();
         // Why a file that is there did not read.
         let unread: HashMap<Utf8PathBuf, Message> = found
             .problems
@@ -211,10 +188,14 @@ impl Core {
                 _ => None,
             })
             .collect();
-        let mut ready = Vec::with_capacity(targets.len());
+        let mut failed_with = |doc: DocId, path: &Utf8Path, err: &ApiError| {
+            failed.push(SaveErrorDto::other(doc, path, err));
+        };
+        // Each file is compared on a task, all before any is merged.
+        let mut compared = Vec::with_capacity(targets.len());
         for (doc, path, base, known) in targets {
-            let checked = match read.remove(&path) {
-                None => Err(match unread.get(&path) {
+            let Some(loaded) = read.remove(&path) else {
+                let err = match unread.get(&path) {
                     Some(why) => ApiError::Reload(msg!(
                         "error-unreadable",
                         file = file(path.clone()),
@@ -224,73 +205,110 @@ impl Core {
                         path: path.clone(),
                         source: std::io::Error::from(std::io::ErrorKind::NotFound),
                     },
-                }),
-                // What did not read would look removed on disk.
-                Some((_, Some(line))) => Err(ApiError::SyntaxError {
-                    path: path.clone(),
-                    line,
-                }),
-                Some((parsed, None))
-                    if snapshot.document(doc).map(|d| d.format()) != Some(parsed.format) =>
-                {
-                    Err(ApiError::TaskFailed(msg!(
-                        "error-merge-other-format",
-                        file = file(path.clone())
-                    )))
-                }
-                Some((parsed, None)) => Ok(parsed),
+                };
+                failed_with(doc, &path, &err);
+                continue;
             };
-            match checked {
-                Ok(parsed) => ready.push((doc, path, base, known, parsed)),
-                Err(err) => failed.push(SaveErrorDto::other(doc, &path, &err)),
+            let parsed = loaded.parsed;
+            if snapshot.document(doc).map(|d| d.format()) != Some(parsed.format) {
+                failed_with(doc, &path, &other_format(&path));
+                continue;
+            }
+            let hash = parsed.file.hash;
+            let text = match loaded.source {
+                Some(source) => ReadText::Source(source),
+                // The reader keeps no text of such a file: its comments come from the same bytes read once more.
+                None => match std::fs::read(&path) {
+                    Ok(bytes) if ContentHash::of(&bytes) == hash => {
+                        ReadText::Plain(String::from_utf8_lossy(&bytes).into_owned())
+                    }
+                    Ok(_) => {
+                        failed_with(doc, &path, &merge_stale(&path));
+                        continue;
+                    }
+                    Err(source) => {
+                        let err = ApiError::Io {
+                            path: path.clone(),
+                            source,
+                        };
+                        failed_with(doc, &path, &err);
+                        continue;
+                    }
+                },
+            };
+            let name = crate::names::path_label(&path).to_owned();
+            let handle = submit(&group, msg!("task-check", file = text(name)), move || {
+                Arc::new(External::new(base, parsed, text))
+            });
+            compared.push((doc, path, known, hash, handle));
+        }
+        let mut ready = Vec::with_capacity(compared.len());
+        for (doc, path, known, hash, handle) in compared {
+            let external = crate::task::taken(&handle).and_then(|external| {
+                // What did not read would look removed on disk.
+                match external.unread_line() {
+                    Some(line) => Err(ApiError::SyntaxError {
+                        path: path.clone(),
+                        line,
+                    }),
+                    None => Ok(external),
+                }
+            });
+            match external {
+                Ok(external) => ready.push((doc, path, known, hash, external)),
+                Err(err) => failed_with(doc, &path, &err),
             }
         }
         let mut merged = Vec::with_capacity(ready.len());
-        for (doc, path, base, known, parsed) in ready {
-            let read = FileVersion::Content(parsed.file.hash);
-            let file = crate::names::path_label(&path).to_owned();
-            let handle = group.submit(
-                Work {
-                    title: msg!("task-compare", file = text(file.clone())),
-                    kind: TaskKind::Reload,
-                    work: Box::new(move || External::new(base, parsed)),
-                },
-                1,
-            );
-            let result = crate::task::taken(&handle).and_then(|external| {
+        let mut losses = Vec::new();
+        for (doc, path, known, hash, external) in ready {
+            let agreed: BTreeSet<&str> = agreed
+                .iter()
+                .filter(|loss| DocId::from(loss.doc) == doc)
+                .flat_map(|loss| loss.texts.iter().map(String::as_str))
+                .collect();
+            let mut tries = 0;
+            let result = loop {
+                tries += 1;
+                let trial = self.request(Request::Trial)?;
+                let external = Arc::clone(&external);
+                let name = crate::names::path_label(&path).to_owned();
+                let handle = submit(&group, msg!("task-compare", file = text(name)), move || {
+                    external.plan(&trial)
+                });
+                let plan = match crate::task::taken(&handle) {
+                    Ok(Ok(plan)) => plan,
+                    Ok(Err(rejection)) => break Err(self.not_merged(&path, rejection)),
+                    Err(err) => break Err(err),
+                };
                 tasks::pause::point("merge.compared");
-                // A new base means the file was saved or read again since the base was taken: what was read is older
-                // than it, and merging it would take back what came since.
+                if plan.lost().iter().any(|text| !agreed.contains(&**text)) {
+                    break Ok(Err(plan.lost().to_vec()));
+                }
                 match self.request(|reply| Request::Merge {
-                    external: Box::new(external),
+                    plan: Box::new(plan),
                     reply,
                 })? {
-                    Err(MergeRejection::Stale(_)) => Err(ApiError::Reload(msg!(
-                        "error-merge-stale",
-                        file = text(file)
-                    ))),
-                    Err(MergeRejection::Malformed { component, reason }) => {
-                        Err(ApiError::Reload(msg!(
-                            "error-merge-malformed",
-                            file = text(file),
-                            component = text(component),
-                            why = message(crate::refusal::malformed(&reason))
-                        )))
-                    }
-                    Err(MergeRejection::Rejected(rejection)) => Err(self.rejected(rejection, &[])),
-                    Ok(done) => Ok(done),
+                    Err(MergeRejection::Changed(_)) if tries < MERGE_TRIES => {}
+                    Err(rejection) => break Err(self.not_merged(&path, rejection)),
+                    Ok(done) => break Ok(Ok(done)),
                 }
-            });
+            };
             match result {
-                Ok(done) => {
+                Ok(Ok(done)) => {
                     self.applied(&done.applied);
+                    let read = FileVersion::Content(hash);
                     self.settle_versions(&state.session, doc, known, Some(read));
                     merged.push(MergedDocument {
                         doc: doc.into(),
                         conflicts: u32::try_from(done.conflicts).unwrap_or(u32::MAX),
                     });
                 }
-                Err(err) => failed.push(SaveErrorDto::other(doc, &path, &err)),
+                Ok(Err(texts)) => losses.push(MergeLoss {
+                    doc: doc.into(),
+                    texts,
+                }),
+                Err(err) => failed_with(doc, &path, &err),
             }
         }
         if failed.is_empty() {
@@ -303,7 +321,31 @@ impl Core {
             revision: self.inner.snapshots.latest().revision().into(),
             merged,
             failed,
+            losses,
         })
+    }
+
+    /// Why the file `path` was not merged.
+    fn not_merged(&self, path: &Utf8Path, rejection: MergeRejection) -> ApiError {
+        let name = || crate::names::path_label(path).to_owned();
+        match rejection {
+            // A new base means the file was saved or read again since the base was taken: what was read is older than
+            // it, and merging it would take back what came since.
+            MergeRejection::Stale(_) | MergeRejection::Changed(_) => merge_stale(path),
+            MergeRejection::NoText(_) => other_format(path),
+            MergeRejection::Unread { line, .. } => ApiError::Reload(msg!(
+                "error-merge-unread",
+                file = text(name()),
+                line = number(line)
+            )),
+            MergeRejection::Malformed { component, reason } => ApiError::Reload(msg!(
+                "error-merge-malformed",
+                file = text(name()),
+                component = text(component),
+                why = message(crate::refusal::malformed(&reason))
+            )),
+            MergeRejection::Rejected(rejection) => self.rejected(rejection, &[]),
+        }
     }
 
     /// When the core saves by itself, as the settings in effect say.
@@ -708,6 +750,35 @@ fn unsaved_in(state: &ProjectState, snapshot: &model::Snapshot) -> Vec<DocId> {
         .map(|info| info.id)
         .filter(|doc| dirty.contains(doc))
         .collect()
+}
+
+/// How often a merge is planned anew because the document changed meanwhile.
+const MERGE_TRIES: usize = 10;
+
+/// Runs `work` as a task of `group`, which merges files.
+fn submit<T: Send + 'static>(
+    group: &tasks::TaskGroup,
+    title: Message,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> tasks::TaskHandle<Mutex<Option<T>>> {
+    let work = Work {
+        title,
+        kind: TaskKind::Reload,
+        work: Box::new(work),
+    };
+    group.submit(work, 1)
+}
+
+fn merge_stale(path: &Utf8Path) -> ApiError {
+    let file = crate::names::path_label(path).to_owned();
+    ApiError::Reload(msg!("error-merge-stale", file = text(file)))
+}
+
+fn other_format(path: &Utf8Path) -> ApiError {
+    ApiError::TaskFailed(msg!(
+        "error-merge-other-format",
+        file = file(path.to_owned())
+    ))
 }
 
 /// The file of `doc` in the project `state`.

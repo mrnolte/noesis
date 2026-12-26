@@ -791,7 +791,8 @@ fn rebuilt_after_reload_and_diff() {
     let path = folder.write("a.ttl", &format!("{}\n:E a owl:Class .\n", with_d(A_TTL)));
     reload(&core, &[&path]);
     assert_eq!(core.externally_changed(), vec![a]);
-    core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    core.merge_external(&[a], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
     let view = core.view_ontology(a).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(metric(&core, a, "Classes"), 4, "merged");
     assert!(view.general_class_axiom_ids.is_empty(), "merged");
@@ -2166,7 +2167,9 @@ fn an_excluded_file_stays_in_its_tab_when_it_is_saved() {
             }
             "merge" => {
                 reload(&core, &[&folder.write("b.ttl", &with_d(B_TTL))]);
-                let merged = core.merge_external(&[b]).unwrap_or_else(|e| panic!("{e}"));
+                let merged = core
+                    .merge_external(&[b], &[])
+                    .unwrap_or_else(|e| panic!("{e}"));
                 assert_eq!(merged.failed, []);
                 save(&core, b);
             }
@@ -2435,7 +2438,9 @@ fn an_excluded_file_merges_what_changed_on_disk() {
     reload(&core, &[&folder.write("b.ttl", &with_d(B_TTL))]);
     set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
     let before = components(&core, b);
-    let report = core.merge_external(&[b]).unwrap_or_else(|e| panic!("{e}"));
+    let report = core
+        .merge_external(&[b], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.failed, []);
     assert_eq!(components(&core, b), before + 1);
     assert_eq!(marks(&core, b), (false, true));

@@ -71,6 +71,22 @@
       <button type="button" class="btn pri" onclick={() => saving.dismiss()}>{t("button-ok")}</button>
     {/snippet}
   </Dialog>
+{:else if dialog?.type === "mergeLoses"}
+  {@const { losses } = dialog}
+  {@const docs = losses.map((loss) => loss.doc)}
+  <Dialog title={t("merge-loses", { name: subject(docs) })} onclose={() => saving.dismiss()}>
+    <p>{t("merge-loses-why")}</p>
+    {#each losses as loss (loss.doc)}
+      {#if losses.length > 1}<p class="files">{ws.fileName(loss.doc)}</p>{/if}
+      <ul class="lost" aria-label={t("merge-loses-text", { name: ws.fileName(loss.doc) })}>
+        {#each loss.texts as text (text)}<li>{text}</li>{/each}
+      </ul>
+    {/each}
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={() => saving.merge(docs, losses)}>{t("merge-anyway")}</button>
+      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>{t("button-cancel")}</button>
+    {/snippet}
+  </Dialog>
 {:else if dialog?.type === "merged"}
   {@const docs = dialog.conflicts.map((c) => c.doc)}
   <Dialog title={t("save-merged", { name: subject(docs) })} onclose={() => saving.dismiss()}>
@@ -176,6 +192,17 @@
   .errors {
     margin: 0 0 10px;
     padding-left: 18px;
+  }
+  .lost {
+    max-height: 200px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin: 0 0 10px;
+    padding-left: 18px;
+    font-family: var(--font-mono);
+    font-size: var(--size-small);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .file {
     font-family: var(--font-mono);

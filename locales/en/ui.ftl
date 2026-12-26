@@ -671,7 +671,12 @@ remember-decision = Remember My Decision
 
 ## Saving and changes on disk
 
-disk-merge-why = Merge takes the changes on disk into yours; where both changed the same axiom, yours is kept.
+disk-merge-why = Merge takes the file on disk, with its comments and order, and puts your changes into it; where both changed the same axiom, yours is kept.
+merge-loses = Merge { $name } and Lose Text?
+merge-loses-why = The merged text is the one of the file on disk with your changed axioms. This text states no axiom and would be gone:
+merge-loses-text = Text Merging Loses in { $name }
+merge-anyway = Merge Anyway
+merge-input-untaken = what you typed in the source text is not taken yet, as it does not read; correct or undo it, then merge again
 disk-discard-mine = Discard Mine
 disk-take-external = Take External Changes and Discard Mine
 disk-keep-recreate = Keep Mine (Recreate File on Save)

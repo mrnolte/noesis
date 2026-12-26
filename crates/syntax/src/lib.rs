@@ -14,6 +14,7 @@ mod block_table;
 mod blocks;
 mod boundaries;
 mod catalog;
+mod comments;
 mod crlf;
 mod duplicates;
 mod facts;
@@ -53,6 +54,7 @@ pub use catalog::{
     Catalog, CatalogEdit, CatalogEntry, CatalogEntryKind, CatalogError, CatalogProblem,
     edit_catalog, read_catalog,
 };
+pub use comments::comments;
 pub use duplicates::DuplicateStatement;
 pub use file_format::{apply_file_format, load};
 pub use frame_text::{EntityFrame, FramePart, FrameText, OTHER_FRAMES, frame_text};

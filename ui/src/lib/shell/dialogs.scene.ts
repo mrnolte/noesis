@@ -55,6 +55,7 @@ const DIALOGS: readonly Case[] = [
   saving("changed on disk", { type: "external", deleted: false, changes: [{ doc: 3, disk: version }] as never, saving: [] }),
   saving("rewrite", { type: "rewrite", docs: [3] }),
   saving("save failed", { type: "failed", errors: [{ doc: 3, message: foreign("No") }] as never }),
+  saving("merge-loses", { type: "mergeLoses", losses: [{ doc: 3, texts: ["# Checked with the plant in Graz", "# TODO: units of the torque"] }] }),
   saving("merged", { type: "merged", conflicts: [{ doc: 3, conflicts: 1 }] }),
   saving("unsaved", { type: "unsaved", attempt: 1, docs: [3], lost: [], files: [], subject: "mfg" }),
   saving("text changed on disk", { type: "textConflict", path: "a.txt", disk: version as never }),

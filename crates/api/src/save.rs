@@ -159,6 +159,18 @@ pub struct MergeReport {
     pub merged: Vec<MergedDocument>,
     /// The documents not merged, each with the reason; their files are still to be decided about.
     pub failed: Vec<SaveErrorDto>,
+    /// What merging further documents would lose; they are not merged until the user agrees.
+    pub losses: Vec<MergeLoss>,
+}
+
+/// The text a merge of a document would lose, as no axiom holds it: comments and statements that state none. The user
+/// agrees to exactly this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct MergeLoss {
+    /// The document.
+    pub doc: DocIdDto,
+    /// Each comment or statement, as its text has it.
+    pub texts: Vec<String>,
 }
 
 /// One merged document.

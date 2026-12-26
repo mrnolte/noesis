@@ -91,6 +91,9 @@ pub(crate) struct Restore {
     pub(crate) text: Vec<TextStep>,
     /// The stale components of the documents with input, in the state the step restores.
     pub(crate) stale: Vec<(DocId, StaleMarks)>,
+    /// Whether the texts must become exactly what `text` makes them. Otherwise a text it does not fit is written anew
+    /// from the commands.
+    pub(crate) exact: bool,
 }
 
 /// One undo or redo step.
@@ -100,7 +103,7 @@ pub(crate) struct Entry {
     pub(crate) inverse: Transaction,
     /// What the step restores beyond its commands.
     pub(crate) restore: Restore,
-    /// The documents `inverse` changes.
+    /// The documents the step changes.
     documents: BTreeSet<DocId>,
     /// The token of an external step; its `inverse` has no commands.
     pub(crate) external: Option<u64>,
@@ -116,6 +119,8 @@ impl Entry {
             .commands
             .iter()
             .flat_map(Command::written_documents)
+            // A step may change a text and leave the model as it was.
+            .chain(restore.text.iter().map(|step| step.doc))
             .collect();
         Entry {
             inverse,

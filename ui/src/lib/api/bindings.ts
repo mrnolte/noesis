@@ -283,8 +283,11 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	saveAll: (request: SaveRequest) => typedError<SaveReport, ErrorDto>(__TAURI_INVOKE("save_all", { request })),
 	/**  „Keep Mine“ for documents whose files changed on disk: the next save overwrites the files in the versions seen. */
 	keepMine: (seen: DiskChange[]) => typedError<null, ErrorDto>(__TAURI_INVOKE("keep_mine", { seen })),
-	/**  „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts. */
-	mergeExternal: (docs: DocIdDto[]) => typedError<MergeReport, ErrorDto>(__TAURI_INVOKE("merge_external", { docs })),
+	/**
+	 *  „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts. `agreed`: the text
+	 *  the user agreed to lose, as an earlier report named it.
+	 */
+	mergeExternal: (docs: DocIdDto[], agreed: MergeLoss[]) => typedError<MergeReport, ErrorDto>(__TAURI_INVOKE("merge_external", { docs, agreed })),
 	/**
 	 *  Reads the files of `docs` again; with `discard_unsaved` also of documents with unsaved changes
 	 *  („Take External Changes and Discard Mine“). Returns the revision after it.
@@ -2285,6 +2288,17 @@ export type Location = {
 	view: ViewRef | null,
 };
 
+/**
+ *  The text a merge of a document would lose, as no axiom holds it: comments and statements that state none. The user
+ *  agrees to exactly this.
+ */
+export type MergeLoss = {
+	/**  The document. */
+	doc: DocIdDto,
+	/**  Each comment or statement, as its text has it. */
+	texts: string[],
+};
+
 /**  What merging files changed on disk did. */
 export type MergeReport = {
 	/**  The revision after it. */
@@ -2293,6 +2307,8 @@ export type MergeReport = {
 	merged: MergedDocument[],
 	/**  The documents not merged, each with the reason; their files are still to be decided about. */
 	failed: SaveErrorDto[],
+	/**  What merging further documents would lose; they are not merged until the user agrees. */
+	losses: MergeLoss[],
 };
 
 /**  One merged document. */

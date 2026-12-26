@@ -405,6 +405,7 @@ export interface Messages {
   "error-merge-no-base": "file";
   "error-merge-other-format": "file";
   "error-merge-stale": "file";
+  "error-merge-unread": "file" | "line";
   "error-missing-declarations": "format" | "iris";
   "error-name-not-kept": "file" | "name";
   "error-new-file-not-written": "format" | "why";
@@ -774,7 +775,12 @@ export interface Messages {
   "menu-tools": never;
   "menu-view": never;
   "menu-window": never;
+  "merge-anyway": never;
   "merge-applied-to": "files";
+  "merge-input-untaken": never;
+  "merge-loses": "name";
+  "merge-loses-text": "name";
+  "merge-loses-why": never;
   "merge-undo-cleared": "what";
   "metric-annotation-properties": never;
   "metric-axioms": never;

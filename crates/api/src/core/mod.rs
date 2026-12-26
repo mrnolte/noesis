@@ -28,7 +28,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use commands::merge::{External, MergeRejection, Merged};
+use commands::merge::{External, MergeRejection, Merged, ReadText};
 use commands::save::{FileVersion, SaveJob, SaveOptions, SaveRecord};
 use commands::{
     Applied, ChangeSet, Coalesce, Command, ExternalApplied, ExternalChange, ExternalRejection,
@@ -71,8 +71,8 @@ use crate::project::{
 };
 use crate::reload::{self, ReloadOptions, ReloadReport, Work};
 use crate::save::{
-    AutoSave, Choices, DiskChange, Hold, MergeReport, MergedDocument, OwnWrites, SaveErrorCode,
-    SaveErrorDto, SaveReport, SaveRequest,
+    AutoSave, Choices, DiskChange, Hold, MergeLoss, MergeReport, MergedDocument, OwnWrites,
+    SaveErrorCode, SaveErrorDto, SaveReport, SaveRequest,
 };
 use crate::source::{
     DraftDto, EditorId, EntitySourceView, InputDto, InputRef, InputResult, LineOrigin,
@@ -495,9 +495,11 @@ enum Request {
         doc: DocId,
         reply: Sender<Option<commands::merge::Base>>,
     },
-    /// Merges a file changed on disk into its document.
+    /// A writer of its own on the latest state, to plan a merge on.
+    Trial(Sender<Writer>),
+    /// Applies a merge of a file changed on disk into its document.
     Merge {
-        external: Box<External>,
+        plan: Box<commands::merge::Plan>,
         reply: Sender<Result<Merged, MergeRejection>>,
     },
     /// Sets how many steps undo reaches back.
