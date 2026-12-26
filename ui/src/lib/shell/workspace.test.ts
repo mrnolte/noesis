@@ -553,6 +553,34 @@ describe("workspace", () => {
     expect(noticeText(w)).toBe("External Changes Applied: o6.ttl");
   });
 
+  it("an_import_noesis_fetched_itself_is_no_external_change", async () => {
+    let docs = [0, 1, 6];
+    let revision = 7;
+    mockIPC(
+      (cmd) => {
+        if (cmd === "undo_state") return undoState(revision, "Edit");
+        if (cmd !== "project_info") return null;
+        const now = project(revision, "/a", docs);
+        now.documents[2].origin = { type: "Web", iri: "http://e/six", fetched: 0 } as never;
+        return now;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = opened();
+    const w = ws;
+    ws.listen();
+    await emitCore("ModelChanged", externalChange(7, { documents_added: [6] }));
+    await until(() => w.project?.documents.length === 3);
+    expect(w.notifications.list).toEqual([]);
+    // Beside a file that did come from outside.
+    docs = [0, 1, 6, 8];
+    revision = 8;
+    await emitCore("ModelChanged", externalChange(8, { documents_added: [8] }));
+    await until(() => w.notice !== null);
+    expect(noticeText(w)).toBe("External Changes Applied: o8.ttl");
+  });
+
   it("a_change_of_the_rights_alone_is_no_external_change_of_the_file", async () => {
     let now = project(7, "/a", [0, 1]);
     const loaded: number[] = [];

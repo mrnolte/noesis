@@ -62,10 +62,14 @@
   let touched = $state.raw<Row[]>([]);
   const rows = $derived.by(() => {
     if (JSON.stringify(entriesOf(touched)) === JSON.stringify(value)) return touched;
-    // Changed elsewhere, each place keeps its row, and with it the focus.
-    const kept = touched.filter((of) => clean(of.entry) !== null);
+    // Changed elsewhere, each entry that is still there keeps its row, so that no button turns to another entry while it
+    // has the focus.
+    const left = touched.map((of) => ({ key: of.key, says: JSON.stringify(clean(of.entry)) }));
     const next = Math.max(-1, ...touched.map((of) => of.key)) + 1;
-    return value.map((entry, at) => ({ key: kept[at]?.key ?? next + at, entry }));
+    return value.map((entry, at) => {
+      const same = left.findIndex(({ says }) => says === JSON.stringify(entry));
+      return { key: same < 0 ? next + at : left.splice(same, 1)[0].key, entry };
+    });
   });
   /** The place in `value` of each row, for those that are entries. */
   const places = $derived.by(() => {
@@ -86,6 +90,18 @@
     const target = list?.querySelectorAll("li")[at]?.querySelector<HTMLElement>(CONTROLS);
     (target ?? list?.parentElement?.querySelector<HTMLElement>(".add"))?.focus();
   }
+
+  // The entry with the focus went elsewhere: the first control of the row now at its place takes it, never a button that
+  // changes the list.
+  $effect.pre(() => {
+    if (rows === touched) return;
+    const active = document.activeElement;
+    const at = [...(list?.querySelectorAll("li") ?? [])].findIndex((of) => of.contains(active));
+    if (at < 0) return;
+    void tick().then(() => {
+      if (document.activeElement === null || document.activeElement === document.body) focusRow(Math.min(at, rows.length - 1));
+    });
+  });
 
   async function add() {
     const key = Math.max(-1, ...rows.map((of) => of.key)) + 1;
@@ -226,12 +242,5 @@
   .add :global(svg) {
     width: 13px;
     height: 13px;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
   }
 </style>

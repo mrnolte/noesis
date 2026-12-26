@@ -7,7 +7,6 @@ import { app } from "../lib/actions/platform.svelte";
 import { uiSettings } from "../lib/settings.svelte";
 import { cleanUp, mountTest, pressAt, uiSettingsOf, until } from "../test/helpers";
 import { foreign } from "../lib/i18n/i18n.svelte";
-import { knownGap } from "../test/known";
 
 beforeEach(() => {
   app.info = { version: "0.1.0", platform: "windows", developer: false };
@@ -75,9 +74,11 @@ describe("welcome window", () => {
     welcome([recent("/work/go"), recent("/work/acme-mfg")]);
     await until(() => rows().length === 2);
     const input = search("acme");
+    expect(rows().length).toBe(1);
     pressAt(input, { key: "Escape" });
     flushSync();
-    await knownGap("the search after Escape", () => expect(input.value, "the search after Escape").toBe(""));
+    expect(input.value, "the search after Escape").toBe("");
+    expect(rows().length).toBe(2);
   });
 
   it("enter_during_composition_opens_no_project", async () => {

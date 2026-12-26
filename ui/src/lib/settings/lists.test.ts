@@ -413,6 +413,27 @@ it("alt_and_an_arrow_open_a_choice_and_move_nothing", async () => {
   await until(() => selects(NAMES, 1)[0].value === "Fragment");
 });
 
+it("a_button_with_the_focus_never_turns_to_another_entry", async () => {
+  const files = new Project();
+  files.values[LANGUAGES] = list("de", "en", "fr");
+  await opened("languages", files);
+  const change = async (...now: string[]) => {
+    files.values[LANGUAGES] = list(...now);
+    await emitCore("SettingsChanged", { keys: [LANGUAGES], layers: [LANGUAGES] });
+    await until(() => texts(LANGUAGES).join() === now.join());
+  };
+  // Touched, so that the rows are the list's own.
+  await press("Move Down: de");
+  await press("Move Up: de");
+  // The entry moves, and its button with it.
+  button("Remove: en").focus();
+  await change("en", "fr");
+  expect(document.activeElement).toBe(button("Remove: en"));
+  // It goes: a field takes the focus, not the button of its successor.
+  await change("fr");
+  await until(() => document.activeElement === fields(LANGUAGES)[0]);
+});
+
 it("the_focus_stays_at_its_place_when_the_list_changes_elsewhere", async () => {
   const files = new Project();
   files.values[LANGUAGES] = list("de", "en");

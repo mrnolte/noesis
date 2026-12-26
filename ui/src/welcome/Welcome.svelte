@@ -96,6 +96,9 @@
     if (event.key === "Enter") {
       event.preventDefault();
       void open(firstOpenable(shown));
+    } else if (event.key === "Escape" && query !== "") {
+      event.preventDefault();
+      query = "";
     }
   }
 
@@ -324,13 +327,6 @@
     flex: 1;
     padding-left: 26px;
     height: 28px;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
   }
   .err {
     display: flex;
