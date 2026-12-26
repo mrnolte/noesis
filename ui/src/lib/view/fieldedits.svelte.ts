@@ -104,11 +104,17 @@ export class FieldEdits {
   /** A step back or forth in the history: what it changes is known with its answer, as for an edit. */
   async step(run: Promise<AppliedDto>): Promise<void> {
     const taken = run.then((answer) => {
-      for (const axiom of new Set(answer.renamed.flatMap((one) => (one.axiom ? [`${one.axiom.doc}:${one.axiom.key}`] : []))))
-        this.took(axiomPlace(axiom), {
-          ...answer,
-          renamed: answer.renamed.filter((one) => one.axiom && `${one.axiom.doc}:${one.axiom.key}` === axiom),
-        });
+      // Grouped in one pass: a step over a large merge names thousands of axioms.
+      const byAxiom = new Map<string, Renamed[]>();
+      for (const one of answer.renamed) {
+        const { axiom } = one;
+        if (!axiom) continue;
+        const place = axiomPlace(`${axiom.doc}:${axiom.key}`);
+        const names = byAxiom.get(place);
+        if (names) names.push(one);
+        else byAxiom.set(place, [one]);
+      }
+      for (const [place, renamed] of byAxiom) this.took(place, { ...answer, renamed });
     });
     const over = taken.catch(() => {});
     this.steps.add(over);
