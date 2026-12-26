@@ -1047,6 +1047,41 @@ fn an_edit_tells_the_marks_it_changed() {
     assert_eq!(step(open.core.redo()), [(around, now)]);
 }
 
+/// A row to add that waited while the last axioms about its entity went.
+#[test]
+fn a_row_for_an_entity_that_is_gone_does_not_make_it_again() {
+    let open = project();
+    let add = |name: &str, group: &str, value: FieldValueDto| {
+        let revision = open.core.snapshots().latest().revision().into();
+        open.core.edit_field(edit(
+            FieldTarget::AddToEntity {
+                doc: current(&open).map(Into::into),
+                iri: format!("{MAIN}{name}"),
+                group: group.to_owned(),
+            },
+            value,
+            revision,
+        ))
+    };
+    let label = || FieldValueDto::Annotation {
+        property: Some("rdfs:label".to_owned()),
+        value: Some("Late".to_owned()),
+        value_type: None,
+    };
+    for (group, value) in [("class.subClassOf", text("A")), ("annotations", label())] {
+        let before = open.core.snapshots().latest().revision();
+        let refused = add("Gone", group, value);
+        assert!(
+            matches!(&refused, Err(ApiError::UnknownEntity(iri)) if iri.ends_with("Gone")),
+            "{refused:?}"
+        );
+        assert_eq!(open.core.snapshots().latest().revision(), before);
+    }
+    // One that is only used, without a declaration, is there.
+    add("A", "class.subClassOf", text("Used")).unwrap_or_else(|e| panic!("{e}"));
+    add("Used", "annotations", label()).unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// An add row belongs to the ontology that was the current one when it was filled in.
 #[test]
 fn an_added_row_goes_to_the_ontology_it_names() {

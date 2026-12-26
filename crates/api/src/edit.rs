@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use model::annotation::{self as ann, ValueType};
 use model::frame::{Slot, characteristic_axiom, place};
@@ -805,6 +806,12 @@ fn add_to_entity(
 ) -> Result<Planned, ApiError> {
     let (kind, slot) = group_slot(group)
         .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-group-closed")))?;
+    // As for its view: an entity nothing names any more is not made again by a row for it.
+    let entity = model::iri(iri);
+    let named = |document: &Arc<Document>| document.store().by_iri(&entity).next().is_some();
+    if !snapshot.documents().any(named) {
+        return Err(ApiError::UnknownEntity(iri.to_owned()));
+    }
     let doc = target.id();
     let name = tokens::short_name(iri, target.prefixes());
     match (slot, value) {
@@ -825,7 +832,6 @@ fn add_to_entity(
             let kind = kind.ok_or_else(|| {
                 FieldError::new(FieldPart::Field, msg!("field-no-characteristic"))
             })?;
-            let entity = model::iri(iri);
             let present: Vec<AxiomId> = entity_scope_of(state, snapshot, sources, &entity)
                 .into_iter()
                 .filter_map(|d| snapshot.document(d).map(|document| (d, document)))
