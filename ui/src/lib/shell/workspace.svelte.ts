@@ -25,7 +25,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { call, type Caught, CoreError, messageOf, newer } from "../api/core";
 import { EventStream } from "../api/stream";
-import { copyFolding, folding, type Folding } from "../view/flatten";
+import { copyFolding, folding, withIdentity, type Folding } from "../view/flatten";
 import type { AxiomIdDto, EntityKindDto, Message, TabTransfer, WideTables } from "../api/bindings";
 import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
@@ -2203,7 +2203,7 @@ export class Workspace {
         const text = buffer?.text ?? null;
         const unsaved = path === null ? null : session.texts.unsavedOf(path);
         try {
-          await send(transferOf(tab, unsaved));
+          await send(transferOf(tab, this.session.fieldEdits, unsaved));
           if (!stays()) return resolve(false);
           // Its file may have been deleted since, and the text did not go along: it could not be read there.
           const lost = path !== null && unsaved === null && (session.texts.get(path)?.dirty ?? false);
@@ -2235,9 +2235,11 @@ export class Workspace {
   receivedView(id: string, view: import("../api/bindings").TabView | null | undefined) {
     const tab = this.tab(id);
     if (!tab || !view) return;
-    tab.folding = { ...folding(), collapsed: new Set(view.collapsed ?? []), expanded: new Set(view.expanded ?? []) };
+    const { fieldEdits } = this.session;
+    const known = (key: string) => withIdentity(key, (axiom, mark) => fieldEdits.identity(axiom, mark, this.revision));
+    tab.folding = { ...folding(), collapsed: new Set(view.collapsed ?? []), expanded: new Set((view.expanded ?? []).map(known)) };
     tab.scrollTop = view.scroll_top ?? 0;
-    tab.focus = view.focus ?? null;
+    tab.focus = view.focus ? known(view.focus) : null;
   }
 
   /** The unsaved state of the texts changed: the tabs show their dot, the app knows whether closing asks. Called by
@@ -2359,7 +2361,7 @@ export class Workspace {
     try {
       await session.settle();
       if (!session.alive) return;
-      await call(which === "undo" ? commands.undo() : commands.redo());
+      await session.fieldEdits.step(call(which === "undo" ? commands.undo() : commands.redo()));
     } catch (err) {
       this.report(err);
     }

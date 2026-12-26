@@ -18,7 +18,7 @@ describe("tabs between windows", () => {
     const tab = ws.tab(ws.active);
     if (!tab) throw new Error("no tab");
     tab.mode = "source";
-    const transfer = transferOf(tab);
+    const transfer = transferOf(tab, ws.session.fieldEdits);
     expect(transfer).toMatchObject({ target: { type: "Entity", iri: "http://e/Machine", name: "Machine", kind: "Class" }, mode: "source", unsaved: null });
     expect(tabOf(transfer)).toMatchObject({ target: { type: "entity", iri: "http://e/Machine" }, title: "Machine", kind: "Class", mode: "source", unsaved: null });
     expect(tabOf({ target: { type: "Ontology", doc: 3 }, mode: "editor", unsaved: null })).toEqual({ target: { type: "ontology", doc: 3 }, mode: "editor", unsaved: null, view: null });
@@ -35,7 +35,7 @@ describe("tabs between windows", () => {
     tab.focus = "r:3:86";
     // Into another window of the project: the same core, the same row keys.
     const other = new Workspace();
-    const opened = tabOf(transferOf(tab));
+    const opened = tabOf(transferOf(tab, ws.session.fieldEdits));
     other.openTab(opened.target, opened.title, opened.kind);
     const moved = other.tab(other.active);
     if (!moved) throw new Error("no tab");
@@ -43,6 +43,29 @@ describe("tabs between windows", () => {
     expect([...moved.folding.collapsed]).toEqual(["description"]);
     expect([...moved.folding.expanded]).toEqual(["r:3:86"]);
     expect([moved.scrollTop, moved.focus]).toEqual([240, "r:3:86"]);
+  });
+
+  it("a_row_of_an_annotation_is_named_for_the_other_window_as_the_core_knows_it", async () => {
+    const [here, there] = [new Workspace(), new Workspace()];
+    /** An own change of `ws` at `revision` gives the annotation `before` the mark `after`. */
+    const change = (ws: Workspace, revision: number, before: string, after: string) =>
+      ws.session.fieldEdits.inTurn("axiom:3:86", async () => ({ revision, label: null, effect: true, changed_docs: [3], created: [], renamed: [{ axiom: { doc: 3, key: 86 }, before, after }] }));
+    await change(here, 5, "alpha", "zeta");
+    await change(there, 6, "zeta", "omega");
+    here.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    const tab = here.tab(here.active)!;
+    tab.folding.expanded = new Set(["r:3:86", "n:3:86:alpha"]);
+    tab.focus = "n:3:86:alpha";
+    const sent = transferOf(tab, here.session.fieldEdits);
+    expect(sent.view?.expanded).toEqual(["r:3:86", "n:3:86:zeta"]);
+    expect(sent.view?.focus).toBe("n:3:86:zeta");
+    // Named there by its own changes: at a revision with them the annotation is one it knows by another mark.
+    there.revision = 6;
+    there.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    const moved = there.tab(there.active)!;
+    there.receivedView(moved.id, { ...sent.view!, expanded: ["n:3:86:omega"], focus: "n:3:86:omega" });
+    expect([...moved.folding.expanded]).toEqual(["n:3:86:zeta"]);
+    expect(moved.focus).toBe("n:3:86:zeta");
   });
 
   it("tab_from_another_window_opens_here", async () => {

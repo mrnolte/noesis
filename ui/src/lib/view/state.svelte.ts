@@ -4,7 +4,7 @@
 
 import { tick, untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { type AxiomIdDto, commands, type Message, type ModelChanged, type ViewRef } from "../api/bindings";
+import { type AxiomIdDto, commands, type Message, type ModelChanged, type NestedAnnotation, type Row, type ViewRef } from "../api/bindings";
 import type { coreActions } from "./context";
 import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
@@ -14,7 +14,7 @@ import { TabProblems } from "../problems/problems.svelte";
 import { Selection } from "../select/selection.svelte";
 import { EXTERNAL_CHANGE, type Tab, type Workspace } from "../shell/workspace.svelte";
 import { Editing } from "./editing.svelte";
-import { axiomOfKey, flatten, holds, keepPlace, rowOf, type Item } from "./flatten";
+import { axiomOfKey, flatten, holds, identify, keepPlace, opened, rowOf, type Item, type Opened } from "./flatten";
 import type { RowInfo } from "./menus";
 import { arrangeEntity, arrangeOntology, axiomKey, countRows, onlyDocuments, onlyRows, patchEntity, patchOntology, pending, rowsOf, withRows, type Arranged } from "./model";
 import { TableScroll } from "./tables.svelte";
@@ -28,6 +28,12 @@ export const STALE_MS = 300;
 const SETTLE_MS = 400;
 /** How many placeholders one request fills; the next ones follow with its answer. */
 export const FILL = 200;
+
+/** How long the view waits at most for a pressed button of the pointer: a row being dragged keeps it down for long. */
+const PRESS_MS = 500;
+
+/** The annotations of `list` and those in them, by their marks, in their order. */
+const marksOf = (list: NestedAnnotation[]): string => list.map((one) => `${one.mark}(${marksOf(one.annotations)})`).join();
 
 /** A row in the DOM that acts on keys and menu entries. */
 export interface RowControl {
@@ -132,8 +138,17 @@ export class ViewState {
     return this.withoutRemoving(out);
   });
 
+  /** The annotation of an axiom with the open field, where it stood when the field opened. */
+  private opened: Opened | null = null;
+
   /** What the view shows, one below the other. The same list as long as nothing of it changes, whatever is edited. */
-  readonly items = $derived(keepPlace(this.flat, this.editing.row, this.editing.mark, untrack(() => this.current.folding)));
+  readonly items = $derived.by(() => {
+    const { flat } = this;
+    const { row } = this.editing;
+    if (row !== null && this.opened?.item.key === row) return keepPlace(flat, this.opened, untrack(() => this.current.folding));
+    this.opened = row === null ? null : opened(flat, row);
+    return flat;
+  });
 
   /** The place of each item in `items` by its key; keys are unique in the list. */
   private readonly itemIndex = $derived(new Map(this.items.map((it, i) => [it.key, i] as const)));
@@ -211,6 +226,7 @@ export class ViewState {
       .then((answer) => {
         // Another view meanwhile asks for its own placeholders.
         if (!this.view || this.current.key !== key || this.view.rows !== of) return;
+        this.known(answer.rows, answer.revision);
         // Of another revision than the view: asked for again, after the patch if the view is the older one.
         const at = Math.max(this.view.revision, this.through);
         if (answer.revision !== at) {
@@ -236,8 +252,7 @@ export class ViewState {
   private holdsBack(next: Arranged): boolean {
     const { row } = this.editing;
     if (row === null || this.view === null || (next.revision <= this.heard && this.onDisk <= this.view.revision)) return false;
-    const { mark } = this.editing;
-    if (!holds(this.view, row, this.view, mark) || holds(next, row, this.view, mark)) return false;
+    if (!holds(this.view, row) || holds(next, row)) return false;
     this.editing.taken = row;
     return true;
   }
@@ -252,8 +267,62 @@ export class ViewState {
     const answer = await call(commands.viewRows(ref, [row.id])).catch(() => null);
     // Left meanwhile, it asks for its content like any other.
     if (axiomOfKey(this.editing.key) !== axiom) return next;
-    return answer?.revision === next.revision ? withRows(next, answer.rows) : null;
+    if (answer?.revision !== next.revision) return null;
+    this.known(answer.rows, answer.revision);
+    return withRows(next, answer.rows);
   }
+
+  /** The rows `rows` of `revision` came: which annotations of theirs are the ones of rows shown before. */
+  private known(rows: Iterable<Row>, revision: number) {
+    const { fieldEdits } = this.ws.session;
+    for (const row of rows) {
+      const axiom = axiomKey(row.id);
+      if (row.annotations.length > 0 && fieldEdits.hasNamed(axiom)) identify(row, (mark) => fieldEdits.identity(axiom, mark, revision));
+    }
+  }
+
+  /** Before the rows `rows` of `revision` replace those shown: the answer to an own change of their annotations tells
+   *  which is which, and the view can be here first; and no row moves under a pressed button, whose click would be
+   *  lost or meet another row. */
+  private async ready(rows: Iterable<Row>, revision: number) {
+    const { fieldEdits } = this.ws.session;
+    const list = [...rows];
+    const changed = list.filter((row) => {
+      const axiom = axiomKey(row.id);
+      if (!fieldEdits.awaits(axiom)) return false;
+      const now = this.view?.rows.get(axiom);
+      return now !== undefined && marksOf(now.annotations) !== marksOf(row.annotations);
+    });
+    if (changed.length > 0) await fieldEdits.answered(changed.map((row) => axiomKey(row.id)));
+    this.known(list, revision);
+    if (this.pressing !== null) await this.pressing;
+  }
+
+  /** While a button of the pointer is down in the view, until what its click does is done. */
+  private pressing: Promise<void> | null = null;
+  private release: (() => void) | null = null;
+
+  /** A button of the pointer went down in the view. */
+  readonly pressed = () => {
+    this.release?.();
+    this.pressing = new Promise((resolve) => {
+      const events = ["pointerup", "pointercancel", "dragstart", "blur"] as const;
+      const done = () => {
+        clearTimeout(timer);
+        for (const name of events) window.removeEventListener(name, up, true);
+        if (this.release === done) this.pressing = this.release = null;
+        resolve();
+      };
+      // The click comes after the button is up.
+      const up = (event: Event) => {
+        // The blur of the window, not that of a field the press left.
+        if (event.type !== "blur" || event.target === window) setTimeout(done, 0);
+      };
+      const timer = setTimeout(done, PRESS_MS);
+      for (const name of events) window.addEventListener(name, up, true);
+      this.release = done;
+    });
+  };
 
   /** The loads of the view: an older one brings nothing new to a view as late as its answer. */
   private readonly loads = new Requests();
@@ -271,6 +340,7 @@ export class ViewState {
         of.type === "entity" ? arrangeEntity(await call(commands.viewEntity(of.iri))) : arrangeOntology(await call(commands.viewOntology(of.doc))),
       );
       // Meanwhile the tab shows something else: that load answers.
+      if (next !== null) await this.ready(next.rows.values(), next.revision);
       if (key !== current.key || this.held()) return;
       if (next === null) {
         this.loadLater();
@@ -396,6 +466,7 @@ export class ViewState {
         : { of: "ontology" as const, patch: await call(commands.viewOntologyPatch(target.doc, ids)) };
     const data = performance.now();
     const revision = answer.patch.revision;
+    await this.ready(answer.patch.rows, revision);
     if (!this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision || this.held()) return null;
     if (revision > Math.max(this.heard, this.view.revision)) {
       this.catchUp(revision);
@@ -541,6 +612,7 @@ export class ViewState {
   /** The tab closed: nothing it waited for acts any more. */
   readonly dispose = () => {
     this.closed = true;
+    this.release?.();
     if (this.filling) clearTimeout(this.filling);
     if (this.overdueTimer) clearTimeout(this.overdueTimer);
     if (this.catchingUp) clearTimeout(this.catchingUp);

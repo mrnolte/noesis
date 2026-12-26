@@ -9,7 +9,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use api::dto::{
-    AxiomIdDto, CommandDto, DocIdDto, ErrorCode, ErrorDto, RevisionDto, TransactionDto,
+    AppliedDto, AxiomIdDto, CommandDto, DocIdDto, ErrorCode, ErrorDto, RevisionDto, TransactionDto,
 };
 use api::edit::{FieldEditDto, FieldPart, FieldTarget, FieldValueDto};
 use api::literal::{TextBlock, TextRun};
@@ -1018,6 +1018,33 @@ fn an_edit_tells_the_marks_it_changed() {
         (&around, &mark("besides"))
     );
     assert_ne!(told[0].before, gone);
+
+    // Undone and redone, each is the one it was; one that comes back is no other one.
+    let step = |applied: Result<AppliedDto, ApiError>| {
+        let told = applied.unwrap_or_else(|e| panic!("{e}")).renamed;
+        assert!(told.iter().all(|one| one.axiom == Some(id)), "{told:?}");
+        let mut told: Vec<_> = told.into_iter().map(|m| (m.before, m.after)).collect();
+        told.sort();
+        told
+    };
+    let now = mark("besides");
+    assert_eq!(step(open.core.undo()), [(now.clone(), around.clone())]);
+    let before = marks();
+    let told = step(open.core.undo());
+    let mut expected: Vec<_> = before
+        .iter()
+        .filter(|(text, _)| text != "Because.")
+        .map(|(text, was)| {
+            let text = if text == "besides" { "beside" } else { text };
+            (was.clone(), mark(text))
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(told, expected);
+    let mut back: Vec<_> = told.into_iter().map(|(was, is)| (is, was)).collect();
+    back.sort();
+    assert_eq!(step(open.core.redo()), back);
+    assert_eq!(step(open.core.redo()), [(around, now)]);
 }
 
 /// An add row belongs to the ontology that was the current one when it was filled in.

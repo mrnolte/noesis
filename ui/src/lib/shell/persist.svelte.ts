@@ -15,7 +15,7 @@ import {
 import { call } from "../api/core";
 import { KIND_ORDER } from "../kinds";
 import type { ToolLayout } from "../tools/layout.svelte";
-import { folding, type Folding } from "../view/flatten";
+import { folding, withIdentity, type Folding } from "../view/flatten";
 import type { EditorNode } from "./groups.svelte";
 import { everything, scopeFrom, scopeTo } from "./scope";
 import { FOCUS, type ClosedTab, type SavedState, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
@@ -42,7 +42,7 @@ function kindOf(kind: string): TabKind | undefined {
   return KINDS.find((k) => k === kind);
 }
 
-/** Keys of rows whose axiom holds for a session only: rows, imports and nested annotations (`n:3:86:0.1`). */
+/** Keys of rows whose axiom holds for a session only: rows, imports and nested annotations (`n:3:86:<mark>`). */
 const ROW = /^(r|i|n):(\d+):(\d+)(.*)$/;
 
 /** Converts session row keys to stable axiom keys: `r:3:86` ↔ `r|onto/a.ttl#3f…|`. Each project session has its
@@ -115,7 +115,9 @@ async function tabPart(ws: Workspace, tab: Tab, keys: AxiomKeys): Promise<TabPar
   const target = savedTarget(ws, tab.target);
   if (!target) return null;
   const revision = ws.revision;
-  const focus = tab.focus === null ? [] : await keys.save([tab.focus], revision);
+  // The names of rows of annotations hold for this window only.
+  const known = (key: string) => withIdentity(key, (axiom, identity) => ws.session.fieldEdits.markOf(axiom, identity));
+  const focus = tab.focus === null ? [] : await keys.save([known(tab.focus)], revision);
   return {
     id: tab.id,
     target,
@@ -124,7 +126,7 @@ async function tabPart(ws: Workspace, tab: Tab, keys: AxiomKeys): Promise<TabPar
     title: tab.title,
     kind: tab.kind,
     collapsed: [...tab.folding.collapsed],
-    expanded: await keys.save(tab.folding.expanded, revision),
+    expanded: await keys.save([...tab.folding.expanded].map(known), revision),
     scroll_top: tab.scrollTop,
     focus: focus[0] ?? null,
   };

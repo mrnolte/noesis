@@ -3,7 +3,7 @@
 // away, or a new row is done; the keys of the view then have nothing to act on.
 
 import { tick } from "svelte";
-import { reachable, type Item } from "./flatten";
+import { axiomOfKey, reachable, type Item } from "./flatten";
 
 /** The field being edited. A row that opens for a new entry is asked to open its first field once; after
  *  that, only its own fields and the user change what is edited. */
@@ -13,19 +13,6 @@ export class Editing {
   /** The row (its item key) that a change on disk took while it was edited: its field keeps its text and says so, and
    *  the view waits until it is left. */
   taken: string | null = $state(null);
-
-  /** The row a field was opened in last, and the edit of it. */
-  private last = $state.raw<{ row: string; edit: { readonly mark: string | null } } | null>(null);
-
-  /** The field of `row` that opens is the one of `edit`. */
-  begin(row: string, edit: { readonly mark: string | null }) {
-    this.last = { row, edit };
-  }
-
-  /** The mark of the annotation being edited, or to which one is added. */
-  get mark(): string | null {
-    return this.last !== null && this.last.row === this.row ? this.last.edit.mark : null;
-  }
 
   /** The item key of the row being edited. */
   get row(): string | null {
@@ -69,7 +56,9 @@ export function successor(key: string, before: Item[], after: Item[], came: stri
   const at = before.findIndex((it) => it.key === key);
   if (at < 0) return null;
   const known = new Set(before.map((it) => it.key));
-  const instead = after.find((it) => reachable(it) && !known.has(it.key) && sameGroup(it, before[at]));
+  // An annotation of an axiom gives way only to another one of that axiom.
+  const axiom = before[at].type === "nested" ? axiomOfKey(key) : null;
+  const instead = after.find((it) => reachable(it) && !known.has(it.key) && sameGroup(it, before[at]) && (axiom === null || axiomOfKey(it.key) === axiom));
   if (instead) return instead.key;
   const next = before.slice(at + 1).filter((it) => there.has(it.key));
   if (next.length > 0 && sameGroup(next[0], before[at])) return next[0].key;

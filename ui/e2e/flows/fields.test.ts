@@ -35,24 +35,35 @@ async function typeAnd(b: Browser, texts: string[], then: string | null) {
 
 const editing = (b: Browser) => until(b, () => b.execute(() => document.activeElement?.hasAttribute("contenteditable") ?? false), "a field is open");
 
+/** The view of Machine with two annotations of its superclass from the file, „alpha“ before „beta“: their rows. */
+async function twoAnnotations(app: App) {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await openEntity(b, "Classes", "Machine", "Maschine");
+  const annotated =
+    "\n[ rdf:type owl:Axiom ;\n  owl:annotatedSource :Machine ;\n  owl:annotatedProperty rdfs:subClassOf ;\n  owl:annotatedTarget :Asset ;\n" +
+    '  rdfs:comment "alpha"@de , "beta"@en\n] .\n';
+  writeFileSync(`${mfg(app)}.writing`, readFileSync(mfg(app), "utf8") + annotated);
+  renameSync(`${mfg(app)}.writing`, mfg(app));
+  const count = b.$('[role="group"][aria-label="Asset"] .kids');
+  await count.waitForDisplayed({ timeout: 15_000, timeoutMsg: "the annotations from the file do not show" });
+  await count.click();
+  const first = await byLabel(b, "rdfs:comment alpha", "group");
+  const second = await byLabel(b, "rdfs:comment beta", "group");
+  await b.execute((row: HTMLElement) => row.setAttribute("data-first", ""), first as unknown as HTMLElement);
+  await b.execute((row: HTMLElement) => row.setAttribute("data-second", ""), second as unknown as HTMLElement);
+  await first.$('[aria-label="Edit Annotation Value"]').click();
+  await editing(b);
+}
+
+/** The comments in the view, from top to bottom. */
+const comments = (b: Browser) =>
+  b.execute(() => [...document.querySelectorAll('[role="group"][aria-label^="rdfs:comment "]')].map((row) => row.getAttribute("aria-label")?.slice("rdfs:comment ".length)));
+
 test("a_field_opened_before_its_neighbour_moved_edits_its_own_annotation", async () => {
   await withApp(OPTIONS, async (app) => {
     const b = app.browser;
-    await switchTo(b, "main");
-    await openEntity(b, "Classes", "Machine", "Maschine");
-    const annotated =
-      "\n[ rdf:type owl:Axiom ;\n  owl:annotatedSource :Machine ;\n  owl:annotatedProperty rdfs:subClassOf ;\n  owl:annotatedTarget :Asset ;\n" +
-      '  rdfs:comment "alpha"@de , "beta"@en\n] .\n';
-    writeFileSync(`${mfg(app)}.writing`, readFileSync(mfg(app), "utf8") + annotated);
-    renameSync(`${mfg(app)}.writing`, mfg(app));
-    const count = b.$('[role="group"][aria-label="Asset"] .kids');
-    await count.waitForDisplayed({ timeout: 15_000, timeoutMsg: "the annotations from the file do not show" });
-    await count.click();
-    const first = await byLabel(b, "rdfs:comment alpha", "group");
-    const second = await byLabel(b, "rdfs:comment beta", "group");
-    await b.execute((row: HTMLElement) => row.setAttribute("data-second", ""), second as unknown as HTMLElement);
-    await first.$('[aria-label="Edit Annotation Value"]').click();
-    await editing(b);
+    await twoAnnotations(app);
     await typeAnd(b, ["zeta"], '[data-second] [aria-label="Edit Annotation Value"]');
     await byLabel(b, "rdfs:comment zeta", "group");
     await editing(b);
@@ -64,6 +75,42 @@ test("a_field_opened_before_its_neighbour_moved_edits_its_own_annotation", async
     await shortcut(b, [Key.Ctrl, "s"]);
     await fileHolds(b, mfg(app), (text) => text.includes('"zeta"@de') && text.includes('"beta, better"@en'), "each text in its own language");
     expect(readFileSync(mfg(app), "utf8")).not.toMatch(/"alpha"|"beta"/);
+  });
+});
+
+test("a_popup_opened_before_the_annotations_changed_places_is_for_its_own", async () => {
+  await withApp(OPTIONS, async (app) => {
+    const b = app.browser;
+    const swapped = () => until(b, async () => (await comments(b)).join() === "beta,zeta", "the changed annotation moved behind the other");
+    await twoAnnotations(app);
+    // Beside the field just changed: its popup opens before the answer and stays open while the rows change places.
+    await typeAnd(b, ["zeta"], "[data-first] .tcell button");
+    await swapped();
+    await (await byLabel(b, "Other Language Tag")).click();
+    await type(b, "fr");
+    await shortcut(b, [Key.Enter]);
+    await until(b, () => b.execute(() => document.querySelector('[aria-label="rdfs:comment zeta"] .tcell')?.textContent?.includes("@fr") ?? false), "the changed one is French");
+    await shortcut(b, [Key.Ctrl, "s"]);
+    await fileHolds(b, mfg(app), (text) => text.includes('"zeta"@fr') && text.includes('"beta"@en'), "the other one stays English");
+  });
+});
+
+test("after_enter_the_focus_goes_with_the_annotation_that_moved", async () => {
+  await withApp(OPTIONS, async (app) => {
+    const b = app.browser;
+    await twoAnnotations(app);
+    await typeAnd(b, ["zeta"], null);
+    await shortcut(b, [Key.Enter]);
+    await until(b, async () => (await comments(b)).join() === "beta,zeta", "the changed annotation moved behind the other");
+    await until(b, () => b.execute(() => document.activeElement?.querySelector('[aria-label="rdfs:comment zeta"]') !== null), "the focus is on the changed one");
+    await shortcut(b, [Key.Delete]);
+    await until(b, async () => (await comments(b)).join() === "beta", "the changed one is deleted");
+    // Undone, it is there again; the focus stayed where Delete put it.
+    await shortcut(b, [Key.Ctrl, "z"]);
+    await until(b, async () => (await comments(b)).join() === "beta,zeta", "the deleted one is back");
+    // The change undone too, the row moves back.
+    await shortcut(b, [Key.Ctrl, "z"]);
+    await until(b, async () => (await comments(b)).join() === "alpha,beta", "the change is undone");
   });
 });
 
@@ -81,7 +128,7 @@ test("what_is_typed_on_in_a_new_row_stays_with_its_entity_when_the_tab_shows_ano
     await b.execute(() => document.querySelector<HTMLElement>('[data-key="g:class.subClassOf"] .add')!.click());
     await editing(b);
     await typeAnd(b, ["hasComponent some Sensor", "hasComponent some Controller"], "[data-other] .tmain");
-        await shows("Komponente");
+    await shows("Komponente");
     await shortcut(b, [Key.Ctrl, "s"]);
     // The statements about `name` in the current ontology, to which new axioms go.
     const file = join(app.project as string, "ontologies", "mfg-de.ttl");

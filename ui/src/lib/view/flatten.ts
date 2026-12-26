@@ -124,22 +124,25 @@ export function rowOf(view: Arranged, axiom: string): Row | undefined {
   return undefined;
 }
 
-/** The annotation of `row` the item `key` is of: a nested one, or one to add an annotation to. Its place in the row is
- *  another annotation's as soon as one before it comes or goes. */
-function annotationOf(row: Row, path: number[]): NestedAnnotation | undefined {
-  let list = row.annotations;
-  let found: NestedAnnotation | undefined;
-  for (const i of path) {
-    found = list[i];
-    if (found === undefined) return undefined;
-    list = found.annotations;
-  }
-  return found;
+// Which annotation each one is, where it is not the one with its mark (`FieldEdits.identity`).
+const identities = new WeakMap<NestedAnnotation, string>();
+
+/** Says which annotation each of `row` is, before the view with it shows: `identity` of its mark. */
+export function identify(row: Row, identity: (mark: string) => string) {
+  const visit = (list: NestedAnnotation[]) => {
+    for (const one of list) {
+      const known = identity(one.mark);
+      if (known !== one.mark) identities.set(one, known);
+      visit(one.annotations);
+    }
+  };
+  visit(row.annotations);
 }
 
-/** The place in its row of the annotation the item `key` is of. */
-function pathOf(key: string): number[] | undefined {
-  return /^(?:an:)?n:\d+:\d+:([\d.]+)$/.exec(key)?.[1].split(".").map(Number);
+/** The key of an item of a nested annotation, or of one to add to it, with `change` of which annotation it is; other
+ *  keys stay. */
+export function withIdentity(key: string, change: (axiom: string, identity: string) => string): string {
+  return key.replace(/^((?:an:)?n:(\d+:\d+):)(.+)$/, (_all, start: string, axiom: string, identity: string) => start + change(axiom, identity));
 }
 
 /** The annotation with the mark `mark` in `list` or inside one of it. */
@@ -151,18 +154,29 @@ export function marked(list: NestedAnnotation[], mark: string): NestedAnnotation
   return null;
 }
 
-/** Whether `view` has what the item `key` of the view `before` with a field is of: the axiom and, wherever it stands
- *  now, the annotation of it with the mark `mark`; the prefix, the IRIs of the ontology, or the group a row is added
- *  to. Without a mark the annotation is the one `before` has at the place. */
-export function holds(view: Arranged, key: string, before: Arranged, mark: string | null): boolean {
+/** The annotation of `row` the item `key` is of: a nested one, or one to add an annotation to. */
+function annotationOf(row: Row, key: string): NestedAnnotation | null {
+  const own = key.replace(/^an:/, "");
+  const visit = (list: NestedAnnotation[]): NestedAnnotation | null => {
+    for (const one of list) {
+      const found = nestedKey(row, one) === own ? one : visit(one.annotations);
+      if (found) return found;
+    }
+    return null;
+  };
+  return visit(row.annotations);
+}
+
+/** Whether the item `key` is of an annotation of an axiom. */
+const ofAnnotation = (key: string): boolean => /^(?:an:)?n:/.test(key);
+
+/** Whether `view` has what the item `key` with a field is of: the axiom and, wherever it stands now, the annotation of
+ *  it; the prefix, the IRIs of the ontology, or the group a row is added to. */
+export function holds(view: Arranged, key: string): boolean {
   const axiom = axiomOfKey(key);
   if (axiom !== null) {
     const row = rowOf(view, axiom);
-    const path = pathOf(key);
-    if (row === undefined || path === undefined) return row !== undefined;
-    const old = rowOf(before, axiom);
-    const known = mark ?? (old && annotationOf(old, path)?.mark);
-    return known !== undefined && marked(row.annotations, known) !== null;
+    return row !== undefined && (!ofAnnotation(key) || annotationOf(row, key) !== null);
   }
   const groups = view.sections.flatMap((section) => section.groups);
   if (key.startsWith("a:")) return groups.some((group) => key === `a:${group.id}` && group.add !== null);
@@ -179,32 +193,57 @@ function placed(list: NestedAnnotation[], path: number[], mark: string, at: numb
   if (held !== undefined) all.splice(Math.min(here, all.length), 0, [held, here]);
   return all.map(([one, i]) => {
     const own = [...at, i];
-    return { ...one, path: own, annotations: placed(one.annotations, one === held ? below : [], mark, own) };
+    const copy = { ...one, path: own, annotations: placed(one.annotations, one === held ? below : [], mark, own) };
+    const identity = identities.get(one);
+    if (identity !== undefined) identities.set(copy, identity);
+    return copy;
   });
 }
 
-/** `items` with the annotation being edited, that with the mark `mark`, at the place `key` its field was opened at: a
- *  change of the axiom can give it another one, and the field would show beside or instead of a neighbour. */
-export function keepPlace(items: Item[], key: string | null, mark: string | null, state: Folding): Item[] {
-  const path = key === null ? undefined : pathOf(key);
-  if (key === null || path === undefined || mark === null) return items;
-  const axiom = axiomOfKey(key);
-  const isNested = (it: Item) => (it.type === "nested" || it.type === "addNested") && axiomKey(it.row.id) === axiom;
-  const from = items.findIndex(isNested);
-  const first = items[from];
-  if (first === undefined || (first.type !== "nested" && first.type !== "addNested")) return items;
-  if (annotationOf(first.row, path)?.mark === mark || marked(first.row.annotations, mark) === null) return items;
-  let to = from;
-  while (to < items.length && isNested(items[to])) to++;
-  const row = { ...first.row, annotations: placed(first.row.annotations, path, mark, []) };
-  const own: Item[] = [];
-  nested(own, row, row.annotations, 1, state, entryKey({ type: "row", row }), first.group);
-  return [...items.slice(0, from), ...own, ...items.slice(to)];
+/** An item of a nested annotation (or of one to add) with an open field, as it was when the field opened. */
+export interface Opened {
+  item: Extract<Item, { type: "nested" | "addNested" }>;
+  /** How many items after that of its axiom. */
+  at: number;
 }
 
-/** The key of a nested annotation of `row` at `path`. */
-export function nestedKey(row: Row, path: number[]): string {
-  return `n:${axiomKey(row.id)}:${path.join(".")}`;
+/** The item `key` of `items`, if it is of an annotation of an axiom. */
+export function opened(items: Item[], key: string): Opened | null {
+  if (!ofAnnotation(key)) return null;
+  const at = items.findIndex((it) => it.key === key);
+  const item = items[at];
+  if (item === undefined || (item.type !== "nested" && item.type !== "addNested")) return null;
+  const from = items.findLastIndex((it, i) => i < at && it.type === "entry");
+  return { item, at: at - from };
+}
+
+/** `items` with that of the open field `field` where it was when the field opened: a change of the axiom can move its
+ *  annotation, and the field would jump away from the user. One whose annotation is no more stays until the field
+ *  closes, which says so. */
+export function keepPlace(items: Item[], { item, at }: Opened, state: Folding): Item[] {
+  const axiom = axiomKey(item.row.id);
+  const start = items.findIndex((it) => it.type === "entry" && it.entry.type === "row" && axiomKey(it.entry.row.id) === axiom);
+  const first = items[start];
+  if (first?.type !== "entry" || first.entry.type !== "row") return items;
+  const { row } = first.entry;
+  const isNested = (it: Item) => (it.type === "nested" || it.type === "addNested") && axiomKey(it.row.id) === axiom;
+  let end = start + 1;
+  while (end < items.length && isNested(items[end])) end++;
+  const now = annotationOf(row, item.key);
+  if (now === null) {
+    const place = Math.min(start + at, end);
+    return [...items.slice(0, place), { ...item, row, group: first.group }, ...items.slice(place)];
+  }
+  const { path } = (item.type === "nested" ? item.annotation : item.to) ?? now;
+  if (now.path.join() === path.join() || !items.slice(start, end).some((it) => it.key === item.key)) return items;
+  const own: Item[] = [];
+  nested(own, row, placed(row.annotations, path, now.mark, []), 1, state, entryKey(first.entry), first.group);
+  return [...items.slice(0, start + 1), ...own, ...items.slice(end)];
+}
+
+/** The key of the nested annotation `annotation` of `row`. */
+export function nestedKey(row: Row, annotation: NestedAnnotation): string {
+  return `n:${axiomKey(row.id)}:${identities.get(annotation) ?? annotation.mark}`;
 }
 
 function nested(
@@ -222,7 +261,7 @@ function nested(
     out.push({ type: "addNested", key: `an:${parent}`, row, to, depth, group });
   }
   for (const annotation of list) {
-    const key = nestedKey(row, annotation.path);
+    const key = nestedKey(row, annotation);
     out.push({ type: "nested", key, row, annotation, depth, group });
     if (state.expanded.has(key) || state.addingNested.has(key)) {
       nested(out, row, annotation.annotations, depth + 1, state, key, group, annotation);

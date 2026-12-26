@@ -730,7 +730,10 @@ export type AppliedDto = {
 	changed_docs: DocIdDto[],
 	/**  The ids of the components it added, in command order. */
 	created: AxiomIdDto[],
-	/**  Of the edit of a field: what has another mark or name now. What is typed on is for it. */
+	/**
+	 *  Of the edit of a field, and of undoing or redoing one: what has another mark or name now. What is typed on is
+	 *  for it, and its row stays the same one.
+	 */
 	renamed: Renamed[],
 };
 
@@ -3273,6 +3276,8 @@ violations: ViolationDto[] };
  *  those it is in, or a prefix.
  */
 export type Renamed = {
+	/**  The axiom of the annotation; `None` for a prefix. */
+	axiom: AxiomIdDto | null,
 	/**  The mark or prefix name before the edit. */
 	before: string,
 	/**  The one after it. */

@@ -230,7 +230,8 @@ pub struct AppliedDto {
     pub changed_docs: Vec<DocIdDto>,
     /// The ids of the components it added, in command order.
     pub created: Vec<AxiomIdDto>,
-    /// Of the edit of a field: what has another mark or name now. What is typed on is for it.
+    /// Of the edit of a field, and of undoing or redoing one: what has another mark or name now. What is typed on is
+    /// for it, and its row stays the same one.
     pub renamed: Vec<Renamed>,
 }
 

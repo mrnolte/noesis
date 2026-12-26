@@ -33,10 +33,10 @@
     props.mode === "row"
       ? entryKey({ type: "row", row: props.row })
       : props.mode === "nested"
-        ? nestedKey(props.row, props.annotation.path)
+        ? nestedKey(props.row, props.annotation)
         : props.mode === "add"
           ? `a:${props.group.id}`
-          : `an:${props.to === null ? entryKey({ type: "row", row: props.row }) : nestedKey(props.row, props.to.path)}`,
+          : `an:${props.to === null ? entryKey({ type: "row", row: props.row }) : nestedKey(props.row, props.to)}`,
   );
   const depth = $derived(props.depth ?? 0);
   const row = $derived(props.mode === "add" ? null : props.row);
@@ -49,11 +49,10 @@
   let edit = $state.raw<FieldEdit | null>(null);
   /** The edit of the open field. */
   const held = $derived(editingKey("property") || editingKey("value") ? edit : null);
-  /** The annotation at the place of the row: the row itself, or the one a new annotation is of. */
-  const placed = $derived(props.mode === "nested" ? props.annotation : props.mode === "addNested" ? props.to : null);
-  /** The annotation the row is of. While a field is open that is the one it was opened for, wherever it stands by now:
-   *  a change of the axiom can put another one at the place of the row. */
-  const found = $derived(held === null || held.mark === null ? placed : marked(row?.annotations ?? [], held.mark));
+  /** The annotation the row is made for: the row itself, or the one a new annotation is of. */
+  const made = $derived(props.mode === "nested" ? props.annotation : props.mode === "addNested" ? props.to : null);
+  /** The annotation as the axiom has it now, while a field is open: the row stays also when its annotation goes. */
+  const found = $derived(held === null || held.mark === null ? made : marked(row?.annotations ?? [], held.mark));
   let last: NestedAnnotation | null = null;
   const annotation = $derived(found === null && held !== null ? last : (last = found));
   /** The annotation of the open field is no more, and no own change made it another one. */
@@ -99,7 +98,6 @@
   const setEditing = (part: string, on: boolean) => {
     if (on && !editingKey(part)) {
       edit = ctx.open(target());
-      ctx.editing.begin(key, edit);
     }
     ctx.editing.set(key, part, on);
   };

@@ -215,6 +215,8 @@ impl From<FieldError> for ApiError {
 /// those it is in, or a prefix.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct Renamed {
+    /// The axiom of the annotation; `None` for a prefix.
+    pub axiom: Option<AxiomIdDto>,
     /// The mark or prefix name before the edit.
     pub before: String,
     /// The one after it.
@@ -241,7 +243,11 @@ fn renamed(snapshot: &Snapshot, commands: &[Command]) -> Vec<Renamed> {
                     _ => None,
                 });
                 let before = prefix.clone();
-                out.extend(set.next().map(|after| Renamed { before, after }));
+                out.extend(set.next().map(|after| Renamed {
+                    axiom: None,
+                    before,
+                    after,
+                }));
                 continue;
             }
             _ => continue,
@@ -251,18 +257,48 @@ fn renamed(snapshot: &Snapshot, commands: &[Command]) -> Vec<Renamed> {
             continue;
         };
         let new = model::reading::shared_as_read(document.format(), &new);
-        let (old, new) = (ann::row_annotations(old), ann::row_annotations(&new));
-        changed_marks(("", old), ("", new), &mut out);
+        out.extend(renamed_in(id, old, &new));
     }
     out
 }
 
-/// [`renamed`] between the annotations `old` and `new`, each with the mark of the one they are in. An edit
+/// What the change of the axioms `replaced` between `before` and `after` gave another name: undoing or redoing an edit
+/// makes an annotation the one it was.
+pub(crate) fn renamed_between(
+    before: &Snapshot,
+    after: &Snapshot,
+    replaced: &BTreeSet<AxiomId>,
+) -> Vec<Renamed> {
+    let changed = replaced
+        .iter()
+        .filter_map(|id| Some((*id, before.component(*id)?, after.component(*id)?)));
+    changed
+        .flat_map(|(id, old, new)| renamed_in(id, old, new))
+        .collect()
+}
+
+/// The annotations of the axiom `id` with another mark in `new` than in `old`.
+fn renamed_in(id: AxiomId, old: &Comp, new: &Comp) -> Vec<Renamed> {
+    let mut marks = Vec::new();
+    let (old, new) = (ann::row_annotations(old), ann::row_annotations(new));
+    changed_marks(("", old), ("", new), &mut marks);
+    let axiom = Some(id.into());
+    marks
+        .into_iter()
+        .map(|(before, after)| Renamed {
+            axiom,
+            before,
+            after,
+        })
+        .collect()
+}
+
+/// The marks before and after of the annotations `old` that are `new`, each with the mark of the one they are in. An edit
 /// changes at most one annotation of a set: the one only `old` has became the one only `new` has.
 fn changed_marks(
     (old_parent, old): (&str, &model::Annotations),
     (new_parent, new): (&str, &model::Annotations),
-    out: &mut Vec<Renamed>,
+    out: &mut Vec<(String, String)>,
 ) {
     let mut gone = old.iter().filter(|annotation| !new.contains(*annotation));
     let mut came = new.iter().filter(|annotation| !old.contains(*annotation));
@@ -282,7 +318,7 @@ fn changed_marks(
         if before != after {
             let (inner, inner_after) = (ann::nested(a), ann::nested(b));
             changed_marks((&before, inner), (&after, inner_after), out);
-            out.push(Renamed { before, after });
+            out.push((before, after));
         }
     }
 }

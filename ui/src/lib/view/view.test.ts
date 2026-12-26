@@ -732,9 +732,8 @@ describe("entity tab", () => {
     await sleep(20);
     expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent).toBe("Asset and Thing");
     await emitCore("ModelChanged", external(5, [{ doc: 3, key: 86 }], [{ doc: 3, key: 901 }]));
-    await sleep(20);
+    await until(() => (document.querySelector(".edhint")?.textContent ?? "").includes("Changed on Disk"));
     expect(editor().textContent).toBe("Asset and Thing");
-    expect(document.querySelector(".edhint")?.textContent).toContain("Changed on Disk");
     key(editor(), "Escape");
     await until(() => document.querySelector('[data-row="r:3:901"]') !== null);
   });
@@ -778,19 +777,21 @@ describe("entity tab", () => {
       sent.push((args as { edit: FieldEditDto }).edit);
       return new Promise((resolve) =>
         answers.push((revision, before, after) => {
-          const renamed = before && after ? [{ before: markOf(before), after: markOf(after) }] : [];
+          const renamed = before && after ? [{ axiom: { doc: 3, key: 86 }, before: markOf(before), after: markOf(after) }] : [];
           resolve({ revision, label: foreign(""), effect: true, changed_docs: [3], created: [], renamed });
         }),
       );
     };
     return { sent, answers, answer };
   }
+  /** The row of the annotation of the axiom that is the one `at` from the top. */
+  const noteAt = (at: number): HTMLElement | undefined => [...document.querySelectorAll<HTMLElement>('[data-row^="n:3:86:"]')][at];
   /** Opens the field `part` of the annotation of the axiom at the place `at`. */
   async function openNote(at: number, part: "vf" | "pcell") {
-    if (document.querySelector(`[data-row="n:3:86:${at}"]`) === null) document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
-    await until(() => document.querySelector(`[data-row="n:3:86:${at}"]`) !== null);
-    document.querySelector<HTMLElement>(`[data-row="n:3:86:${at}"] .${part} .fb`)!.click();
-    await until(() => document.querySelector(`[data-row="n:3:86:${at}"] .${part} [contenteditable]`) !== null);
+    if (noteAt(at) === undefined) document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => noteAt(at) !== undefined);
+    noteAt(at)?.querySelector<HTMLElement>(`.${part} .fb`)!.click();
+    await until(() => (noteAt(at)?.querySelector(`.${part} [contenteditable]`) ?? null) !== null);
   }
   const told = () => ws!.notifications.list.map((n) => worded(n.text));
   const annotatedOnDisk = (revision: number): ModelChanged => ({ ...external(revision, [], []), axioms: { added: [], removed: [], replaced: [{ doc: 3, key: 86 }] } });
@@ -804,8 +805,8 @@ describe("entity tab", () => {
     const views = { current: noted(4, "first", "second") };
     const calls = await mountMachine(views);
     document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
-    await until(() => document.querySelector('[data-row="n:3:86:1"]') !== null);
-    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] .vf .fb')!.click();
+    await until(() => noteAt(1) !== undefined);
+    noteAt(1)?.querySelector<HTMLElement>('.vf .fb')!.click();
     await until(() => document.querySelector('[contenteditable="plaintext-only"]') !== null);
     editor().textContent = "typed for the second";
 
@@ -843,8 +844,8 @@ describe("entity tab", () => {
       views.current = noted(5, ...(place === 1 ? [FIRST, became] : [became, FIRST]));
       await emitCore("ModelChanged", annotatedHere(5));
       await sleep(20);
-      expect(document.querySelector('[data-row="n:3:86:1"] .pcell')?.textContent).toContain("rdfs:label");
-      expect(document.querySelector('[data-row="n:3:86:1"] .tcell')?.textContent).toContain("@en");
+      expect(noteAt(1)?.querySelector('.pcell')?.textContent).toContain("rdfs:label");
+      expect(noteAt(1)?.querySelector('.tcell')?.textContent).toContain("@en");
     } else await sleep(450);
     expect(document.querySelector(".edhint")?.textContent).not.toContain("Changed");
     key(editor(), "Enter");
@@ -922,7 +923,7 @@ describe("entity tab", () => {
     await sleep(20);
     expect(editor().textContent).toBe("b");
     // Each once: the changed one beside the field, which stays where it was opened.
-    const rows = [0, 1].map((at) => document.querySelector(`[data-row="n:3:86:${at}"]`)?.getAttribute("aria-label"));
+    const rows = [0, 1].map((at) => noteAt(at)?.getAttribute("aria-label"));
     expect(rows).toEqual(["rdfs:comment z", "rdfs:comment b"]);
     expect(document.querySelector(".edhint")?.textContent).not.toContain("Changed");
     if (typed) editor().textContent = "b, better";
@@ -934,6 +935,188 @@ describe("entity tab", () => {
     answers[1]?.(6);
   });
 
+  /** The row of the annotation that says `text` now. */
+  const noteOf = (text: string) => document.querySelector<HTMLElement>(`[role="group"][aria-label="rdfs:comment ${text}"]`)!;
+  const ALPHA: Said = ["alpha", "de"];
+  const BETA: Said = ["beta", "en"];
+  const ZETA: Said = ["zeta", "de"];
+  /** The first of two annotations was changed so that it goes behind the second: `answered` brings the answer and the
+   *  view. `leave`: how its field is left. */
+  async function changeFirst(leave: "blur" | "Enter") {
+    const views = { current: noted(4, ALPHA, BETA) };
+    const { sent, answers, answer } = slowEdits();
+    await mountMachine(views, (cmd, args) => (cmd === "value_types" ? { revision: 4, languages: ["de", "en", "fr"], datatypes: [] } : answer(cmd, args)));
+    await openNote(0, "vf");
+    editor().textContent = "zeta";
+    if (leave === "Enter") key(editor(), "Enter");
+    else editor().dispatchEvent(new FocusEvent("blur"));
+    await until(() => sent.length === 1);
+    return {
+      sent,
+      async answered() {
+        answers[0](5, ALPHA, ZETA);
+        views.current = noted(5, BETA, ZETA);
+        await emitCore("ModelChanged", annotatedHere(5));
+        await until(() => document.querySelector("[contenteditable]") === null);
+        await sleep(20);
+        const rows = [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label^="rdfs:comment"]')];
+        expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["rdfs:comment beta", "rdfs:comment zeta"]);
+      },
+    };
+  }
+  /** Chooses French in the open popup of a value type. */
+  async function chooseFrench() {
+    const french = () => [...document.querySelectorAll<HTMLElement>(".topt")].find((option) => option.textContent?.startsWith("fr"));
+    await until(() => french() !== undefined);
+    french()!.click();
+  }
+  const FRENCH = { type: "Annotation", property: null, value: null, value_type: { type: "Language", tag: "fr" } };
+
+  it.each([
+    ["of_the_changed_one, opened before the answer", "alpha", "before", ZETA],
+    ["of_the_changed_one, pressed before the answer", "alpha", "after", ZETA],
+    ["of_its_neighbour, opened before the answer", "beta", "before", BETA],
+    ["of_its_neighbour, pressed before the answer", "beta", "after", BETA],
+  ])("a_value_type_goes_to_the_annotation_its_popup_was_opened_for: %s", async (_name, row, opened, of) => {
+    const { sent, answered } = await changeFirst("blur");
+    const tag = noteOf(row).querySelector<HTMLElement>(".tcell button")!;
+    if (opened === "before") tag.click();
+    await answered();
+    if (opened === "after") tag.click();
+    await chooseFrench();
+    await until(() => sent.length === 2);
+    expect(sent[1].target).toMatchObject({ annotation: markOf(of) });
+    expect(sent[1].value).toEqual(FRENCH);
+  });
+
+  it.each([
+    ["beta", BETA],
+    ["alpha", ZETA],
+  ])("a_context_menu_acts_on_the_annotation_it_was_opened_for: %s", async (row, of) => {
+    const { sent, answered } = await changeFirst("blur");
+    noteOf(row).querySelector(".pcell")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }));
+    await until(() => document.querySelector('[role="menuitem"]') !== null);
+    await answered();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Delete"))!.click();
+    await until(() => sent.length === 2);
+    expect(sent[1].target).toMatchObject({ annotation: markOf(of) });
+    expect(sent[1].value).toEqual({ type: "Delete" });
+  });
+
+  it.each([
+    ["beta", BETA],
+    ["alpha", ZETA],
+  ])("a_button_of_a_row_acts_on_the_annotation_it_was_pressed_for: %s", async (row, of) => {
+    const { sent, answered } = await changeFirst("blur");
+    noteOf(row).dispatchEvent(new PointerEvent("pointerenter"));
+    flushSync();
+    const trash = noteOf(row).querySelector<HTMLElement>('[aria-label="Delete"]')!;
+    await answered();
+    trash.click();
+    await until(() => sent.length === 2);
+    expect(sent[1].target).toMatchObject({ annotation: markOf(of) });
+  });
+
+  it("after_enter_the_focus_stays_with_the_annotation_and_delete_is_for_it", async () => {
+    const { sent, answered } = await changeFirst("Enter");
+    await answered();
+    await until(() => document.activeElement?.contains(noteOf("zeta")) ?? false);
+    key(document.activeElement!, "Delete");
+    await until(() => sent.length === 2);
+    expect(sent[1].target).toMatchObject({ annotation: markOf(ZETA) });
+    expect(sent[1].value).toEqual({ type: "Delete" });
+  });
+
+  it("a_view_that_comes_before_the_answer_to_its_change_keeps_the_popup_open", async () => {
+    const views = { current: noted(4, ALPHA, BETA) };
+    const { sent, answers, answer } = slowEdits();
+    await mountMachine(views, (cmd, args) => (cmd === "value_types" ? { revision: 4, languages: ["de", "en", "fr"], datatypes: [] } : answer(cmd, args)));
+    await openNote(0, "vf");
+    editor().textContent = "zeta";
+    editor().dispatchEvent(new FocusEvent("blur"));
+    await until(() => sent.length === 1);
+    noteOf("alpha").querySelector<HTMLElement>(".tcell button")!.click();
+    views.current = noted(5, BETA, ZETA);
+    await emitCore("ModelChanged", annotatedHere(5));
+    await sleep(20);
+    answers[0](5, ALPHA, ZETA);
+    await until(() => noteAt(1)?.getAttribute("aria-label") === "rdfs:comment zeta");
+    await chooseFrench();
+    await until(() => sent.length === 2);
+    expect(sent[1].target).toMatchObject({ annotation: markOf(ZETA) });
+  });
+
+  it.each(["let go", "held for long"])("no_row_moves_under_a_pressed_button: %s", async (end) => {
+    const { answered } = await changeFirst("blur");
+    // The time a press may hold the rows runs out only when the test says so.
+    let overdue = null as (() => void) | null;
+    const real = globalThis.setTimeout;
+    const spied = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== 500) return real(run, ms, ...rest);
+      overdue = run;
+      return 0;
+    }) as typeof setTimeout);
+    const tag = noteOf("beta").querySelector<HTMLElement>(".tcell button")!;
+    tag.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    let done = false;
+    const coming = answered().then(() => (done = true));
+    await sleep(60);
+    expect(done).toBe(false);
+    expect(noteAt(1)?.getAttribute("aria-label")).toBe("rdfs:comment beta");
+    // Another field that loses the focus is no release.
+    tag.dispatchEvent(new FocusEvent("blur"));
+    await sleep(20);
+    expect(noteAt(1)?.getAttribute("aria-label")).toBe("rdfs:comment beta");
+    if (end === "let go") tag.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    else overdue?.();
+    await coming;
+    spied.mockRestore();
+  });
+
+  it("a_deleted_annotation_hands_the_focus_to_the_next_and_an_undo_keeps_what_was_open", async () => {
+    const inner = (one: NestedAnnotation): NestedAnnotation => ({ ...one, annotations: [note(["inside", "en"], 0)] });
+    const opened = (revision: number, ...list: [Said, boolean][]): EntityView =>
+      withRow(machineView(revision), 86, {
+        ...expr(row(86, [entity("Asset", "https://w3id.org/acme/mfg#Asset")])),
+        annotations: list.map(([said, more], at) => (more ? inner(note(said, at)) : note(said, at))),
+      });
+    const views = { current: opened(4, [ALPHA, true], [BETA, false]) };
+    const { sent, answers, answer } = slowEdits();
+    const named = (before: Said, after: Said) => [{ axiom: { doc: 3, key: 86 }, before: markOf(before), after: markOf(after) }];
+    await mountMachine(views, (cmd, args) =>
+      cmd === "undo" ? { revision: 6, label: foreign(""), effect: true, changed_docs: [3], created: [], renamed: named(ZETA, ALPHA) } : answer(cmd, args),
+    );
+    await openNote(0, "vf");
+    key(editor(), "Escape");
+    noteOf("alpha").querySelector<HTMLElement>(".kids")!.click();
+    await until(() => noteOf("inside") !== null);
+    noteOf("alpha").querySelector<HTMLElement>(".vf .fb")!.click();
+    await until(() => document.querySelector("[contenteditable]") !== null);
+    editor().textContent = "zeta";
+    key(editor(), "Enter");
+    await until(() => sent.length === 1);
+    answers[0](5, ALPHA, ZETA);
+    views.current = opened(5, [BETA, false], [ZETA, true]);
+    await emitCore("ModelChanged", annotatedHere(5));
+    await until(() => noteAt(1)?.getAttribute("aria-label") === "rdfs:comment zeta");
+    expect(noteAt(2)?.getAttribute("aria-label")).toBe("rdfs:comment inside");
+    // Undone, the row is the same again, with what was open in it.
+    views.current = opened(6, [ALPHA, true], [BETA, false]);
+    const undone = ws!.step("undo");
+    await emitCore("ModelChanged", annotatedHere(6));
+    await undone;
+    await until(() => noteAt(0)?.getAttribute("aria-label") === "rdfs:comment alpha");
+    expect([1, 2].map((at) => noteAt(at)?.getAttribute("aria-label"))).toEqual(["rdfs:comment inside", "rdfs:comment beta"]);
+    // Deleted: the next one has the focus, not whatever stands at its place in the group.
+    noteOf("alpha").closest<HTMLElement>("[data-focus]")!.focus();
+    key(document.activeElement!, "Delete");
+    await until(() => sent.length === 2);
+    answers[1](7);
+    views.current = opened(7, [BETA, false]);
+    await emitCore("ModelChanged", annotatedHere(7));
+    await until(() => document.activeElement?.contains(noteOf("beta")) ?? false);
+  });
+
   it("an_annotation_that_goes_while_its_field_is_open_is_told_at_the_field", async () => {
     const views = { current: noted(4, FIRST, SECOND) };
     await mountMachine(views);
@@ -941,9 +1124,8 @@ describe("entity tab", () => {
     // As after an undo: no change on disk.
     views.current = noted(5, FIRST, ["third", "en"]);
     await emitCore("ModelChanged", annotatedHere(5));
-    await sleep(20);
+    await until(() => (document.querySelector(".edhint")?.textContent ?? "").includes("Changed"));
     expect(editor().textContent).toBe("second");
-    expect(document.querySelector(".edhint")?.textContent).toContain("Changed");
   });
 
   const ASSET = "https://w3id.org/acme/mfg#Asset";
@@ -1120,7 +1302,7 @@ describe("entity tab", () => {
     await openNote(1, "vf");
     key(editor(), "Escape");
     flushSync();
-    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] .tcell button')!.click();
+    noteAt(1)?.querySelector<HTMLElement>('.tcell button')!.click();
     await until(() => document.querySelector(".topt") !== null);
     document.querySelector<HTMLElement>(".topt")!.click();
     await until(() => document.querySelector(".edhint")?.textContent?.includes("does not suit") ?? false);
@@ -1143,11 +1325,11 @@ describe("entity tab", () => {
     const views = { current: noted(4, "first", "second") };
     const calls = await mountMachine(views);
     document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
-    await until(() => document.querySelector('[data-row="n:3:86:1"]') !== null);
-    document.querySelector<HTMLElement>('[data-focus="n:3:86:1"]')?.focus();
+    await until(() => noteAt(1) !== undefined);
+    noteAt(1)?.closest<HTMLElement>("[data-focus]")?.focus();
     flushSync();
-    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] [aria-label="Add Annotation"]')!.click();
-    await until(() => document.querySelector('[data-row="an:n:3:86:1"] [contenteditable]') !== null);
+    noteAt(1)?.querySelector<HTMLElement>('[aria-label="Add Annotation"]')!.click();
+    await until(() => document.querySelector('[data-row^="an:n:3:86:"] [contenteditable]') !== null);
     editor().textContent = "rdfs:comment";
     key(editor(), "Enter");
     await sleep(5);

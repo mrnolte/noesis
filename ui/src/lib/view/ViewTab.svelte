@@ -466,7 +466,7 @@
   });
 </script>
 
-<div class="editor" role="presentation" {onkeydown} {onfocusin} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
+<div class="editor" role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
   {#if view && !error && !overdue && floating}
     {@const head = view.head}
     <div class="float" class:stuck transition:fade>

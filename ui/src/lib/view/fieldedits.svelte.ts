@@ -1,15 +1,13 @@
 // Edits of fields. What an edit is for is fixed when it begins: until its text goes out, the view may show something
 // else, and another annotation may stand where the edited one stood. Own changes made meanwhile are followed: they
-// give an annotation another mark and a prefix another name, which the answers of the core tell.
+// give an annotation another mark and a prefix another name, which the answers of the core tell. By them a row of a view
+// stays the one of its annotation, with its popup, its menu and the focus.
 
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { commands, type AppliedDto, type FieldError, type FieldTarget, type FieldValueDto, type Renamed } from "../api/bindings";
 import { call } from "../api/core";
 import { msg } from "../i18n/i18n.svelte";
 import { fieldError } from "./context";
-
-/** How many changes of names are remembered: only a field open since before them asks. */
-const REMEMBERED = 500;
 
 /** What edits of the same thing share: they go out one after the other. */
 function placeOf(target: FieldTarget): string {
@@ -28,6 +26,9 @@ function placeOf(target: FieldTarget): string {
   }
 }
 
+/** What edits of the annotations of the axiom `axiom` (`doc:key`) share. */
+const axiomPlace = (axiom: string): string => `axiom:${axiom}`;
+
 /** The document `target` is in or adds to. */
 function docOf(target: FieldTarget): number | null {
   return target.type === "Row" || target.type === "AddAnnotation" ? target.id.doc : target.doc;
@@ -42,7 +43,10 @@ export class FieldEdits {
   private readonly under = new SvelteMap<string, Promise<void>>();
   /** The revision of the last own change of each place. */
   private readonly changed = new SvelteMap<string, number>();
-  private renamed: { place: string; revision: number; names: Map<string, string> }[] = $state.raw([]);
+  /** What own changes of each place named anew, the earliest first. All of a session: a row is known by them. */
+  private readonly renamed = new SvelteMap<string, { revision: number; names: Map<string, string> }[]>();
+  /** The steps through the history under way: which axioms they change is known with their answers. */
+  private readonly steps = new SvelteSet<Promise<void>>();
 
   /** Whether an edit of `place` waits for its answer. */
   busy(place: string): boolean {
@@ -56,18 +60,70 @@ export class FieldEdits {
 
   /** What had the name `name` at revision `since` is named now. */
   named(place: string, name: string, since: number): string {
-    for (const change of this.renamed) if (change.place === place && change.revision > since) name = change.names.get(name) ?? name;
+    for (const change of this.renamed.get(place) ?? []) if (change.revision > since) name = change.names.get(name) ?? name;
     return name;
+  }
+
+  /** Which annotation of the axiom `axiom` (`doc:key`) has the mark `mark` at `revision`: the same through own changes,
+   *  which give it another mark, and never that of another annotation of the axiom. It is the mark the annotation had
+   *  first; one that took a mark another had before is told from that one by `@` and the revision. */
+  identity(axiom: string, mark: string, revision: number): string {
+    const changes = this.renamed.get(axiomPlace(axiom)) ?? [];
+    let name = mark;
+    for (let i = changes.length - 1; i >= 0; i--) {
+      const { revision: at, names } = changes[i];
+      if (at > revision) continue;
+      const before = [...names].find(([, after]) => after === name)?.[0];
+      if (before !== undefined) name = before;
+      else if (names.has(name)) return `${name}@${at}`;
+    }
+    return name;
+  }
+
+  /** The mark the annotation `identity` of the axiom `axiom` has now. */
+  markOf(axiom: string, identity: string): string {
+    const [name, since] = identity.split("@");
+    return this.named(axiomPlace(axiom), name, Number(since ?? -1));
+  }
+
+  /** Whether own changes gave annotations of the axiom `axiom` other marks. */
+  hasNamed(axiom: string): boolean {
+    return this.renamed.has(axiomPlace(axiom));
+  }
+
+  /** Whether an own change of the axiom `axiom` may be under way: a view can bring it before its answer. */
+  awaits(axiom: string): boolean {
+    return this.steps.size > 0 || this.under.has(axiomPlace(axiom));
+  }
+
+  /** Once the changes under way of the axioms `axioms` are answered. */
+  async answered(axioms: string[]): Promise<void> {
+    await Promise.all([...this.steps, ...axioms.map((axiom) => this.under.get(axiomPlace(axiom)))]);
+  }
+
+  /** A step back or forth in the history: what it changes is known with its answer, as for an edit. */
+  async step(run: Promise<AppliedDto>): Promise<void> {
+    const taken = run.then((answer) => {
+      for (const axiom of new Set(answer.renamed.flatMap((one) => (one.axiom ? [`${one.axiom.doc}:${one.axiom.key}`] : []))))
+        this.took(axiomPlace(axiom), {
+          ...answer,
+          renamed: answer.renamed.filter((one) => one.axiom && `${one.axiom.doc}:${one.axiom.key}` === axiom),
+        });
+    });
+    const over = taken.catch(() => {});
+    this.steps.add(over);
+    try {
+      await taken;
+    } finally {
+      this.steps.delete(over);
+    }
   }
 
   /** Runs `edit` of `place` after the ones before it, once what they changed is known. */
   async inTurn(place: string, edit: () => Promise<AppliedDto>): Promise<AppliedDto> {
     const run = (this.under.get(place) ?? Promise.resolve()).then(edit).then((answer) => {
       // An answer without effect may be of a revision with changes of others: they are none the user knows of.
-      if (answer.effect) {
-        this.changed.set(place, Math.max(answer.revision, this.last(place)));
-        this.keep(place, answer.revision, answer.renamed);
-      }
+      if (answer.effect) this.took(place, answer);
       return answer;
     });
     const over = run.then(
@@ -82,10 +138,12 @@ export class FieldEdits {
     }
   }
 
-  private keep(place: string, revision: number, list: Renamed[]) {
-    if (list.length === 0) return;
-    const names = new Map(list.map((one) => [one.before, one.after]));
-    this.renamed = [...this.renamed, { place, revision, names }].slice(-REMEMBERED);
+  private took(place: string, { revision, renamed }: { revision: number; renamed: Renamed[] }) {
+    this.changed.set(place, Math.max(revision, this.last(place)));
+    if (renamed.length === 0) return;
+    const names = new Map(renamed.map((one) => [one.before, one.after]));
+    const all = [...(this.renamed.get(place) ?? []), { revision, names }];
+    this.renamed.set(place, all.sort((a, b) => a.revision - b.revision));
   }
 }
 

@@ -65,15 +65,17 @@ impl Core {
         let _one = session.history_turn();
         // It may have waited while another project opened, whose steps are not meant.
         self.still_open(&session)?;
+        let before = self.inner.snapshots.latest();
         let reserve = || self.request(|reply| Request::ReserveExternal { side, reply });
         let (token, label) = match reserve()? {
             Some(reserved) => reserved,
             None => match plain()? {
                 (Ok(Some(applied)), revision) => {
                     let bases = applied.changed.saved.clone();
+                    let renamed = self.renamed_by(&applied, &before);
                     let answer = self.step(Some(applied), revision);
                     self.files_against_bases(&session, &bases);
-                    return answer;
+                    return answer.map(|answer| AppliedDto { renamed, ..answer });
                 }
                 // Nothing applied: the steps dropped on the way may have left a step on files on top.
                 (Ok(None), revision) => match reserve()? {
@@ -100,6 +102,19 @@ impl Core {
             label: Some((&reservation.label).into()),
             ..AppliedDto::none(self.inner.snapshots.latest().revision())
         })
+    }
+
+    /// What the step `applied` right after `before` gave another name; nothing if other changes came before or after it,
+    /// which cannot be told from it.
+    fn renamed_by(&self, applied: &Applied, before: &model::Snapshot) -> Vec<crate::edit::Renamed> {
+        let after = self.inner.snapshots.latest();
+        let alone = before.revision().raw() + 1 == applied.revision.raw()
+            && after.revision() == applied.revision;
+        if alone {
+            crate::edit::renamed_between(before, &after, &applied.changed.replaced)
+        } else {
+            Vec::new()
+        }
     }
 
     /// Undoing or redoing a merge gave `docs` another base: whether their files hold it is seen now, not when the

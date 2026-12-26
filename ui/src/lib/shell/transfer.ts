@@ -1,15 +1,19 @@
 // Tabs transferred between windows of the same project keep session row keys, view state and unsaved text.
 
 import type { ScreenPoint, TabTransfer, TabView, ToolTarget, UnsavedText } from "../api/bindings";
+import { withIdentity } from "../view/flatten";
+import type { FieldEdits } from "../view/fieldedits.svelte";
 import type { Tab, TabKind, TabTarget } from "./workspace.svelte";
 
-/** What `tab` shows, for another window; a text tab takes its `unsaved` text along. */
-export function transferOf(tab: Tab, unsaved: UnsavedText | null = null): TabTransfer {
+/** What `tab` shows, for another window; a text tab takes its `unsaved` text along. `edits`: the own changes of this
+ *  window, by which only it knows the rows of annotations. */
+export function transferOf(tab: Tab, edits: FieldEdits, unsaved: UnsavedText | null = null): TabTransfer {
+  const known = (key: string) => withIdentity(key, (axiom, identity) => edits.markOf(axiom, identity));
   const view: TabView = {
     collapsed: [...tab.folding.collapsed],
-    expanded: [...tab.folding.expanded],
+    expanded: [...tab.folding.expanded].map(known),
     scroll_top: tab.scrollTop,
-    focus: tab.focus,
+    focus: tab.focus === null ? null : known(tab.focus),
   };
   return { target: toolTargetOf(tab.target, tab.title, tab.kind), mode: tab.mode, unsaved, view };
 }
