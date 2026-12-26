@@ -5,6 +5,7 @@ import { commands, type Message, type StartupInfo, type WelcomeAfter, type Windo
 import { call, CoreError } from "../api/core";
 import { t } from "../i18n/i18n.svelte";
 import { fileName } from "../paths";
+import { holdPage } from "./modal";
 import { openDialogWords } from "./opendialog";
 import type { OpenOutcome, Workspace } from "./workspace.svelte";
 
@@ -140,9 +141,10 @@ export class Opening {
     }
   }
 
+  /** The window has no project left and takes no input until it closes; it takes some again if it has to stay. */
   private async closeWindow(welcome: WelcomeAfter, error: Message | null) {
     try {
-      await call(commands.closeProjectWindow(welcome, error));
+      await holdPage(() => call(commands.closeProjectWindow(welcome, error)));
     } catch (err) {
       this.ws.report(err);
     }

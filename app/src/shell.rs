@@ -4,7 +4,7 @@
 //! Rules for the windows: the welcome window has no core and opens projects in new project windows; it
 //! is hidden, not closed, while project windows are open. A project window that ends without its project closes;
 //! the welcome window shows again after a cancelled or failed opening and after „Close Project“ in the last
-//! project window. The app ends when no project window is left and the welcome window is hidden.
+//! project window. The app ends when no project window is left and the welcome window neither shows nor is on its way.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,12 +14,14 @@ use api::dto::ErrorDto;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::bridge::{internal, refused};
+use crate::newwindow;
 use crate::splash::{Splash, TIMEOUT};
 use crate::state::{RecentProject, UserState};
+use crate::welcome::{Showing, Welcome};
 use crate::windows::{MAIN, SPLASH, TOOL_PREFIX, WELCOME, WindowOrigin, Windows};
 
 /// The state of the shell, shared by all windows.
@@ -34,8 +36,8 @@ pub struct Shell {
     pub splash: Splash,
     /// The step the start is at, for the start window.
     step: Mutex<api::Message>,
-    /// Why the welcome window shows again, for it to say (a failed opening).
-    welcome_error: Mutex<Option<api::Message>>,
+    /// Whether the welcome window is to show.
+    pub(crate) welcome: Welcome,
 }
 
 impl Shell {
@@ -67,7 +69,7 @@ impl Shell {
             _ui: ui,
             splash: Splash::new(started),
             step: Mutex::new(api::msg!("app-step-core")),
-            welcome_error: Mutex::new(None),
+            welcome: Welcome::default(),
         }
     }
 }
@@ -151,25 +153,6 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// Builds a window of the shell: no system decorations (our title bar), hidden until its page is ready.
-pub(crate) fn window_builder<'a>(
-    app: &'a AppHandle,
-    label: &'a str,
-    page: &str,
-) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
-    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title("Noesis")
-        .visible(false);
-    let builder = crate::profile::webview(app, builder);
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
-    #[cfg(not(target_os = "macos"))]
-    let builder = builder.decorations(false);
-    builder
-}
-
 /// A core of a project window, made only by [`new_core`]: so that no window gets a core without the app's
 /// configuration.
 pub(crate) struct AppCore(api::Core);
@@ -202,7 +185,7 @@ pub(crate) fn new_core(app: &AppHandle) -> Result<AppCore, api::ApiError> {
 
 /// Opens the project in `path` in a new window; if a window shows or opens it already, that one comes to the front.
 /// Returns the label of the window.
-pub(crate) fn open_window(
+pub(crate) async fn open_window(
     app: &AppHandle,
     path: String,
     origin: WindowOrigin,
@@ -221,36 +204,41 @@ pub(crate) fn open_window(
     if let Err(other) = windows.insert(&label, core, Some(path), origin) {
         return elsewhere(other);
     }
-    build_project_window(app, &label)?;
+    build_project_window(app, &label).await?;
     Ok(label)
 }
 
 /// Opens the first project window, for the project in `path` of the command line.
-fn open_main(app: &AppHandle, path: String) -> Result<bool, ErrorDto> {
+async fn open_main(app: &AppHandle, path: String) -> Result<bool, ErrorDto> {
     let core = new_core(app).map_err(ErrorDto::from)?;
     app.state::<Windows>()
         .insert(MAIN, core, Some(path), WindowOrigin::CommandLine)
         .map_err(|other| internal(format!("{other} shows the project")))?;
-    build_project_window(app, MAIN).map(|()| true)
+    build_project_window(app, MAIN).await.map(|()| true)
 }
 
 /// Builds the project window `label`, which opens the project it was added for when its page is up: where the
 /// project's window was last time, moved onto a monitor that is there. Without it, the window is forgotten.
-fn build_project_window(app: &AppHandle, label: &str) -> Result<(), ErrorDto> {
+async fn build_project_window(app: &AppHandle, label: &str) -> Result<(), ErrorDto> {
     let windows = app.state::<Windows>();
     let core = windows
         .core(label)
         .ok_or_else(|| internal(format!("the window {label} has no core")))?;
-    let built = crate::forward_events(app.clone(), label, &core)
-        .map_err(|err| internal(err.to_string()))
-        .and_then(|()| build_window_of(app, label, windows.startup(label)));
+    let built = match crate::forward_events(app.clone(), label, &core) {
+        Ok(()) => build_window_of(app, label, windows.startup(label)).await,
+        Err(err) => Err(internal(err.to_string())),
+    };
     if built.is_err() {
         crate::end_window(app, label);
     }
     built
 }
 
-fn build_window_of(app: &AppHandle, label: &str, path: Option<String>) -> Result<(), ErrorDto> {
+async fn build_window_of(
+    app: &AppHandle,
+    label: &str,
+    path: Option<String>,
+) -> Result<(), ErrorDto> {
     let size = crate::profile::project_window_size(
         app,
         crate::profile::WindowSize {
@@ -258,7 +246,8 @@ fn build_window_of(app: &AppHandle, label: &str, path: Option<String>) -> Result
             height: 800.0,
         },
     );
-    let mut builder = window_builder(app, label, "index.html").inner_size(size.width, size.height);
+    let mut builder =
+        newwindow::titled(app, label, "index.html").inner_size(size.width, size.height);
     // A fixed size for tests (`--window-size`) wins over the saved place.
     let fixed = app
         .try_state::<crate::profile::Launch>()
@@ -276,25 +265,22 @@ fn build_window_of(app: &AppHandle, label: &str, path: Option<String>) -> Result
             height: 400.0,
         },
     );
-    builder
-        .build()
+    newwindow::make(builder)
+        .await
         .map(drop)
         .map_err(|err| internal(err.to_string()))
 }
 
-/// The start window: small, without decorations, centered, not in the task bar. Hidden until its page has
+/// Makes the start window: small, without decorations, centered, not in the task bar. Hidden until its page has
 /// drawn its content (`splash_ready`), so it never shows empty.
-pub(crate) fn splash_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let builder = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("splash.html".into()));
-    crate::profile::webview(app, builder)
-        .title("Noesis")
+async fn make_splash(app: &AppHandle) -> tauri::Result<()> {
+    let window = newwindow::hidden(app, SPLASH, "splash.html")
         .inner_size(480.0, 300.0)
         .resizable(false)
         .decorations(false)
         .skip_taskbar(true)
-        .visible(false)
-        .center()
-        .build()
+        .center();
+    newwindow::make(window).await.map(drop)
 }
 
 /// Shows the start window, unless the first window was ready before.
@@ -316,33 +302,78 @@ pub fn splash_ready(app: AppHandle) {
     show_splash(&app);
 }
 
-/// Shows the welcome window, making it if there is none yet (it then shows when its page is ready).
-pub(crate) fn show_welcome(app: &AppHandle, error: Option<api::Message>) {
+/// Shows the welcome window, making it if there is none yet (it then shows when its page is ready). From here on the
+/// app goes on for it; an error leaves it as it was, without one.
+async fn show_welcome(app: &AppHandle, error: Option<api::Message>) -> tauri::Result<()> {
     let shell = app.state::<Shell>();
-    *shell
-        .welcome_error
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = error;
-    if let Some(window) = app.get_webview_window(WELCOME) {
-        let shown = window
-            .show()
-            .and_then(|()| window.unminimize())
-            .and_then(|()| window.set_focus());
-        if let Err(err) = shown {
-            tracing::warn!(%err, "cannot show the welcome window");
+    match shell.welcome.show(error) {
+        Showing::Coming => Ok(()),
+        Showing::Show => {
+            if let Some(window) = app.get_webview_window(WELCOME) {
+                let shown = window
+                    .show()
+                    .and_then(|()| window.unminimize())
+                    .and_then(|()| window.set_focus());
+                if let Err(err) = shown {
+                    tracing::warn!(%err, "cannot show the welcome window");
+                }
+            }
+            if let Err(err) = WelcomeShownEvent.emit_to(app, WELCOME) {
+                tracing::warn!(%err, "cannot tell the welcome window");
+            }
+            Ok(())
         }
-        if let Err(err) = WelcomeShownEvent.emit_to(app, WELCOME) {
-            tracing::warn!(%err, "cannot tell the welcome window");
+        Showing::Make => {
+            let window = newwindow::titled(app, WELCOME, "welcome.html")
+                .inner_size(800.0, 560.0)
+                .min_inner_size(640.0, 420.0)
+                .center();
+            if let Err(err) = newwindow::make(window).await {
+                tracing::error!(%err, "cannot open the welcome window");
+                shell.welcome.gone();
+                // The project window it was to replace may have closed meanwhile. While the start window waits, that one
+                // shows the error.
+                if !shell.splash.may_show() {
+                    exit_if_done(app);
+                }
+                return Err(err);
+            }
+            watch_welcome(app.clone());
+            Ok(())
         }
-        return;
     }
-    let built = window_builder(app, WELCOME, "welcome.html")
-        .inner_size(800.0, 560.0)
-        .min_inner_size(640.0, 420.0)
-        .center()
-        .build();
-    if let Err(err) = built {
-        tracing::error!(%err, "cannot open the welcome window");
+}
+
+/// Shows the welcome window after [`TIMEOUT`] also if its page never got ready: the app goes on for it, and without it
+/// the user would have no window to close. While the start window waits, that one shows the error.
+fn watch_welcome(app: AppHandle) {
+    let watched = std::thread::Builder::new()
+        .name("welcome".to_owned())
+        .spawn(move || {
+            std::thread::sleep(TIMEOUT);
+            let shell = app.state::<Shell>();
+            if shell.splash.may_show() || !shell.welcome.late() {
+                return;
+            }
+            tracing::error!("the welcome window was not ready after {TIMEOUT:?}");
+            if let Some(window) = app.get_webview_window(WELCOME)
+                && let Err(err) = window.show()
+            {
+                tracing::warn!(%err, "cannot show the welcome window");
+            }
+        });
+    if let Err(err) = watched {
+        tracing::warn!(%err, "cannot watch the welcome window");
+    }
+}
+
+/// Hides the welcome window: the user closed it, or a project window takes its place. The app does not go on for it.
+pub(crate) fn hide_welcome(app: &AppHandle) {
+    app.state::<Shell>().welcome.hide();
+    if let Some(welcome) = app.get_webview_window(WELCOME)
+        && let Err(err) = welcome.hide()
+    {
+        tracing::warn!(%err, "cannot hide the welcome window");
     }
 }
 
@@ -392,37 +423,48 @@ pub(crate) fn record_open(app: &AppHandle, except: &str) {
 /// The project window `label` is gone: unless the app ends with it („Exit“, or the last window without the
 /// welcome window), its project is no longer one to open at the next start. One it was still opening counts as well.
 pub(crate) fn project_window_closed(app: &AppHandle, label: &str) {
-    let welcome_shown = app
-        .get_webview_window(WELCOME)
-        .is_some_and(|w| w.is_visible().unwrap_or(false));
-    let goes_on = app.state::<Windows>().len() > 1 || welcome_shown;
+    let goes_on = app.state::<Windows>().len() > 1 || app.state::<Shell>().welcome.wanted();
     record_open(app, if goes_on { label } else { "" });
 }
 
-/// Opens the project in `path` of the command line, else the projects open when the app ended last, each in a window
-/// of its own, else the welcome window. On a thread of its own: asking for the projects may wait for a drive, and the
+/// What the app starts with, after the start window.
+pub(crate) enum StartWith {
+    /// The project of the command line, else the projects open when the app ended last, each in a window of its own,
+    /// else the welcome window.
+    Projects(Option<String>),
+    /// The welcome window.
+    Welcome,
+}
+
+/// Opens the start window, then `with`. On a thread of its own: asking for the projects may wait for a drive, and the
 /// start window draws meanwhile.
-pub(crate) fn start(app: &AppHandle, path: Option<String>) -> std::io::Result<()> {
+pub(crate) fn start(app: &AppHandle, with: StartWith) -> std::io::Result<()> {
     let app = app.clone();
-    std::thread::Builder::new()
-        .name("start".to_owned())
-        .spawn(move || {
-            let error = match path.map_or_else(|| reopen(&app), |path| open_main(&app, path)) {
-                Ok(true) => return,
-                Ok(false) => None,
-                Err(err) => {
-                    tracing::error!(message = %err.message, "cannot open a project window");
-                    Some(*err.message)
-                }
-            };
-            show_welcome(&app, error);
-        })
-        .map(drop)
+    newwindow::on_own_thread("start", async move {
+        if let Err(err) = make_splash(&app).await {
+            tracing::warn!(%err, "cannot open the start window");
+        }
+        let opened = match with {
+            StartWith::Projects(Some(path)) => open_main(&app, path).await,
+            StartWith::Projects(None) => reopen(&app).await,
+            StartWith::Welcome => Ok(false),
+        };
+        let error = match opened {
+            Ok(true) => return,
+            Ok(false) => None,
+            Err(err) => {
+                tracing::error!(message = %err.message, "cannot open a project window");
+                Some(*err.message)
+            }
+        };
+        // Logged; the start window shows that nothing opened.
+        let _ = show_welcome(&app, error).await;
+    })
 }
 
 /// Opens the projects open when the app ended last; `false` if there is none, the error of the last one if none of
 /// their windows opened.
-fn reopen(app: &AppHandle) -> Result<bool, ErrorDto> {
+async fn reopen(app: &AppHandle) -> Result<bool, ErrorDto> {
     let windows = app.state::<Windows>();
     let mut labels: Vec<String> = Vec::new();
     let mut failed = None;
@@ -449,7 +491,7 @@ fn reopen(app: &AppHandle) -> Result<bool, ErrorDto> {
     }
     let mut opened = false;
     for label in &labels {
-        match build_project_window(app, label) {
+        match build_project_window(app, label).await {
             Ok(()) => opened = true,
             Err(err) => failed = Some(err),
         }
@@ -460,18 +502,16 @@ fn reopen(app: &AppHandle) -> Result<bool, ErrorDto> {
     }
 }
 
-/// Ends the app if no project window is left and the welcome window is hidden or gone.
+/// Ends the app if no project window is left and the welcome window neither shows nor is on its way.
 pub(crate) fn exit_if_done(app: &AppHandle) {
-    let welcome_shown = app
-        .get_webview_window(WELCOME)
-        .is_some_and(|w| w.is_visible().unwrap_or(false));
-    if app.state::<Windows>().is_empty() && !welcome_shown {
+    if app.state::<Windows>().is_empty() && !app.state::<Shell>().welcome.wanted() {
         app.exit(0);
     }
 }
 
 /// The page of this window is ready to draw: it shows, the start window closes, and a project window
-/// hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed.
+/// hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed, and so
+/// does the welcome window if it was hidden before it could show.
 #[tauri::command]
 #[specta::specta]
 pub fn ready(
@@ -484,15 +524,15 @@ pub fn ready(
         return;
     }
     windows.set_ready(window.label());
+    if window.label() == WELCOME && !shell.welcome.ready() {
+        return;
+    }
     let shown = window.show().and_then(|()| window.set_focus());
     if let Err(err) = shown {
         tracing::warn!(%err, label = window.label(), "cannot show the window");
     }
-    if window.label() != WELCOME
-        && let Some(welcome) = app.get_webview_window(WELCOME)
-        && let Err(err) = welcome.hide()
-    {
-        tracing::warn!(%err, "cannot hide the welcome window");
+    if window.label() != WELCOME {
+        hide_welcome(&app);
     }
     if shell.splash.ready()
         && let Some(splash) = app.get_webview_window(SPLASH)
@@ -525,11 +565,7 @@ fn splash_event(shell: &Shell) -> SplashEvent {
 #[tauri::command]
 #[specta::specta]
 pub fn welcome_error(shell: State<'_, Shell>) -> Option<api::Message> {
-    shell
-        .welcome_error
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
+    shell.welcome.take_error()
 }
 
 /// Opens the web link `href` of an annotation value in the system's browser, on Ctrl/Cmd+click.
@@ -978,22 +1014,20 @@ pub async fn open_from_welcome(
     windows: State<'_, Windows>,
     path: String,
 ) -> Result<(), ErrorDto> {
-    let label = open_window(&app, path, WindowOrigin::Welcome)?;
+    let label = open_window(&app, path, WindowOrigin::Welcome).await?;
     // A new window hides the welcome window once its page is ready.
-    if windows.is_ready(&label)
-        && let Some(welcome) = app.get_webview_window(WELCOME)
-        && let Err(err) = welcome.hide()
-    {
-        tracing::warn!(%err, "cannot hide the welcome window");
+    if windows.is_ready(&label) {
+        hide_welcome(&app);
     }
     Ok(())
 }
 
 /// Closes this project window, whose project is closed or never opened, and shows the
-/// welcome window as `welcome` says, with `error` if the opening failed.
+/// welcome window as `welcome` says, with `error` if the opening failed. Without a welcome window to show, this one
+/// stays and says so.
 #[tauri::command]
 #[specta::specta]
-pub fn close_project_window(
+pub async fn close_project_window(
     app: AppHandle,
     window: WebviewWindow,
     windows: State<'_, Windows>,
@@ -1009,7 +1043,9 @@ pub fn close_project_window(
         WelcomeAfter::Never => others == 0,
     };
     if show {
-        show_welcome(&app, error);
+        show_welcome(&app, error)
+            .await
+            .map_err(|err| internal(err.to_string()))?;
     }
     window.destroy().map_err(|err| internal(err.to_string()))
 }

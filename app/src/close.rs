@@ -27,7 +27,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::bridge::{focus, internal};
-use crate::windows::{EDITOR_PREFIX, WELCOME, Windows};
+use crate::windows::{EDITOR_PREFIX, Windows};
 
 /// What an attempt closes once every window agreed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -869,11 +869,7 @@ fn destroy(app: &AppHandle, label: &str) {
 /// goes, and the app ends with the last one.
 fn exit_now(app: &AppHandle) {
     crate::shell::exiting(app);
-    if let Some(welcome) = app.get_webview_window(WELCOME)
-        && let Err(err) = welcome.hide()
-    {
-        tracing::warn!(%err, "cannot hide the welcome window");
-    }
+    crate::shell::hide_welcome(app);
     let owners = app.state::<Windows>().labels();
     if owners.is_empty() {
         app.exit(0);

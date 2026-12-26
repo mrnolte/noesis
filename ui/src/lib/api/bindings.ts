@@ -13,7 +13,8 @@ export const commands = {
 	startup: () => __TAURI_INVOKE<StartupInfo>("startup"),
 	/**
 	 *  The page of this window is ready to draw: it shows, the start window closes, and a project window
-	 *  hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed.
+	 *  hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed, and so
+	 *  does the welcome window if it was hidden before it could show.
 	 */
 	ready: () => __TAURI_INVOKE<void>("ready"),
 	/**  What the start window shows now (it may have missed events before its page was up). */
@@ -76,7 +77,8 @@ export const commands = {
 	openFromWelcome: (path: string) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_welcome", { path })),
 	/**
 	 *  Closes this project window, whose project is closed or never opened, and shows the
-	 *  welcome window as `welcome` says, with `error` if the opening failed.
+	 *  welcome window as `welcome` says, with `error` if the opening failed. Without a welcome window to show, this one
+	 *  stays and says so.
 	 */
 	closeProjectWindow: (welcome: WelcomeAfter, error: {
 	/**  The id of its words. */
@@ -95,7 +97,7 @@ export const commands = {
 	 *  Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
 	 *  places it on the screen (logical px; dragged out of the project window), else it opens where it was
 	 *  last time. Answers once its page shows the tool, or with an error and no window left; also without an error if this
-	 *  project window closed it meanwhile. Async: a window made in a synchronous command blocks under Windows.
+	 *  project window closed it meanwhile.
 	 */
 	openToolWindow: (id: string, title: string, slot: string, at: {
 	/**  From the left. */
@@ -146,10 +148,7 @@ doc: DocIdDto } |
 { type: "File"; 
 /**  The file: relative to the project folder with `/`, or absolute outside it. */
 path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_target", { target })),
-	/**
-	 *  Opens `tabs` of this window's project in a new editor window, at `at` on the screen if given (logical px). Async:
-	 *  a window made in a synchronous command blocks under Windows.
-	 */
+	/**  Opens `tabs` of this window's project in a new editor window, at `at` on the screen if given (logical px). */
 	openEditorWindow: (tabs: TabTransfer[], at: {
 	/**  From the left. */
 	x: number,

@@ -328,6 +328,19 @@ describe("opening", () => {
     expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: null }]);
   });
 
+  it("a_closing_window_takes_no_input_until_it_has_to_stay", async () => {
+    let refuse: (reason: unknown) => void = () => {};
+    const calls = bridge({ close_project: () => 9, close_project_window: () => new Promise((_, reject) => (refuse = reject)) });
+    ws = withProject();
+    const closing = new Opening(ws).closeProject();
+    await until(() => names(calls).includes("close_project_window"));
+    expect(document.body.hasAttribute("inert")).toBe(true);
+    refuse(error("Internal", "no welcome window"));
+    await closing;
+    expect(document.body.hasAttribute("inert")).toBe(false);
+    expect(ws.notifications.list.map((n) => n.kind)).toContain("error");
+  });
+
   it("close_project_refused_keeps_the_window", async () => {
     // „Cancel“ in a window of the project.
     const calls = bridge({ request_close: () => false });

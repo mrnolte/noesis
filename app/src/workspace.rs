@@ -1131,7 +1131,7 @@ pub async fn restore_windows(
     while let Some((label, geometry)) = workspaces.next_editor(owner, |saved| {
         windows.add_editor(owner, Vec::new(), Some(saved.part.clone()))
     }) {
-        if let Err(err) = crate::editors::reopen(&app, owner, &label, geometry) {
+        if let Err(err) = crate::editors::reopen(&app, owner, &label, geometry).await {
             tracing::warn!(
                 message = %err.message,
                 label,

@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::bridge::{answer_until, focus, internal, refused};
+use crate::newwindow;
 use crate::windows::{ToolOpening, ToolStart, Windows};
 
 /// What a click in a tool window opens in its project window, and what the active tab of the project window shows.
@@ -109,7 +110,7 @@ pub struct ActiveTargetEvent {
 /// Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
 /// places it on the screen (logical px; dragged out of the project window), else it opens where it was
 /// last time. Answers once its page shows the tool, or with an error and no window left; also without an error if this
-/// project window closed it meanwhile. Async: a window made in a synchronous command blocks under Windows.
+/// project window closed it meanwhile.
 #[tauri::command]
 #[specta::specta]
 pub async fn open_tool_window(
@@ -133,7 +134,7 @@ pub async fn open_tool_window(
             reply,
         } => (label, expires, reply),
     };
-    let started = match build(&app, &label, window.label(), &id, &title, at) {
+    let started = match build(&app, &label, window.label(), &id, &title, at).await {
         Ok(()) => answer_until(expires, reply).await,
         Err(err) => Err(internal(err.to_string())),
     };
@@ -149,7 +150,7 @@ pub async fn open_tool_window(
     result
 }
 
-fn build(
+async fn build(
     app: &AppHandle,
     label: &str,
     owner: &str,
@@ -157,7 +158,7 @@ fn build(
     title: &str,
     at: Option<ScreenPoint>,
 ) -> tauri::Result<()> {
-    let mut builder = crate::shell::window_builder(app, label, "tool.html")
+    let mut builder = newwindow::titled(app, label, "tool.html")
         .title(title)
         .inner_size(360.0, 560.0);
     let geometry = match at {
@@ -178,7 +179,7 @@ fn build(
             height: 200.0,
         },
     );
-    builder.build().map(drop)
+    newwindow::make(builder).await.map(drop)
 }
 
 /// Closes the window `label` if it is there.

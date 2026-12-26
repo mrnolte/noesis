@@ -28,6 +28,8 @@ interface StartOptions {
   /** Opens this file of the copied project (relative to it) instead of its folder: a project of one file. Needs
    *  `project`. */
   file?: string;
+  /** Without `project`: starts with this project below the folder, which is not there, so that opening it fails. */
+  missing?: string;
   /** The inner size of the project windows. */
   size?: { width: number; height: number };
   /** More arguments for the WebView (WebView2 only), e.g. for the scenes. */
@@ -164,12 +166,30 @@ function processes(): string {
 
 /** The answer of `asked`, or a failure after `ms`: an app that hangs answers nothing, and the driver would wait and ask
  *  again for minutes, longer than the time limit of the test. */
-async function within<T>(ms: number, asked: Promise<T>): Promise<T> {
+export async function within<T>(ms: number, asked: Promise<T>): Promise<T> {
   let bound: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, fail) => {
     bound = setTimeout(() => fail(new Error(`no answer within ${ms / 1000} s`)), ms);
   });
   return Promise.race([asked, late]).finally(() => clearTimeout(bound));
+}
+
+/** The process ids of the app started with the folder of `app`, however many windows it has left; never another Noesis. */
+export function appProcesses(app: Pick<App, "dir">): number[] {
+  // The profile below the folder is on the command line of the app; the WebView's processes go by another name.
+  const lines = windows
+    ? execFileSync(
+        "powershell",
+        ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='app.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],
+        { encoding: "utf8" },
+      )
+    : execFileSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8" });
+  return lines
+    .split(/\r?\n/)
+    // msedgedriver puts quotes around the values.
+    .map((line) => line.replaceAll('"', ""))
+    .filter((line) => line.includes(`--profile=${join(app.dir, "profile")}`) && line.includes(join("target", "debug", "app")))
+    .map((line) => Number.parseInt(line, 10));
 }
 
 /** Leaves a picture of the window `app` shows and a note as `name` in `target/ui-scenes/<os>/failures/`, while its session
@@ -260,6 +280,7 @@ export async function startApp(options: StartOptions): Promise<App> {
   // Values after `=`: msedgedriver puts `--` before every argument without one.
   const args = [`--profile=${join(dir, "profile")}`, `--window-size=${size.width}x${size.height}`];
   if (options.file && !project) throw new Error("`file` needs `project`");
+  if (options.missing) args.push(`--project=${join(dir, options.missing)}`);
   if (project) args.push(`--project=${options.file ? join(project, options.file) : project}`);
 
   const port = await freePort();

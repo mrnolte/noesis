@@ -188,7 +188,7 @@ pub async fn close_project(
 #[tauri::command]
 #[specta::specta]
 pub async fn open_in_new_window(app: AppHandle, path: String) -> Result<String, ErrorDto> {
-    shell::open_window(&app, path, WindowOrigin::NewWindow)
+    shell::open_window(&app, path, WindowOrigin::NewWindow).await
 }
 
 /// Saves the documents `docs`; each that fails is in the report with the reason.
