@@ -4,12 +4,14 @@
 //! it, whoever sent it. Undo and redo move entries between the undo and the redo stack.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use model::DocId;
+use model::{DocId, Document, FileState, Revision};
 use syntax::{StaleMarks, TextEdit};
 
 use crate::Label;
+use crate::save::SavedText;
 use crate::{Command, Transaction};
 
 /// How many steps undo reaches back unless set otherwise.
@@ -84,6 +86,27 @@ pub(crate) struct TextStep {
     pub(crate) edits: Vec<TextEdit>,
 }
 
+/// What a document was last read or written as: the version, its text and the state of its file.
+#[derive(Clone, Debug)]
+pub(crate) struct SavedBase {
+    pub(crate) version: Arc<Document>,
+    pub(crate) text: Option<SavedText>,
+    pub(crate) file: FileState,
+}
+
+/// The base of a document a step brings back. A merge makes the file on disk the base; undone, the document does not
+/// hold what the file has any more, so the base from before it counts again and the file is one changed by others.
+#[derive(Clone, Debug)]
+pub(crate) struct BaseStep {
+    /// The document.
+    pub(crate) doc: DocId,
+    /// The base to bring back.
+    pub(crate) base: SavedBase,
+    /// If set, it comes back only while the base is still the one that began at this revision: a document saved or
+    /// read since the merge was undone keeps that base when the merge is redone.
+    pub(crate) unless_newer: Option<Revision>,
+}
+
 /// What an undo or redo step restores beyond its commands.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Restore {
@@ -94,6 +117,8 @@ pub(crate) struct Restore {
     /// Whether the texts must become exactly what `text` makes them. Otherwise a text it does not fit is written anew
     /// from the commands.
     pub(crate) exact: bool,
+    /// The base of the document of a merge.
+    pub(crate) base: Option<Box<BaseStep>>,
 }
 
 /// One undo or redo step.

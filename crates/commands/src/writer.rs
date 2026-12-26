@@ -23,7 +23,7 @@ use crate::history::History;
 use crate::input::{InputHint, PlannedInput};
 use crate::merge;
 use crate::save::{SaveJob, SaveRecord, SavedText};
-use crate::undo::{Entry, Restore, Side, TextStep, UndoStack};
+use crate::undo::{BaseStep, Entry, Restore, SavedBase, Side, TextStep, UndoStack};
 use crate::{
     Accept, Applied, ChangeSet, Coalesce, Command, ConflictCause, ExternalApplied, ExternalChange,
     ExternalRejection, Rejection, Touch, Transaction, UndoState, Unsaved, Violation, ViolationKind,
@@ -670,7 +670,8 @@ impl Writer {
     /// Applies a merge of a file changed on disk ([`merge::External::plan`]): one transaction „Merge External
     /// Changes“, an undo step, whose text is the one planned. Afterwards the file is the document's base and file
     /// state, so the next save overwrites it without [`SaveError::ExternallyChanged`](crate::save::SaveError); the
-    /// document is clean if it is the file now. Undo steps stay (no version is discarded).
+    /// document is clean if it is the file now. Undo steps stay (no version is discarded). Undoing the merge brings the
+    /// base from before it back, so that a save finds the file changed again; redoing it takes the merged one.
     ///
     /// Refused if the document changed since the plan ([`merge::MergeRejection::Changed`]): plan again; or if its base
     /// did ([`merge::MergeRejection::Stale`]): compare again.
@@ -710,35 +711,69 @@ impl Writer {
             exact: true,
             ..Restore::default()
         };
-        let (mut applied, restore) = self
+        let before = self.saved_base(doc);
+        let (mut applied, mut restore) = self
             .try_apply(tx, Some(&texts), None, &Accept::Nothing)
             .map_err(merge::MergeRejection::Rejected)?;
+        restore.base = before.map(|base| {
+            Box::new(BaseStep {
+                doc,
+                base,
+                unless_newer: None,
+            })
+        });
         if applied.changed.changes_documents() {
             self.undo
                 .record(Entry::new(applied.inverse.clone(), restore), None, |_| {});
         }
         let theirs = &plan.external.theirs;
-        match &plan.external.text {
-            Some(text) => self.saved_texts.insert(doc, SavedText::of(text)),
-            None => self.saved_texts.remove(&doc),
+        let base = SavedBase {
+            version: Arc::clone(theirs),
+            text: plan.external.text.as_deref().map(SavedText::of),
+            file: theirs.file().clone(),
         };
+        self.change_base(doc, base, &mut applied);
+        let conflicts = plan.conflicts;
+        tracing::debug!(%doc, conflicts, revision = %applied.revision, "merged the file");
+        Ok(merge::Merged {
+            applied,
+            conflicts,
+            both: plan.both.clone(),
+        })
+    }
+
+    /// What `doc` was last read or written as.
+    fn saved_base(&self, doc: DocId) -> Option<SavedBase> {
+        let (version, _) = self.saved.get(&doc)?;
+        Some(SavedBase {
+            version: Arc::clone(version),
+            text: self.saved_texts.get(&doc).cloned(),
+            file: self.ws.snapshot().document(doc)?.file().clone(),
+        })
+    }
+
+    /// Makes `base` what `doc` was last read or written as, at a revision of its own, as the last part of `applied`.
+    fn change_base(&mut self, doc: DocId, base: SavedBase, applied: &mut Applied) {
         let text = self.sources.get(doc).map(|source| source.fingerprint());
         let mut change = self.ws.change();
         if let Some(document) = change.document_mut(doc) {
-            document.set_file(theirs.file().clone());
-            document.set_dirty(match text {
-                Some(text) => self
-                    .saved_texts
-                    .get(&doc)
+            let dirty = match text {
+                Some(text) => base
+                    .text
+                    .as_ref()
                     .is_none_or(|saved| saved.fingerprint != text),
-                None => !document.same_content(theirs),
-            });
+                None => !document.same_content(&base.version),
+            };
+            document.set_file(base.file);
+            document.set_dirty(dirty);
         }
+        match base.text {
+            Some(text) => self.saved_texts.insert(doc, text),
+            None => self.saved_texts.remove(&doc),
+        };
         let snapshot = change.commit();
         applied.revision = snapshot.revision();
-        self.set_saved(doc, Arc::clone(theirs));
-        let conflicts = plan.conflicts;
-        tracing::debug!(%doc, conflicts, revision = %snapshot.revision(), "merged the file");
+        self.set_saved(doc, base.version);
         self.publish(
             snapshot,
             ChangeSet {
@@ -747,10 +782,28 @@ impl Writer {
             },
         );
         applied.changed.saved.insert(doc);
-        Ok(merge::Merged {
-            applied,
-            conflicts,
-            both: plan.both.clone(),
+    }
+
+    /// Brings back the base of `step`, which `side` applied as `applied`, and returns the step that takes it back.
+    fn step_base(
+        &mut self,
+        side: Side,
+        step: &BaseStep,
+        applied: &mut Applied,
+    ) -> Option<BaseStep> {
+        let doc = step.doc;
+        let before = self.saved_base(doc)?;
+        let since = |writer: &Writer| writer.saved.get(&doc).map(|(_, since)| *since);
+        if step.unless_newer.is_none() || step.unless_newer == since(self) {
+            self.change_base(doc, step.base.clone(), applied);
+        }
+        Some(BaseStep {
+            doc,
+            base: before,
+            unless_newer: match side {
+                Side::Undo => since(self),
+                Side::Redo => None,
+            },
         })
     }
 
@@ -859,7 +912,13 @@ impl Writer {
                 Ok((applied, _)) if applied.changed.is_empty() => {
                     tracing::debug!(?side, label = %entry.inverse.label, "without effect, dropped");
                 }
-                Ok((applied, restore)) => {
+                Ok((mut applied, mut restore)) => {
+                    restore.base = entry
+                        .restore
+                        .base
+                        .as_deref()
+                        .and_then(|step| self.step_base(side, step, &mut applied))
+                        .map(Box::new);
                     tracing::debug!(?side, revision = %applied.revision, label = %applied.inverse.label, "applied");
                     self.undo
                         .push(side.other(), Entry::new(applied.inverse.clone(), restore));

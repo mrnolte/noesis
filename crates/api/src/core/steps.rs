@@ -69,6 +69,12 @@ impl Core {
         let (token, label) = match reserve()? {
             Some(reserved) => reserved,
             None => match plain()? {
+                (Ok(Some(applied)), revision) => {
+                    let bases = applied.changed.saved.clone();
+                    let answer = self.step(Some(applied), revision);
+                    self.files_against_bases(&session, &bases);
+                    return answer;
+                }
                 // Nothing applied: the steps dropped on the way may have left a step on files on top.
                 (Ok(None), revision) => match reserve()? {
                     Some(reserved) => reserved,
@@ -94,6 +100,28 @@ impl Core {
             label: Some((&reservation.label).into()),
             ..AppliedDto::none(self.inner.snapshots.latest().revision())
         })
+    }
+
+    /// Undoing or redoing a merge gave `docs` another base: whether their files hold it is seen now, not when the
+    /// next save finds out. After an undo the file is to be decided about again; after a redo no longer.
+    fn files_against_bases(&self, session: &Arc<Session>, docs: &BTreeSet<DocId>) {
+        if docs.is_empty() {
+            return;
+        }
+        let Ok(state) = self.project() else { return };
+        if !Arc::ptr_eq(&state.session, session) {
+            return;
+        }
+        let again = self.report_external(&state, docs, BTreeMap::new());
+        drop(state);
+        if again.is_empty() {
+            return;
+        }
+        let paths: Vec<Utf8PathBuf> = again.into_values().collect();
+        if let Err(err) = self.reload(&paths, &ReloadOptions::default()) {
+            // The step is done; the watcher or the next save finds the files.
+            tracing::warn!(%err, "cannot read the files after a merge was undone or redone");
+        }
     }
 
     /// Applies the transaction that was refused for missing declarations under `token`, with the declarations

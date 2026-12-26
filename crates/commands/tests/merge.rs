@@ -331,6 +331,36 @@ fn merge_is_one_undo_step() {
 }
 
 #[test]
+fn the_base_of_a_merge_goes_and_comes_back_with_its_step() {
+    let (mut writer, a, _, _) = writer();
+    let component = declare_class("X");
+    apply(
+        &mut writer,
+        vec![Command::AddComponent { doc: a, component }],
+    );
+    let base = version(&writer, a).file().clone();
+    let file = file("Declaration(Class(:C))\n");
+    let theirs = file.file.clone();
+    assert_ne!(base, theirs);
+    let saved = |writer: &Writer| {
+        let saved = writer.saved_version(a).unwrap_or_else(|| panic!("no base"));
+        saved.version().file().clone()
+    };
+    merge(&mut writer, a, file);
+    for _ in 0..2 {
+        assert_eq!(version(&writer, a).file(), &theirs);
+        assert_eq!(saved(&writer), theirs);
+        let undone = writer.undo().unwrap_or_else(|r| panic!("{r}"));
+        let undone = undone.unwrap_or_else(|| panic!("nothing to undo"));
+        assert_eq!(undone.changed.saved, BTreeSet::from([a]));
+        assert_eq!(undone.revision, writer.revision());
+        assert_eq!(version(&writer, a).file(), &base);
+        assert_eq!(saved(&writer), base);
+        writer.redo().unwrap_or_else(|r| panic!("{r}"));
+    }
+}
+
+#[test]
 fn merge_on_a_changed_base_is_stale() {
     let (mut writer, a, _, _) = writer();
     apply(

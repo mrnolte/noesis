@@ -129,9 +129,19 @@ test("merging_keeps_the_comments_of_the_file_and_asks_before_it_loses_an_own_one
       }, what);
     await until(b, async () => !(await b.$('[role="dialog"]').isExisting()), "no question left");
     await endHolds("# checked by another program", "merged");
-    // One step takes the merge back, own comment and all; redone, saving asks nothing.
+    // One step takes the merge back, own comment and all: the file is another program's again, which is asked about and
+    // not written over. Redone, saving asks nothing.
     await shortcut(b, [Key.Ctrl, "z"]);
+    await until(b, shown, "asked again, as the merge is undone");
+    await shortcut(b, [Key.Escape]);
+    await until(b, async () => !(await shown()), "put off");
     await endHolds("# my note", "merge undone");
+    await shortcut(b, [Key.Ctrl, "s"]);
+    await until(b, shown, "asked by the save");
+    expect(readFileSync(file, "utf8")).toBe(theirs);
+    await shortcut(b, [Key.Escape]);
+    await until(b, async () => !(await shown()), "put off");
+    await source.click();
     await shortcut(b, [Key.Ctrl, "y"]);
     await endHolds("# checked by another program", "merge redone");
     await shortcut(b, [Key.Ctrl, "s"]);

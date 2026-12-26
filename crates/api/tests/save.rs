@@ -652,13 +652,80 @@ fn a_merge_that_would_lose_an_own_comment_asks_first() {
     assert!(merged.contains("# checked by a colleague") && !merged.contains("# my note"));
     assert!(merged.contains("@prefix ex:"), "{merged}");
     assert!(core.externally_changed().is_empty());
-    // Undo brings the own comment back; the file is merged with all the same, so saving asks nothing.
+    // Undo brings the own comment back, and the file is one of another program again: to be decided about, not to be
+    // written over. Redo lifts that.
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(text(&core, a), before.0);
+    assert_eq!(core.externally_changed(), vec![a]);
+    let refused = save(&core, &[a]);
+    assert_eq!(codes(&refused), [(a, SaveErrorCode::ExternallyChanged)]);
+    assert_eq!(folder.read("a.ttl"), theirs);
     core.redo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(text(&core, a), merged);
+    assert!(core.externally_changed().is_empty());
     assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
     assert_eq!(folder.read("a.ttl"), merged);
+}
+
+#[test]
+fn an_undone_merge_leaves_the_file_to_be_decided_about_again() {
+    for saved in [false, true] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+        let info = open(&core, &folder);
+        let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+        change(&core, a);
+        let mine = text(&core, a);
+        let path = folder.write("a.ttl", &with_d(A_TTL));
+        core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let merge = || {
+            let report = core.merge_external(&[a], &[]);
+            let report = report.unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(report.merged.len(), 1, "{report:?}");
+            text(&core, a)
+        };
+        let merged = merge();
+        if saved {
+            assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+        }
+        let disk = folder.read("a.ttl");
+        core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(text(&core, a), mine);
+        assert!(dirty(&core, a), "saved: {saved}");
+        assert_eq!(core.externally_changed(), vec![a], "saved: {saved}");
+
+        // Nothing writes over the other program's text by itself.
+        change(&core, b);
+        let events = core.subscribe();
+        core.focus_lost();
+        wait_saved(&events, b);
+        let end = Instant::now() + GUARD;
+        while core.auto_save_rounds() < 1 {
+            assert!(Instant::now() < end, "the round never ended");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(folder.read("a.ttl"), disk, "saved: {saved}");
+
+        // Merged again it is as the first time.
+        core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(merge(), merged, "saved: {saved}");
+        assert!(core.externally_changed().is_empty());
+
+        // The user decides for the own version and writes it. Redone, the merge is a change to that file like any.
+        core.undo().unwrap_or_else(|e| panic!("{e}"));
+        keep_mine(&core, a);
+        assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+        assert_eq!(folder.read("a.ttl"), mine);
+        core.redo().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(text(&core, a), merged);
+        assert!(dirty(&core, a) && core.externally_changed().is_empty());
+        core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert!(!dirty(&core, a) && core.externally_changed().is_empty());
+        core.redo().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+        assert_eq!(folder.read("a.ttl"), merged);
+    }
 }
 
 #[test]

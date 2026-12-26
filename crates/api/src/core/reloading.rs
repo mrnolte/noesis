@@ -485,7 +485,7 @@ impl Core {
     /// that cannot be read is not reported (the next save finds it).
     ///
     /// [`reload_saw`]: Core::reload_saw
-    fn report_external(
+    pub(super) fn report_external(
         &self,
         state: &ProjectState,
         skipped: &BTreeSet<DocId>,
