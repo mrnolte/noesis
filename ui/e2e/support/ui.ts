@@ -159,12 +159,27 @@ function checking(browser: Browser): Promise<boolean> {
   return browser.$(CHECKING()).isExisting();
 }
 
-/** What the page of `whileChecked` keeps while it is watched. */
+/** What the page keeps while it is watched. */
 type Watched = Window & { watchedMarks?: { seen: string | null; stop: () => void } };
 
-/** What `take` gives of a view that is checked; fails if a check or a task showed meanwhile, also one that began and
- *  ended: its mark may be in what was taken. */
+/** How often `whileChecked` takes again after a task. */
+const AGAIN = 2;
+
+/** What `take` gives of a view that is checked and while no task runs, also none that began and ended: its mark may be in
+ *  what was taken. A check fails at once, as nothing may start one here; a task comes by itself (a file to look at, an
+ *  answer of the web), so after one it takes again, says so, and fails if tasks keep coming. */
 export async function whileChecked<T>(browser: Browser, take: () => Promise<T>): Promise<T> {
+  for (let again = 0; ; again++) {
+    const { taken, seen } = await watched(browser, take);
+    if (seen === null) return taken;
+    if (seen !== "a task" || again === AGAIN) throw new Error(`${seen} ran while the picture was taken`);
+    console.warn(`a task ran while the picture was taken; it is taken again (${again + 1} of ${AGAIN})`);
+    await idle(browser);
+  }
+}
+
+/** What `take` gives, and the first check or task that showed meanwhile. */
+async function watched<T>(browser: Browser, take: () => Promise<T>): Promise<{ taken: T; seen: string | null }> {
   const running = say("status-running");
   await browser.execute(
     (marks: { selector: string; what: string }[]) => {
@@ -197,10 +212,9 @@ export async function whileChecked<T>(browser: Browser, take: () => Promise<T>):
     await ended().catch(() => undefined);
     throw error;
   });
-  const watched = await ended();
-  if (!watched) throw new Error("the page changed while the picture was taken");
-  if (watched.seen !== null) throw new Error(`${watched.seen} ran while the picture was taken`);
-  return taken;
+  const watch = await ended();
+  if (!watch) throw new Error("the page changed while the picture was taken");
+  return { taken, seen: watch.seen };
 }
 
 /** A menu item (also a submenu or a radio item) of an open menu, by its label. */

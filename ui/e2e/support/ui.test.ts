@@ -1,6 +1,6 @@
 // The helpers of the flows that decide whether a test goes on.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checked, idle, whileChecked } from "./ui";
 
 /** A browser whose status bar, or whose view, shows the text `running` for the first `polls` questions (`Infinity`: always). */
@@ -54,6 +54,7 @@ describe("whileChecked", () => {
   const page = {
     execute: async (run: (...args: unknown[]) => unknown, ...args: unknown[]) => run(...args),
     $: (selector: string) => ({ isExisting: async () => document.querySelector(selector) !== null }),
+    waitUntil: (condition: () => Promise<boolean>) => vi.waitUntil(condition),
   } as unknown as WebdriverIO.Browser;
   const mark = '<span aria-label="Checking"></span>';
   const task = '<button title="Running Tasks">Check</button>';
@@ -71,6 +72,24 @@ describe("whileChecked", () => {
   it("a_check_or_a_task_that_began_and_ended_while_the_picture_was_taken_fails", async () => {
     await expect(whileChecked(page, () => flash(mark))).rejects.toThrow("a check ran");
     await expect(whileChecked(page, () => flash(task))).rejects.toThrow("a task ran");
+  });
+
+  it("after_a_task_the_picture_is_taken_again_twice_at_most_and_after_a_check_not", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    /** Takes with `html` showing in the first `busy` attempts: how many there were. */
+    const attempts = async (busy: number, html: string) => {
+      let taken = 0;
+      await whileChecked(page, async () => {
+        if (++taken <= busy) await flash(html);
+      }).catch(() => (taken = -taken));
+      return taken;
+    };
+    expect(await attempts(1, task)).toBe(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(await attempts(2, task)).toBe(3);
+    expect(await attempts(3, task)).toBe(-3);
+    expect(await attempts(1, mark)).toBe(-1);
+    warn.mockRestore();
   });
 
   it("a_quiet_view_gives_what_was_taken", async () => {
