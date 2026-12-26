@@ -99,7 +99,7 @@ describe("filter by ontology", () => {
       },
     });
     flushSync();
-    const option = document.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]')!;
+    const option = document.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
     expect(option.getAttribute("aria-checked")).toBe("false");
     option.click();
     expect(setting).toEqual({ mode: "Chosen", chosen: [1] });

@@ -29,7 +29,7 @@
     <button
       type="button"
       class="mi"
-      role="menuitemcheckbox"
+      role="checkbox"
       aria-checked={on}
       title={info.path.path}
       onclick={() => chooser.set(toggled(chooser.get(), info.id))}
