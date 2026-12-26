@@ -1891,14 +1891,14 @@ fn merge_says_why_a_file_did_not_read() {
             other => panic!("{other:?}"),
         }
     };
-    let gone = std::io::Error::from(std::io::ErrorKind::NotFound).to_string();
+    let gone = "it does not exist";
     let message = merge();
-    assert!(!message.contains(&gone), "{message}");
+    assert!(!message.contains(gone), "{message}");
     assert!(message.contains("cannot be read"), "{message}");
     assert_eq!(core.externally_changed(), vec![c]);
     assert!(dirty(&core, c));
     // A file that is gone is one.
     fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
     let message = merge();
-    assert!(message.contains(&gone), "{message}");
+    assert!(message.contains(gone), "{message}");
 }

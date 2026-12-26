@@ -1725,6 +1725,12 @@ export interface Messages {
   "suppression-stale-file": never;
   "suppression-stale-place": never;
   "suppression-stale-rule": never;
+  "system-denied": never;
+  "system-full": never;
+  "system-in-use": never;
+  "system-no-folder": never;
+  "system-not-found": never;
+  "system-read-only": never;
   "tab-close": "title";
   "tab-deleted": never;
   "tab-gone": "name";

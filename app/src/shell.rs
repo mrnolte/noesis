@@ -665,7 +665,7 @@ fn cannot_open(what: &str, err: &std::io::Error) -> ErrorDto {
     refused(api::msg!(
         "app-cannot-open",
         what = text(what.to_owned()),
-        why = text(err.to_string())
+        why = same(api::system_error(err))
     ))
 }
 
