@@ -67,10 +67,12 @@
       <span class="dirty" title={unsaved} role="img" aria-label={unsaved}></span>
     {/if}
   </button>
+  <!-- A tab list holds tabs only, so a screen reader does not see these: there Delete closes a tab, and its menu does
+       both. -->
   {#if pinned}
-    <button type="button" class="tx tx-pin" tabindex="-1" title={t("action-unpin-tab")} aria-label={t("tab-unpin", { title: tab.title })} onclick={onunpin}>{@html icons.pin}</button>
+    <button type="button" class="tx tx-pin" tabindex="-1" aria-hidden="true" title={t("action-unpin-tab")} aria-label={t("tab-unpin", { title: tab.title })} onclick={onunpin}>{@html icons.pin}</button>
   {:else}
-    <button type="button" class="tx tx-x" tabindex="-1" title={actionTip(closeTab)} aria-label={t("tab-close", { title: tab.title })} onclick={onclose}>{@html icons.x}</button>
+    <button type="button" class="tx tx-x" tabindex="-1" aria-hidden="true" title={actionTip(closeTab)} aria-label={t("tab-close", { title: tab.title })} onclick={onclose}>{@html icons.x}</button>
   {/if}
 </FramedTab>
 

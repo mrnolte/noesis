@@ -100,83 +100,93 @@
   }
 </script>
 
-<div class="lang" role="table" aria-label={t("language-figures")}>
+<div class="lang">
   <!-- The figures from before stay; a bar says that they are computed again. Without any, their bones say it. -->
   {#if language?.pending && (language.document || language.closure)}
     <div class="chk"><ProgressBar value={null} label={t("computing")} track={false} /></div>
   {/if}
-  <span role="columnheader"></span>
-  {#each columns as column (column.label)}
-    <span class="h" role="columnheader">{column.label}</span>
-  {/each}
+  <div class="cts" role="table" aria-label={t("language-figures")}>
+    <div class="cts" role="row">
+      <span role="cell"></span>
+      {#each columns as column (column.label)}
+        <span class="h" role="columnheader">{column.label}</span>
+      {/each}
+    </div>
 
-  <span class="k" role="rowheader">{t("language-dl")}</span>
-  {#each columns as column (column.label)}
-    <span class="v" role="cell">
-      {#if column.figures}
-        {@const plain = column.figures.expressivity}
-        <button
-          type="button"
-          class="lk dl"
-          class:exceeded={nameExceeded(column)}
-          title={t("language-dl-tip", { name: plain })}
-          aria-label={plain}
-          oncopy={(e) => copyPlain(e, plain)}
-          onclick={() => explain(column.side, null)}><DlName name={plain} /></button
-        >
-        {#if column.incomplete}
-          <span class="bad" role="img" aria-label={t("language-incomplete")} title={t("language-incomplete-tip")}><Warning /></span>
-        {/if}
-      {:else}
-        <span class="bone" class:still={motion() === 0} aria-busy="true" role="img" aria-label={t("computing")}></span>
-      {/if}
-    </span>
-  {/each}
+    <div class="cts" role="row">
+      <span class="k" role="rowheader">{t("language-dl")}</span>
+      {#each columns as column (column.label)}
+        <span class="v" role="cell">
+          {#if column.figures}
+            {@const plain = column.figures.expressivity}
+            <button
+              type="button"
+              class="lk dl"
+              class:exceeded={nameExceeded(column)}
+              title={t("language-dl-tip", { name: plain })}
+              aria-label={plain}
+              oncopy={(e) => copyPlain(e, plain)}
+              onclick={() => explain(column.side, null)}><DlName name={plain} /></button
+            >
+            {#if column.incomplete}
+              <span class="bad" role="img" aria-label={t("language-incomplete")} title={t("language-incomplete-tip")}><Warning /></span>
+            {/if}
+          {:else}
+            <span class="bone" class:still={motion() === 0} aria-busy="true" role="img" aria-label={t("computing")}></span>
+          {/if}
+        </span>
+      {/each}
+    </div>
 
-  <span class="k" role="rowheader">{t("language-profiles")}</span>
-  {#each columns as column (column.label)}
-    <span class="v" role="cell">
-      {#if column.figures}
-        {#each column.figures.profiles as profile (profile)}
-          <button type="button" class="lk chip" title={t("language-met-tip", { name: PROFILE_TITLES[profile] })} onclick={() => explain(column.side, profile)}
-            >{profile}</button
-          >
-        {:else}
-          <button
-            type="button"
-            class="lk none"
-            title={t("language-none-tip")}
-            onclick={() => explain(column.side, "DL")}>{t("none")}</button
-          >
-        {/each}
-      {:else}
-        <span class="bone" class:still={motion() === 0} aria-busy="true" role="img" aria-label={t("computing")}></span>
-      {/if}
-    </span>
-  {/each}
+    <div class="cts" role="row">
+      <span class="k" role="rowheader">{t("language-profiles")}</span>
+      {#each columns as column (column.label)}
+        <span class="v" role="cell">
+          {#if column.figures}
+            {#each column.figures.profiles as profile (profile)}
+              <button type="button" class="lk chip" title={t("language-met-tip", { name: PROFILE_TITLES[profile] })} onclick={() => explain(column.side, profile)}
+                >{profile}</button
+              >
+            {:else}
+              <button
+                type="button"
+                class="lk none"
+                title={t("language-none-tip")}
+                onclick={() => explain(column.side, "DL")}>{t("none")}</button
+              >
+            {/each}
+          {:else}
+            <span class="bone" class:still={motion() === 0} aria-busy="true" role="img" aria-label={t("computing")}></span>
+          {/if}
+        </span>
+      {/each}
+    </div>
 
-  <span class="k" role="rowheader">{t("language-targets")}</span>
-  {#each columns as column (column.label)}
-    {@const beyond = exceeded(column)}
-    {@const text = targetsText(column.targets)}
-    <span class="v" role="cell">
-      {#if beyond.length > 0}
-        <span class="bad" role="img" aria-label={t("language-beyond", { name: beyond.join(', ') })} title={t("language-beyond-tip", { name: beyond.join(', ') })}
-          ><Warning /></span
-        >
-      {/if}
-      <TagPill
-        text={text ?? t("language-targets-none")}
-        none={text === null}
-        open={edited?.side === column.side}
-        title={t("language-targets-tip", { side: oneOf(column.side) })}
-        label={t("language-targets-are", { side: oneOf(column.side), targets: text ?? msg("none") })}
-        onclick={(e) => {
-          if (doc !== null && language !== null) editing = { doc, side: column.side, anchor: e.currentTarget as HTMLElement };
-        }}
-      />
-    </span>
-  {/each}
+    <div class="cts" role="row">
+      <span class="k" role="rowheader">{t("language-targets")}</span>
+      {#each columns as column (column.label)}
+        {@const beyond = exceeded(column)}
+        {@const text = targetsText(column.targets)}
+        <span class="v" role="cell">
+          {#if beyond.length > 0}
+            <span class="bad" role="img" aria-label={t("language-beyond", { name: beyond.join(', ') })} title={t("language-beyond-tip", { name: beyond.join(', ') })}
+              ><Warning /></span
+            >
+          {/if}
+          <TagPill
+            text={text ?? t("language-targets-none")}
+            none={text === null}
+            open={edited?.side === column.side}
+            title={t("language-targets-tip", { side: oneOf(column.side) })}
+            label={t("language-targets-are", { side: oneOf(column.side), targets: text ?? msg("none") })}
+            onclick={(e) => {
+              if (doc !== null && language !== null) editing = { doc, side: column.side, anchor: e.currentTarget as HTMLElement };
+            }}
+          />
+        </span>
+      {/each}
+    </div>
+  </div>
   {#if refused}<span class="refused" role="alert">{worded(refused)}</span>{/if}
 </div>
 {#if edited}
@@ -199,6 +209,10 @@
     right: 0;
     height: 2px;
     overflow: hidden;
+  }
+  /* The table and its rows for screen readers; the grid around them places the cells. */
+  .cts {
+    display: contents;
   }
   .lang {
     position: relative;

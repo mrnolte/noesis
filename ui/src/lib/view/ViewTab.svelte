@@ -19,11 +19,12 @@
   import StatementRow from "../row/StatementRow.svelte";
   import TableRow from "../row/TableRow.svelte";
   import UsageRow from "../row/UsageRow.svelte";
+  import Splitter from "../drag/Splitter.svelte";
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { coreActions, setTab } from "./context";
   import { FieldEdit } from "./fieldedits.svelte";
-  import { estimate, reachable, type Item } from "./flatten";
+  import { estimate, levelOf, reachable, type Item } from "./flatten";
   import { badgeLetter } from "../kinds";
   import { pending, TYPE_MIN, type Arranged } from "./model";
   import { FOCUS } from "../shell/workspace.svelte";
@@ -31,7 +32,7 @@
   import ProgressBar from "../shell/ProgressBar.svelte";
   import Skeleton from "./Skeleton.svelte";
   import { columnKey, COLUMN_MIN, columnStyle as styleOf, grabBar as grab, RAIL, TABLES, tableBars, tableRangesOf, widest, type TableBar, type TableSpan } from "./tables.svelte";
-  import { dragColumn, PROPERTY_COLUMN, TYPE_COLUMN } from "./columns";
+  import { PROPERTY_COLUMN, resizeColumn, TYPE_COLUMN } from "./columns";
   import ViewTools from "./ViewTools.svelte";
   import ContextMenu, { menuAt, menuOf, type OpenMenu } from "../shell/ContextMenu.svelte";
   import type { MenuEntry } from "../shell/menu";
@@ -466,6 +467,19 @@
   });
 </script>
 
+{#snippet border(name: string, key: string, min: number)}
+  <Splitter
+    axis="x"
+    look="column"
+    label={t("view-resize", { name })}
+    title={t("view-resize-tip")}
+    value={ws.columns[key]}
+    {min}
+    begin={(splitter) => resizeColumn(splitter, min, (width) => (ws.columns[key] = width))}
+    reset={() => delete ws.columns[key]}
+  />
+{/snippet}
+
 <div class="editor" role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
   {#if view && !error && !overdue && floating}
     {@const head = view.head}
@@ -535,7 +549,7 @@
       onmark={(key) => void jumpToKey(key)}
     >
       {#snippet item(it, i)}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (rows are tree items with tabindex -1; others have none) -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (the items the keys stop at have tabindex -1; others have none) -->
         <div
           class="cell"
           class:first={i === 0}
@@ -549,7 +563,8 @@
           style={"group" in it ? columnStyle(it.group) : undefined}
           data-focus={reachable(it) ? it.key : undefined}
           tabindex={reachable(it) ? -1 : undefined}
-          role={reachable(it) ? "treeitem" : "none"}
+          role={it.type === "gap" ? "none" : "treeitem"}
+          aria-level={it.type === "gap" ? undefined : levelOf(it)}
           aria-selected={reachable(it) ? current.focus === it.key || selection.has(it.key) : undefined}
         >
           {#if it.type === "head" && view}
@@ -594,28 +609,18 @@
               {/if}
             </div>
           {:else if it.type === "annotationHead"}
-            <div class="ann-head" role="row" aria-label={t("view-annotation-columns")}>
+            <div class="ann-head" role="group" aria-label={t("view-annotation-columns")}>
               {#each [{ title: t("row-property"), key: PROPERTY_COLUMN, min: COLUMN_MIN }, { title: t("row-type"), key: TYPE_COLUMN, min: TYPE_MIN }] as column (column.key)}
-                <span class="ann-th" role="columnheader">{column.title}<span class="cgrip" role="separator" aria-orientation="vertical" aria-label={t("view-resize", { name: column.title })} title={t("view-resize-tip")}
-                  onpointerdown={(e) => dragColumn(e, (e.currentTarget.parentElement as HTMLElement).offsetWidth, column.min, (w) => (ws.columns[column.key] = w))}
-                  ondblclick={() => delete ws.columns[column.key]}></span></span>
+                <span class="ann-th">{column.title}{@render border(column.title, column.key, column.min)}</span>
               {/each}
-              <span role="columnheader">{t("row-value")}</span>
+              <span>{t("row-value")}</span>
             </div>
           {:else if it.type === "thead"}
             <TableRow table={it.group.id} head label={t("view-columns", { name: worded(it.group.title) })}>
               {#each TABLES[it.group.id] ?? [] as column, c (c)}
                 {@const key = columnKey(it.group.id, c)}
-                <span class="td th-cell" class:num={column.num} role="columnheader"
-                  >{#if column.title !== null}{worded(column.title)}<!-- The border at its right: drag to resize, double click resets. --><span
-                      class="cgrip"
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={t("view-resize", { name: column.title })}
-                      title={t("view-resize-tip")}
-                      onpointerdown={(e) => dragColumn(e, (e.currentTarget.parentElement as HTMLElement).offsetWidth, COLUMN_MIN, (w) => (ws.columns[key] = w))}
-                      ondblclick={() => delete ws.columns[key]}
-                    ></span>{/if}</span
+                <span class="td th-cell" class:num={column.num}
+                  >{#if column.title !== null}{worded(column.title)}{@render border(worded(column.title), key, COLUMN_MIN)}{/if}</span
                 >
               {/each}
             </TableRow>
@@ -728,20 +733,9 @@
 </div>
 
 <style>
-  /* The border at the right of a column of a table's header row: a line while the pointer is on
-     it, in the middle of the gap. */
+  /* The splitter of a column stands at its right. */
   .th-cell {
     position: relative;
-  }
-  .cgrip {
-    position: absolute;
-    top: -4px;
-    bottom: -4px;
-    right: calc(-3px - var(--gap, 10px) / 2);
-    width: 6px;
-    cursor: col-resize;
-    z-index: 1;
-    background: linear-gradient(var(--separator), var(--separator)) center / 1px 55% no-repeat;
   }
   .ann-head {
     display: grid;
@@ -752,10 +746,6 @@
     font-size: var(--size-badge);
   }
   .ann-th { position: relative; min-width: 0; }
-  .cgrip:hover,
-  .cgrip:global(.held) {
-    background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
-  }
   .editor {
     /* Where the text of title rows and rows starts: section, group and row alike. */
     --indent: 31px;

@@ -354,6 +354,7 @@ export interface Messages {
   "drop-tool-window": never;
   "drop-unreadable": never;
   "edit-in-character": "offset";
+  "editors": never;
   "edits-not-composed": never;
   "edits-out-of-order": "range";
   "edits-outside": "range";
@@ -1264,6 +1265,7 @@ export interface Messages {
   "rename-project-name": never;
   "rename-saved": "file";
   "reorder-format": "format";
+  "resize-area": "name";
   "resolved-catalog": never;
   "resolved-failed": never;
   "resolved-later": never;
@@ -1821,6 +1823,7 @@ export interface Messages {
   "tool-notifications": never;
   "tool-options": "name";
   "tool-project": never;
+  "tools-bottom": never;
   "tools-left": never;
   "tools-right": never;
   "touch-component": "axiom";

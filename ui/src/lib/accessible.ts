@@ -31,17 +31,8 @@ const BUTTON_RULES = {
 } as const;
 
 const LANGUAGE = /^tool-language-/;
-/** The scenes with the tools of a view: its tabs, its line of the IRI. */
-const VIEWS = /^(editor-window|project-window|property-characteristics)-/;
 
 export const KNOWN: readonly Known[] = [
-  { rule: "aria-required-children", element: ".tree[role=tree]", scenes: /^tool-(problems|language)-/, why: "a tree in a tree: the list inside says it is one too" },
-  { rule: "aria-required-children", element: ".viewport[role=tree]", scenes: /^tool-(problems|language)-(dark|light)/, why: "the groups are buttons, not items of the tree" },
-  { rule: "aria-required-children", element: ".viewport[role=tree]", scenes: /^project-window-/, why: "the heads of the columns are rows of a table that is none" },
-  { rule: "aria-required-parent", element: ".ann-head, .tr.th", scenes: /^project-window-/, why: "the same rows, in no table" },
-  { rule: "aria-required-children", element: ".kv[role=table], .lang[role=table]", scenes: /^project-window-/, why: "the tables of the metrics lack their rows" },
-  { rule: "aria-required-parent", element: ".lang > [role]", scenes: /^project-window-/, why: "the cells of the same tables" },
-  { rule: "aria-required-children", element: ".tstrip[role=tablist]", scenes: VIEWS, why: "the buttons that close and unpin a tab stand between the tabs" },
   { rule: "label-content-name-mismatch", element: "[data-tool-button]", scenes: /^project-window-/, why: "no mistake: the letter is a picture, which screen readers skip" },
   { rule: "target-size", element: ".ib.sm.keep, .chip.link, .pill.tag", scenes: /^project-window-/, counts: { "project-window": 4 }, why: "smaller than 24 px, close to others" },
   { rule: "target-size", element: ".tchev", scenes: /^(project|tool)-window-/, counts: { "project-window": 7, "tool-window-classes": 3, "tool-window-project": 3 }, why: "smaller than 24 px, beside the row, which opens it too" },

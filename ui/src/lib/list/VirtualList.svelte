@@ -9,6 +9,7 @@
 <script lang="ts" generics="T">
   import { onDestroy, onMount, tick, untrack, type Snippet } from "svelte";
   import { overlayScroll } from "../scroll/overlay";
+  import { holdFocus } from "./focus";
   import { HeightIndex, reindex } from "./heights";
 
   let {
@@ -27,13 +28,20 @@
     width = 0,
     overlay,
     keep = null,
+    active,
+    onkeydown,
     marks = [],
     onmark,
   }: {
     /** Marks along the scroll bar: where the problems are. */
     marks?: import("../scroll/overlay").RailMark[];
     onmark?: (key: string) => void;
-    /** The key of an item that stays in the DOM where it is, however far it is scrolled away: the user types in it. */
+    /** For a tree that has the focus itself, not its rows: the id of the element of the row the keys are at, `null` for
+     *  none. That row has to stay in the DOM (`keep`). */
+    active?: string | null;
+    onkeydown?: (event: KeyboardEvent) => void;
+    /** The key of an item that stays in the DOM where it is, however far it is scrolled away: the user types in it, or
+     *  it is what `active` names. */
     keep?: string | null;
     items: T[];
     key: (item: T) => string;
@@ -41,7 +49,7 @@
     item: Snippet<[T, number]>;
     overscan?: number;
     label: string;
-    /** `list` with list items, or `tree` whose items hold their own tree items. */
+    /** `list` with list items, or `tree` whose items hold their own tree items (`treeItem`). */
     role?: "list" | "tree";
     onscrolled?: (top: number) => void;
     /** Called with the time the height index took for a new item list (ms), for a measurement. */
@@ -405,7 +413,21 @@
   }
 </script>
 
-<div class="viewport" class:wide={width > 0} bind:this={viewport} use:overlayScroll={{ marks, onmark }} {onscroll} {role} aria-label={label}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (a tree with the focus) -->
+<div
+  class="viewport"
+  class:wide={width > 0}
+  class:held={active !== undefined}
+  bind:this={viewport}
+  use:overlayScroll={{ marks, onmark }}
+  use:holdFocus={active !== undefined}
+  {onscroll}
+  {onkeydown}
+  {role}
+  aria-label={label}
+  tabindex={active === undefined ? undefined : 0}
+  aria-activedescendant={active ?? undefined}
+>
   <div class="pad" style:height="{pad}px"></div>
   <div class="spacer" style:height="{total}px" style:min-width={width > 0 ? `${width}px` : undefined}>
     <div class="window" style:transform="translateY({top}px)">
@@ -441,6 +463,10 @@
     overflow-x: hidden;
     position: relative;
     overflow-anchor: none;
+  }
+  /* The row the keys are at shows the focus. */
+  .viewport.held {
+    outline: none;
   }
   .viewport.wide {
     overflow-x: auto;

@@ -9,6 +9,7 @@
   import { call, messageOf } from "../api/core";
   import { KeyedRequests, Requests } from "../async/requests";
   import { icons } from "../icons";
+  import { placesOf, rowId, treeItem } from "../list/treeitem";
   import VirtualList from "../list/VirtualList.svelte";
   import type { MenuEntry } from "../shell/menu";
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
@@ -26,7 +27,6 @@
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { TREE_ROW } from "../view/skeleton";
   import { treeKey } from "./treekeys";
-  import { holdFocus } from "./focus";
   import type { ToolLayout } from "./layout.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
@@ -39,15 +39,15 @@
 
   type Row =
     | { type: "group"; key: string; group: LanguageGroup; open: boolean }
-    | { type: "item"; key: string; group: LanguageGroup; index: number; item: LanguageItem; stale: boolean; place: string }
+    | { type: "item"; key: string; group: LanguageGroup; index: number; item: LanguageItem; stale: boolean; name: string }
     | { type: "pending"; key: string; group: LanguageGroup; index: number };
 
   let details = $state.raw<LanguageDetails | null>(null);
   let failed = $state.raw<MessageText | null>(null);
-  /** The pages loaded, by group and page number, with the question and the revision they answer, and the place of each
-   *  item (`placesOf`). A page of another question is no answer to this one and does not show; one of an older revision
+  /** The pages loaded, by group and page number, with the question and the revision they answer, and the name of each
+   *  item (`namesOf`). A page of another question is no answer to this one and does not show; one of an older revision
    *  shows until the new one comes. */
-  let pages = $state.raw(new Map<string, { query: string; revision: number; items: LanguageItem[]; places: string[] }>());
+  let pages = $state.raw(new Map<string, { query: string; revision: number; items: LanguageItem[]; names: string[] }>());
   /** The question the details shown answer. */
   let shownQuery = $state("");
   /** The document, side and filter of the details shown: their pages are asked with these, also while a new
@@ -185,16 +185,27 @@
   });
   const profileGroup = $derived(shownTab === NAME ? null : (details?.groups.find((g) => tabOf(g.key) === shownTab) ?? null));
 
+  const pendingKey = (group: string, index: number) => `p:${group}:${index}`;
   const rows = $derived.by((): Row[] => {
     const out: Row[] = [];
     const items = (group: LanguageGroup, id: string) => {
+      const known = new Set<string>();
       for (let index = 0; index < group.count; index++) {
         const page = pages.get(`${id}:${Math.floor(index / PAGE)}`);
         const answers = page !== undefined && page.query === shownQuery ? page : undefined;
         const item = answers?.items[index % PAGE];
-        const place = answers?.places[index % PAGE] ?? "";
+        const name = answers?.names[index % PAGE] ?? "";
         const stale = answers !== undefined && details !== null && answers.revision < details.revision;
-        out.push(item ? { type: "item", key: `i:${id}:${index}`, group, index, item, stale, place } : { type: "pending", key: `p:${id}:${index}`, group, index });
+        if (!item) {
+          out.push({ type: "pending", key: pendingKey(id, index), group, index });
+          continue;
+        }
+        // Named after the entry, not its place: the selection stays on it as others come and go. The same name can be
+        // in two pages, as each names its own.
+        const own = `i:${id}:${name}`;
+        const key = known.has(own) ? `${own}@${Math.floor(index / PAGE)}` : own;
+        known.add(key);
+        out.push({ type: "item", key, group, index, item, stale, name });
       }
     };
     if (profileGroup) {
@@ -209,6 +220,14 @@
       if (open) items(group, id);
     }
     return out;
+  });
+
+  // A row selected while it was loading: once its entry is there, that is the selected row.
+  $effect(() => {
+    const at = selected;
+    if (at === null || !at.startsWith("p:")) return;
+    const row = rows.find((r) => r.type === "item" && pendingKey(keyOf(r.group.key), r.index) === at);
+    if (row) selected = row.key;
   });
 
   let sight = { start: 0, end: 30 };
@@ -253,7 +272,7 @@
         return null;
       }
       const next = new Map(pages);
-      next.set(pageId, { query, revision: answer.revision, items: answer.items, places: placesOf(answer.items) });
+      next.set(pageId, { query, revision: answer.revision, items: answer.items, names: namesOf(answer.items) });
       pages = next;
       return answer.items;
     } catch (err) {
@@ -262,21 +281,20 @@
     }
   }
 
-  /** Where each of `items` is, with how many before it in its page are at the same place: the same item in another
-   *  revision is the one at the same place in the same page of its group; one that moved to another page counts as
-   *  gone. */
-  function placesOf(items: LanguageItem[]): string[] {
+  /** What each of `items` is named by in every revision: its axiom (its place without one, as a line moves with every
+   *  change above it) and its kind, with how many before it in its page have the same. */
+  function namesOf(items: LanguageItem[]): string[] {
     const seen = new Map<string, number>();
     return items.map((item) => {
-      const place = JSON.stringify([item.location ?? item.row?.id ?? null, item.category]);
-      const n = seen.get(place) ?? 0;
-      seen.set(place, n + 1);
-      return `${place}#${n}`;
+      const name = JSON.stringify([item.location?.axiom ?? item.row?.id ?? item.location, item.category]);
+      const n = seen.get(name) ?? 0;
+      seen.set(name, n + 1);
+      return `${name}#${n}`;
     });
   }
 
-  /** The item of `row` as it is now: the row's own if its page is current, else the one at the same place in its page
-   *  asked anew once it is computed, or `null` with a message if it is gone. Nothing for a row of another question
+  /** The item of `row` as it is now: the row's own if its page is current, else the one of the same name in its page
+   *  asked anew once it is computed, or `null` with a message if it is gone from there. Nothing for a row of another question
    *  than the one asked now. */
   async function current(row: Extract<Row, { type: "item" }>): Promise<LanguageItem | null> {
     const asked = shownQuery;
@@ -291,7 +309,7 @@
         items = await loadPage(row.group, page, true);
       }
       if (items === null || question !== asked) return null;
-      const at = placesOf(items).indexOf(row.place);
+      const at = namesOf(items).indexOf(row.name);
       if (at >= 0) return items[at];
       ws.notify({ kind: "info", text: msg("language-item-gone") });
     } catch (err) {
@@ -328,11 +346,22 @@
   const keyRows = $derived(
     rows.map((r) => ({
       key: r.key,
-      parent: r.type === "group" ? null : `g:${keyOf(r.group.key)}`,
+      parent: r.type === "group" || profileGroup !== null ? null : `g:${keyOf(r.group.key)}`,
       open: r.type === "group" && r.open,
       expandable: r.type === "group" && r.group.count > 0,
     })),
   );
+
+  const uid = $props.id();
+  const places = $derived(placesOf(keyRows));
+  /** What the tree says of the row `r`; the entries of a profile stand at the top. */
+  const told = (r: Row) =>
+    treeItem(uid, r.key, {
+      level: r.type === "group" || profileGroup !== null ? 1 : 2,
+      place: places.get(r.key),
+      selected: selected === r.key,
+      open: r.type === "group" && r.group.count > 0 ? r.open : undefined,
+    });
 
   function onkeydown(event: KeyboardEvent) {
     const intent = treeKey(event, keyRows, rows.findIndex((r) => r.key === selected));
@@ -401,8 +430,6 @@
   const narrowed = $derived(details?.filtered === true);
   const targetText = $derived(targetsText(details?.targets ?? []));
 
-  /** The list, which takes the focus of the window; while there is none, its chosen tab does. */
-  let listRoot: HTMLElement | undefined = $state();
   let strip: HTMLElement | undefined = $state();
 </script>
 
@@ -412,7 +439,7 @@
   {layout}
   menuTop={scopeEntries}
   filterable
-  focus={() => listRoot ?? strip?.querySelector<HTMLElement>('[aria-selected="true"]')}
+  focus={() => list?.element() ?? strip?.querySelector<HTMLElement>('[aria-selected="true"]')}
   found={search === "" || !details ? "" : t("language-found", { count: counted })}
   onfilter={(text) => {
     if (searchTimer !== null) clearTimeout(searchTimer);
@@ -530,18 +557,28 @@
       {:else if rows.length === 0}
         <div class="empty">{search !== "" ? t("language-nothing") : narrowed ? t("language-nothing-filtered") : t("language-no-axioms")}</div>
       {:else}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-        <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label={t("language-window")} use:holdFocus {onkeydown} class:pending={details.pending || shownQuery !== question}>
-          <VirtualList bind:this={list} items={rows} key={(r) => r.key} estimate={() => TREE_ROW} label={t("language-window")} role="tree" onrange={(a, b) => fill(a, b)}>
+        <div class="tree" class:pending={details.pending || shownQuery !== question}>
+          <VirtualList
+            bind:this={list}
+            items={rows}
+            key={(r) => r.key}
+            estimate={() => TREE_ROW}
+            label={t("language-window")}
+            role="tree"
+            active={rows.some((r) => r.key === selected) ? rowId(uid, selected ?? "") : null}
+            keep={selected}
+            {onkeydown}
+            onrange={(a, b) => fill(a, b)}
+          >
             {#snippet item(r)}
               {#if r.type === "group"}
                 {@const letter = r.group.key.type === "Construct" ? r.group.key.letter : ""}
                 <button
                   type="button"
+                  tabindex="-1"
                   class="grp"
                   class:sel={selected === r.key}
-                  data-key={r.key}
-                  aria-expanded={r.open}
+                  {...told(r)}
                   disabled={r.group.count === 0}
                   onclick={() => {
                     selected = r.key;
@@ -560,13 +597,11 @@
                   class="it"
                   class:flat={profileGroup !== null}
                   class:sel={selected === r.key}
-                  role="treeitem"
-                  aria-selected={selected === r.key}
-                  data-key={r.key}
+                  {...told(r)}
                   onclick={() => (selected = r.key)}
                   ondblclick={() => void openRow(r)}
                 >
-                  <!-- One line as in the Problems window: what it is, where, and its kind small and grey at the end. -->
+                  <!-- As in the Problems window: what it is, where, and its kind small and grey at the end. -->
                   {#if r.item.message}
                     <span class="msg"><Message text={r.item.message} /></span>
                     {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} /></span>{/if}
@@ -576,7 +611,7 @@
                   {#if r.item.category}<span class="rule">{worded(r.item.category)}</span>{/if}
                 </div>
               {:else}
-                <div class="it" class:flat={profileGroup !== null} aria-busy="true"><span class="bone"></span></div>
+                <div class="it" class:flat={profileGroup !== null} class:sel={selected === r.key} {...told(r)} aria-busy="true"><span class="bone"></span></div>
               {/if}
             {/snippet}
           </VirtualList>
@@ -693,7 +728,6 @@
   .tree {
     flex: 1;
     min-height: 0;
-    outline: none;
   }
   .tree.pending {
     cursor: progress;
@@ -774,16 +808,24 @@
   .it.flat {
     padding-left: 12px;
   }
+  /* As in the Problems window: it breaks between its words, an axiom stays on one line. */
   .msg {
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     color: var(--text);
     /* The underline of a reference under Ctrl/Cmd must not be cut off. */
     padding-bottom: 4px;
     margin-bottom: -4px;
+  }
+  .msg.ax {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .msg:not(.ax) :global(:is(.ref, code)) {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: baseline;
   }
   .where {
     flex: 0 1 auto;

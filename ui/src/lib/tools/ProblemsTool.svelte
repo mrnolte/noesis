@@ -19,6 +19,7 @@
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
   import { severityName } from "../problems/severity";
+  import { placesOf, rowId, treeItem } from "../list/treeitem";
   import VirtualList from "../list/VirtualList.svelte";
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
@@ -30,7 +31,6 @@
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import type { MenuEntry } from "../shell/menu";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
-  import { holdFocus } from "./focus";
   import type { ToolLayout } from "./layout.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
@@ -413,6 +413,17 @@
       })),
   );
 
+  const uid = $props.id();
+  const places = $derived(placesOf(keyRows));
+  /** What the tree says of the row `r`. */
+  const told = (r: Exclude<Row, { type: "also" }>) =>
+    treeItem(uid, r.key, {
+      level: r.type === "group" ? 1 : 2,
+      place: places.get(r.key),
+      selected: selected === r.key,
+      open: r.type === "group" && r.total > 0 ? r.open : undefined,
+    });
+
   function open(d: Diagnostic) {
     openLocation(ws, d.locations[0], d);
   }
@@ -437,7 +448,10 @@
   }
 
   /** The element of the row `key`. */
-  const rowElement = (key: string) => listRoot?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? null;
+  const rowElement = (key: string) => document.getElementById(rowId(uid, key));
+
+  /** The row `row` comes into sight, for a menu that opens at it. */
+  const show = (row: Row) => list?.scrollToIndex(rows.indexOf(row));
 
   /** The selected problem's row, if a problem is selected. */
   const selectedRow = () => problemRows.find((r) => r.key === selected) ?? null;
@@ -448,6 +462,7 @@
     enabled: () => (selectedRow() ? true : NO_PROBLEM_SELECTED),
     show: () => {
       const row = selectedRow();
+      if (row) show(row);
       const element = row && rowElement(row.key);
       if (row && element) void menuFor(row, null, element);
     },
@@ -459,6 +474,7 @@
       void current(row).then((d) => {
         if (!d || !ticket.current) return;
         void applyFirstFixOf(ws, [d], () => {
+          show(row);
           const anchor = rowElement(row.key);
           if (anchor) menu = { entries: problemMenu(ws, [d]), ...menuAt(null, anchor), label: t("problems-problem") };
         });
@@ -474,7 +490,10 @@
     if (intent.type === "select") {
       selected = target.key;
       list?.scrollToIndex(rows.indexOf(target));
-    } else if ((intent.type === "expand" || intent.type === "collapse" || intent.type === "activate") && target.type === "group") toggle(target.group);
+      return;
+    }
+    if (intent.type === "menu") show(target);
+    if ((intent.type === "expand" || intent.type === "collapse" || intent.type === "activate") && target.type === "group") toggle(target.group);
     else if (intent.type === "activate" && target.type === "problem") void openRow(target);
     else if (intent.type === "menu" && target.type === "problem") void menuFor(target, null, rowElement(target.key) ?? (event.currentTarget as HTMLElement));
   }
@@ -484,8 +503,6 @@
   /** The severities in the counts of a group. */
   const COUNT_OF: Record<Severity, keyof SeverityCounts> = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" };
 
-  /** The list, which takes the focus of the window. */
-  let listRoot: HTMLElement | undefined = $state();
 </script>
 
 <ToolWindow
@@ -494,7 +511,7 @@
   title={t("menu-problems")}
   {layout}
   filterable
-  focus={() => listRoot}
+  focus={() => list?.element()}
   found={search === "" ? "" : t("found-count", { count })}
   onfilter={onsearch}
   count={count > 0 ? count : null} menuTop={[...scopeEntries, { kind: "separator" }, { kind: "heading", label: t("problems-severities") }, ...filterEntries]} {filtered}>
@@ -542,8 +559,7 @@
       {#if ws.problemsUi.foreground && foreground.length === 0}{t("problems-no-tabs")}{:else if busy}{t("problems-check-rules")}{:else if search !== ""}{t("problems-none-found")}{:else if ws.problemsUi.foreground}{t("problems-none-foreground")}{:else}{t("problems-none")}{/if}
     </div>
   {:else}
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-    <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label={t("menu-problems")} use:holdFocus {onkeydown}>
+    <div class="tree">
       <VirtualList
         bind:this={list}
         items={rows}
@@ -551,16 +567,19 @@
         estimate={() => TREE_ROW}
         label={t("menu-problems")}
         role="tree"
+        active={keyRows.some((r) => r.key === selected) ? rowId(uid, selected ?? "") : null}
+        keep={selected}
+        {onkeydown}
         onrange={(a, b) => fill(a, b)}
       >
         {#snippet item(r)}
           {#if r.type === "group"}
             <button
               type="button"
+              tabindex="-1"
               class="grp"
               class:sel={selected === r.key}
-              data-key={r.key}
-              aria-expanded={r.open}
+              {...told(r)}
               onclick={() => {
                 selected = r.key;
                 toggle(r.group);
@@ -583,9 +602,7 @@
             <div
               class="pr"
               class:sel={selected === r.key}
-              role="treeitem"
-              aria-selected={selected === r.key}
-              data-key={r.key}
+              {...told(r)}
               onclick={() => (selected = r.key)}
               ondblclick={() => void openRow(r)}
               oncontextmenu={(e) => {
@@ -606,7 +623,7 @@
           {:else if r.type === "also"}
             <div class="also"><Message text={alsoAt(r.at, r.d.locations[0])} /></div>
           {:else}
-            <div class="pr" aria-busy="true"><span class="bone"></span></div>
+            <div class="pr" class:sel={selected === r.key} {...told(r)} aria-busy="true"><span class="bone"></span></div>
           {/if}
         {/snippet}
       </VirtualList>
@@ -650,7 +667,6 @@
     inset: 0;
     display: flex;
     flex-direction: column;
-    outline: none;
   }
   .tree :global(.viewport) {
     flex: 1;
@@ -735,7 +751,7 @@
   .c.WeakWarning {
     color: var(--squiggle-weak);
   }
-  /* The underline of a reference under Ctrl/Cmd must not be cut off by the one-line field. */
+  /* The underline of a reference under Ctrl/Cmd must not be cut off. */
   .msg {
     padding-bottom: 4px;
     margin-bottom: -4px;
@@ -776,12 +792,16 @@
   .s-Info {
     color: var(--text-muted);
   }
+  /* It breaks between its words; a name only where it is too long for a line of its own. */
   .msg {
     min-width: 0;
     flex: 1;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .msg :global(:is(.ref, code)) {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: baseline;
   }
   .where {
     flex: none;

@@ -26,30 +26,40 @@
   const mode = $derived(ctx.ws.wideTables);
   const offset = $derived(mode === "Scroll" ? ctx.tables.of(table) : 0);
 
-  /** Shift+wheel and sideways swipes scroll the table under the pointer, not the list. */
-  function wheel(node: HTMLElement) {
+  /** Shift+wheel and sideways swipes scroll the table under the pointer, not the list; so does the focus. */
+  function sidewaysBy(node: HTMLElement) {
     const on = (event: WheelEvent) => {
       if (ctx.ws.wideTables !== "Scroll") return;
       const dx = sideways(wheelPixels(event, node, event.shiftKey), event.shiftKey);
       if (dx === 0) return;
       if (ctx.tables.by(table, dx) || event.shiftKey) event.preventDefault();
     };
+    // The splitter of a column out of sight got the focus.
+    const reveal = (event: FocusEvent) => {
+      const target = event.target as Element;
+      if (ctx.ws.wideTables !== "Scroll" || target.getAttribute("role") !== "separator") return;
+      const [box, at] = [node.getBoundingClientRect(), target.getBoundingClientRect()];
+      const dx = at.right > box.right ? at.right - box.right : at.left < box.left ? at.left - box.left : 0;
+      if (dx !== 0) ctx.tables.by(table, dx);
+    };
     node.addEventListener("wheel", on, { passive: false });
+    node.addEventListener("focusin", reveal);
     return {
       destroy() {
         node.removeEventListener("wheel", on);
+        node.removeEventListener("focusin", reveal);
       },
     };
   }
 </script>
 
-<div class="tclip" use:wheel>
+<div class="tclip" use:sidewaysBy>
   <div
     class="tr {cls}"
     class:th={head}
     class:wrap={mode === "Wrap"}
     data-table={table}
-    role={head ? "row" : "group"}
+    role="group"
     aria-label={label}
     style:grid-template-columns={gridColumns(table, mode, ctx.ws.columns)}
     style:min-width={mode === "Wrap" ? undefined : `${minWidth(table, ctx.ws.columns)}px`}
@@ -62,9 +72,11 @@
 </div>
 
 <style>
-  /* Cuts the row off at the view's edge; it moves sideways inside. */
+  /* Cuts the row off at the view's edge; it moves sideways inside, and only as the whole table does: the browser scrolls
+     what is hidden to the focus, not what is clipped. */
   .tclip {
     overflow: hidden;
+    overflow: clip;
   }
   .tr {
     display: grid;

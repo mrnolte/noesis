@@ -158,57 +158,96 @@ test("references_and_paths_of_a_view_are_reached_with_tab", async () => {
 });
 
 test("the_columns_of_a_table_change_their_width_with_the_keyboard", async () => {
-  await knownGap("Tab does not reach the edge of a column", async () => {
-    await inProjectWindow(async () => {
-      await tabTo(labelled("Tab Actions"), (element) => element.matches('.editor [role="separator"]'), "the edge of a column");
-    });
+  await inProjectWindow(async () => {
+    await tabTo(labelled("Tab Actions"), (element) => element.matches('.editor [role="separator"]'), "the edge of a column");
+    const splitter = focused();
+    await resizes(() => splitter.parentElement!.offsetWidth, "ArrowRight", "ArrowLeft");
+    expect(focused()).toBe(splitter);
   });
 });
 
+/** The keys on the splitter with the focus: it says its new size, `size` the one of what it changes, and Enter gives the
+ *  first one back. */
+async function resizes(size: () => number, bigger: string, smaller: string) {
+  const said = () => Number(focused().getAttribute("aria-valuenow"));
+  const [before, now] = [size(), said()];
+  await press(`{${bigger}}{${bigger}}`);
+  expect(size()).toBeGreaterThan(before);
+  expect(said()).toBeGreaterThan(now);
+  await press(`{${smaller}}{${smaller}}{${smaller}}`);
+  expect(size()).toBeLessThan(before);
+  await press("{Enter}");
+  expect(size()).toBeCloseTo(before, 0);
+  expect(said()).toBe(now);
+}
+
 /** The dividers of the window, which change the sizes beside them. */
-const dividers = (within: string) => [...document.querySelectorAll<HTMLElement>(`${within} .div[title="${t("drag-to-resize")}"]`)];
+const dividers = (within: string) => [...document.querySelectorAll<HTMLElement>(`${within} [role="separator"][title="${t("drag-to-resize")}"]`)];
 
 test("the_tool_windows_change_their_size_with_the_keyboard", async () => {
-  await knownGap("Tab does not reach a divider beside a tool window", async () => {
-    await inProjectWindow(async () => {
-      const found = dividers("body");
-      expect(found.length, "dividers").toBeGreaterThan(0);
-      await tabTo(labelled("Main Menu"), (element) => found.includes(element), "a divider beside a tool window");
-    });
+  await inProjectWindow(async () => {
+    const found = dividers("body");
+    expect(found.length, "dividers").toBeGreaterThan(0);
+    await tabTo(labelled("Main Menu"), (element) => found.includes(element), "a divider beside a tool window");
+    // The first is the one between the two tool windows at the left.
+    const above = focused().previousElementSibling as HTMLElement;
+    await resizes(() => above.offsetHeight, "ArrowDown", "ArrowUp");
   });
 });
 
 test("editors_side_by_side_change_their_size_with_the_keyboard", async () => {
-  await knownGap("Tab does not reach the divider of the editors", async () => {
-    await inProjectWindow(async () => {
-      // Not with the pointer, which would stay there for the scenes after this one.
-      labelled("Tab Actions").click();
-      await settled();
-      document.querySelector<HTMLElement>('[data-action="tab.splitRight"]')!.click();
-      await until(() => document.querySelectorAll('[role="tablist"]').length > 1, "two groups");
-      await settled();
-      const found = dividers(".split");
-      expect(found.length, "dividers").toBe(1);
-      await tabTo(labelled("Main Menu"), (element) => found.includes(element), "the divider of the editors");
-    });
+  await inProjectWindow(async () => {
+    // Not with the pointer, which would stay there for the scenes after this one.
+    labelled("Tab Actions").click();
+    await settled();
+    document.querySelector<HTMLElement>('[data-action="tab.splitRight"]')!.click();
+    await until(() => document.querySelectorAll('[role="tablist"]').length > 1, "two groups");
+    await settled();
+    const found = dividers(".split");
+    expect(found.length, "dividers").toBe(1);
+    await tabTo(labelled("Main Menu"), (element) => found.includes(element), "the divider of the editors");
+    const first = focused().previousElementSibling as HTMLElement;
+    await resizes(() => first.offsetWidth, "ArrowRight", "ArrowLeft");
   });
 });
 
 for (const tree of ["Entities", "Project"]) {
   test(`the_chosen_row_of_a_tree_is_told_to_screen_readers: ${tree}`, async () => {
-    await knownGap("the tree has the focus and names no row", async () => {
-      await inProjectWindow(async () => {
-        const element = document.querySelector<HTMLElement>(`[role="tree"][aria-label="${tree}"]`)!;
-        element.focus();
-        await press("{ArrowDown}{ArrowDown}");
-        const chosen = element.querySelector('[aria-selected="true"]');
-        expect(chosen).not.toBeNull();
-        const told = focused() === chosen || (chosen!.id !== "" && focused().getAttribute("aria-activedescendant") === chosen!.id);
-        expect(told, "the tree has the focus and names no row").toBe(true);
-      });
+    await inProjectWindow(async () => {
+      const element = document.querySelector<HTMLElement>(`[role="tree"][aria-label="${tree}"]`)!;
+      element.focus();
+      await press("{ArrowDown}{ArrowDown}");
+      const chosen = element.querySelector('[aria-selected="true"]');
+      expect(chosen).not.toBeNull();
+      const told = focused() === chosen || (chosen!.id !== "" && focused().getAttribute("aria-activedescendant") === chosen!.id);
+      expect(told, "the tree has the focus and names no row").toBe(true);
     });
   });
 }
+
+test("a_tree_names_its_chosen_row_also_when_it_is_scrolled_away", async () => {
+  await inProjectWindow(async () => {
+    const element = document.querySelector<HTMLElement>('[role="tree"][aria-label="Entities"]')!;
+    element.focus();
+    await press("{ArrowDown}");
+    const id = element.getAttribute("aria-activedescendant");
+    element.querySelector<HTMLElement>(".space")!.style.height = "5000px";
+    element.scrollTop = 3000;
+    await settled();
+    expect(element.getAttribute("aria-activedescendant")).toBe(id);
+    expect(document.getElementById(id!)?.getAttribute("aria-selected")).toBe("true");
+    element.scrollTop = 0;
+  });
+});
+
+test("the_rows_of_a_view_say_how_deep_they_stand", async () => {
+  await inProjectWindow(async () => {
+    const level = (selector: string) => document.querySelector(`.editor .cell:has(${selector})`)?.getAttribute("aria-level");
+    expect(level(".sec-h")).toBe("1");
+    expect(level(".grp-h")).toBe("2");
+    expect([...document.querySelectorAll('.editor [role="treeitem"]')].filter((row) => !row.hasAttribute("aria-level"))).toEqual([]);
+  });
+});
 
 test("a_button_that_opens_a_menu_says_so", async () => {
   await inProjectWindow(async () => {

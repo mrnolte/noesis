@@ -104,9 +104,12 @@ export const MIN_SIDE = 160;
 const MIN_BOTTOM = 100;
 const MIN_SPLIT = 0.15;
 
+/** Whether `which` is a share of an area, not a size in px. */
+export const isShare = (which: keyof Sizes) => which.endsWith("Split");
+
 /** The sizes a divider sets `which` to: px for an area, a share for a split. */
-function limits(which: keyof Sizes): { min: number; max: number } {
-  if (which.endsWith("Split")) return { min: MIN_SPLIT, max: 1 - MIN_SPLIT };
+export function limits(which: keyof Sizes): { min: number; max: number } {
+  if (isShare(which)) return { min: MIN_SPLIT, max: 1 - MIN_SPLIT };
   return { min: which === "bottom" ? MIN_BOTTOM : MIN_SIDE, max: Number.POSITIVE_INFINITY };
 }
 
