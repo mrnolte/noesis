@@ -256,7 +256,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("ImportedFrom.title", "the title in the ontology"),
     ("OpenDialogWords.title", "words of the window"),
     ("ProblemGroup.title", "a path"),
-    ("SkippedEntry.detail", "the words of the system"),
     ("UiError.message", "for the log"),
     ("UiError.source", "for the log"),
     ("ValueCell.type_label", "a language tag or a datatype"),
