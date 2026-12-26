@@ -181,6 +181,7 @@
         type="button"
         class="mi"
         role={entry.checked !== undefined ? "menuitemradio" : "menuitem"}
+        aria-keyshortcuts={entry.remove ? "Delete" : undefined}
         aria-checked={entry.checked !== undefined ? entry.checked !== "" : undefined}
         aria-disabled={entry.disabled ? "true" : undefined}
         title={entry.title}

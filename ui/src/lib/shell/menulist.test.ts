@@ -32,6 +32,18 @@ describe("menu entries with ×", () => {
   });
 });
 
+describe("an entry that can be removed", () => {
+  it("tells_its_key", () => {
+    const entries: MenuEntry[] = [
+      { kind: "item", label: "acme-mfg", remove: { title: "Remove from Recent Projects", run: () => {} }, run: () => {} },
+      { kind: "item", label: "Open…", run: () => {} },
+    ];
+    mountTest(MenuList, { target: document.body, props: { entries, left: 0, top: 0, label: "Projects", onclose: () => {} } });
+    flushSync();
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((entry) => entry.getAttribute("aria-keyshortcuts"))).toEqual(["Delete", null]);
+  });
+});
+
 describe("a menu opened with the pointer", () => {
   it("arrows_reach_its_entries_only", async () => {
     const forget = vi.fn();

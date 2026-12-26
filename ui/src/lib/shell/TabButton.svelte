@@ -50,6 +50,7 @@
     class="tbtn"
     role="tab"
     aria-selected={active}
+    aria-keyshortcuts="Delete"
     tabindex={active ? 0 : -1}
     title={tip}
     onclick={onactivate}
