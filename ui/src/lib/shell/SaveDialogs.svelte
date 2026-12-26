@@ -196,7 +196,7 @@
   .lost {
     max-height: 200px;
     overflow: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior: none;
     margin: 0 0 10px;
     padding-left: 18px;
     font-family: var(--font-mono);
