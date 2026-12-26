@@ -190,3 +190,7 @@ jobs:
           tool: just
       - run: pnpm -C site install --frozen-lockfile
       - run: just site-check
+      - name: Browser
+        run: pnpm -C ui install --frozen-lockfile && pnpm -C ui exec playwright install --with-deps chromium
+      - name: Accessibility
+        run: just site-accessibility

@@ -59,7 +59,6 @@ async function unseen(): Promise<string[]> {
     await settled();
     const plain = await picture();
     element.focus();
-if (kindOf(element).includes("on.keep")) { console.log("@@PF" + focused); console.log("@@PP" + plain); console.log("@@BOX", JSON.stringify(box)); }
     if (differing(await pixels(focused), await pixels(plain), box) < 8) out.push(kindOf(element));
   }
   expect(kinds.size, "kinds of controls").toBeGreaterThan(3);
@@ -155,5 +154,23 @@ test("the_buttons_of_the_iri_line_are_not_covered", async () => {
       });
       expect(covered.map((button) => button.getAttribute("aria-label")), "covered").toEqual([]);
     });
+  });
+});
+
+test("the_iri_of_a_narrow_view_has_room", async () => {
+  const [width, height] = [window.innerWidth, window.innerHeight];
+  await editorWindow(LOOKS[0])(async () => {
+    try {
+      // About the width of one of two groups side by side, between open tool windows.
+      await page.viewport(360, height);
+      await settled();
+      await knownGap("lines: expected 4 to be less than or equal to 2", () => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector(".iri .ref")!);
+        expect(range.getClientRects().length, "lines").toBeLessThanOrEqual(2);
+      });
+    } finally {
+      await page.viewport(width, height);
+    }
   });
 });

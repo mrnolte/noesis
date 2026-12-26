@@ -95,6 +95,12 @@ site-check:
     pnpm -C site build
     node ci/site-links.mjs site/dist https://mrnolte.github.io/noesis/
 
+# Check every page of the website for accessibility, light and dark, in the browser of the component scenes. Not part of
+# `check`: it takes about a minute.
+site-accessibility: site-build
+    pnpm -C ui install
+    node ui/scripts/site-accessibility.mjs site/dist https://mrnolte.github.io/noesis/
+
 # Write the pages of the website that show what the app has: its settings, its rules and its shortcuts. Tests fail until
 # they are current.
 site-pages:
