@@ -2,7 +2,7 @@
 <script lang="ts">
   import { commands } from "../api/bindings";
   import { call } from "../api/core";
-  import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
+  import ContextMenu, { menuOf, type OpenMenu } from "../shell/ContextMenu.svelte";
   import { tab } from "../view/context";
   import Lock from "./icons/Lock.svelte";
   import { t } from "../i18n/i18n.svelte";
@@ -26,7 +26,7 @@
           run: () => void call(commands.makeLocalCopy(doc)).catch((err) => ctx.ws.report(err)),
         },
       ],
-      ...menuAt({ x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement),
+      ...menuOf(event),
       label: t("lock-ontology"),
     };
   }

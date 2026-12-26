@@ -720,6 +720,15 @@ button {
   white-space: nowrap;
 }
 
+/* Said, not shown. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
 .menu-pop {
   position: fixed;
   z-index: var(--z-menu);
@@ -729,6 +738,7 @@ button {
   border-radius: var(--radius-popup);
   box-shadow: var(--shadow-menu);
   padding: 4px;
+  outline: none;
 }
 .mi {
   display: flex;

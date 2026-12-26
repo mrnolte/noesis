@@ -129,14 +129,23 @@ test("the_menu_of_a_tab_opened_with_a_key_takes_the_focus", async () => {
 });
 
 test("tab_stays_in_an_open_menu_or_closes_it", async () => {
-  await knownGap("an open menu without the focus", async () => {
-    await inProjectWindow(async () => {
-      labelled("Main Menu").focus();
-      await press("{Enter}");
-      for (let steps = 0; steps < 12; steps++) await userEvent.keyboard("{Tab}");
-      await settled();
+  await inProjectWindow(async () => {
+    labelled("Main Menu").focus();
+    await press("{Enter}");
+    for (let steps = 0; steps < 12; steps++) {
+      await press("{Tab}");
       expect(menu() === null || menu()!.contains(focused()), "an open menu without the focus").toBe(true);
-    });
+    }
+    // Opened with the pointer, the focus is still on the button; a list of its own is a menu too.
+    for (const button of [labelled("Main Menu"), document.querySelector<HTMLElement>(".curo")!]) {
+      button.focus();
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      await settled();
+      expect(document.querySelector('[role="menu"]')).not.toBeNull();
+      await press("{Tab}");
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(focused()).toBe(button);
+    }
   });
 });
 
@@ -202,14 +211,12 @@ for (const tree of ["Entities", "Project"]) {
 }
 
 test("a_button_that_opens_a_menu_says_so", async () => {
-  await knownGap("without aria-haspopup: expected [ 'Main Menu', 'Switch Project', …(3) ]", async () => {
-    await inProjectWindow(async () => {
-      const silent: string[] = [];
-      for (const button of document.querySelectorAll<HTMLElement>("[data-menu-button], .wid, .curo, [aria-label='Tab Actions']")) {
-        if (button.getAttribute("aria-haspopup") !== "menu") silent.push(button.getAttribute("aria-label") ?? button.title);
-      }
-      expect(silent, "without aria-haspopup").toEqual([]);
-    });
+  await inProjectWindow(async () => {
+    const silent: string[] = [];
+    for (const button of document.querySelectorAll<HTMLElement>("[data-menu-button], .wid, .curo, [aria-label='Tab Actions']")) {
+      if (button.getAttribute("aria-haspopup") !== "menu") silent.push(button.getAttribute("aria-label") ?? button.title);
+    }
+    expect(silent, "without aria-haspopup").toEqual([]);
   });
 });
 
@@ -227,7 +234,7 @@ test("a_button_of_a_view_that_opens_a_menu_says_so", async () => {
     await settled();
     expect(menu()?.getAttribute("aria-label")).toBe(t("view-declare-in"));
     await press("{Escape}");
-    await knownGap("told: Declare", () => expect(button.getAttribute("aria-haspopup"), "told: Declare").toBe("menu"));
+    expect(button.getAttribute("aria-haspopup"), "told: Declare").toBe("menu");
   });
 });
 
@@ -297,8 +304,8 @@ test("a_menu_opened_with_a_key_stands_at_its_button_and_has_the_focus", async ()
     const button = declareButton();
     await press(" ");
     const [at, of] = [menu()!.getBoundingClientRect(), button.getBoundingClientRect()];
-    await knownGap("beside the button", () => expect(Math.abs(at.left - of.left) < 40 && Math.abs(at.top - of.bottom) < 40, "beside the button").toBe(true));
-    await knownGap("the focus is in the menu", () => expect(menu()!.contains(focused()), "the focus is in the menu").toBe(true));
+    expect(Math.abs(at.left - of.left) < 40 && Math.abs(at.top - of.bottom) < 40, "beside the button").toBe(true);
+    expect(menu()!.contains(focused()), "the focus is in the menu").toBe(true);
   });
 });
 
@@ -314,7 +321,7 @@ async function suppressing(run: (closed: () => number) => Promise<void>) {
     await until(() => document.querySelector(".sbtn") !== null, "the button");
     document.querySelector<HTMLElement>(".sbtn")!.focus();
     await press("{Enter}");
-    expect(document.querySelector(".smenu")).not.toBeNull();
+    expect(menu()?.getAttribute("aria-label")).toBe(t("problems-suppress"));
     await run(() => closed);
   });
   ws.stop();
@@ -322,27 +329,28 @@ async function suppressing(run: (closed: () => number) => Promise<void>) {
 
 test("the_button_suppress_says_that_it_opens_a_menu", async () => {
   await suppressing(async () => {
-    expect(document.querySelector(".smenu")?.getAttribute("role")).toBe("menu");
-    await knownGap("told: Suppress", () => expect(document.querySelector(".sbtn")!.getAttribute("aria-haspopup"), "told: Suppress").toBe("menu"));
+    expect(document.querySelector(".sbtn")!.getAttribute("aria-haspopup"), "told: Suppress").toBe("menu");
   });
 });
 
 test("the_menu_suppress_moves_with_the_arrows", async () => {
-  await knownGap("an entry has the focus", async () => {
-    await suppressing(async () => {
-      await press("{ArrowDown}");
-      expect(focused().closest(".smenu"), "an entry has the focus").not.toBeNull();
-    });
+  await suppressing(async () => {
+    expect(focused().textContent).toContain(t("action-suppress-here"));
+    await press("{ArrowDown}");
+    expect(focused().textContent).toContain(t("action-suppress-in-file"));
+    const { left, top, width, height } = focused().getBoundingClientRect();
+    expect(focused().contains(document.elementFromPoint(left + width / 2, top + height / 2)), "the entry is not covered").toBe(true);
   });
 });
 
 test("escape_closes_the_menu_suppress_alone", async () => {
-  await knownGap("how often the popup closed: expected 1", async () => {
-    await suppressing(async (closed) => {
-      await press("{Escape}");
-      expect(closed(), "how often the popup closed").toBe(0);
-      expect(document.querySelector(".smenu")).toBeNull();
-    });
+  await suppressing(async (closed) => {
+    await press("{Escape}");
+    expect(closed(), "how often the popup closed").toBe(0);
+    expect(menu()).toBeNull();
+    expect(focused()).toBe(document.querySelector(".sbtn"));
+    await press("{Escape}");
+    expect(closed(), "how often the popup closed").toBe(1);
   });
 });
 

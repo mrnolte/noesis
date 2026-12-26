@@ -185,7 +185,7 @@ describe("problem area of a pinned popup", () => {
     };
     const space = setup((cmd) => answers[cmd]);
     mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
-    await vi.waitFor(() => expect(document.querySelector(".warned")?.textContent).toBe("isPartOf exists already"));
+    await vi.waitFor(() => expect(document.querySelector(".note.warn")?.textContent?.trim()).toBe("isPartOf exists already"));
   });
 
   it("leaves_the_focus_where_the_user_went_while_its_diagnostics_came", async () => {

@@ -10,6 +10,7 @@
 import { Requests } from "../async/requests";
 import { uiSettings } from "../settings.svelte";
 import { shown, whileShown } from "../shell/shown";
+import { rememberFocus } from "../shell/tabbable";
 
 /** The diagnostics at the element (`data-problems`) come with a target: the popup shows them above its content.
  */
@@ -60,6 +61,12 @@ function followable(target: EventTarget | null): HTMLElement | null {
   return target.closest<HTMLElement>("[data-ref],[data-doc],[data-import],[data-ns],[data-href],[data-file]");
 }
 
+/** Whether the focus goes with the popup: it is in one, or nowhere. */
+function focusLeft(): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body || popupOf(active) !== null;
+}
+
 export class Hover {
   target: HoverTarget | null = $state(null);
   rect: DOMRect | null = $state(null);
@@ -89,6 +96,8 @@ export class Hover {
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private inPopup = false;
   private detach: (() => void) | null = null;
+  /** Gives the focus back to what had it when the popup was pinned, which took it. */
+  private giveBack: (() => void) | null = null;
   /** Stops watching the element of the popup shown. */
   private unwatch: (() => void) | null = null;
 
@@ -308,6 +317,8 @@ export class Hover {
     this.element = element;
     this.target = null;
     if (!this.show(element, target)) return;
+    // From the popup itself to the next problem: the focus still belongs where it came from.
+    if (!this.giveBack || !focusLeft()) this.giveBack = rememberFocus();
     this.pinned = true;
     this.position = position;
   }
@@ -316,6 +327,7 @@ export class Hover {
    *  when it replaces a pinned one. */
   showAt(element: HTMLElement, target: HoverTarget) {
     this.clear();
+    this.giveBack = null;
     this.pinned = false;
     this.position = null;
     this.element = element;
@@ -395,5 +407,8 @@ export class Hover {
     this.inPopup = false;
     this.pinned = false;
     this.position = null;
+    const { giveBack } = this;
+    this.giveBack = null;
+    if (giveBack && focusLeft()) giveBack();
   }
 }

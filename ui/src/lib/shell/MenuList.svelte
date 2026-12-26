@@ -1,10 +1,11 @@
-<!-- One menu level with keyboard navigation and recursive submenus. It shifts or flips at the window edges. -->
+<!-- One menu level with keyboard navigation and recursive submenus; Tab closes the menu. It shifts or flips at the window edges. -->
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { icons } from "../icons";
   import { placeMenu } from "../popup/layout";
   import Avatar from "./Avatar.svelte";
   import { arrowFocus } from "./keynav";
+  import { tabKey } from "./keys";
   import MenuList from "./MenuList.svelte";
   import type { MenuEntry } from "./menu";
 
@@ -62,13 +63,18 @@
 
   onMount(() => {
     // Read now: a menu closed at once (an entry run) has no props left after the tick.
-    if (focusFirst) void tick().then(() => items()[0]?.focus());
+    if (focusFirst) void tick().then(focusEntry);
   });
 
   $effect(() => {
     if (focusRequests === 0) return;
-    untrack(() => void tick().then(() => items()[0]?.focus()));
+    untrack(() => void tick().then(focusEntry));
   });
+
+  /** The first entry takes the focus, or the menu itself if none can be chosen: Escape and Tab must reach it. */
+  function focusEntry() {
+    (items()[0] ?? box)?.focus();
+  }
 
   function items(): HTMLButtonElement[] {
     return [...(box?.querySelectorAll<HTMLButtonElement>(":scope > button.mi:not([aria-disabled='true']), :scope > .mrow > button.mi:not([aria-disabled='true'])") ?? [])];
@@ -105,10 +111,11 @@
         event.preventDefault();
         entry.remove.run();
       }
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" || tabKey(event)) {
       event.preventDefault();
       event.stopPropagation();
-      (onback ?? onclose)();
+      if (event.key === "Escape" && onback) onback();
+      else onclose();
     }
   }
 
@@ -121,8 +128,7 @@
 
 <svelte:window bind:innerWidth={windowWidth} bind:innerHeight={windowHeight} />
 
-<!-- svelte-ignore a11y_interactive_supports_focus -->
-<div class="menu-pop" role="menu" aria-label={label} bind:this={box} style:left="{at.left}px" style:top="{at.top}px" style:opacity={measured ? undefined : "0"} {onkeydown}>
+<div class="menu-pop" role="menu" tabindex="-1" aria-label={label} bind:this={box} style:left="{at.left}px" style:top="{at.top}px" style:opacity={measured ? undefined : "0"} {onkeydown}>
   {#each entries as entry, index (index)}
     {#if entry.kind === "separator"}
       <div class="msep"></div>

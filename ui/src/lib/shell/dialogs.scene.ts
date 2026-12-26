@@ -7,7 +7,6 @@ import { userEvent } from "vitest/browser";
 import App from "../../App.svelte";
 import ShortcutsDialog from "../actions/ShortcutsDialog.svelte";
 import type { DeleteFilesPreview, DeletePreview, MovePreview, QuickFixPreview } from "../api/bindings";
-import { knownGap } from "../../test/known";
 import { CATALOG, PAGES, SCHEMA } from "../../test/settings";
 import { inaccessible } from "../accessible";
 import { foreign } from "../i18n/i18n.svelte";
@@ -247,7 +246,7 @@ test("the_focus_stays_in_the_window_when_what_opened_a_dialog_is_gone", async ()
     opener().remove();
     await closed();
     await settled();
-    await knownGap("the element with the focus: expected 'BODY'", () => expect(focused().tagName, "the element with the focus").not.toBe("BODY"));
+    expect(focused().textContent, "the element with the focus").toBe("Next");
   });
 });
 

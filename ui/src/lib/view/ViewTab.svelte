@@ -33,7 +33,7 @@
   import { columnKey, COLUMN_MIN, columnStyle as styleOf, grabBar as grab, RAIL, TABLES, tableBars, tableRangesOf, widest, type TableBar, type TableSpan } from "./tables.svelte";
   import { dragColumn, PROPERTY_COLUMN, TYPE_COLUMN } from "./columns";
   import ViewTools from "./ViewTools.svelte";
-  import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
+  import ContextMenu, { menuAt, menuOf, type OpenMenu } from "../shell/ContextMenu.svelte";
   import type { MenuEntry } from "../shell/menu";
   import PickPopup from "../shell/PickPopup.svelte";
   import { popupContext } from "../popup/side.svelte";
@@ -231,7 +231,7 @@
         },
       };
     });
-    menu = { entries, ...menuAt({ x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement), label: t("view-declare-in") };
+    menu = { entries, ...menuOf(event), label: t("view-declare-in") };
   }
 
   // The marks along the scroll bar follow the items, the problems and the height of the list, once it has settled.
@@ -577,7 +577,7 @@
               {#if bare && bare.add !== null && bare.add !== "Characteristic"}
                 <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title={t("action-add-something", { what: worded(it.title) })} aria-label={t("action-add-something", { what: worded(it.title) })} onclick={() => addTo(bare.id)}><Plus /></button>
               {:else if bare && bare.id === "declarations" && target.type === "entity"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title={t("view-declare")} aria-label={t("view-declare")} onclick={declareMenu}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title={t("view-declare")} aria-label={t("view-declare")} aria-haspopup="menu" onclick={declareMenu}><Plus /></button>
               {/if}
             </div>
           {:else if it.type === "group"}
@@ -590,7 +590,7 @@
               {#if it.group.add !== null}
                 <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title={t("action-add-something", { what: worded(it.group.title) })} aria-label={t("action-add-something", { what: worded(it.group.title) })} onclick={() => addTo(it.group.id)}><Plus /></button>
               {:else if it.group.id === "declarations" && target.type === "entity"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title={t("view-declare")} aria-label={t("view-declare")} onclick={declareMenu}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title={t("view-declare")} aria-label={t("view-declare")} aria-haspopup="menu" onclick={declareMenu}><Plus /></button>
               {/if}
             </div>
           {:else if it.type === "annotationHead"}

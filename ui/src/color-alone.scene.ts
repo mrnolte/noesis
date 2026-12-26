@@ -105,12 +105,10 @@ test("removed_and_added_rows_of_a_fix_have_signs_and_its_warnings_too", async ()
     value: { type: "preview", title: foreign("Fix"), preview: { files: ["/p/a.ttl"], key: "k", label: foreign("Fix"), added: [row], removed: [row], other: [], warnings: [foreign("Taken")], confirm: true }, changed: false, resolve: () => {} },
   });
   await mounted(FixDialogs, { ws, request, onclose: () => {} }, async () => {
-    await until(() => document.querySelector(".warned") !== null, "the warning");
+    await until(() => document.querySelector(".dlg-c .note.warn") !== null, "the warning");
     const text = document.querySelector(".dlg-c")!.textContent!.replace(/\s+/g, " ");
     expect(text).toMatch(/[-−–] ?Class.*\+ ?Class/);
-    await knownGap("the sign of the warning", () => {
-      expect(document.querySelector(".warned svg, .warned [role=img]"), "the sign of the warning").not.toBeNull();
-    });
+    expect(document.querySelector('.note.warn [role=img][aria-label="Warning"] svg'), "the sign of the warning").not.toBeNull();
   });
   ws.stop();
 });

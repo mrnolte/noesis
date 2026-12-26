@@ -37,6 +37,61 @@ function out(id: string, to?: string) {
     ?.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: to ? document.getElementById(to) : null }));
 }
 
+describe("the focus of a pinned popup", () => {
+  const byId = (id: string) => document.getElementById(id)!;
+  const problem: HoverTarget = { type: "problem", problems: ["d1"] };
+  /** A list with two rows; the popup of the first row's problem is pinned and has the focus. */
+  function pinned() {
+    document.body.innerHTML = `
+      <div id="list" tabindex="0"><p id="one" tabindex="-1"><b id="mark" data-problems="d1">x</b></p><p id="two" tabindex="-1"><b id="mark2" data-problems="d2">y</b></p></div>
+      <div data-popup><button id="in">Close</button></div><button id="other">Other</button>`;
+    const hover = new Hover(() => undefined);
+    detach = hover.attach(document);
+    byId("one").focus();
+    hover.pin(byId("mark"), problem);
+    byId("in").focus();
+    return hover;
+  }
+
+  it("goes_back_to_what_had_it_when_the_popup_closes", () => {
+    pinned().hide();
+    expect(document.activeElement).toBe(byId("one"));
+  });
+
+  it("goes_back_from_the_next_problem_to_its_row", () => {
+    const hover = pinned();
+    byId("two").focus();
+    hover.pin(byId("mark2"), problem);
+    byId("in").focus();
+    // Pinned once more from the popup itself.
+    hover.pin(byId("mark2"), problem);
+    hover.hide();
+    expect(document.activeElement).toBe(byId("two"));
+  });
+
+  it("stays_where_the_user_went_meanwhile", () => {
+    const hover = pinned();
+    byId("other").focus();
+    hover.hide();
+    expect(document.activeElement).toBe(byId("other"));
+  });
+
+  it("goes_to_the_list_when_the_row_is_gone", () => {
+    const hover = pinned();
+    byId("one").remove();
+    hover.hide();
+    expect(document.activeElement).toBe(byId("list"));
+  });
+
+  it("is_left_alone_by_a_popup_that_was_not_pinned", () => {
+    const hover = pinned();
+    hover.showAt(byId("mark"), problem);
+    (document.activeElement as HTMLElement).blur();
+    hover.hide();
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 describe("context popup", () => {
   it("without_the_settings_no_popup_opens", () => {
     uiSettings.current = null;

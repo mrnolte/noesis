@@ -39,16 +39,8 @@
   <!-- An open popup belongs to its project. -->
   {#key ws.session}
     <Popup label={t("ontology-current")} above>
-      {#snippet button({ open, toggle })}
-        <button
-          type="button"
-          class="curo"
-          aria-expanded={open}
-          aria-haspopup="menu"
-          title={t("status-saved-here")}
-          disabled={ws.project === null}
-          onclick={toggle}
-        >
+      {#snippet button({ trigger })}
+        <button type="button" class="curo" title={t("status-saved-here")} disabled={ws.project === null} {...trigger}>
           <span class="lab">{t("ontology-current")}</span>
           {#if ws.project === null}
             <span class="bone cur-bone" class:still={motion() === 0} role="img" aria-label={t("loading")}></span>
@@ -93,8 +85,8 @@
     <span class="sp"></span>
     {#if main}
       <Popup label={t("status-tasks")} role="dialog" above end>
-        {#snippet button({ open, toggle })}
-          <button type="button" class="task" title={withEstimate(t("status-running"), main)} aria-expanded={open} onclick={toggle}>
+        {#snippet button({ trigger })}
+          <button type="button" class="task" title={withEstimate(t("status-running"), main)} {...trigger}>
             <span class="tt" title={withEstimate(taskText(main), main)}>{taskText(main)}</span>
             {#if tasks.length > 1}<span class="more">+{tasks.length - 1}</span>{/if}
             <span class="bar"><ProgressBar value={main.progress} track={false} /></span>
@@ -133,6 +125,8 @@
   {/if}
   {#if format}<span title={t("status-format")}>{format}</span>{/if}
   <span title={t("status-encoding")}>UTF-8</span>
+  <!-- That a task begins, without its steps and progress. -->
+  <span class="sr" role="status">{main ? worded(main.title) : ""}</span>
 </footer>
 
 <style>

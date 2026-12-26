@@ -1,5 +1,5 @@
 import { tabKey } from "./keys";
-import { shown } from "./shown";
+import { rememberFocus, tabbable } from "./tabbable";
 
 interface Layer {
   box: HTMLElement;
@@ -35,7 +35,8 @@ export function modalOpen(): boolean {
 /** Only the top dialog and its backdrop stay active. Refreshing the background also covers
  *  dialogs whose elements were inserted in the same render pass. */
 export function pushModal(box: HTMLElement, backdrop: HTMLElement | undefined, focus: () => void): () => void {
-  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const before = document.activeElement;
+  const giveBack = rememberFocus();
   const layer = { box, backdrop, focus };
   layers.push(layer);
   activate();
@@ -52,10 +53,7 @@ export function pushModal(box: HTMLElement, backdrop: HTMLElement | undefined, f
       if (layers.at(-1) !== top) return;
       const current = document.activeElement;
       if (top && top.box.contains(current)) return;
-      if (before?.isConnected && (!top || top.box.contains(before)) &&
-          (current === null || current === document.body || box.contains(current))) {
-        before.focus();
-      }
+      if ((!top || top.box.contains(before)) && (current === null || current === document.body || box.contains(current))) giveBack();
       if (top && !top.box.contains(document.activeElement)) top.focus();
     });
   };
@@ -77,18 +75,10 @@ function activate() {
   };
 }
 
-const TABBABLE = "button, [href], input:not([type='hidden']), select, textarea, [tabindex]:not([tabindex='-1'])";
-
-/** Whether Tab can reach `element`: enabled and shown (where the browser can tell). */
-function reachable(element: HTMLElement): boolean {
-  if ((element as HTMLButtonElement).disabled || element.getAttribute("aria-disabled") === "true") return false;
-  return shown(element);
-}
-
 /** Tab and Shift+Tab at the last or first element of `box` go round to the other end; `true` if it moved the focus. */
 export function trapTab(box: HTMLElement, event: KeyboardEvent): boolean {
   if (!tabKey(event)) return false;
-  const list = [...box.querySelectorAll<HTMLElement>(TABBABLE)].filter(reachable);
+  const list = tabbable(box);
   if (list.length === 0) {
     event.preventDefault();
     return true;

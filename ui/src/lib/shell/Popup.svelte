@@ -8,6 +8,7 @@
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
   import { arrowFocus } from "./keynav";
   import MenuList from "./MenuList.svelte";
+  import { tabKey } from "./keys";
   import type { MenuEntry } from "./menu";
 
   let {
@@ -23,7 +24,7 @@
     /** The entries of a menu; without `content`. */
     entries?: MenuEntry[];
     /** Content of its own instead of entries, e.g. a list of tasks; it gets the function that closes the popup.
-     *  Up and Down move the focus through its buttons. */
+     *  Up and Down move the focus through its buttons; Tab closes a menu. */
     content?: Snippet<[() => void]>;
     label: string;
     /** The role of `content`: a menu, or a dialog for content with other controls. */
@@ -34,12 +35,19 @@
     above?: boolean;
     /** `content` is aligned to the right edge of the button, else to its left edge. */
     end?: boolean;
-    button: Snippet<[{ open: boolean; toggle: (event: MouseEvent) => void }]>;
+    /** The button; `trigger` goes on its element: it opens the popup and says so. */
+    button: Snippet<[{ open: boolean; trigger: Trigger }]>;
   } = $props();
 
   let at: { button: HTMLElement; left: number; top: number; keyboard: boolean } | null = $state(null);
   let anchor: HTMLSpanElement | undefined = $state();
   let panel: HTMLDivElement | undefined = $state();
+
+  interface Trigger {
+    "aria-haspopup": "menu" | "dialog";
+    "aria-expanded": boolean;
+    onclick: (event: MouseEvent) => void;
+  }
 
   function toggle(event: MouseEvent) {
     if (at) {
@@ -62,13 +70,16 @@
   }
 
   function onpanelkey(event: KeyboardEvent) {
-    arrowFocus(buttons(), event);
+    if (arrowFocus(buttons(), event) || role !== "menu" || !tabKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
   }
 
-  // Escape on the button closes it there; the window takes an Escape whose focus is neither on the button nor in a
-  // menu level (each takes its own).
-  function onescape(event: KeyboardEvent) {
-    if (at && event.key === "Escape" && !event.defaultPrevented) {
+  // Escape, and Tab for a menu, on the button closes it there; the window takes them where the focus is neither on the
+  // button nor in a menu level (each takes its own).
+  function onleave(event: KeyboardEvent) {
+    if (at && !event.defaultPrevented && (event.key === "Escape" || (role === "menu" && tabKey(event)))) {
       event.preventDefault();
       event.stopPropagation();
       close();
@@ -76,10 +87,10 @@
   }
 </script>
 
-<svelte:window onkeydown={onescape} />
+<svelte:window onkeydown={onleave} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<span class="anchor" bind:this={anchor} onkeydown={onescape}>{@render button({ open: at !== null, toggle })}</span>
+<span class="anchor" bind:this={anchor} onkeydown={onleave}>{@render button({ open: at !== null, trigger: { "aria-haspopup": role, "aria-expanded": at !== null, onclick: toggle } })}</span>
 {#if at}
   {#if content}
     <AnchoredPopup
