@@ -23,7 +23,11 @@
   /** The entry with the stop of Tab. */
   let current = $state<string | null>(null);
 
-  onMount(() => ws.onDiagnostics(() => void list.load()));
+  onMount(() => {
+    // Files that come and go: an entry says when the file it is for is gone.
+    const stops = [ws.onDiagnostics(() => void list.load()), ws.onFiles(() => void list.load())];
+    return () => stops.forEach((stop) => stop());
+  });
   // Another project, a missed event, or a settings file changed.
   $effect(() => {
     void ws.resyncs;

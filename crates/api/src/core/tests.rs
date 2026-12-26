@@ -723,3 +723,68 @@ fn only_a_changed_suppression_checks_again() {
     assert!(rechecked(&root, &events), "a changed entry counts");
     assert_eq!(builds(), before + 1);
 }
+
+/// What is deleted might have been a folder with ontologies, so the project is resolved again; also for a program that
+/// saves over a file of its own.
+#[test]
+fn a_deleted_file_checks_again_only_if_the_project_needed_it() {
+    let catalog = r#"<?xml version="1.0"?>
+<catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+  <uri name="http://example.org/b" uri="b.ttl"/>
+  <uri name="http://example.org/c" uri="c.dat"/>
+</catalog>
+"#;
+    let importing =
+        A_TTL.replace("a owl:Ontology", "a owl:Ontology ; owl:imports <http://example.org/b>");
+    assert_ne!(importing, A_TTL);
+    let (_dir, root) = folder(&[
+        ("a.ttl", &importing),
+        (
+            "b.ttl",
+            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://example.org/b> a owl:Ontology .\n",
+        ),
+        ("catalog-v001.xml", catalog),
+        ("notes.md", "notes"),
+        ("old.md", "old"),
+        ("c.dat", "no ontology"),
+    ]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let watched = OpenOptions {
+        watch: true,
+        ..options(&root)
+    };
+    core.open_project(&root, &watched)
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let session = Arc::clone(&core.project().unwrap_or_else(|e| panic!("{e}")).session);
+    let builds = || {
+        core.diagnostic_index().unwrap_or_else(|e| panic!("{e}"));
+        session.index_builds.load(Ordering::SeqCst)
+    };
+    let events = core.subscribe();
+    let before = builds();
+    rechecked(&root, &events);
+    assert!(!rechecked(&root, &events), "nothing was written");
+    assert_eq!(builds(), before);
+
+    fs::remove_file(root.join("old.md")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!rechecked(&root, &events), "checked again for a deleted note");
+    let saved = root.join("notes.md~");
+    fs::write(&saved, "notes, saved").unwrap_or_else(|e| panic!("{e}"));
+    fs::rename(&saved, root.join("notes.md")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!rechecked(&root, &events), "checked again for a saved note");
+    // An ontology saved as it was.
+    let saved = root.join("a.ttl~");
+    fs::write(&saved, &importing).unwrap_or_else(|e| panic!("{e}"));
+    fs::rename(&saved, root.join("a.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!rechecked(&root, &events), "checked again for the same text");
+    assert_eq!(builds(), before);
+
+    // The catalog names a file that is gone: a problem, though no document changed.
+    fs::remove_file(root.join("c.dat")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(rechecked(&root, &events), "a missing target counts");
+    assert_eq!(builds(), before + 1);
+    fs::remove_file(root.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(rechecked(&root, &events), "a deleted import counts");
+    assert_eq!(builds(), before + 2);
+}

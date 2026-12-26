@@ -157,6 +157,40 @@ pub(crate) struct ProjectState {
     pub(crate) shown: Arc<crate::paths::ShownPaths>,
 }
 
+impl ProjectState {
+    /// Whether loading this state and `other`, two of one opening, found the same: views and diagnostics made from the
+    /// one hold for the other, as far as the documents do not differ.
+    pub(crate) fn finds_the_same(&self, other: &ProjectState) -> bool {
+        let ProjectState {
+            documents,
+            problems,
+            catalogs,
+            imports,
+            names,
+            languages,
+            project_languages,
+            // The same for every state of an opening.
+            root: _,
+            options: _,
+            single_file: _,
+            default_name: _,
+            web: _,
+            closed: _,
+            language_findings: _,
+            session: _,
+            // Fills with the questions of the UI.
+            shown: _,
+        } = self;
+        *documents == other.documents
+            && *problems == other.problems
+            && *catalogs == other.catalogs
+            && imports.iter().eq(other.imports.iter())
+            && *names == other.names
+            && *languages == other.languages
+            && *project_languages == other.project_languages
+    }
+}
+
 /// The settings of the project opened from `target` over the user's settings `user`: a folder's own, none for a
 /// single file.
 pub(crate) fn settings_of(

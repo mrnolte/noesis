@@ -513,7 +513,8 @@ impl Core {
 
     /// Takes over what the writer applied of `plan` for the project `state`, leaving `snapshot`: the new project
     /// state, the source texts to map, caches and watched files. `asked`: what was asked about the files before they
-    /// were read. `kept`: the documents left with their own changes. Returns the documents to read again, with their
+    /// were read. `kept`: the documents left with their own changes. If the reload found everything as it was, nothing
+    /// is replaced, computed again or told: any deleted file leads here, for it might have been a folder. Returns the documents to read again, with their
     /// files: a newer version of theirs was found since.
     fn reloaded(
         &self,
@@ -616,6 +617,10 @@ impl Core {
                     })?;
                 }
                 return Err(ApiError::NoProject);
+            }
+            // The state stays, and with it all that was computed from it.
+            if changed.is_empty() && next.finds_the_same(state) {
+                return Ok(BTreeMap::new());
             }
             *project = Some(Arc::clone(&next));
         }

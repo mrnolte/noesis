@@ -418,6 +418,17 @@ it("suppressions_are_marked_and_kept_until_apply", async () => {
 
 const marks = () => entries().map((e) => words(e) === "Keep");
 
+it("a_suppression_says_that_its_file_went_without_a_new_problem", async () => {
+  const files = new Files();
+  files.suppressions = [suppressed(UNUSED, "a.md")];
+  await opened(files);
+  await until(() => entries().length === 1);
+  expect(document.body.textContent).not.toContain("Remove Orphaned");
+  files.suppressions = [suppressed(UNUSED, "a.md", { stale: msg("settings-none") })];
+  await emitCore("FilesChanged", { folders: [""], removed: [] });
+  await until(() => document.body.textContent?.includes("Remove Orphaned") === true);
+});
+
 it("a_suppression_alike_stays_when_the_marked_one_goes", async () => {
   const files = new Files();
   files.suppressions = [suppressed(UNUSED, "a.ttl"), suppressed(UNUSED, "a.ttl"), suppressed(UNUSED, "a.ttl")];
