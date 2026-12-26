@@ -140,7 +140,7 @@ test("the_source_of_a_read_only_ontology_says_why_and_takes_no_key", async () =>
   await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
   const why = b.$(".src-bar");
   await why.waitForDisplayed({ timeout: 10_000, timeoutMsg: "no reason why the text is read-only" });
-  expect((await textOf(await why.getElement())).trim()).not.toBe("");
+  expect(await textOf(await why.getElement())).toContain("RDF/XML is read-only in the source view");
   const source = await content(b);
   expect(await source.getAttribute("contenteditable")).toBe("false");
   const read = await shown(b);

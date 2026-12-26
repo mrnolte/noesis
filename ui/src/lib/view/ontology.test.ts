@@ -557,21 +557,26 @@ describe("ontology view polish", () => {
   const prefixes = '.tr[data-table="prefixes"]';
   const direct = '.tr[data-table="imports.direct"]';
   const withoutBfo = (view: OntologyView) => ({ ...view, prefixes: view.prefixes.filter((prefix) => prefix.name !== "bfo") });
-  it.each<[string, string, (view: OntologyView) => OntologyView, "ModelChanged" | "NamesChanged"]>([
+  const VERSION = "http://example.org/version/typed-over";
+  /** The button for a new prefix. */
+  const adder = () =>
+    [...document.querySelectorAll<HTMLElement>(".sec-h .add")].find((button) => button.closest(".sec-h")?.textContent?.includes("Prefixes"));
+  it.each<[string, string, (view: OntologyView) => OntologyView, "ModelChanged" | "NamesChanged", (() => boolean)?]>([
     ["name_of_a_prefix", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]`, withoutBfo, "ModelChanged"],
     ["namespace_of_a_prefix", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Namespace"]`, withoutBfo, "ModelChanged"],
     ["prefix_whose_view_comes_before_the_change_is_told", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]`, withoutBfo, "NamesChanged"],
-    ["new_prefix_of_an_ontology_that_became_read_only", ".sec-h .add", (view) => ({ ...view, doc: { ...view.doc, editable: false } }), "ModelChanged"],
-    ["version_iri", '[aria-label="Edit Version IRI"]', (view) => ({ ...view, header: { ...view.header, version_iri: null } }), "ModelChanged"],
+    ["new_prefix_of_an_ontology_that_became_read_only", ".sec-h .add", (view) => ({ ...view, doc: { ...view.doc, editable: false } }), "ModelChanged", () => adder() === undefined],
+    ["version_iri", '[aria-label="Edit Version IRI"]', (view) => ({ ...view, header: { ...view.header, version_iri: null } }), "ModelChanged", () => !document.body.textContent?.includes(VERSION)],
     ["import_whose_view_comes_before_the_change_is_told", `${direct}:not(.th) [aria-label="Edit Import"]`, (view) => ({ ...view, imports: [] }), "NamesChanged"],
-  ])("a_text_being_typed_stays_when_its_field_goes_on_disk: %s", async (_name, field, after, told) => {
+  ])("a_text_being_typed_stays_when_its_field_goes_on_disk: %s", async (_name, field, after, told, gone = () => document.querySelector(field) === null) => {
     const first = annotated();
+    first.header = { ...first.header, version_iri: VERSION };
     const [imp] = first.imports;
     first.imports = [{ ...imp, row: { ...imp.row, fields: [{ kind: "Iri", text: imp.iri }] } }];
     let view = first;
     await mountMfg(view, undefined, (cmd) => (cmd === "view_ontology" ? view : undefined));
-    const buttons = [...document.querySelectorAll<HTMLElement>(field)];
-    (buttons.find((button) => button.closest(".sec-h")?.textContent?.includes("Prefixes")) ?? buttons[0]).click();
+    expect(gone()).toBe(false);
+    (field === ".sec-h .add" ? adder() : document.querySelector<HTMLElement>(field))!.click();
     await until(() => document.activeElement?.hasAttribute("contenteditable") === true);
     const typed = () => document.querySelector("[contenteditable]")?.textContent;
     document.activeElement!.textContent = "typed";
@@ -586,8 +591,7 @@ describe("ontology view polish", () => {
     // Escape takes what the file says.
     document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await until(() => document.querySelector("[contenteditable]") === null);
-    await until(() => document.querySelector(field) === null || field.includes("Version") || field.includes(".add"));
-    expect(ws?.tab(ws.active)).toBeDefined();
+    await until(gone);
   });
 
   it("escape_in_a_new_prefix_leaves_the_focus_in_the_view", async () => {

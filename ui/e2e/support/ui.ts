@@ -357,6 +357,7 @@ export async function dialogClosed(browser: Browser, ms = 5_000) {
 /** Clicks `element` as the last thing its window, or the app, does: from the page, a moment after the driver has its
  *  answer. WebKitWebDriver ends its session with the last window, and a click of its own that closes that one fails. */
 export async function clickLast(browser: Browser, element: WebdriverIO.Element) {
+  await element.waitForClickable({ timeout: 10_000, timeoutMsg: "what ends the window takes no click" });
   await browser.execute((of: HTMLElement) => void setTimeout(() => of.click(), 100), element as unknown as HTMLElement);
 }
 

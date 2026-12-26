@@ -9,7 +9,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "own-desktop.ps1");
-const skip = process.platform === "win32" ? false : "Windows only";
+const elsewhere = process.platform === "win32" ? null : "Windows only";
 const through = (...command) => ["-NoLogo", "-NoProfile", "-File", script, ...command];
 
 /** What `command` prints through the script, with `env` added to the environment. */
@@ -30,12 +30,14 @@ const DESKTOP = `Add-Type -Name D -Namespace N -MemberDefinition '
 const encoded = Buffer.from(DESKTOP, "utf16le").toString("base64");
 const desktopOf = (env) => run(["pwsh", "-NoProfile", "-EncodedCommand", encoded], env).stdout.trim();
 
-test("the command runs on a desktop of its own, or on the one of the user to watch it", { skip }, () => {
+test("the command runs on a desktop of its own, or on the one of the user to watch it", (t) => {
+  if (elsewhere) return t.skip(elsewhere);
   assert.match(desktopOf({}), /^noesis-ui-\d+ 1$/);
   assert.doesNotMatch(desktopOf({ NOESIS_UI_SHOW: "1" }), /noesis-ui|1$/);
 });
 
-test("arguments, output and exit code go through", { skip }, () => {
+test("arguments, output and exit code go through", (t) => {
+  if (elsewhere) return t.skip(elsewhere);
   const print = "console.log(JSON.stringify(process.argv.slice(1))); console.error('said'); process.exit(7)";
   const args = ["two words", 'a "quote"', "end\\", "--flag"];
   const { status, stdout, stderr } = run(["node", "-e", print, "--", ...args]);
@@ -91,7 +93,8 @@ async function leftBehind(ends, end) {
   }
 }
 
-test("no program stays when the command ends or when who started the script is killed", { skip }, async () => {
+test("no program stays when the command ends or when who started the script is killed", async (t) => {
+  if (elsewhere) return t.skip(elsewhere);
   assert.deepEqual(await leftBehind(true, () => {}), []);
   assert.deepEqual(await leftBehind(false, (starter) => starter.kill()), []);
 });
