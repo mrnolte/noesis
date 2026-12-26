@@ -683,9 +683,9 @@ impl Writer {
     }
 
     /// Applies a merge of a file changed on disk ([`merge::External::plan`]): one transaction „Merge External
-    /// Changes“, whose text is the one planned; an undo step, also if only the base changes. Afterwards the file is the document's base and file
-    /// state, so the next save overwrites it without [`SaveError::ExternallyChanged`](crate::save::SaveError); the
-    /// document is clean if it is the file now. Undo steps stay (no version is discarded). Undoing the merge brings the
+    /// Changes“, whose text is the one planned; an undo step, also if only the base changes. Afterwards the file is the
+    /// document's base and file state, so the next save overwrites it without
+    /// [`SaveError::ExternallyChanged`](crate::save::SaveError); the document is clean if it is the file now. Undo steps stay (no version is discarded). Undoing the merge brings the
     /// base from before it back, so that a save finds the file changed again; redoing it takes the merged one.
     ///
     /// Refused if the document changed since the plan ([`merge::MergeRejection::Changed`]): plan again; or if its base
