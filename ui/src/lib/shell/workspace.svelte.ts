@@ -2,6 +2,7 @@
 // documents for tags. Views live in their tabs; this only routes events and opens tabs. No ontology logic.
 
 import { copyText } from "../clipboard";
+import { Listeners } from "./listeners";
 import type { TreeSnapshot } from "../tools/tree.svelte";
 import {
   commands,
@@ -493,15 +494,19 @@ export class Workspace {
   redirect: ((target: TabTarget, title?: string, kind?: TabKind) => void) | null = null;
   /** Set by a measurement to learn when patches are painted. */
   onPatched: ((timing: PatchTiming) => void) | null = null;
-  private listeners = new Set<Listener>();
-  private fileListeners = new Set<(folders: string[]) => void>();
-  private indexListeners = new Set<(revision: number) => void>();
-  private nameListeners = new Set<() => void>();
-  private diagnosticListeners = new Set<(event: DiagnosticsChanged) => void>();
-  private languageListeners = new Set<(doc: number) => void>();
-  private colorListeners = new Set<(doc: number) => void>();
-  private rebuildListeners = new Set<() => void>();
-  private settingsListeners = new Set<() => void>();
+  /** Listeners to one kind of event; a view gives the tab it is of (`Listeners`). */
+  private told<Args extends unknown[]>(): Listeners<Args> {
+    return new Listeners<Args>((tab) => this.tab(tab) !== undefined);
+  }
+  private readonly listeners = this.told<[ModelChanged]>();
+  private readonly fileListeners = this.told<[folders: string[]]>();
+  private readonly indexListeners = this.told<[revision: number]>();
+  private readonly nameListeners = this.told<[]>();
+  private readonly diagnosticListeners = this.told<[DiagnosticsChanged]>();
+  private readonly languageListeners = this.told<[doc: number]>();
+  private readonly colorListeners = this.told<[doc: number]>();
+  private readonly rebuildListeners = this.told<[]>();
+  private readonly settingsListeners = this.told<[]>();
 
   /** Whether the settings dialog shows, and the page it showed last. */
   settingsOpen = $state(false);
@@ -591,22 +596,22 @@ export class Workspace {
         void this.loadUndo();
         // No other event tells of a settings file outside the project.
         void this.session.texts.outsideChanged();
-        for (const listener of this.settingsListeners) listener();
+        this.settingsListeners.tell();
         return;
       case "EntityIndexReady":
-        for (const listener of this.indexListeners) listener(event.payload.revision);
+        this.indexListeners.tell(event.payload.revision);
         return;
       case "NamesChanged":
-        for (const listener of this.nameListeners) listener();
+        this.nameListeners.tell();
         return;
       case "DiagnosticsChanged":
-        for (const listener of this.diagnosticListeners) listener(event.payload);
+        this.diagnosticListeners.tell(event.payload);
         return;
       case "LanguageChanged":
-        for (const listener of this.languageListeners) listener(event.payload.doc);
+        this.languageListeners.tell(event.payload.doc);
         return;
       case "ProvisionalColors":
-        for (const listener of this.colorListeners) listener(event.payload.doc);
+        this.colorListeners.tell(event.payload.doc);
         return;
       case "TaskProgress": {
         const progress = event.payload;
@@ -652,33 +657,30 @@ export class Workspace {
     // Which files changed is lost: the texts of the whole project are read again.
     void session.texts.filesChanged([""]);
     void session.texts.outsideChanged();
-    for (const listener of this.rebuildListeners) listener();
+    this.rebuildListeners.tell();
     this.resyncs++;
   }
 
   /** Calls `listener` before the window builds its views anew (`resyncs`): what only a view holds is to be kept now.
    *  Returns the unsubscribe function. */
-  onRebuild(listener: () => void): () => void {
-    this.rebuildListeners.add(listener);
-    return () => this.rebuildListeners.delete(listener);
+  onRebuild(listener: () => void, tab?: string): () => void {
+    return this.rebuildListeners.add(listener, tab);
   }
 
   /** Calls `listener` when a settings file says something else of an option; returns the unsubscribe function. */
   onSettings(listener: () => void): () => void {
-    this.settingsListeners.add(listener);
-    return () => this.settingsListeners.delete(listener);
+    return this.settingsListeners.add(listener);
   }
 
   /** Calls `listener` with the folders of the project whose entries changed; returns the unsubscribe
    *  function. */
   onFiles(listener: (folders: string[]) => void): () => void {
-    this.fileListeners.add(listener);
-    return () => this.fileListeners.delete(listener);
+    return this.fileListeners.add(listener);
   }
 
   /** Files came, went or changed below the project folder; `removed`: the files a step of Noesis took away. */
   filesChanged(folders: string[], removed: string[]) {
-    for (const listener of this.fileListeners) listener(folders);
+    this.fileListeners.tell(folders);
     // Before the texts find their files gone: what Noesis deleted is not to be asked about.
     const session = this.session;
     void this.forgetFiles(removed).then(async () => {
@@ -690,41 +692,36 @@ export class Workspace {
   }
 
   /** Calls `listener` when the entity index is built; returns the unsubscribe function. */
-  onIndexReady(listener: (revision: number) => void): () => void {
-    this.indexListeners.add(listener);
-    return () => this.indexListeners.delete(listener);
+  onIndexReady(listener: (revision: number) => void, tab?: string): () => void {
+    return this.indexListeners.add(listener, tab);
   }
 
   /** Calls `listener` when the settings name entities in another way; returns the unsubscribe function. */
-  onNames(listener: () => void): () => void {
-    this.nameListeners.add(listener);
-    return () => this.nameListeners.delete(listener);
+  onNames(listener: () => void, tab?: string): () => void {
+    return this.nameListeners.add(listener, tab);
   }
 
   /** Calls `listener` when diagnostics changed; returns the unsubscribe function. */
-  onDiagnostics(listener: (event: DiagnosticsChanged) => void): () => void {
-    this.diagnosticListeners.add(listener);
-    return () => this.diagnosticListeners.delete(listener);
+  onDiagnostics(listener: (event: DiagnosticsChanged) => void, tab?: string): () => void {
+    return this.diagnosticListeners.add(listener, tab);
   }
 
   /** Calls `listener` with the document whose expressivity and profiles were computed; returns the
    *  unsubscribe function. */
   onLanguage(listener: (doc: number) => void): () => void {
-    this.languageListeners.add(listener);
-    return () => this.languageListeners.delete(listener);
+    return this.languageListeners.add(listener);
   }
 
   /** Calls `listener` with the document being mapped whose provisional colors can be had now; returns the
    *  unsubscribe function. */
-  onProvisionalColors(listener: (doc: number) => void): () => void {
-    this.colorListeners.add(listener);
-    return () => this.colorListeners.delete(listener);
+  onProvisionalColors(listener: (doc: number) => void, tab?: string): () => void {
+    return this.colorListeners.add(listener, tab);
   }
 
-  /** Calls `listener` with every model change; returns the unsubscribe function. */
-  subscribe(listener: Listener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  /** Calls `listener` with every model change, for a view of the tab `tab` while that is open; returns the unsubscribe
+   *  function. */
+  subscribe(listener: Listener, tab?: string): () => void {
+    return this.listeners.add(listener, tab);
   }
 
   private changed(event: ModelChanged) {
@@ -747,7 +744,7 @@ export class Workspace {
     if (event.label.id === EXTERNAL_CHANGE) this.external(event);
     // Written to their files: the dirty marks go.
     for (const doc of event.saved) void this.loadDocument(doc);
-    for (const listener of this.listeners) listener(event);
+    this.listeners.tell(event);
     // Set here or in another window of the project: every window shows the new one.
     if (event.current_ontology) {
       this.current = event.current;

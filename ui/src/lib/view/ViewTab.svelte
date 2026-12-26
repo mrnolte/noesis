@@ -417,15 +417,16 @@
 
   onMount(() => {
     void s.load();
+    const { id } = current;
     const stop = ws.subscribe((event) => {
       void s.patch(event, performance.now());
-    });
-    const stopIndex = ws.onIndexReady(() => void s.renamed());
+    }, id);
+    const stopIndex = ws.onIndexReady(() => void s.renamed(), id);
     // Every row can hold a name.
-    const stopNames = ws.onNames(() => void s.load());
-    const stopProblems = ws.onDiagnostics(() => problems.changed());
-    ws.steppers.set(current.id, (forward) => void nav.step(forward));
-    ws.views.set(current.id, {
+    const stopNames = ws.onNames(() => void s.load(), id);
+    const stopProblems = ws.onDiagnostics(() => problems.changed(), id);
+    ws.steppers.set(id, (forward) => void nav.step(forward));
+    ws.views.set(id, {
       list: () => s.list,
       items: () => s.items,
       view: () => s.view,
@@ -436,10 +437,10 @@
       stopIndex();
       stopNames();
       stopProblems();
-      ws.steppers.delete(current.id);
+      ws.steppers.delete(id);
       problems.dispose();
       s.dispose();
-      ws.views.delete(current.id);
+      ws.views.delete(id);
     };
   });
 

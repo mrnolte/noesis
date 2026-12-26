@@ -122,6 +122,7 @@ describe("source editor", () => {
     if (!tab) throw new Error("no tab");
     tab.mode = "source";
     const other = { ...tab, id: `${tab.id}-right` };
+    ws.tabs = [...ws.tabs, other];
     const left = document.createElement("div");
     const right = document.createElement("div");
     document.body.append(left, right);

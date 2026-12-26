@@ -3,10 +3,52 @@ import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import EditorArea from "./EditorArea.svelte";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { machineView } from "../fixtures";
+import { msg } from "../i18n/i18n.svelte";
 
+if (typeof Element.prototype.getAnimations !== "function") Element.prototype.getAnimations = () => [];
 
-afterEach(() => cleanUp());
+const restore: (() => void)[] = [];
+
+afterEach(() => cleanUp({ afterUnmount: () => restore.splice(0).forEach((undo) => undo()) }));
+
+it("a_deleted_ontology_shown_as_source_leaves_the_other_views_up_to_date", async () => {
+  const entity: string[] = [];
+  mockIPC((cmd) => {
+    if (cmd.startsWith("view_entity")) entity.push(cmd);
+    if (cmd === "view_entity") return machineView(4);
+    if (cmd === "view_entity_patch") return new Promise(() => {});
+    if (cmd === "open_source") return new Promise(() => {});
+    return null;
+  }, { shouldMockEvents: true });
+  mockWindows("main");
+  const ws = new Workspace();
+  ws.listen();
+  restore.push(() => ws.stop());
+  ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+  ws.openTab({ type: "ontology", doc: 5 });
+  ws.tab(ws.active)!.mode = "source";
+  // The entity view subscribes after the source view.
+  ws.openTab({ type: "entity", iri: "https://w3id.org/acme/mfg#Machine" });
+  mountTest(EditorArea, { target: document.body, props: { ws } });
+  await until(() => document.querySelector('[data-row="r:3:86"]') !== null && document.querySelector(".src") !== null);
+  const before = entity.length;
+  const errors: string[] = [];
+  const failed = (event: ErrorEvent) => {
+    event.preventDefault();
+    errors.push(event.message);
+  };
+  window.addEventListener("error", failed);
+  restore.push(() => window.removeEventListener("error", failed));
+  await emitCore("ModelChanged", {
+    revision: 5, label: msg("undo-external-change"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [], saved: [],
+    current_ontology: false, current: null, documents_added: [], documents_removed: [5], documents_moved: [], undo_forgotten: [],
+    axioms: { added: [], removed: [{ doc: 3, key: 86 }], replaced: [] }, rerender: false, input: null,
+  }).catch(() => {});
+  await until(() => entity.length > before);
+  expect(errors).toEqual([]);
+});
 
 function area(ws: Workspace) {
   mockIPC(() => null, { shouldMockEvents: true });

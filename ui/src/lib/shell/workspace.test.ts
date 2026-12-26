@@ -2,7 +2,7 @@ import { shownAt } from "../fixtures";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { knownGap } from "../../test/known";
 import type { ModelChanged, ProjectInfo, StreamState, TaskStatusDto, UndoStateDto } from "../api/bindings";
 import { uniqueNames, Workspace } from "./workspace.svelte";
@@ -71,6 +71,53 @@ function opened(): Workspace {
 }
 
 describe("workspace", () => {
+  it("one_listener_that_fails_keeps_no_other_from_hearing", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    mockWindows("main");
+    const w = (ws = opened());
+    w.listen();
+    const errors: string[] = [];
+    vi.stubGlobal("reportError", (error: Error) => errors.push(error.message));
+    const heard: string[] = [];
+    const both = (name: string, on: (listener: () => void) => () => void) => {
+      on(() => {
+        throw new Error(name);
+      });
+      on(() => heard.push(name));
+    };
+    both("model", (l) => w.subscribe(l));
+    both("names", (l) => w.onNames(l));
+    both("index", (l) => w.onIndexReady(l));
+    both("diagnostics", (l) => w.onDiagnostics(l));
+    await emitCore("ModelChanged", externalChange(7, { current_ontology: true, current: 1 }));
+    await emitCore("NamesChanged", { revision: 7 });
+    await emitCore("EntityIndexReady", { revision: 7 });
+    await emitCore("DiagnosticsChanged", { revision: 7, added: [], removed: [], changed: [], all: true });
+    await until(() => heard.length === 4);
+    vi.unstubAllGlobals();
+    expect(heard).toEqual(["model", "names", "index", "diagnostics"]);
+    // What the window does after telling them is done too, and the errors reach the log of the app.
+    expect(w.current).toBe(1);
+    expect(errors).toEqual(heard);
+  });
+
+  it("a_view_hears_nothing_once_its_tab_is_closed", async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    mockWindows("main");
+    const w = (ws = opened());
+    w.listen();
+    const [gone, stays] = w.tabs.map((tab) => tab.id);
+    const heard: string[] = [];
+    w.subscribe(() => heard.push("gone"), gone);
+    w.subscribe(() => heard.push("stays"), stays);
+    await emitCore("ModelChanged", externalChange(7, { changed_docs: [0] }));
+    await until(() => heard.length === 2);
+    // The tab closes with its document; its view is still in the page when the change is told.
+    await emitCore("ModelChanged", externalChange(8, { documents_removed: [0] }));
+    await until(() => heard.length > 2);
+    expect(heard).toEqual(["gone", "stays", "stays"]);
+  });
+
   it("close_resets_the_window_and_keeps_the_revision", async () => {
     const calls: unknown[] = [];
     mockIPC((cmd, args) => {

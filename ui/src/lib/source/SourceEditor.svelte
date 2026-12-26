@@ -682,21 +682,22 @@
 
   onMount(() => {
     void load();
-    const stop = ws.subscribe(changed);
-    const stopRebuild = ws.onRebuild(hold);
+    const { id } = current;
+    const stop = ws.subscribe(changed, id);
+    const stopRebuild = ws.onRebuild(hold, id);
     // The problems changed: their marks follow.
-    const stopProblems = ws.onDiagnostics(() => requestDecorations());
+    const stopProblems = ws.onDiagnostics(() => requestDecorations(), id);
     // The text being mapped can be colored now: the request that found it not yet asks again.
     const stopColors = ws.onProvisionalColors((doc) => {
       if (target.type === "ontology" && target.doc === doc) requestDecorations();
-    });
-    ws.steppers.set(current.id, (forward) => void step(forward));
+    }, id);
+    ws.steppers.set(id, (forward) => void step(forward));
     return () => {
       stop();
       stopRebuild();
       stopProblems();
       stopColors();
-      ws.steppers.delete(current.id);
+      ws.steppers.delete(id);
       // No answer acts on this editor any more, nor makes a queue; what was typed still goes out.
       loads.end();
       refreshes.end();
@@ -706,7 +707,7 @@
       if (uncolored) clearTimeout(uncolored);
       view?.destroy();
       view = null;
-      ws.sources.delete(current.id);
+      ws.sources.delete(id);
     };
   });
 </script>
