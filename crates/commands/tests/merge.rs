@@ -889,11 +889,7 @@ fn a_merge_does_not_name_a_comment_that_went_with_its_axiom() {
         let theirs = sample.file(&[&labelled, sample.d]);
         let plan = plan(&writer, &compared_text(&writer, doc, format, &theirs));
         assert!(!text_of(&writer, doc).contains("old"), "{format}");
-        assert!(
-            plan.lost().is_empty() || text_of(&writer, doc).contains("Graz"),
-            "{format}: {:?}",
-            plan.lost()
-        );
+        assert!(plan.lost().is_empty(), "{format}: {:?}", plan.lost());
     }
 }
 
