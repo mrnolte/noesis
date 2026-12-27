@@ -448,7 +448,6 @@
   .row:focus,
   :global(.cell.focused) .row {
     background: var(--bg-focus);
-    box-shadow: inset 2px 0 0 var(--focus);
   }
   .row.child {
     background: var(--bg-child);

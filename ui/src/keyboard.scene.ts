@@ -150,11 +150,82 @@ test("tab_stays_in_an_open_menu_or_closes_it", async () => {
   });
 });
 
-test("references_and_paths_of_a_view_are_reached_with_tab", async () => {
-  await knownGap("Tab does not reach a reference or a path", async () => {
-    await inProjectWindow(async () => {
-      await tabTo(labelled("Tab Actions"), (element) => element.matches(".editor [data-ref], .editor [data-menu]"), "a reference or a path");
+/** Goes through the rows of the view with ↓ and through the parts of each with →; `at` is told of every part. */
+async function throughParts(at: (part: HTMLElement, row: HTMLElement) => void | Promise<void> = () => {}): Promise<Set<HTMLElement>> {
+  await tabTo(labelled("Tab Actions"), (element) => element.matches('.editor [role="treeitem"]'), "a row of the view");
+  const reached = new Set<HTMLElement>();
+  for (let last: HTMLElement | null = null; focused() !== last; await press("{ArrowDown}")) {
+    const row = (last = focused());
+    await userEvent.keyboard("{ArrowRight}");
+    for (let before: HTMLElement = row; focused() !== before; await userEvent.keyboard("{ArrowRight}")) {
+      before = focused();
+      expect(row.contains(before), "→ stays in the row").toBe(true);
+      reached.add(before);
+      await at(before, row);
+      expect(focused(), "the focus is still there").toBe(before);
+    }
+    for (let steps = 0; focused() !== row && steps < 40; steps++) await userEvent.keyboard("{ArrowLeft}");
+    expect(focused(), "← leads back to the row").toBe(row);
+  }
+  return reached;
+}
+
+for (const [name, inWindow] of [["project_window", inProjectWindow], ["editor_window", inEditorWindow]] as const) {
+  test(`every_reference_path_and_button_of_a_view_is_reached_with_the_keyboard: ${name}`, async () => {
+    await inWindow(async () => {
+      const seen = new Set<string | undefined>();
+      const reached = await throughParts(async (part) => {
+        if (!part.matches("[data-ref], [data-menu]") || part.matches("button")) return;
+        await press("{Shift>}{F10}{/Shift}");
+        expect(menu()?.contains(focused()), "the first entry has the focus").toBe(true);
+        actions().forEach((action) => seen.add(action));
+        await press("{Escape}");
+      });
+      const missed = [...document.querySelectorAll<HTMLElement>(".editor .cell :is(button:not(:disabled, .sec-t, .grp-t, .none-add), .ref[data-ref], .ref[data-doc], .ref[data-href], [data-menu])")].filter(
+        (part) => part.checkVisibility() && !reached.has(part),
+      );
+      expect(missed.map((part) => part.getAttribute("aria-label") ?? part.textContent)).toEqual([]);
+      for (const action of name === "project_window" ? ["file.copyRelativePath"] : ["reference.open", "reference.copyShortName"]) expect([...seen]).toContain(action);
     });
+  });
+
+  test(`a_row_of_a_view_is_one_stop_of_tab: ${name}`, async () => {
+    await inWindow(async () => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".editor .cell[data-focus]")];
+      expect(rows.length).toBeGreaterThan(5);
+      // The edges of the columns take the arrow keys themselves.
+      const stops = (row: HTMLElement) => [row, ...row.querySelectorAll<HTMLElement>("*")].filter((part) => part.tabIndex >= 0 && part.checkVisibility());
+      expect(rows.filter((row) => stops(row).length !== 1).map((row) => row.textContent)).toEqual([]);
+      // While a text is edited, Tab leads to the buttons beside it.
+      const field = document.querySelector<HTMLElement>('.editor .cell[data-focus]:has(button) .fb.hov')!;
+      const row = field.closest<HTMLElement>(".cell")!;
+      field.click();
+      await until(() => row.querySelector("[contenteditable]") !== null, "the field");
+      await settled();
+      expect([...row.querySelectorAll("button")].map((button) => button.tabIndex)).not.toContain(-1);
+      await press("{Escape}");
+      expect(stops(row)).toEqual([row]);
+    });
+  });
+}
+
+test("enter_opens_the_reference_that_has_the_focus", async () => {
+  await inEditorWindow(async () => {
+    const opened: string[] = [];
+    // As the pointer with Ctrl does.
+    window.addEventListener("click", (event) => {
+      const part = (event.target as HTMLElement).closest<HTMLElement>("[data-ref]");
+      if (part && event.ctrlKey) opened.push(part.dataset.ref!);
+      event.stopImmediatePropagation();
+    }, { capture: true, once: true });
+    let wanted: string | undefined;
+    await throughParts(async (part) => {
+      if (wanted !== undefined || !part.matches("span[data-ref]")) return;
+      wanted = part.dataset.ref!;
+      await press("{Enter}");
+    });
+    expect(wanted).toBeDefined();
+    expect(opened).toEqual([wanted]);
   });
 });
 
@@ -453,7 +524,7 @@ async function deafButtons(): Promise<{ deaf: string[]; skipped: string[] }> {
   };
   const nameOf = (button: HTMLElement) => (button.getAttribute("aria-label") ?? button.textContent ?? "").replace(/\s+/g, " ").trim();
   const buttons = () =>
-    [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.tabIndex >= 0 && button.checkVisibility());
+    [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.checkVisibility());
   window.addEventListener("click", listen, true);
   const deaf = new Set<string>();
   const skipped: string[] = [];
@@ -485,18 +556,14 @@ test("enter_presses_the_button_that_has_the_focus", async () => {
   await inEditorWindow(async () => {
     const { deaf, skipped } = await deafButtons();
     expect(skipped, "skipped").toEqual([]);
-    // Of a group, and the ontology of a row.
-    expect(deaf).toEqual(expect.arrayContaining([t("view-declare"), "mfg"]));
-    await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
+    expect(deaf, "not pressed").toEqual([]);
   });
   await inProjectWindow(async () => {
     await until(() => document.querySelector('.editor [aria-label="Delete Prefix"]') !== null, "the rows of the prefixes");
     await settled();
     const { deaf, skipped } = await deafButtons();
     expect(skipped, "skipped").toEqual([]);
-    // Of a section and a group; of a line and a row, which begin to be edited instead.
-    expect(deaf).toEqual(expect.arrayContaining(["Add Prefixes", "Copy Ontology IRI", "Pin Ontology IRI", "Delete Prefix"]));
-    await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
+    expect(deaf, "not pressed").toEqual([]);
   });
 });
 

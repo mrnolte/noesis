@@ -1,5 +1,5 @@
-// Where the keyboard focus is can be seen: everything Tab reaches looks different in the picture with the focus than
-// without it. Of each kind of control one is looked at in the picture, and every single one must have nothing over it; how
+// Where the keyboard focus is can be seen: everything Tab and, in the rows of a view, the arrow keys reach looks different
+// in the picture with the focus than without it. Of each kind of control one is looked at in the picture, and every single one must have nothing over it; how
 // strongly it differs is a matter of the contrast of the tokens.
 
 import { expect, test } from "vitest";
@@ -48,14 +48,21 @@ function covered(element: Element): boolean {
   return top === null || !(element.contains(top) || top.contains(element) || top.closest("label")?.contains(element));
 }
 
-/** The kinds of controls Tab reaches on the page that look the same with and without the focus, and every control that is
+/** On to the next stop: in a row of a view its next part, else as Tab leads. */
+async function onward() {
+  const before = document.activeElement;
+  if (before?.closest(".editor [data-focus]")) await userEvent.keyboard("{ArrowRight}");
+  if (document.activeElement === before) await userEvent.keyboard("{Tab}");
+}
+
+/** The kinds of controls the keyboard reaches on the page that look the same with and without the focus, and every control that is
  *  covered while it has the focus. */
 async function unseen(): Promise<{ same: string[]; covered: string[] }> {
   const seen = new Set<Element>();
   const kinds = new Set<string>();
   const out = { same: [] as string[], covered: [] as string[] };
-  for (let steps = 0; steps < 150; steps++) {
-    await userEvent.keyboard("{Tab}");
+  for (let steps = 0; steps < 400; steps++) {
+    await onward();
     const element = document.activeElement as HTMLElement;
     if (seen.has(element)) break;
     seen.add(element);

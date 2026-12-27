@@ -41,7 +41,7 @@
 | Appearance | `view.theme` | – | Main Menu › View | yes |
 | Next Problem | `nav.nextProblem` | F2 | Main Menu › Navigate | yes |
 | Previous Problem | `nav.previousProblem` | Shift+F2 | Main Menu › Navigate | yes |
-| Select in Project Window | `file.selectInProject` | – | Main Menu › Navigate, Tab Actions, Focus Mode Actions, Path (mouse only), Catalog (mouse only) | yes |
+| Select in Project Window | `file.selectInProject` | – | Main Menu › Navigate, Tab Actions, Focus Mode Actions, Path, Catalog | yes |
 | Select in Entities Window | `entity.selectInEntities` | – | Main Menu › Navigate, Tab Actions, Focus Mode Actions | yes |
 | Move Axioms to Ontology… | `axioms.move` | – | Main Menu › Refactor, Row, Selected Rows | yes |
 | Work Offline | `cache.offline` | – | Main Menu › Tools | yes |
@@ -75,7 +75,7 @@
 | Move to Opposite Group | `tab.moveToOpposite` | – | Tab Actions | yes |
 | Move to New Window | `tab.moveToNewWindow` | – | Tab Actions | yes |
 | Copy IRI | `tab.copyIri` | – | Tab Actions, Focus Mode Actions | yes |
-| Copy Path | `file.copyPath` | – | Tab Actions, Focus Mode Actions, File, Path (mouse only) | yes |
+| Copy Path | `file.copyPath` | – | Tab Actions, Focus Mode Actions, File, Path | yes |
 | Edit | `row.edit` | Enter | Row, Import, Prefix, IRI | yes |
 | Add Annotation | `row.annotate` | – | Row | yes |
 | Change Value Type… | `row.valueType` | – | Row | yes |
@@ -86,22 +86,22 @@
 | Move Down | `row.moveDown` | Alt+↓ | Row, Import, Prefix | yes |
 | Delete | `row.delete` | Del | Row, Import, Prefix, Selected Rows, Selected Prefixes | yes |
 | Open Ontology | `ontology.open` | – | Import, Indirect Import, Ontology of a Row | yes |
-| Open Catalog | `catalog.open` | – | Import, Catalog (mouse only) | yes |
+| Open Catalog | `catalog.open` | – | Import, Catalog | yes |
 | Open in Browser | `iri.openInBrowser` | – | Import, IRI | yes |
 | Refresh | `import.refresh` | – | Import | yes |
-| Copy IRI | `iri.copy` | – | Import, Indirect Import, Reference (mouse only) | yes |
+| Copy IRI | `iri.copy` | – | Import, Indirect Import, Reference | yes |
 | Show Import Paths | `import.showPaths` | – | Indirect Import | yes |
 | Copy Name | `prefix.copyName` | – | Prefix | yes |
 | Copy Namespace | `prefix.copyNamespace` | – | Prefix | yes |
 | Pin / Unpin | `iri.pin` | – | IRI | yes |
-| New Subclass or Subproperty… | `entity.newBelow` | – | Entity, IRI, Reference (mouse only) | yes |
-| Reveal in Explorer | `file.reveal` | – | File, Path (mouse only), Catalog (mouse only) | yes |
-| Copy Relative Path | `file.copyRelativePath` | – | Path (mouse only) | **no** |
+| New Subclass or Subproperty… | `entity.newBelow` | – | Entity, IRI, Reference | yes |
+| Reveal in Explorer | `file.reveal` | – | File, Path, Catalog | yes |
+| Copy Relative Path | `file.copyRelativePath` | – | Path | yes |
 | Add | `section.add` | – | Section | yes |
 | Expand / Collapse | `section.fold` | – | Section | yes |
-| Open | `reference.open` | – | Reference (mouse only) | **no** |
-| Open to the Right | `entity.openRight` | – | Entity, Reference (mouse only) | yes |
-| Copy Short Name | `reference.copyShortName` | – | Reference (mouse only) | **no** |
+| Open | `reference.open` | – | Reference | yes |
+| Open to the Right | `entity.openRight` | – | Entity, Reference | yes |
+| Copy Short Name | `reference.copyShortName` | – | Reference | yes |
 | Make Current Ontology | `ontology.makeCurrent` | – | Ontology of a Row | yes |
 | Open | `tree.open` | – | Entity, File | yes |
 | Copy IRI | `tree.copyIris` | – | Entity | yes |

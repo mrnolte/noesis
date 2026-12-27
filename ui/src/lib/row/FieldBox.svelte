@@ -6,6 +6,7 @@
   import { icons } from "../icons";
   import type { SourceInput } from "../shell/session.svelte";
   import { tab, type FieldText } from "../view/context";
+  import { follow } from "../view/stops";
   import { t, worded } from "../i18n/i18n.svelte";
 
   let {
@@ -269,7 +270,7 @@
   }
 
   /** Ctrl/Cmd+click while editing: the reference of the display at the pointer, if the text is still as shown. */
-  function follow(event: MouseEvent) {
+  function followHere(event: MouseEvent) {
     if (!(event.ctrlKey || event.metaKey) || !ghost || !box || (box.textContent ?? "") !== start) return;
     const hit = [...ghost.querySelectorAll<HTMLElement>("[data-ref],[data-doc],[data-href]")].find((element) =>
       [...element.getClientRects()].some(
@@ -278,7 +279,7 @@
     );
     if (!hit) return;
     event.preventDefault();
-    hit.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: event.ctrlKey, metaKey: event.metaKey }));
+    follow(hit, event);
   }
 
   /** Sends the text of the open field, unless an earlier one waits for its answer: then it goes out after that. */
@@ -405,7 +406,7 @@
       data-placeholder={placeholder}
       {onkeydown}
       {onblur}
-      onclick={follow}
+      onclick={followHere}
     ></span>
     {#if display && !markdown}
       <span bind:this={ghost} class="fb ghost" class:mono aria-hidden="true">{@render display()}</span>
@@ -422,7 +423,7 @@
       class:mono
       class:empty={text === "" && placeholder !== ""}
       onclick={begin}
-      role={editable ? "button" : undefined}
+      role={editable ? "group" : undefined}
       aria-label={editable ? t("field-edit", { what: label }) : undefined}
       aria-labelledby={editable ? `${id} ${id}-text` : undefined}
       title={editable && !/[\p{L}\p{N}]/u.test(text + placeholder) ? t("field-edit", { what: label }) : undefined}

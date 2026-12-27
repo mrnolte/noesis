@@ -45,6 +45,7 @@
   import { ViewFolding } from "./folding.svelte";
   import { ProblemNav } from "./problemnav.svelte";
   import { ViewKeys } from "./keys.svelte";
+  import { oneStopPerRow } from "./stops";
   import { RowMoves } from "./rowmove.svelte";
   import { EMPTY_TARGET, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
   import type { VGroup } from "./model";
@@ -399,6 +400,11 @@
     return () => observer.disconnect();
   });
 
+  $effect(() => {
+    const element = list?.element();
+    if (element) return oneStopPerRow(element);
+  });
+
   // A new target after the first: load it.
   let loaded: string | null = null;
   $effect(() => {
@@ -549,7 +555,7 @@
       onmark={(key) => void jumpToKey(key)}
     >
       {#snippet item(it, i)}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (the items the keys stop at have tabindex -1; others have none) -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (the items the keys stop at; others have none) -->
         <div
           class="cell"
           class:first={i === 0}
@@ -562,7 +568,7 @@
           data-tip={grip(it) === "why" && it.type === "entry" && it.group.id !== "imports.direct" ? (orderFor(it)?.reason || undefined) : undefined}
           style={"group" in it ? columnStyle(it.group) : undefined}
           data-focus={reachable(it) ? it.key : undefined}
-          tabindex={reachable(it) ? -1 : undefined}
+          tabindex={reachable(it) ? 0 : undefined}
           role={it.type === "gap" ? "none" : "treeitem"}
           aria-level={it.type === "gap" ? undefined : levelOf(it)}
           aria-selected={reachable(it) ? current.focus === it.key || selection.has(it.key) : undefined}
@@ -857,10 +863,17 @@
   .cell:hover > .rgrip {
     opacity: 1;
   }
-  /* Title rows have no focus color, only hover; the keyboard's focus shows as a bar at the left. */
-  .cell:focus-visible :global(.sec-h),
-  .cell:focus-visible :global(.grp-h) {
-    box-shadow: inset 2px 0 0 var(--focus);
+  /* The focus shows as a bar at the left of its row; the tint of the current row stays when the focus is elsewhere. */
+  .cell:focus-visible::after,
+  .cell.focused:focus-within:has(:global(:is(.row, .tr)))::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+    background: var(--focus);
+    pointer-events: none;
   }
   /* No line under the last row of a group or section: the next title row follows; none at the top of the
      list. A little room before the next section shows where the groups belong. */

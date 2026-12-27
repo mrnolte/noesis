@@ -11,6 +11,7 @@ import { menuKey } from "../shell/keys";
 import { nounOf, type MenuTarget } from "./menus";
 import { axiomKey, pending } from "./model";
 import { FILL, type ViewState } from "./state.svelte";
+import { partKey } from "./stops";
 import { msg } from "../i18n/i18n.svelte";
 
 type Entry = Extract<Item, { type: "entry" }>;
@@ -183,7 +184,7 @@ export class ViewKeys {
     };
   };
 
-  /** The keys of the view: menus, the selection, the focus, the actions on rows, and Enter on a section or group. */
+  /** The keys of the view: menus, the parts of a row, the selection, the focus, the actions on rows, and Enter on a section or group. */
   readonly onkeydown = (event: KeyboardEvent) => {
     const s = this.s;
     const { selection, current, items } = s;
@@ -196,6 +197,7 @@ export class ViewKeys {
       this.act.openMenu(active instanceof HTMLElement && s.list?.element()?.contains(active) ? active : null, null);
       return;
     }
+    if (partKey(event, (part) => this.act.openMenu(part, null))) return;
     const index = s.indexOf(current.focus);
     if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.shiftKey && !event.altKey) {
       // Shift+↑/↓ widens the selection over the rows of axioms.
