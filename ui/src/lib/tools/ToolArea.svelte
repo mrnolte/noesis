@@ -307,6 +307,12 @@
     gap: 6px;
     padding: 2px 0 6px;
   }
+  /* So that the buttons fit into the smallest window. */
+  @media (max-height: 420px) {
+    .stripe {
+      gap: 4px;
+    }
+  }
   .stripe .ib {
     width: 30px;
     height: 30px;
