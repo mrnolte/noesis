@@ -1,6 +1,5 @@
 // Which letter a shortcut key means, whether a key belongs to an input method or types a character by its number, which
-// one is Tab, and which keys ask for
-// the context menu.
+// one is Tab, and which keys ask for the context menu.
 
 /** Whether `event` is part of an input method's composition (also the Enter that confirms it, which some systems
  *  report only as key code 229): the composition's, never a command's. */

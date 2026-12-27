@@ -17,7 +17,8 @@ const CANNOT_OPEN = {
   NotFound: "text-not-found",
 } as const;
 
-/** How long after it was said why a file did not open another try with the same outcome says nothing, in ms: the clicks of a double click each try it. */
+/** How long after it was said why a file did not open another try with the same outcome says nothing, in ms: the clicks
+ *  of a double click each try it. */
 const SAME_TRY = 1000;
 
 /** How often `saveAll` saves again what was typed while it saved. */

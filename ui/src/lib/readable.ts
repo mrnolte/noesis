@@ -71,8 +71,8 @@ export async function unreadable(scene: string, unjudged: readonly Unjudged[] = 
   return problems;
 }
 
-/** Whether a list that scrolls cuts `element` off at its edge, and nothing else covers what shows of it. Which row that is, if any, depends on the measures of the
- *  font, so on the system: no exception of a scene could name it. */
+/** Whether a list that scrolls cuts `element` off at its edge, and nothing else covers what shows of it. Which row that
+ *  is, if any, depends on the measures of the font, so on the system: no exception of a scene could name it. */
 function atEdge(element: Element): boolean {
   const box = element.getBoundingClientRect();
   for (let list = element.parentElement; list !== null; list = list.parentElement) {

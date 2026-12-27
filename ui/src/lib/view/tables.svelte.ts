@@ -1,9 +1,9 @@
-// The tables of a view: Usages, Imports, Indirect and
-// Prefixes. Every row of a table is a grid of its own in the virtual list, so the columns are fixed per table: each
-// has a least width and a share of the rest. How a table wider than the view shows is a choice per window
-// (`WideTables`): each table scrolls sideways on its own, with one offset for all its rows; cells wrap and the table
-// takes the view's width, down to a least one below which it scrolls like the first; or the whole list gets the width of the widest table and scrolls as a whole. A column the
-// user dragged has that width (`Widths`).
+// The tables of a view: Usages, Imports, Indirect and Prefixes. Every row of a table is a grid of its own in the virtual
+// list, so the columns are fixed per table: each has a least width and a share of the rest. How a table wider than the
+// view shows is a choice per window (`WideTables`): each table scrolls sideways on its own, with one offset for all its
+// rows; cells wrap and the table takes the view's width, down to a least one below which it scrolls like the first; or
+// the whole list gets the width of the widest table and scrolls as a whole. A column the user dragged has that width
+// (`Widths`).
 
 import type { Message, WideTables } from "../api/bindings";
 import { offsetOf, thumbOf } from "../scroll/thumb";
