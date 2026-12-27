@@ -10,13 +10,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use api::logging;
 use api::paths::shown;
 use api::{
     ApiError, Counts, Diagnostic, DiffReport, DiffVerdict, Format, FormatOutcome, FormatRequest,
     Location, Message, MissingDeclarations, OpenOptions, Project, ReadBack, Segment, Severity,
 };
 use camino::{Utf8Path, Utf8PathBuf};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// Faster than the system allocator when documents load in parallel.
 #[global_allocator]
@@ -30,8 +31,35 @@ struct Cli {
     /// option.
     #[arg(long, global = true, value_name = "DIR")]
     profile: Option<PathBuf>,
+    /// What to tell on stderr about the work: warnings and errors by default, `info` for each file, `debug` and
+    /// `trace` with times and decisions. Never what the files hold.
+    #[arg(long, global = true, value_name = "LEVEL", value_enum, default_value_t)]
+    log: Log,
     #[command(subcommand)]
     command: Command,
+}
+
+/// The levels of the log.
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum Log {
+    Error,
+    #[default]
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl From<Log> for logging::Level {
+    fn from(level: Log) -> logging::Level {
+        match level {
+            Log::Error => logging::Level::ERROR,
+            Log::Warn => logging::Level::WARN,
+            Log::Info => logging::Level::INFO,
+            Log::Debug => logging::Level::DEBUG,
+            Log::Trace => logging::Level::TRACE,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -130,6 +158,10 @@ fn parse_format(name: &str) -> Result<Format, String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let log = logging::subscriber(logging::own_at(cli.log.into()), std::io::stderr);
+    if let Err(message) = logging::install(log) {
+        eprintln!("error: no log: {message}");
+    }
     match user_settings(cli.profile).and_then(|user| run(cli.command, &user)) {
         Ok(code) => code,
         Err(message) => {
