@@ -100,9 +100,9 @@
           <span class="ic">{@html k.icon}</span>{k.ids.length}
         </button>
         {#if open === k.severity && shown.length > 0}
-          <!-- For the pointer: Tab passes the entries, as the list goes with the focus. The arrows beside it lead a
-               keyboard to each problem. -->
-          <div class="pop">
+          <!-- For the pointer: Tab passes the list and its entries, as the list goes with the focus. The arrows beside
+               it lead a keyboard to each problem. -->
+          <div class="pop" tabindex="-1">
             {#each shown as d (d.id)}
               <button type="button" class="item" tabindex="-1" onclick={() => onjump(d.id)}>
                 <span class="msg"><Message text={d.message} /></span>

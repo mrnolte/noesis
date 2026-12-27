@@ -686,22 +686,28 @@ test("the_message_of_a_refused_prefix_is_not_covered", async () => {
   });
 });
 
-test("tab_goes_on_from_a_count_of_problems_while_its_list_shows", async () => {
-  await inProjectWindow(async () => {
-    const pills = [...document.querySelectorAll<HTMLElement>(".editor .pp .pill")];
-    expect(pills.length).toBeGreaterThan(0);
-    pills.at(-1)!.focus();
-    await until(() => document.querySelector(".pop .item") !== null, "the list of problems");
-    await press("{Tab}");
-    expect(focused().getAttribute("aria-label")).toBe("Previous Problem");
-    expect(document.querySelector(".pop")).toBeNull();
-    await press("{Shift>}{Tab}{/Shift}");
-    expect(focused()).toBe(pills.at(-1));
-  }, (cmd, args) => {
-    if (cmd === "view_problems") {
-      const { id, rule, severity } = PROBLEM;
-      return { revision: 4, partial: false, problems: [{ id, rule, severity, counted: true, anchor: { type: "Entity", iri: `${MFG}Machine`, doc: 1 } }] };
-    }
-    return cmd === "diagnostics_by_id" ? [PROBLEM] : coreMock(cmd, args);
+// Two problems, and as many as make the list scroll: the browser stops at a scrolling area without stops of its own.
+for (const count of [2, 50]) {
+  test(`tab_goes_on_from_a_count_of_problems_while_its_list_shows: ${count}`, async () => {
+    const all: Diagnostic[] = Array.from({ length: count }, (_, i) => ({ ...PROBLEM, id: `d${i}` }));
+    await inProjectWindow(async () => {
+      const pills = [...document.querySelectorAll<HTMLElement>(".editor .pp .pill")];
+      expect(pills.length).toBeGreaterThan(0);
+      pills.at(-1)!.focus();
+      await until(() => document.querySelectorAll(".pop .item").length === count, "the list of problems");
+      const list = document.querySelector(".pop")!;
+      expect(list.scrollHeight > list.clientHeight, "the list scrolls").toBe(count === 50);
+      await press("{Tab}");
+      expect(focused().getAttribute("aria-label")).toBe("Previous Problem");
+      expect(document.querySelector(".pop")).toBeNull();
+      await press("{Shift>}{Tab}{/Shift}");
+      expect(focused()).toBe(pills.at(-1));
+    }, (cmd, args) => {
+      if (cmd === "view_problems") {
+        const problems = all.map(({ id, rule, severity }) => ({ id, rule, severity, counted: true, anchor: { type: "Entity", iri: `${MFG}Machine`, doc: 1 } }));
+        return { revision: 4, partial: false, problems };
+      }
+      return cmd === "diagnostics_by_id" ? all.filter((d) => (args.ids as string[]).includes(d.id)) : coreMock(cmd, args);
+    });
   });
-});
+}
