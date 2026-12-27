@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { knownGap } from "../../src/test/known";
 import { openFromProject } from "../support/project";
 import { byText, checked, idle, Key, mainMenu, shortcut, switchTo, textOf, type, until } from "../support/ui";
 
@@ -116,7 +115,7 @@ test("f2_goes_to_the_next_problem_from_the_caret", async () => {
   await checked(b);
   await shortcut(b, [Key.Ctrl, Key.Home]);
   await shortcut(b, [Key.F2]);
-  await knownGap("no popup of a problem", () => b.$(POPUP).waitForDisplayed({ timeout: 3_000, timeoutMsg: "no popup of a problem" }).then(() => {}));
+  await b.$(POPUP).waitForDisplayed({ timeout: 10_000, timeoutMsg: "no popup of a problem" });
 });
 
 test("the_popup_of_a_problem_gives_the_focus_back_to_the_text", async () => {

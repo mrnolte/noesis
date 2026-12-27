@@ -2,7 +2,6 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import { cleanUp, mountTest, pressAt, projectShell, uiSettingsOf, windowKeys } from "../../test/helpers";
-import { knownGap } from "../../test/known";
 import type { RecentProject } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { uiSettings } from "../settings.svelte";
@@ -555,7 +554,7 @@ describe("keys of the window", () => {
         flushSync();
         return document.querySelector<HTMLElement>('[contenteditable="plaintext-only"]')!;
       });
-      await knownGap("saved with Ctrl+S", () => expect(saved, "saved with Ctrl+S").toHaveBeenCalledOnce());
+      expect(saved, "saved with Ctrl+S").toHaveBeenCalledOnce();
     });
   });
 

@@ -189,7 +189,7 @@ export class ViewKeys {
     const s = this.s;
     const { selection, current, items } = s;
     if (event.key === "Escape" && s.ws.rejected.length > 0) s.ws.rejected = [];
-    if (s.editing.key !== null) return;
+    if (s.editing.key !== null || inText(event.target)) return;
     if (menuKey(event)) {
       event.preventDefault();
       const active = document.activeElement;

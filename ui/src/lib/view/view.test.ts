@@ -14,7 +14,7 @@ import { ViewState } from "./state.svelte";
 import { runMenu, type MenuHost } from "./targets";
 import { cleanUp, emitCore, mountTest, pressAt, stubClipboard, unmountTest, until, windowKeys } from "../../test/helpers";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
-import { knownGap } from "../../test/known";
+import { icons } from "../icons";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
 
@@ -1419,6 +1419,18 @@ describe("entity tab", () => {
     expect(ws!.notifications.list).toHaveLength(0);
   });
 
+  it("an_error_in_the_source_of_a_row_has_the_sign_of_an_error", async () => {
+    const view = machineView(4);
+    const stale = view.sections.flatMap((section) => section.groups).flatMap((group) => group.rows).find((one) => one.stale !== null)!;
+    view.sections.find((section) => section.id === "usages")!.groups[0].rows[0].stale = stale.stale;
+    await mountMachine({ current: withIds(view) });
+    sectionButton("usages")?.click();
+    await until(() => document.querySelector(".ur .warn") !== null);
+    const box = document.createElement("div");
+    box.innerHTML = icons.xCircle;
+    for (const sign of [".stl svg", ".ur .warn svg"]) expect(document.querySelector(sign)?.innerHTML, sign).toBe(box.querySelector("svg")!.innerHTML);
+  });
+
   it("ctrl_s_reaches_the_app_from_a_field", async () => {
     await mountMachine({ current: machineView(4) });
     field("r:3:86").click();
@@ -1428,7 +1440,7 @@ describe("entity tab", () => {
     window.addEventListener("keydown", listen);
     restore.push(() => window.removeEventListener("keydown", listen));
     editor().dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true }));
-    await knownGap("the keys the app hears", () => expect(heard, "the keys the app hears").toEqual(["s"]));
+    expect(heard, "the keys the app hears").toEqual(["s"]);
   });
 
   it("field_sends_command_only_on_enter_or_blur", async () => {

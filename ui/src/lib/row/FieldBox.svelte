@@ -337,13 +337,17 @@
     oncancel?.();
   }
 
+  /** Only what ends the editing stays here: the keys of the app work as in every text field (`inText`). */
   function onkeydown(event: KeyboardEvent) {
-    event.stopPropagation();
-    if (composing(event)) return;
-    if (event.key === "Escape") {
+    if (composing(event)) {
+      event.stopPropagation();
+    } else if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       cancel();
-    } else if (event.key === "Enter" && !(event.shiftKey && (markdown || multiline))) {
+    } else if (event.key === "Enter") {
+      event.stopPropagation();
+      if (event.shiftKey && (markdown || multiline)) return;
       event.preventDefault();
       commit();
     }

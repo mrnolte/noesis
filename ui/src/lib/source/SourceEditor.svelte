@@ -239,6 +239,8 @@
         { key: "Mod-z", run: () => (void ws.step("undo"), true) },
         { key: "Mod-y", run: () => (void ws.step("redo"), true) },
         { key: "Mod-Shift-z", run: () => (void ws.step("redo"), true) },
+        { key: "F2", run: () => (void step(true), true) },
+        { key: "Shift-F2", run: () => (void step(false), true) },
         { key: "Alt-Enter", run: () => (place.quickFixes?.show(), true) },
         { key: "Alt-Shift-Enter", run: () => (place.quickFixes?.applyFirst(), true) },
         ...foldKeymap,
