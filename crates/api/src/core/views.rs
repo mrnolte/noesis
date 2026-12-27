@@ -652,21 +652,25 @@ impl Core {
                 continue;
             };
             let store = document.store();
-            for key in store.by_iri(&entity) {
-                if let Some(comp) = store.get(key) {
-                    let slot = model::frame::place(comp, &entity, document.prefixes()).slot;
-                    if slot == model::frame::Slot::Declaration
-                        && let Some((kind, _)) = model::store::declared(&comp.component)
-                        && let Some(frame) = frames.iter_mut().find(|f| f.kind == kind)
-                    {
-                        frame.head.get_or_insert(*doc);
-                    }
-                    let own = !matches!(
-                        slot,
-                        model::frame::Slot::Usage | model::frame::Slot::GeneralClassAxiom
-                    );
-                    comps.push((*doc, store, Arc::new(comp.clone()), own));
+            // Not in key order: the readers of the RDF formats give the components in another order each time.
+            let mut found: Vec<_> = store
+                .by_iri(&entity)
+                .filter_map(|key| store.get(key))
+                .collect();
+            found.sort();
+            for comp in found {
+                let slot = model::frame::place(comp, &entity, document.prefixes()).slot;
+                if slot == model::frame::Slot::Declaration
+                    && let Some((kind, _)) = model::store::declared(&comp.component)
+                    && let Some(frame) = frames.iter_mut().find(|f| f.kind == kind)
+                {
+                    frame.head.get_or_insert(*doc);
                 }
+                let own = !matches!(
+                    slot,
+                    model::frame::Slot::Usage | model::frame::Slot::GeneralClassAxiom
+                );
+                comps.push((*doc, store, Arc::new(comp.clone()), own));
             }
         }
         // The kinds declared here first: what is said of the IRI whatever it is stands in the first frame.

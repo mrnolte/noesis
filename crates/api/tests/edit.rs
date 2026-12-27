@@ -1818,6 +1818,38 @@ ClassAssertion(:A :B)
 }
 
 #[test]
+fn the_source_of_an_entity_has_the_same_order_each_time_its_file_opens() {
+    let dir = folder();
+    let path = dir.path.join("main.ttl");
+    let names: Vec<String> = ('a'..='h').map(|c| format!("rdfs:label \"{c}\"")).collect();
+    fs::write(
+        &path,
+        format!(
+            "@prefix : <{MAIN}> .\n\
+             @prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+             @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+             <http://example.org/main> a owl:Ontology .\n\
+             :A a owl:Class . :C a owl:Class . :D a owl:Class .\n\
+             :B a owl:Class ; rdfs:subClassOf :A, :C, :D ; {} .\n",
+            names.join(" ; ")
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let text = || {
+        open(&path)
+            .core
+            .view_entity_source(&format!("{MAIN}B"))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .text
+    };
+    let first = text();
+    assert!(first.contains("\"h\""), "{first}");
+    for _ in 0..4 {
+        assert_eq!(text(), first);
+    }
+}
+
+#[test]
 fn entity_source_lines_carry_origin() {
     let open = project();
     let main = doc(&open, "main.ttl");

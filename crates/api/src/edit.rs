@@ -9,8 +9,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use model::annotation::{self as ann, ValueType};
-use model::frame::is_general_class_axiom;
-use model::frame::{Slot, characteristic_axiom, place};
+use model::frame::{Slot, characteristic_axiom, is_general_class_axiom, place};
 use model::manchester::{EntryContext, read_entry, read_general_class_axiom};
 use model::wellformed::{is_absolute_iri, is_full_iri};
 use model::{
