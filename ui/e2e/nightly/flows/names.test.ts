@@ -17,19 +17,33 @@ afterAll(async () => {
 
 type Browser = WebdriverIO.Browser;
 
-/** The role and the name of every stop of Tab, from the one that has the focus until it comes round. */
+/** The role and the name of every stop of Tab, from the one that has the focus until it comes round. Where the focus is
+ *  lost, there is a stop „none“ without a name; only between the last stop of the page and its first it may be on none. */
 async function stops(b: Browser): Promise<string[]> {
   const all: string[] = [];
+  await b.execute(() => document.querySelectorAll("[data-stop]").forEach((stop) => stop.removeAttribute("data-stop")));
+  let lost = false;
+  let rounds = 0;
   for (let i = 0; i < 150; i++) {
     const round = await b.execute(() => {
       const at = document.activeElement;
       if (at === null || at === document.body) return "none";
-      if (at.hasAttribute("data-stop")) return "seen";
-      at.setAttribute("data-stop", "");
-      return "new";
+      const before = document.querySelector('[data-stop="last"]');
+      const back = before !== null && (before.compareDocumentPosition(at) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+      if (at.hasAttribute("data-stop")) return back || before === at ? "seen, back" : "seen";
+      before?.setAttribute("data-stop", "");
+      at.setAttribute("data-stop", "last");
+      return back ? "new, back" : "new";
     });
-    if (round === "seen") return all;
-    if (round === "new") {
+    if (round === "none") {
+      if (lost) all.push("none: ");
+      lost = true;
+    } else if (lost) {
+      if (!round.endsWith("back") || ++rounds > 1) all.push("none: ");
+      lost = false;
+    }
+    if (round.startsWith("seen")) return all;
+    if (round.startsWith("new")) {
       const element = await b.$(await b.getActiveElement()).getElement();
       const role = await element.getComputedRole();
       // The driver of WebKitGTK calls a tree generic, and gives no name to a row that has it from its words.

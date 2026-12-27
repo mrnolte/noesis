@@ -17,14 +17,24 @@ test.skipIf(process.platform !== "win32")("the_open_dialog_of_the_system_gives_a
   await withApp({ project: "acme-mfg", recent: "pizza" }, async (app) => {
     const b = app.browser;
     await switchTo(b, "main");
+    // Every dialog the page shows from here on, however short.
+    await b.execute(() => {
+      const shown: string[] = ((window as unknown as { shown: string[] }).shown = []);
+      new MutationObserver(() => {
+        for (const dialog of document.querySelectorAll('[role="dialog"]')) shown.push(dialog.textContent ?? "");
+      }).observe(document.body, { childList: true, subtree: true });
+    });
     await shortcut(b, [Key.Ctrl, "o"]);
     answerOpenDialog(app, "cancel");
-    expect(await b.$('[role="dialog"]').isExisting()).toBe(false);
-    expect(await tabTitles(b)).toEqual(["mfg-de"]);
 
     await shortcut(b, [Key.Ctrl, "o"]);
     answerOpenDialog(app, { folder: app.recent! });
     await question(app, "Open recent");
+    // The answer to the second dialog came after all that followed from the first: cancelling it asked nothing.
+    const shown = await b.execute(() => (window as unknown as { shown: string[] }).shown);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.filter((text) => !text.includes("Open recent"))).toEqual([]);
+    expect(await tabTitles(b)).toEqual(["mfg-de"]);
     await (await dialogButton(b, "Cancel")).click();
     await dialogClosed(b);
 
@@ -32,7 +42,6 @@ test.skipIf(process.platform !== "win32")("the_open_dialog_of_the_system_gives_a
     answerOpenDialog(app, { file: join(app.recent!, "pizza.ttl") });
     await question(app, "Open pizza.ttl");
     await (await dialogButton(b, "This Window")).click();
-    await b.$('[role="tab"][title*="pizza"], [role="tab"]').waitForExist({ timeout: 60_000 });
     await until(b, async () => (await tabTitles(b)).some((title) => title.includes("pizza")), "the ontology of the file is open", 60_000);
   });
 });

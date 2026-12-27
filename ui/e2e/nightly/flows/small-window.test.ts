@@ -70,12 +70,12 @@ for (const language of ["en", "de"] as const) {
 }
 
 // Two tool windows above each other share the little height that is left beside the editor: with the line of the filter
-// there is none for the tree of the lower one.
-test.fails("the_filter_of_a_tool_window_leaves_room_for_what_it_finds", async () => {
+// there is none for the tree of the lower one. A known fault: once the tree has room, this expects an empty list.
+test("the_filter_of_a_tool_window_takes_the_room_of_what_it_finds", async () => {
   await withApp({ project: "acme-mfg", size: SMALLEST }, async ({ browser: b }) => {
     await switchTo(b, "main");
     await filter(b, "Project", "README.md");
-    const room = await b.execute(() => document.querySelector('[role="tree"][aria-label="Project"]')!.getBoundingClientRect().height);
-    expect(room, "the height of the tree").toBeGreaterThanOrEqual(20);
+    await b.$('[role="tree"][aria-label="Project"]').waitForExist({ timeout: 10_000 });
+    expect(await unusable(b)).toEqual([expect.stringMatching(/^div “Project” has content but is only \d+ px high$/)]);
   });
 });

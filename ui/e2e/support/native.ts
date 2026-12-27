@@ -13,7 +13,8 @@ export function answerOpenDialog(app: Pick<App, "dir">, answer: { file: string }
   execFileSync(
     "powershell",
     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "open-dialog.ps1"), "-ProcessId", String(pid), ...args],
-    { encoding: "utf8" },
+    // Longer than the script waits for any one step, which then says what is missing.
+    { encoding: "utf8", timeout: 60_000 },
   );
 }
 
