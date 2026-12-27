@@ -202,22 +202,26 @@ fn current(open: &Open) -> Option<DocId> {
     open.core.snapshots().latest().current_ontology()
 }
 
-// Known gap: the second „and“ becomes the class :and.
 #[test]
-#[should_panic(expected = "a keyword became a class")]
 fn a_keyword_typed_twice_is_no_class() {
     let open = project();
     let view = entity(&open, "C");
-    let edited = open.core.edit_field(edit(
-        FieldTarget::AddToEntity {
-            doc: current(&open).map(Into::into),
-            iri: format!("{MAIN}C"),
-            group: "class.subClassOf".to_owned(),
-        },
-        text("A and and"),
-        view.revision,
-    ));
-    assert!(edited.is_err(), "a keyword became a class");
+    let add = |typed: &str| {
+        open.core.edit_field(edit(
+            FieldTarget::AddToEntity {
+                doc: current(&open).map(Into::into),
+                iri: format!("{MAIN}C"),
+                group: "class.subClassOf".to_owned(),
+            },
+            text(typed),
+            view.revision,
+        ))
+    };
+    for typed in ["A and and", "A and (or or B)", "not not", "some"] {
+        assert!(add(typed).is_err(), "a keyword became a class: {typed}");
+    }
+    // Written with the colon of the default prefix it is a name.
+    assert!(add("A and :and").is_ok());
 }
 
 #[test]
