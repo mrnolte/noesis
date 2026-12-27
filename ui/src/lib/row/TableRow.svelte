@@ -28,10 +28,27 @@
 
   let clip: HTMLElement | undefined = $state();
 
+  /** Room kept beside the caret, in px. */
+  const CARET = 12;
+
+  /** The stretch of `target` to have in sight: all of it or, where a text field is wider than the row, its caret. */
+  function stretch(target: Element, room: number): { left: number; right: number } {
+    const whole = target.getBoundingClientRect();
+    const selection = window.getSelection();
+    if (whole.width <= room || !(target as HTMLElement).isContentEditable || !selection?.focusNode || !target.contains(selection.focusNode)) return whole;
+    const range = document.createRange();
+    range.setStart(selection.focusNode, selection.focusOffset);
+    const at = range.getBoundingClientRect();
+    // An empty field has no place for its caret.
+    if (at.height === 0) return whole;
+    return { left: Math.max(whole.left, at.left - CARET), right: Math.min(whole.right, at.right + CARET) };
+  }
+
   /** Moves the table so that `target` in this row is in sight, its start if it is wider. */
   function show(target: Element) {
     if (!clip || ctx.ws.wideTables !== "Scroll") return;
-    const [box, at] = [clip.getBoundingClientRect(), target.getBoundingClientRect()];
+    const box = clip.getBoundingClientRect();
+    const at = stretch(target, box.width);
     const before = at.left - box.left;
     const after = at.right - box.right;
     if (before < 0) ctx.tables.by(table, Math.floor(before));
@@ -57,13 +74,23 @@
     const reveal = (event: FocusEvent) => {
       const target = event.target as Element;
       if (target.matches(":focus-visible")) show(target);
+      if ((target as HTMLElement).isContentEditable) document.addEventListener("selectionchange", follow);
     };
+    // A text field grows as it is typed into, and its caret moves in it.
+    const follow = () => {
+      const field = document.activeElement;
+      if (field && node.contains(field)) show(field);
+    };
+    const leave = () => document.removeEventListener("selectionchange", follow);
     node.addEventListener("wheel", on, { passive: false });
     node.addEventListener("focusin", reveal);
+    node.addEventListener("focusout", leave);
     return {
       destroy() {
         node.removeEventListener("wheel", on);
         node.removeEventListener("focusin", reveal);
+        node.removeEventListener("focusout", leave);
+        leave();
       },
     };
   }

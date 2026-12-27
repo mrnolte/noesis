@@ -2,7 +2,7 @@
 // it is at. The dialogs have their own (`lib/shell/dialogs.scene.ts`).
 
 import { expect, test } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import App from "./App.svelte";
 import type { Diagnostic } from "./lib/api/bindings";
 import EditorPage from "./editor/EditorPage.svelte";
@@ -208,6 +208,68 @@ test("a_tool_area_grows_only_as_far_as_the_editor_keeps_its_room", async () => {
       await press("{Enter}");
     }
   });
+});
+
+test("a_tool_area_made_narrower_gives_its_room_to_the_editor_and_gets_it_back", async () => {
+  const [width, height] = [window.innerWidth, window.innerHeight];
+  await inProjectWindow(async () => {
+    try {
+      document.querySelector<HTMLElement>('[data-tool-button="notifications"]')!.click();
+      await settled();
+      labelled("Resize Right Tool Windows").focus();
+      await press(`{Shift>}${"{ArrowLeft}".repeat(8)}{/Shift}`);
+      await page.viewport(900, height);
+      await settled();
+      const sizes = () => ["Left", "Right"].map((side) => Number(labelled(`Resize ${side} Tool Windows`).getAttribute("aria-valuenow")));
+      const editor = () => document.querySelector<HTMLElement>(".center .ed")!.offsetWidth;
+      const [[left, right], room] = [sizes(), editor()];
+      labelled("Resize Left Tool Windows").focus();
+      await press("{ArrowLeft}{ArrowLeft}");
+      expect(sizes()).toEqual([left - 20, right]);
+      expect(editor()).toBe(room + 20);
+      await press("{ArrowRight}{ArrowRight}");
+      expect(sizes()).toEqual([left, right]);
+    } finally {
+      await page.viewport(width, height);
+    }
+  });
+});
+
+test("the_caret_of_a_field_in_a_table_that_moves_sideways_stays_in_sight", async () => {
+  const before = uiSettings.current;
+  await inProjectWindow(async () => {
+    uiSettings.current = { ...uiSettings.current!, wideTables: "Scroll" };
+    document.getElementById("app")!.style.width = "700px";
+    await settled();
+    // The column of the namespaces, wider than the view.
+    const splitters = [...document.querySelectorAll<HTMLElement>('[data-table="prefixes"].th [role="separator"]')];
+    splitters[1].focus();
+    await press(`{Shift>}${"{ArrowRight}".repeat(6)}{/Shift}`);
+    const field = document.querySelector<HTMLElement>(`[aria-label^="Prefix "] .cellf:nth-child(3) .fb.hov`)!;
+    field.click();
+    await until(() => document.querySelector(".fb.ed") !== null, "the field");
+    await settled();
+    const box = document.querySelector<HTMLElement>(".fb.ed")!;
+    const clip = box.closest(".tclip")!;
+    const caret = () => {
+      const selection = window.getSelection()!;
+      const range = document.createRange();
+      range.setStart(selection.focusNode!, selection.focusOffset);
+      const [at, within] = [range.getBoundingClientRect(), clip.getBoundingClientRect()];
+      return at.left >= within.left - 1 && at.right <= within.right + 1;
+    };
+    await press("{End}");
+    await userEvent.keyboard("x".repeat(60));
+    await settled();
+    expect(box.offsetWidth, "wider than the row").toBeGreaterThan(clip.clientWidth);
+    expect(caret(), "after typing").toBe(true);
+    await press("{Home}");
+    expect(caret(), "at the start").toBe(true);
+    await press("{End}");
+    expect(caret(), "at the end").toBe(true);
+    await press("{Escape}");
+  });
+  uiSettings.current = before;
 });
 
 test("an_unpinned_tool_window_stays_while_the_focus_is_on_its_divider", async () => {
