@@ -311,13 +311,13 @@
     onscrolled?.(scrollTop);
   }
 
-  /** Scrolls so that item `i` is visible; `align` "start" puts it at the top. */
+  /** Scrolls so that item `i` is visible, of one higher than the view its start; `align` "start" puts it at the top. */
   export function scrollToIndex(i: number, align: "start" | "nearest" = "nearest") {
     if (!viewport || i < 0 || i >= items.length) return;
     const index = sync(items);
     const y = pad + index.offset(i);
     const h = index.height(i);
-    if (align === "start" || y < viewport.scrollTop) {
+    if (align === "start" || h > viewHeight || y < viewport.scrollTop) {
       viewport.scrollTop = y;
     } else if (y + h > viewport.scrollTop + viewHeight) {
       viewport.scrollTop = y + h - viewHeight;
