@@ -205,7 +205,13 @@ impl BothValues {
             let value = |annotation| model::tokens::annotation_value(annotation, prefixes);
             annotations.iter().map(value).collect()
         };
-        let name = |iri: &str| model::tokens::short_name(iri, prefixes);
+        let name = |iri: &str| {
+            // The node of an individual without an IRI has no shorter name.
+            if iri.starts_with("_:") {
+                return iri.to_owned();
+            }
+            model::tokens::short_name(iri, prefixes)
+        };
         let property = replaced
             .mine
             .first()
@@ -407,6 +413,27 @@ mod tests {
     use model::{Encoding, Format};
 
     use super::*;
+
+    #[test]
+    fn values_of_both_name_what_they_are_said_of() {
+        let label = |text| {
+            let rdfs = "http://www.w3.org/2000/01/rdf-schema#label";
+            model::annotation::build(rdfs, text, &model::annotation::ValueType::Plain)
+        };
+        let named = |subject: &str| {
+            let replaced = ReplacedTwice {
+                subject: Some(subject.into()),
+                mine: vec![label("mine")],
+                theirs: vec![label("theirs")],
+            };
+            BothValues::of(&replaced, &model::Prefixes::default()).subject
+        };
+        assert_eq!(named("_:x").as_deref(), Some("_:x"));
+        assert_eq!(
+            named("http://www.w3.org/2002/07/owl#Thing").as_deref(),
+            Some("owl:Thing")
+        );
+    }
 
     #[test]
     fn a_place_is_the_same_whether_its_file_exists_or_not() {

@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use model::{DocId, Document, FileState, Revision};
+use model::{DocId, Document, FileState};
 use syntax::{StaleMarks, TextEdit};
 
 use crate::Label;
@@ -92,21 +92,18 @@ pub(crate) struct SavedBase {
     pub(crate) version: Arc<Document>,
     pub(crate) text: Option<SavedText>,
     pub(crate) file: FileState,
-    /// Which reading or writing it is of ([`Saved::origin`](crate::writer::Saved)); `None` for one just read.
-    pub(crate) origin: Option<Revision>,
 }
 
 /// The base of a document a step brings back. A merge makes the file on disk the base; undone, the document does not
-/// hold what the file has any more, so the base from before it counts again and the file is one changed by others.
+/// hold what the file has any more, so the base from before it counts again and the file is one changed by others, also
+/// if the merge was saved: writing over what the other program wrote needs the user's word. Redone, it takes its base
+/// again unless the document was saved since ([`UndoStack::forget_redone_bases`]).
 #[derive(Clone, Debug)]
 pub(crate) struct BaseStep {
     /// The document.
     pub(crate) doc: DocId,
     /// The base to bring back.
     pub(crate) base: SavedBase,
-    /// If set, it comes back only while the base is of this reading or writing, also one that other steps brought
-    /// back meanwhile: a document saved or read since the merge was undone keeps that base when the merge is redone.
-    pub(crate) unless_newer: Option<Revision>,
 }
 
 /// What an undo or redo step restores beyond its commands.
@@ -398,6 +395,18 @@ impl UndoStack {
             *stack = kept;
         }
         (removed, touched)
+    }
+
+    /// `doc` was saved: no step to redo brings back the base of a merge undone before. One that would do nothing else
+    /// goes.
+    pub(crate) fn forget_redone_bases(&mut self, doc: DocId) {
+        self.redo.retain_mut(|entry| {
+            if entry.restore.base.take_if(|step| step.doc == doc).is_none() {
+                return true;
+            }
+            let texts = &entry.restore.text;
+            !entry.inverse.commands.is_empty() || texts.iter().any(|step| !step.edits.is_empty())
+        });
     }
 
     /// The documents the steps to redo change.

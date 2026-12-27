@@ -35,9 +35,6 @@ pub(crate) struct Saved {
     version: Arc<Document>,
     /// The first revision with this base ([`merge::Base`]).
     since: Revision,
-    /// The revision at which this reading or writing became the base first; it stays when undo or redo bring the base
-    /// back, which gives it a new `since`.
-    pub(crate) origin: Revision,
 }
 
 /// Owns the only [`Workspace`] and applies transactions to it one after the other.
@@ -467,11 +464,7 @@ impl Writer {
     /// if its content is the one before's.
     fn set_saved(&mut self, doc: DocId, version: Arc<Document>) {
         let since = self.ws.revision();
-        let saved = Saved {
-            version,
-            since,
-            origin: since,
-        };
+        let saved = Saved { version, since };
         self.saved.insert(doc, saved);
     }
 
@@ -652,6 +645,8 @@ impl Writer {
         }
         let snapshot = change.commit();
         self.set_saved(doc, Arc::clone(&job.version));
+        // The file is what was saved now, also once a merge undone before is redone.
+        self.undo.forget_redone_bases(doc);
         tracing::debug!(%doc, revision = %snapshot.revision(), dirty, "saved");
         let changed = ChangeSet {
             saved: BTreeSet::from([doc]),
@@ -686,7 +681,8 @@ impl Writer {
     /// Changes“, whose text is the one planned; an undo step, also if only the base changes. Afterwards the file is the
     /// document's base and file state, so the next save overwrites it without
     /// [`SaveError::ExternallyChanged`](crate::save::SaveError); the document is clean if it is the file now. Undo steps stay (no version is discarded). Undoing the merge brings the
-    /// base from before it back, so that a save finds the file changed again; redoing it takes the merged one.
+    /// base from before it back, so that a save finds the file changed again; redoing it takes the merged one,
+    /// unless the document was saved since.
     ///
     /// Refused if the document changed since the plan ([`merge::MergeRejection::Changed`]): plan again; or if its base
     /// did ([`merge::MergeRejection::Stale`]): compare again.
@@ -736,13 +732,7 @@ impl Writer {
         let (mut applied, mut restore) = self
             .try_apply(tx, Some(&texts), None, &Accept::Nothing)
             .map_err(merge::MergeRejection::Rejected)?;
-        restore.base = before.map(|base| {
-            Box::new(BaseStep {
-                doc,
-                base,
-                unless_newer: None,
-            })
-        });
+        restore.base = before.map(|base| Box::new(BaseStep { doc, base }));
         if applied.changed.changes_documents() || rebased {
             self.undo
                 .record(Entry::new(applied.inverse.clone(), restore), None, |_| {});
@@ -751,7 +741,6 @@ impl Writer {
             version: Arc::clone(theirs),
             text: plan.external.text.as_deref().map(SavedText::of),
             file: theirs.file().clone(),
-            origin: None,
         };
         self.change_base(doc, base, &mut applied);
         let conflicts = plan.conflicts;
@@ -770,7 +759,6 @@ impl Writer {
             version: Arc::clone(&saved.version),
             text: self.saved_texts.get(&doc).cloned(),
             file: self.ws.snapshot().document(doc)?.file().clone(),
-            origin: Some(saved.origin),
         })
     }
 
@@ -796,9 +784,6 @@ impl Writer {
         let snapshot = change.commit();
         applied.revision = snapshot.revision();
         self.set_saved(doc, base.version);
-        if let (Some(saved), Some(origin)) = (self.saved.get_mut(&doc), base.origin) {
-            saved.origin = origin;
-        }
         self.publish(
             snapshot,
             ChangeSet {
@@ -809,26 +794,12 @@ impl Writer {
         applied.changed.saved.insert(doc);
     }
 
-    /// Brings back the base of `step`, which `side` applied as `applied`, and returns the step that takes it back.
-    fn step_base(
-        &mut self,
-        side: Side,
-        step: &BaseStep,
-        applied: &mut Applied,
-    ) -> Option<BaseStep> {
+    /// Brings back the base of `step`, applied as `applied`, and returns the step that takes it back.
+    fn step_base(&mut self, step: &BaseStep, applied: &mut Applied) -> Option<BaseStep> {
         let doc = step.doc;
-        let before = self.saved_base(doc)?;
-        if step.unless_newer.is_none() || step.unless_newer == before.origin {
-            self.change_base(doc, step.base.clone(), applied);
-        }
-        Some(BaseStep {
-            doc,
-            base: before,
-            unless_newer: match side {
-                Side::Undo => self.saved.get(&doc).map(|saved| saved.origin),
-                Side::Redo => None,
-            },
-        })
+        let base = self.saved_base(doc)?;
+        self.change_base(doc, step.base.clone(), applied);
+        Some(BaseStep { doc, base })
     }
 
     /// The documents the steps to redo change.
@@ -938,7 +909,7 @@ impl Writer {
                         .restore
                         .base
                         .as_deref()
-                        .and_then(|step| self.step_base(side, step, &mut applied))
+                        .and_then(|step| self.step_base(step, &mut applied))
                         .map(Box::new);
                     if applied.changed.is_empty() {
                         tracing::debug!(?side, label = %entry.inverse.label, "without effect, dropped");
