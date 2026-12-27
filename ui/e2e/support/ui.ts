@@ -132,13 +132,14 @@ export async function textOf(element: WebdriverIO.Element): Promise<string> {
  *  that still shows after `ms` hangs, or the status bar kept one that ended: that fails, naming the task. */
 export async function idle(browser: Browser, ms = 60_000) {
   const start = Date.now();
-  const button = browser.$(`button[title="${say("status-running")}"]`);
+  // Looked up anew each time: a lookup that failed once (an element drawn anew meanwhile) stays failed.
+  const button = () => browser.$(`button[title="${say("status-running")}"]`);
   try {
-    await until(browser, async () => !(await button.isExisting()), "no running tasks", ms);
+    await until(browser, async () => !(await button().isExisting()), "no running tasks", ms);
   } catch (cause) {
     // Another failure (the window or its session is gone) says itself what it is.
     if (!String(cause).includes("no running tasks")) throw cause;
-    const shown = await button.getProperty("innerText").catch(() => "?");
+    const shown = await button().getProperty("innerText").catch(() => "?");
     const text = String(shown).replace(/\s+/g, " ").trim();
     throw new Error(`a task still shows after ${Math.round(ms / 1000)} s: ${text}`, { cause });
   }
