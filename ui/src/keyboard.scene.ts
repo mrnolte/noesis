@@ -9,7 +9,6 @@ import EditorPage from "./editor/EditorPage.svelte";
 import { uiSettings } from "./lib/settings.svelte";
 import { msg, t } from "./lib/i18n/i18n.svelte";
 import ProblemArea from "./lib/problems/ProblemArea.svelte";
-import { knownGap } from "./test/known";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
 import { Workspace } from "./lib/shell/workspace.svelte";
 import SourceEditor from "./lib/source/SourceEditor.svelte";
@@ -654,6 +653,6 @@ test("the_message_of_a_refused_prefix_is_not_covered", async () => {
     await settled();
     const { left, top, width, height } = hint.getBoundingClientRect();
     const above = document.elementFromPoint(left + width / 2, top + height / 2);
-    await knownGap("on top of the line", () => expect(above === hint, "on top of the line").toBe(true));
+    expect(hint.contains(above), "on top of the line").toBe(true);
   });
 });

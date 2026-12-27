@@ -385,6 +385,19 @@
     });
   }
 
+  /** The width of the toolbar over the first row, in px; 0 until measured. */
+  let toolsWidth = $state(0);
+  let toolbar: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (!toolbar || typeof ResizeObserver === "undefined") return;
+    const element = toolbar;
+    const observer = new ResizeObserver(() => (toolsWidth = element.offsetWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
+  /** Beside its label and the toolbar an IRI would have next to no room: it goes beneath them. */
+  const narrow = $derived(tables.width > 0 && tables.width - toolsWidth < 430);
+
   // The width and height of the list: how far the tables scroll, where their bars lie.
   $effect(() => {
     const element = list?.element();
@@ -486,7 +499,7 @@
   />
 {/snippet}
 
-<div class="editor" role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
+<div class="editor" class:narrow style:--view-tools={toolsWidth > 0 ? `${toolsWidth}px` : undefined} role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
   {#if view && !error && !overdue && floating}
     {@const head = view.head}
     <div class="float" class:stuck transition:fade>
@@ -520,7 +533,7 @@
     </div>
   {/if}
   {#if view && !error && !overdue && target.type !== "file"}
-    <div class="vtools"><ViewTools {ws} tab={current} {hidden} {problems} onjump={(id) => void jumpTo(id)} onstep={(forward) => void step(forward)} /></div>
+    <div class="vtools" bind:this={toolbar}><ViewTools {ws} tab={current} {hidden} {problems} onjump={(id) => void jumpTo(id)} onstep={(forward) => void step(forward)} /></div>
   {/if}
   {#if progress !== undefined && !error && !overdue}
     <div class="progress" transition:fade><ProgressBar value={progress} label={t("view-mapping")} track={false} /></div>
@@ -755,6 +768,8 @@
   .editor {
     /* Where the text of title rows and rows starts: section, group and row alike. */
     --indent: 31px;
+    /* The toolbar at the top right, until it is measured. */
+    --view-tools: 50px;
     position: relative;
     height: 100%;
     min-height: 0;
@@ -772,8 +787,8 @@
     align-items: center;
     gap: 14px;
     height: 30px;
-    /* Clear of Expand All / Collapse All at its right. */
-    padding: 0 calc(var(--float-right, var(--scroll-guard)) + 56px) 0 12px;
+    /* Clear of the toolbar at its right. */
+    padding: 0 calc(var(--float-right, var(--scroll-guard)) + var(--view-tools) + 6px) 0 12px;
     background: var(--bg-editor);
     border-bottom: 1px solid var(--border);
     box-shadow: var(--shadow-menu);
@@ -833,6 +848,10 @@
   .cell {
     outline: none;
     position: relative;
+  }
+  /* What hangs beneath a field lies over the rows that follow. */
+  .cell:has(:global([contenteditable])) {
+    z-index: 2;
   }
   /* Rows of a selection of several. */
   .cell.selected {
@@ -930,9 +949,12 @@
     width: 40%;
     height: 10px;
   }
-  /* An entity's IRI line, clear of Expand All / Collapse All at its right. */
+  /* An entity's IRI line, clear of the toolbar at its right; in a narrow view only its label stands beside that. */
   .head {
-    padding: 2px calc(var(--float-right, var(--scroll-guard)) + 56px) 4px var(--indent);
+    padding: 2px calc(var(--float-right, var(--scroll-guard)) + var(--view-tools) + 6px) 4px var(--indent);
+  }
+  .narrow .head {
+    padding-right: var(--scroll-guard);
   }
   /* Title rows: the whole row folds, hover tints whatever background is beneath (focus too),
      the + shows on hover of an open section only, no line beneath, as wide as the rows. */

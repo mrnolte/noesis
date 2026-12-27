@@ -217,6 +217,7 @@ export interface Messages {
   "characteristic-inverse-functional": never;
   "characteristic-irreflexive": never;
   "characteristic-make": "name";
+  "characteristic-read-only": never;
   "characteristic-reflexive": never;
   "characteristic-remove": "name";
   "characteristic-symmetric": never;

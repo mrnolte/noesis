@@ -116,10 +116,10 @@
 
 <style>
   /* Cuts the row off at the view's edge; it moves sideways inside, and only as the whole table does: the browser scrolls
-     what is hidden to the focus, not what is clipped. */
+     what is hidden to the focus, not what is clipped. What hangs beneath a field in it stays whole. */
   .tclip {
     overflow: hidden;
-    overflow: clip;
+    overflow: clip visible;
   }
   .tr {
     display: grid;

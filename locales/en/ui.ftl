@@ -428,6 +428,7 @@ lock-ontology = Read-Only Ontology
 ## Rows of a view
 
 characteristic-inherited = Asserted in a Read-Only Ontology
+characteristic-read-only = The Current Ontology Is Read-Only
 characteristic-remove = Remove { $name }
 characteristic-make = Make { $name }
 declarations-of = Declaring Ontologies

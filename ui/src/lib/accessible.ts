@@ -34,9 +34,7 @@ const LANGUAGE = /^tool-language-/;
 
 export const KNOWN: readonly Known[] = [
   { rule: "label-content-name-mismatch", element: "[data-tool-button]", scenes: /^project-window-/, why: "no mistake: the letter is a picture, which screen readers skip" },
-  { rule: "target-size", element: ".ib.sm.keep, .chip.link, .pill.tag", scenes: /^project-window-/, counts: { "project-window": 4 }, why: "smaller than 24 px, close to others" },
   { rule: "target-size", element: ".tchev", scenes: /^(project|tool)-window-/, counts: { "project-window": 7, "tool-window-classes": 3, "tool-window-project": 3 }, why: "smaller than 24 px, beside the row, which opens it too" },
-  { rule: "target-size", element: ".ont, .rm", scenes: /^editor-window-/, counts: { "editor-window": 3 }, why: "smaller than 24 px, side by side" },
   { rule: "target-size", element: ".fx", scenes: LANGUAGE, counts: { "tool-language": 1, "tool-language-profile": 1 }, why: "smaller than 24 px, close to others" },
   { rule: "target-size", element: ".act", scenes: /^settings-elsewhere-.*-de$/, counts: { "settings-elsewhere": 1 }, why: "smaller than 24 px, close to others, where German wraps the line" },
 ];
@@ -85,7 +83,16 @@ export function buttonBreaks(root: ParentNode): Break[] {
 /** What breaks the rules on the page, in words, without what is known of the scene `scene` (the name of its picture),
  *  and what is known but gone. */
 export async function inaccessible(scene: string, known: readonly Known[] = KNOWN): Promise<string[]> {
-  const result = await axe.run(document, OPTIONS);
+  // The size of a target is measured only at the stops of Tab. The pointer needs it at the buttons in the rows of a view,
+  // whose stop is the row; the row, which lies around them, takes none of their room.
+  const rows = [...document.querySelectorAll<HTMLElement>('[data-focus][tabindex="0"]')];
+  const inRows = rows.flatMap((row) => [...row.querySelectorAll<HTMLElement>('button[tabindex="-1"]')]);
+  for (const row of rows) row.removeAttribute("tabindex");
+  for (const button of inRows) button.tabIndex = 0;
+  const result = await axe.run(document, OPTIONS).finally(() => {
+    for (const row of rows) row.tabIndex = 0;
+    for (const button of inRows) button.tabIndex = -1;
+  });
   const breaks: Break[] = [...result.violations, ...result.incomplete].flatMap(({ id, nodes }) =>
     nodes.map((node) => {
       if (!node.element) throw new Error(`${scene}: no element for ${node.html}`);

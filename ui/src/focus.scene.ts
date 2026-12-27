@@ -9,7 +9,6 @@ import EditorPage from "./editor/EditorPage.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
 import SettingsDialog from "./lib/settings/SettingsDialog.svelte";
 import { Workspace } from "./lib/shell/workspace.svelte";
-import { knownGap } from "./test/known";
 import { CATALOG, PAGES, SCHEMA } from "./test/settings";
 import Welcome from "./welcome/Welcome.svelte";
 
@@ -145,8 +144,7 @@ const welcome = (look: (typeof LOOKS)[number]) => {
 const AREAS = [
   // A tree without a chosen row shows it only at its button in the stripe.
   { name: "project_window", area: projectWindow, unseen: ["div.tree.tree.ovs"], covered: [] },
-  // They lie under the toolbar of the view.
-  { name: "editor_window", area: editorWindow, unseen: ["button.ib.sm.on.keep"], covered: ["Copy IRI", "Pin IRI"] },
+  { name: "editor_window", area: editorWindow, unseen: [], covered: [] },
   { name: "welcome", area: welcome, unseen: [], covered: [] },
   // The pages with the most kinds of controls.
   ...["editor-general", "rendering", "inspections"].map((id) => ({ name: `settings_${id}`, area: settings(id), unseen: [], covered: [] })),
@@ -166,13 +164,9 @@ for (const look of LOOKS.filter(({ language }) => language === "English")) {
 test("the_buttons_of_the_iri_line_are_not_covered", async () => {
   await editorWindow(LOOKS[0])(async () => {
     await settled();
-    await knownGap("covered: expected [ 'Copy IRI', 'Pin IRI' ]", () => {
-      const covered = [...document.querySelectorAll<HTMLElement>(".iri button")].filter((button) => {
-        const box = button.getBoundingClientRect();
-        return !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
-      });
-      expect(covered.map((button) => button.getAttribute("aria-label")), "covered").toEqual([]);
-    });
+    const buttons = [...document.querySelectorAll<HTMLElement>(".iri button")];
+    expect(buttons.length).toBe(2);
+    expect(buttons.filter(covered).map((button) => button.getAttribute("aria-label")), "covered").toEqual([]);
   });
 });
 
@@ -183,11 +177,14 @@ test("the_iri_of_a_narrow_view_has_room", async () => {
       // About the width of one of two groups side by side, between open tool windows.
       await page.viewport(360, height);
       await settled();
-      await knownGap("lines: expected 4 to be less than or equal to 2", () => {
-        const range = document.createRange();
-        range.selectNodeContents(document.querySelector(".iri .ref")!);
-        expect(range.getClientRects().length, "lines").toBeLessThanOrEqual(2);
-      });
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(".iri .ref")!);
+      expect(range.getClientRects().length, "lines").toBeLessThanOrEqual(2);
+      // Nor does the toolbar, with the counts of the problems, lie over it.
+      const tools = document.querySelector(".vtools")!.getBoundingClientRect();
+      for (const line of [...range.getClientRects(), ...[...document.querySelectorAll(".iri button")].map((button) => button.getBoundingClientRect())]) {
+        expect(line.top >= tools.bottom - 1 || line.right <= tools.left + 1, "clear of the toolbar").toBe(true);
+      }
     } finally {
       await page.viewport(width, height);
     }

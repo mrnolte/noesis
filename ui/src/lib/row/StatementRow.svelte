@@ -4,7 +4,7 @@
   import { Requests } from "../async/requests";
   import { focusedElement } from "../focus.svelte";
   import LockMark from "./LockMark.svelte";
-  import Warning from "./icons/Warning.svelte";
+  import Failed from "./icons/Failed.svelte";
   import type { AnnotationCell, FieldError, FieldKind, FieldTarget, Message, NestedAnnotation, Row, ValueTypeDto } from "../api/bindings";
   import { icons } from "../icons";
   import { kindLabel } from "../kinds";
@@ -375,7 +375,7 @@
   <span class="rm">
     {#if row?.stale}
       <span class="stl" title={t("row-source-error", { line: String(row.stale.line) })}
-        ><Warning />{t("row-error-line", { line: String(row.stale.line) })}</span
+        ><Failed />{t("row-error-line", { line: String(row.stale.line) })}</span
       >
     {/if}
     {#if annotations.length > 0}

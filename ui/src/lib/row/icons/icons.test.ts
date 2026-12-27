@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import lockSvg from "@phosphor-icons/core/assets/regular/lock-simple.svg?raw";
 import plusSvg from "@phosphor-icons/core/assets/regular/plus.svg?raw";
+import errorSvg from "@phosphor-icons/core/assets/regular/x-circle.svg?raw";
 import warningSvg from "@phosphor-icons/core/assets/regular/warning.svg?raw";
+import Failed from "./Failed.svelte";
 import Lock from "./Lock.svelte";
 import Plus from "./Plus.svelte";
 import Warning from "./Warning.svelte";
@@ -22,6 +24,7 @@ describe("static row icons", () => {
       [Lock, lockSvg],
       [Warning, warningSvg],
       [Plus, plusSvg],
+      [Failed, errorSvg],
     ] as const) {
       const mounted = mountTest(component, { target: document.body });
       expect(parsed(document.body.innerHTML.replace(/<!---->/g, ""))).toBe(parsed(svg));
