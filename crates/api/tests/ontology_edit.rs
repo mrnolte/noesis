@@ -289,6 +289,214 @@ fn add_general_class_axiom() {
     assert_eq!(view(&project, o).general_class_axiom_ids.len(), 1);
 }
 
+/// A text typed on in a row to add of the ontology view goes to what the add made: there is one row, with the later text.
+#[test]
+fn an_added_row_of_each_group_is_changed_by_what_it_created() {
+    let text = |text: &str| FieldValueDto::Text {
+        text: text.to_owned(),
+    };
+    let axiom = |sup: &str| {
+        text(&format!(
+            "<http://example.org/A> and <http://example.org/B> SubClassOf <http://example.org/{sup}>"
+        ))
+    };
+    let label = |value: &str| annotation("rdfs:label", value, ValueTypeDto::Plain);
+    for (group, first, then) in [
+        (OntologyGroup::Annotations, label("One"), label("One more")),
+        (
+            OntologyGroup::Imports,
+            text("http://example.org/one"),
+            text("http://example.org/one-more"),
+        ),
+        (OntologyGroup::GeneralClassAxioms, axiom("C"), axiom("D")),
+    ] {
+        let (_dir, project, o) = turtle_project();
+        let axioms = || {
+            let snapshot = project.core.snapshots().latest();
+            let document = snapshot
+                .document(o)
+                .unwrap_or_else(|| panic!("no document"));
+            document.store().iter().count()
+        };
+        let before = axioms();
+        let send = |target, value, expected| {
+            project
+                .core
+                .edit_field(FieldEditDto {
+                    target,
+                    value,
+                    expected,
+                })
+                .unwrap_or_else(|e| panic!("{group:?}: {e}"))
+        };
+        let added = send(
+            FieldTarget::AddToOntology {
+                doc: o.into(),
+                group,
+            },
+            first,
+            view(&project, o).revision,
+        );
+        let [made] = added.created[..] else {
+            panic!("{group:?}: {:?}", added.created);
+        };
+        let row = FieldTarget::Row {
+            id: made,
+            annotation: None,
+            subject: None,
+        };
+        assert!(send(row, then, added.revision).effect, "{group:?}");
+        assert_eq!(axioms(), before + 1, "{group:?}");
+    }
+}
+
+const ENTITIES: &str = r#"@prefix : <http://example.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<http://example.org/o> a owl:Ontology .
+:A a owl:Class . :B a owl:Class . :C a owl:Class .
+:p a owl:ObjectProperty . :q a owl:ObjectProperty . :r a owl:ObjectProperty .
+:d a owl:DatatypeProperty . :e a owl:DatatypeProperty . :f a owl:DatatypeProperty .
+:n a owl:AnnotationProperty . :m a owl:AnnotationProperty . :l a owl:AnnotationProperty .
+:i a owl:NamedIndividual . :j a owl:NamedIndividual . :k a owl:NamedIndividual .
+:t a rdfs:Datatype .
+"#;
+
+/// The same for the rows to add of an entity. Its general class axioms have none: they are added in the ontology view.
+#[test]
+fn an_added_row_of_each_group_of_an_entity_is_changed_by_what_it_created() {
+    let dir = folder();
+    fs::write(dir.path.join("o.ttl"), ENTITIES).unwrap_or_else(|e| panic!("{e}"));
+    let project = open(&dir.path, &[]);
+    let o = doc(&project, "o.ttl");
+    let axioms = || {
+        let snapshot = project.core.snapshots().latest();
+        let document = snapshot
+            .document(o)
+            .unwrap_or_else(|| panic!("no document"));
+        document.store().iter().count()
+    };
+    let mut wrong = Vec::new();
+    for (name, group, first, then) in [
+        ("A", "class.equivalentTo", "B", "B and C"),
+        ("A", "class.subClassOf", "B", "B and C"),
+        ("A", "class.hasKey", "p", "p, q"),
+        ("A", "class.disjointWith", "B", "C"),
+        ("A", "class.disjointUnionOf", "B, C", "B, C, not B"),
+        ("p", "objectProperty.equivalentTo", "q", "r"),
+        ("p", "objectProperty.subPropertyOf", "q", "r"),
+        ("p", "objectProperty.propertyChains", "q o r", "r o q"),
+        ("p", "objectProperty.inverseOf", "q", "r"),
+        ("p", "objectProperty.domains", "A", "A and B"),
+        ("p", "objectProperty.ranges", "A", "A and B"),
+        ("p", "objectProperty.disjointWith", "q", "r"),
+        ("d", "dataProperty.equivalentTo", "e", "f"),
+        ("d", "dataProperty.subPropertyOf", "e", "f"),
+        ("d", "dataProperty.domains", "A", "A and B"),
+        ("d", "dataProperty.ranges", "xsd:string", "xsd:integer"),
+        ("d", "dataProperty.disjointWith", "e", "f"),
+        ("n", "annotationProperty.subPropertyOf", "m", "l"),
+        ("n", "annotationProperty.domains", "A", "B"),
+        ("n", "annotationProperty.ranges", "A", "B"),
+        ("i", "individual.types", "A", "A and B"),
+        ("i", "individual.sameAs", "j", "k"),
+        ("i", "individual.differentFrom", "j", "k"),
+        ("i", "individual.objectPropertyAssertions", "p j", "p k"),
+        (
+            "i",
+            "individual.dataPropertyAssertions",
+            "d \"one\"",
+            "d \"two\"",
+        ),
+        (
+            "i",
+            "individual.negativeObjectPropertyAssertions",
+            "q j",
+            "q k",
+        ),
+        (
+            "i",
+            "individual.negativeDataPropertyAssertions",
+            "e \"one\"",
+            "e \"two\"",
+        ),
+        ("t", "datatype.equivalentTo", "xsd:string", "xsd:integer"),
+    ] {
+        let iri = format!("http://example.org/{name}");
+        let before = axioms();
+        let send = |target, text: &str| {
+            project.core.edit_field(FieldEditDto {
+                target,
+                value: FieldValueDto::Text {
+                    text: text.to_owned(),
+                },
+                expected: project.core.snapshots().latest().revision().into(),
+            })
+        };
+        let add = FieldTarget::AddToEntity {
+            doc: Some(o.into()),
+            iri: iri.clone(),
+            group: group.to_owned(),
+        };
+        let made = match send(add, first) {
+            Ok(added) if added.created.len() == 1 => added.created[0],
+            other => {
+                wrong.push(format!("{group}: not added: {other:?}"));
+                continue;
+            }
+        };
+        let row = FieldTarget::Row {
+            id: made,
+            annotation: None,
+            subject: Some(iri),
+        };
+        match send(row, then) {
+            Ok(changed) if changed.effect && axioms() == before + 1 => {}
+            other => wrong.push(format!("{group}: not changed: {other:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Without its subject only a general class axiom is one text: what another axiom shows depends on whose row it is.
+#[test]
+fn an_axiom_about_an_entity_is_not_changed_without_its_subject() {
+    let dir = folder();
+    let text = format!("{ENTITIES}:A rdfs:subClassOf :B .\n");
+    fs::write(dir.path.join("o.ttl"), text).unwrap_or_else(|e| panic!("{e}"));
+    let project = open(&dir.path, &[]);
+    let before = view(&project, doc(&project, "o.ttl"));
+    let entity = project
+        .core
+        .view_entity("http://example.org/A")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let row = entity
+        .sections
+        .iter()
+        .flat_map(|section| &section.groups)
+        .find(|group| group.id == "class.subClassOf")
+        .and_then(|group| group.rows.first())
+        .unwrap_or_else(|| panic!("no superclass"));
+    let refused = edit(
+        &project,
+        &before,
+        FieldTarget::Row {
+            id: row.id,
+            annotation: None,
+            subject: None,
+        },
+        FieldValueDto::Text {
+            text: "A and B SubClassOf C".to_owned(),
+        },
+    );
+    assert!(
+        matches!(&refused, Err(ApiError::Field(f)) if f.part == FieldPart::Field),
+        "{refused:?}"
+    );
+}
+
 fn add_prefix(open: &Open, o: DocId, name: &str) -> Result<(), ApiError> {
     let before = view(open, o);
     edit(

@@ -1662,7 +1662,7 @@ id: AxiomIdDto;
  *  place.
  */
 annotation: string | null; 
-/**  The entity of the view; expressions are read in its frame. */
+/**  The entity of the view; expressions are read in its frame. `None` in an ontology view. */
 subject: string | null } | 
 /**  The add row of a group of an entity view: a new component in an ontology. */
 { type: "AddToEntity"; 

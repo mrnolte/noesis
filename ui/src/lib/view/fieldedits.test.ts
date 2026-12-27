@@ -1,8 +1,13 @@
 // Which annotation is which through own changes: a row keeps its key by it, and no two of an axiom share one.
 
-import { expect, it } from "vitest";
-import type { AppliedDto } from "../api/bindings";
-import { FieldEdits } from "./fieldedits.svelte";
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, expect, it } from "vitest";
+import type { AppliedDto, FieldEditDto } from "../api/bindings";
+import { cleanUp } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
+import { FieldEdit, FieldEdits } from "./fieldedits.svelte";
+
+afterEach(() => cleanUp());
 
 const AXIOM = "3:86";
 const answer = (revision: number, ...names: [before: string, after: string][]): AppliedDto => ({
@@ -82,4 +87,23 @@ it("a_step_reads_each_name_it_brings_a_fixed_number_of_times", async () => {
     return reads / axioms;
   };
   expect(await readsOf(400)).toBe(await readsOf(4));
+});
+
+it.each(["AddToEntity", "AddToOntology"] as const)("a_text_typed_on_in_a_new_row_does_not_pass_over_a_change_from_disk: %s", async (type) => {
+  const sent: FieldEditDto[] = [];
+  let revision = 4;
+  mockIPC((cmd, args) => {
+    if (cmd !== "edit_field") return null;
+    sent.push((args as { edit: FieldEditDto }).edit);
+    return { revision: 4 + sent.length, label: foreign(""), effect: true, changed_docs: [3], created: sent.length === 1 ? [{ doc: 3, key: 500 }] : [], renamed: [] };
+  });
+  const view = { live: true, revision: () => revision, here: () => true, settled: async () => {} };
+  const target = type === "AddToEntity" ? { type, doc: 3, iri: "http://e/A", group: "class.subClassOf" } : { type, doc: 3, group: "GeneralClassAxioms" as const };
+  const edit = new FieldEdit(new FieldEdits(() => true), target, view);
+  expect(await edit.send({ type: "Text", text: "one" })).toBeNull();
+  // The new axiom changed on disk and the view shows that; the field still holds what was typed.
+  revision = 9;
+  expect(await edit.send({ type: "Text", text: "one more" })).toBeNull();
+  // The core finds the conflict by the revision of before.
+  expect(sent.map((one) => [one.target.type, one.expected])).toEqual([[type, 4], ["Row", 5]]);
 });
