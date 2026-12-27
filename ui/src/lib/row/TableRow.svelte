@@ -1,8 +1,8 @@
-<!-- Virtual table row sharing columns and horizontal offset with its table. Wrap, per-table scroll and whole-view scroll follow the workspace setting; the wheel listener is removed on destroy. -->
+<!-- Virtual table row sharing columns and horizontal offset with its table. Wrapping, per-table scroll and whole-view scroll follow the workspace setting; the wheel listener is removed on destroy. -->
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import { tab } from "../view/context";
-  import { gridColumns, LEAD, minWidth, sideways, GAP } from "../view/tables.svelte";
+  import { gridColumns, LEAD, minWidth, scrollsAlone, sideways, GAP } from "../view/tables.svelte";
   import { wheelPixels } from "../scroll/wheel";
 
   let {
@@ -24,7 +24,7 @@
 
   const ctx = tab();
   const mode = $derived(ctx.ws.wideTables);
-  const offset = $derived(mode === "Scroll" ? ctx.tables.of(table) : 0);
+  const offset = $derived(scrollsAlone(mode) ? ctx.tables.of(table) : 0);
 
   let clip: HTMLElement | undefined = $state();
 
@@ -46,7 +46,7 @@
 
   /** Moves the table so that `target` in this row is in sight, its start if it is wider. */
   function show(target: Element) {
-    if (!clip || ctx.ws.wideTables !== "Scroll") return;
+    if (!clip || !scrollsAlone(mode)) return;
     const box = clip.getBoundingClientRect();
     const at = stretch(target, box.width);
     const before = at.left - box.left;
@@ -57,7 +57,7 @@
 
   // The keys on a splitter make its column wider and push it out of sight.
   $effect(() => {
-    void minWidth(table, ctx.ws.columns);
+    void minWidth(table, ctx.ws.columns, mode);
     const active = document.activeElement;
     if (active?.getAttribute("role") === "separator" && clip?.contains(active)) untrack(() => show(active));
   });
@@ -65,7 +65,7 @@
   /** Shift+wheel and sideways swipes scroll the table under the pointer, not the list; so does the focus. */
   function sidewaysBy(node: HTMLElement) {
     const on = (event: WheelEvent) => {
-      if (ctx.ws.wideTables !== "Scroll") return;
+      if (!scrollsAlone(mode)) return;
       const dx = sideways(wheelPixels(event, node, event.shiftKey), event.shiftKey);
       if (dx === 0) return;
       if (ctx.tables.by(table, dx) || event.shiftKey) event.preventDefault();
@@ -105,7 +105,7 @@
     role="group"
     aria-label={label}
     style:grid-template-columns={gridColumns(table, mode, ctx.ws.columns)}
-    style:min-width={mode === "Wrap" ? undefined : `${minWidth(table, ctx.ws.columns)}px`}
+    style:min-width="{minWidth(table, ctx.ws.columns, mode)}px"
     style:transform={offset > 0 ? `translateX(${-offset}px)` : undefined}
     style:--lead="{LEAD}px"
     style:--gap="{GAP}px"
@@ -158,7 +158,7 @@
   .tr.cycle {
     background: var(--bg-warning);
   }
-  /* Cells: one line with an ellipsis where the table has its width; wrapped where it takes the view's. */
+  /* Cells: one line with an ellipsis where the table has its width; wrapped where it takes the view's as far as it can. */
   .tr > :global(*) {
     min-width: 0;
   }

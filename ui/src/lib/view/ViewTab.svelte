@@ -31,7 +31,7 @@
   import { motion } from "../shell/tabbar";
   import ProgressBar from "../shell/ProgressBar.svelte";
   import Skeleton from "./Skeleton.svelte";
-  import { columnKey, COLUMN_MIN, columnStyle as styleOf, grabBar as grab, RAIL, TABLES, tableBars, tableRangesOf, widest, type TableBar, type TableSpan } from "./tables.svelte";
+  import { columnKey, COLUMN_MIN, columnStyle as styleOf, grabBar as grab, RAIL, scrollsAlone, TABLES, tableBars, tableRangesOf, widest, type TableBar, type TableSpan } from "./tables.svelte";
   import { PROPERTY_COLUMN, resizeColumn, TYPE_COLUMN } from "./columns";
   import ViewTools from "./ViewTools.svelte";
   import ContextMenu, { menuAt, menuOf, type OpenMenu } from "../shell/ContextMenu.svelte";
@@ -294,18 +294,18 @@
   const tableRanges = $derived(tableRangesOf(items));
   /** In „Scroll Whole View“ the list is as wide as its widest table. */
   const listWidth = $derived(ws.wideTables === "Whole" ? widest(tableRanges.map((r) => r.id), ws.columns) : 0);
-  /** The sideways bars of the tables in „Scroll Each Table“, in the content of the list: each spans its table and its
+  /** The sideways bars of the tables that scroll on their own, in the content of the list: each spans its table and its
    *  rail sticks to the bottom of what shows of it. */
   const bars = $derived.by((): TableBar[] => {
     void tables.width;
-    if (ws.wideTables !== "Scroll" || !list || tableRanges.length === 0) return [];
+    if (!scrollsAlone(ws.wideTables) || !list || tableRanges.length === 0) return [];
     const spans: TableSpan[] = tableRanges.map((r) => ({ id: r.id, top: list.offset(r.start) - reserve, bottom: list.offset(r.end) - reserve }));
     return tableBars(spans, tables);
   });
   /** Room below the content: about seven rows, at most half the view. */
   const tail = $derived(Math.min(7 * 27, Math.round(s.listHeight / 2)));
   const columnStyle = (group: VGroup) => styleOf(ws.columns, group);
-  const grabBar = (event: PointerEvent, bar: TableBar) => grab(event, bar, tables, ws.columns);
+  const grabBar = (event: PointerEvent, bar: TableBar) => grab(event, bar, tables);
 
   /** The group (or bare section) under the pointer: its „+“ shows while the pointer is on its title or its rows. */
   let hovered: string | null = $state(null);

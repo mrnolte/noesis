@@ -104,7 +104,7 @@ export class ViewState {
     readonly ws: Workspace,
     private readonly tab: () => Tab,
   ) {
-    this.tables = new TableScroll(() => ws.columns);
+    this.tables = new TableScroll(() => ws.columns, () => ws.wideTables);
   }
 
   /** The tab this state is of. */
