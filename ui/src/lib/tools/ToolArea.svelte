@@ -180,12 +180,13 @@
 </script>
 
 {#snippet stripe(side: "left" | "right")}
-  <nav class="stripe" data-stripe={side} aria-label={side === "left" ? t("tools-left") : t("tools-right")}>
-    {#each layout.stripe(side) as entry, i (i)}
+  {@const entries = layout.stripe(side)}
+  <nav class="stripe" data-stripe={side} style:grid-template-rows={entries.map(({ kind }) => `var(--row-${kind})`).join(" ")} aria-label={side === "left" ? t("tools-left") : t("tools-right")}>
+    {#each entries as entry, i (i)}
       {#if entry.kind === "separator"}
         <span class="ssep"></span>
       {:else if entry.kind === "space"}
-        <span class="sspace"></span>
+        <span></span>
       {:else}
         <button
           type="button"
@@ -298,24 +299,22 @@
     display: flex;
     overflow: hidden;
   }
+  /* The rows by what stands in them, each with the distance to the next: where the height does not reach, the distances
+     go first, then the buttons get lower. */
   .stripe {
+    --row-button: minmax(24px, 36px);
+    --row-separator: minmax(5px, 11px);
+    --row-space: minmax(0, 1fr);
     width: 40px;
     flex: none;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    padding: 2px 0 6px;
-  }
-  /* So that the buttons fit into the smallest window. */
-  @media (max-height: 420px) {
-    .stripe {
-      gap: 4px;
-    }
+    display: grid;
+    align-items: start;
+    justify-items: center;
+    padding-top: 2px;
   }
   .stripe .ib {
     width: 30px;
-    height: 30px;
+    height: min(30px, 100%);
     border-radius: var(--radius-control);
   }
   .stripe .ib :global(svg) {
@@ -327,10 +326,6 @@
     height: 1px;
     background: var(--separator);
     margin: 2px 0;
-    flex: none;
-  }
-  .sspace {
-    flex: 1;
   }
   .center {
     flex: 1;
