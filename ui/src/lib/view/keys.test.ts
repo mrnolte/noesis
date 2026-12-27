@@ -67,6 +67,14 @@ describe("keys of a view", () => {
     expect(done).toEqual([`move ${current.focus} 1`, "act edit", "menu"]);
   });
 
+  it("digits_of_the_keypad_with_alt_move_nothing_without_num_lock", () => {
+    const { done, press } = keysAt((items) => items.find(prefixSelectable)?.key ?? "");
+    for (const [key, code] of [["ArrowDown", "Numpad2"], ["ArrowUp", "Numpad8"], ["ArrowLeft", "Numpad4"], ["ArrowRight", "Numpad6"]]) {
+      expect(press(key, { code, altKey: true }), code).toBe(false);
+    }
+    expect(done).toEqual([]);
+  });
+
   it("enter_on_a_foldable_title_folds_it", () => {
     const { done, press } = keysAt((items) => items.find((it) => it.type === "section" && it.foldable)?.key ?? "");
     press("Enter");

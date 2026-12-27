@@ -301,16 +301,22 @@ export class ViewState {
   /** While a button of the pointer is down in the view, until what its click does is done. */
   private pressing: Promise<void> | null = null;
   private release: (() => void) | null = null;
+  /** The button is down with a key that adds to the selection: the row gets the focus before the click selects it. */
+  private adding = false;
 
   /** A button of the pointer went down in the view. */
-  readonly pressed = () => {
+  readonly pressed = (event: PointerEvent) => {
     this.release?.();
+    this.adding = event.ctrlKey || event.metaKey || event.shiftKey;
     this.pressing = new Promise((resolve) => {
       const events = ["pointerup", "pointercancel", "dragstart", "blur"] as const;
       const done = () => {
         clearTimeout(timer);
         for (const name of events) window.removeEventListener(name, up, true);
-        if (this.release === done) this.pressing = this.release = null;
+        if (this.release === done) {
+          this.pressing = this.release = null;
+          this.adding = false;
+        }
         resolve();
       };
       // The click comes after the button is up.
@@ -626,11 +632,17 @@ export class ViewState {
     if (this.parts) this.parts.index += ms;
   };
 
+  /** The focus is on the item `key`: a selection it leaves ends, unless the pointer is about to add to it. */
+  readonly focusOn = (key: string) => {
+    if (key !== this.current.focus && !this.adding && !this.selection.has(key)) this.selection.clear();
+    this.current.focus = key;
+  };
+
   /** Focuses the item at `index`, scrolled into sight. */
   readonly focusAt = async (index: number) => {
     const item = this.items[index];
     if (!item) return;
-    this.current.focus = item.key;
+    this.focusOn(item.key);
     this.list?.scrollToIndex(index);
     await tick();
     const node = this.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(item.key)}"]`);

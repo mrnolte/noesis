@@ -66,6 +66,10 @@ export class ViewKeys {
     return this.s.items.filter(prefixSelectable(item) ? prefixSelectable : selectable).map((it) => it.key);
   }
 
+  /** Whether actions take the selection, which then shows, and not the row in focus: one rule for keys, menus, Move
+   *  Axioms and dragging. */
+  readonly marked = $derived.by(() => this.s.selection.stands(this.s.current.focus));
+
   /** The rows of the selection, in the order of the list. */
   readonly selectedRows = (): Row[] => {
     const keys = new Set(this.s.selection.keys);
@@ -99,7 +103,7 @@ export class ViewKeys {
     if ((!selectable(item) && !prefixSelectable(item)) || (event.target as Element).closest("button.ont")) return;
     const ctrl = event.ctrlKey || event.metaKey;
     if (!ctrl && !event.shiftKey) {
-      if (!selection.has(item.key) || selection.many) selection.only(item.key);
+      selection.only(item.key);
       return;
     }
     const target = event.target as Element;
@@ -112,19 +116,18 @@ export class ViewKeys {
     (event.currentTarget as HTMLElement).focus();
   };
 
-  /** The rows of editable axioms „Move Axioms“ takes: the focused row, with the selection if it is part of that. */
+  /** The rows of editable axioms „Move Axioms“ takes: the selection, else the row in focus. */
   readonly movableIds = (): AxiomIdDto[] => {
     if (!this.s.live) return [];
     const focused = this.s.items.find((it) => it.key === this.s.current.focus);
-    if (!selectable(focused)) return [];
-    const taken = this.s.selection.spans(focused.key) ? this.selectedRows() : [focused.entry.row];
+    const taken = this.marked ? this.selectedRows() : selectable(focused) ? [focused.entry.row] : [];
     return taken.filter((row) => row.provenance.editable).map((row) => row.id);
   };
 
-  /** The ids a move of `row` takes: the editable rows of the selection if `row` is one of several, else `row`. */
+  /** The ids a move of `row` takes: the editable rows of the selection if `row` is one of them, else `row`. */
   readonly moveIdsOf = (row: Row): AxiomIdDto[] => {
     const key = this.s.items.find((it) => selectable(it) && it.entry.row === row)?.key;
-    if (key !== undefined && this.s.selection.spans(key)) return this.selectedRows().filter((r) => r.provenance.editable).map((r) => r.id);
+    if (key !== undefined && this.marked && this.s.selection.has(key)) return this.selectedRows().filter((r) => r.provenance.editable).map((r) => r.id);
     return [row.id];
   };
 
@@ -214,9 +217,10 @@ export class ViewKeys {
       selection.all(this.keysFor(items[index]));
       return;
     }
-    if (event.key === "Escape" && selection.many) {
+    if (event.key === "Escape" && this.marked) {
       event.preventDefault();
-      selection.collapse();
+      if (current.focus !== null && selection.has(current.focus)) selection.only(current.focus);
+      else selection.clear();
       return;
     }
     // The keys of the actions on rows: Edit, Copy, Move Up/Down, Delete. The first target that offers the action has
@@ -234,7 +238,7 @@ export class ViewKeys {
         return;
       }
     }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.altKey) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       for (let i = index + step; i >= 0 && i < items.length; i += step) {

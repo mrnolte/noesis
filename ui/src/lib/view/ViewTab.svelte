@@ -273,7 +273,7 @@
   function onfocusin(event: FocusEvent) {
     enterPlace(place, event.currentTarget as Element);
     const node = (event.target as HTMLElement).closest<HTMLElement>("[data-focus]");
-    if (node?.dataset.focus) current.focus = node.dataset.focus;
+    if (node?.dataset.focus) s.focusOn(node.dataset.focus);
   }
 
   /** Edit › Show Quick Fixes (Alt+Enter) and Apply First Quick Fix act on the problems of the item in focus of the view
@@ -358,12 +358,13 @@
     rowInfo: (key) => rows.get(key)?.menuInfo?.(),
     orderFor: moves.orderFor,
     selection,
+    marked: () => keys.marked,
     selectionTarget: keys.selectionTarget,
   };
 
   function openMenu(element: Element | null, point: { x: number; y: number } | null) {
     if (!s.live) return;
-    const targets = element ? menuTargets(element, menuView) : [];
+    const targets = element ? menuTargets(element, menuView, point === null) : [];
     const parts = (targets.length > 0 ? targets : [EMPTY_TARGET]).map((t) => targetEntries(viewMenuContext(ws, current, t, runMenu)));
     const entries = parts.flatMap((part, i) => (i === 0 ? part : [{ kind: "separator" as const }, ...part]));
     menu = { entries, ...menuAt(point, element), label: t("menu-context") };
@@ -577,7 +578,7 @@
           class:first={i === 0}
           class:before-sec={items[i + 1]?.type === "section" || items[i + 1]?.type === "group" || items[i + 1]?.type === "gap"}
           class:focused={current.focus === it.key}
-          class:selected={selection.spans(it.key)}
+          class:selected={keys.marked && selection.has(it.key)}
           onclickcapture={(e) => onpress(e, it)}
           data-owner={owner(it) ?? undefined}
           data-key={it.key}
@@ -588,7 +589,7 @@
           role={it.type === "gap" ? "none" : "treeitem"}
           aria-keyshortcuts={enterEdits(it, editableDoc) ? "Enter" : undefined}
           aria-level={it.type === "gap" ? undefined : levelOf(it)}
-          aria-selected={reachable(it) ? current.focus === it.key || selection.has(it.key) : undefined}
+          aria-selected={reachable(it) ? selection.has(it.key) || (!keys.marked && current.focus === it.key) : undefined}
         >
           {#if it.type === "head" && view}
             <div class="ind head">
