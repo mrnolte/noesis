@@ -72,8 +72,8 @@ export function partsOf(path: string): string[] {
 }
 
 /** The least of each of `paths` that no other one has: the file's name without its extension, with it where only that
- *  differs (`whole`: always), then with as many of its folders as it takes, at last the whole path. Different paths never get the
- *  same. */
+ *  differs (`whole`: always), then with as many of its folders as it takes, at last the whole path. One that is there twice is told
+ *  by all of its folders. Different paths never get the same. */
 export function toldApart(paths: string[], whole = false): string[] {
   const different = [...new Set(paths)];
   const all = different.map((path) => {
@@ -82,7 +82,8 @@ export function toldApart(paths: string[], whole = false): string[] {
   });
   const tail = (parts: string[], n: number) => parts.slice(-n).join("/");
   const names = all.map((own, i) => {
-    for (let n = 1; n <= own.full.length; n++) {
+    const twice = paths.indexOf(different[i]) !== paths.lastIndexOf(different[i]);
+    for (let n = twice ? own.full.length : 1; n <= own.full.length; n++) {
       for (const form of ["bare", "full"] as const) {
         const text = tail(own[form], n);
         if (all.every((other, j) => j === i || (tail(other.bare, n) !== text && tail(other.full, n) !== text))) return text;

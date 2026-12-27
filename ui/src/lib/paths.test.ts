@@ -81,13 +81,12 @@ describe("paths", () => {
     const paths = ["x.ttl", "x.omn", "b/x.ttl", "b/x.omn", "/p/b/x.ttl", "/x.ttl", "C:\\o\\a.ttl", "D:\\o\\a.ttl", "D:\\o\\a", "\\\\s\\t\\o\\a.ttl", "a"];
     for (let some = 1; some < 2 ** paths.length; some++) {
       const chosen = paths.filter((_, i) => some & (1 << i));
-      for (const whole of [false, true]) {
-        const names = toldApart(chosen, whole);
+      for (const [given, whole] of [[chosen, false], [chosen, true], [[...chosen, chosen[0]], false]] as const) {
+        const names = toldApart([...given], whole);
         if (new Set(names).size !== chosen.length) expect.fail(`${chosen.join(", ")}: ${names.join(", ")}`);
       }
     }
     expect(toldApart(["C:\\o\\a.ttl", "D:\\o\\a.ttl"])).toEqual(["C:\\o\\a.ttl", "D:\\o\\a.ttl"]);
-    // One that is there twice is no other.
-    expect(toldApart(["/p/x.ttl", "/p/x.ttl", "/q/x.ttl"])).toEqual(["p/x", "p/x", "q/x"]);
+    expect(toldApart(["/p/x.ttl", "/p/x.ttl"])).toEqual(["p/x", "p/x"]);
   });
 });
