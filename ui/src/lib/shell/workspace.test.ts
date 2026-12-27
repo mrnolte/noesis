@@ -742,7 +742,7 @@ describe("names of documents", () => {
         [4, { name: "same", path: "/p/x.ttl" }],
       ]),
     );
-    expect([...names.values()]).toEqual(["content (a/content)", "content (b/content)", "same (p/x)", "same (p/x)"]);
+    expect([...names.values()]).toEqual(["content (a/content)", "content (b/content)", "same (x)", "same (x)"]);
   });
 
   it("a_document_no_view_named_has_the_core_name", () => {

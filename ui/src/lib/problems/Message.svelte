@@ -11,7 +11,7 @@
 
   /** The names of its files, those of one name told apart. */
   const files = $derived.by(() => {
-    const paths = [...new Set(pieces.flatMap((piece) => (piece.type === "File" ? [piece.value] : [])))];
+    const paths = pieces.flatMap((piece) => (piece.type === "File" ? [piece.value] : []));
     const names = toldApart(paths, true);
     return new Map(paths.map((path, i) => [path, names[i]]));
   });

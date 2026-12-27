@@ -76,4 +76,18 @@ describe("paths", () => {
     expect(toldApart(["/p/a/x.omn", "/p/a/x.ttl", "/p/b/x.ttl"])).toEqual(["x.omn", "a/x.ttl", "b/x"]);
     expect(toldApart(["one/x.ttl", "two/x.ttl", "y.ttl"], true)).toEqual(["one/x.ttl", "two/x.ttl", "y.ttl"]);
   });
+
+  it("different_paths_have_different_names", () => {
+    const paths = ["x.ttl", "x.omn", "b/x.ttl", "b/x.omn", "/p/b/x.ttl", "/x.ttl", "C:\\o\\a.ttl", "D:\\o\\a.ttl", "D:\\o\\a", "\\\\s\\t\\o\\a.ttl", "a"];
+    for (let some = 1; some < 2 ** paths.length; some++) {
+      const chosen = paths.filter((_, i) => some & (1 << i));
+      for (const whole of [false, true]) {
+        const names = toldApart(chosen, whole);
+        if (new Set(names).size !== chosen.length) expect.fail(`${chosen.join(", ")}: ${names.join(", ")}`);
+      }
+    }
+    expect(toldApart(["C:\\o\\a.ttl", "D:\\o\\a.ttl"])).toEqual(["C:\\o\\a.ttl", "D:\\o\\a.ttl"]);
+    // One that is there twice is no other.
+    expect(toldApart(["/p/x.ttl", "/p/x.ttl", "/q/x.ttl"])).toEqual(["p/x", "p/x", "q/x"]);
+  });
 });
