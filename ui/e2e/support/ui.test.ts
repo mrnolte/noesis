@@ -29,6 +29,20 @@ describe("idle", () => {
     await expect(idle(gone, 20)).rejects.toThrow("no such window");
   });
 
+  it("a_lookup_that_fails_once_is_asked_anew", async () => {
+    let lookups = 0;
+    const bar = {
+      ...statusBar(0),
+      // As WebdriverIO: a failed lookup fails every later question to the element it gave.
+      $: () => {
+        const failed = ++lookups === 1;
+        return { isExisting: async () => (failed ? Promise.reject(new Error("stale element")) : false) };
+      },
+      waitUntil: (condition: () => Promise<boolean>) => vi.waitUntil(() => condition().catch(() => false), { timeout: 200, interval: 1 }),
+    } as unknown as WebdriverIO.Browser;
+    await expect(idle(bar, 200)).resolves.toBeUndefined();
+  });
+
   it("a_task_that_ends_in_time_is_waited_for", async () => {
     await expect(idle(statusBar(3), 5_000)).resolves.toBeUndefined();
   });

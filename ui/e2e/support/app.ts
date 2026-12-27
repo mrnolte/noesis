@@ -12,7 +12,7 @@ import { remote } from "webdriverio";
 import { outputDir } from "./compare";
 import { recordFailure } from "./failure-record";
 import { newestLog } from "./startlog";
-import { idle, switchTo } from "./ui";
+import { idle, switchTo, until } from "./ui";
 import { say, speaks } from "./words";
 import { elevated, POLICY_SWITCH, webviewDelivery, writePolicy } from "./webview";
 
@@ -402,7 +402,7 @@ export async function withApp(options: StartOptions, use: (app: App) => Promise<
 async function ready(browser: WebdriverIO.Browser, withProject: boolean) {
   await switchTo(browser, withProject ? "main" : "welcome", { ms: 60_000 });
   const marker = withProject ? '[role="tree"]' : `[role="dialog"][aria-label="${say("welcome")}"]`;
-  await browser.$(marker).waitForDisplayed({ timeout: 60_000, timeoutMsg: `the first window shows no ${marker}` });
+  await until(browser, () => browser.$(marker).isDisplayed(), `the first window shows ${marker}`, 60_000);
   if (withProject) await idle(browser);
 }
 
