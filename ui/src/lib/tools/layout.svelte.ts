@@ -121,17 +121,34 @@ const MIN_EDITOR = { width: 200, height: 120 };
 /** The areas at the left and right and at the bottom, in px. */
 export type Area = "left" | "right" | "bottom";
 
+/** The work area as laid out, `null` before it is measured. */
+type Room = { width: number; height: number } | null;
+/** Which sides show tool windows. */
+type Beside = { left: boolean; right: boolean };
+
+/** The size a side showed in a work area `room` px wide when the other one was changed: what that one gives up goes to
+ *  the editor. */
+export interface Held {
+  side: "left" | "right";
+  size: number;
+  room: number;
+}
+
 /** How large the areas show in a work area of the size `room`, and how large each can get there: the editor keeps its
- *  room, whatever was set in a larger window. `beside` says which sides show tool windows. */
+ *  room, whatever was set in a larger window. */
 export function fitted(
   sizes: Sizes,
-  room: { width: number; height: number } | null,
-  beside: { left: boolean; right: boolean },
+  room: Room,
+  beside: Beside,
+  held: Held | null = null,
 ): { sizes: Sizes; max: Record<Area, number> } {
   if (!room) return { sizes, max: { left: Number.POSITIVE_INFINITY, right: Number.POSITIVE_INFINITY, bottom: Number.POSITIVE_INFINITY } };
   const wide = (other: number) => Math.max(MIN_SIDE, room.width - MIN_EDITOR.width - GAP - (other > 0 ? other + GAP : 0));
-  const left = Math.min(sizes.left, wide(beside.right ? MIN_SIDE : 0));
-  const right = Math.min(sizes.right, wide(beside.left ? left : 0));
+  // A window that grows gives the side that is held what it grows by.
+  const most = (side: "left" | "right") =>
+    held?.side === side && beside.left && beside.right ? held.size + Math.max(0, room.width - held.room) : Number.POSITIVE_INFINITY;
+  const left = Math.min(sizes.left, most("left"), wide(beside.right ? MIN_SIDE : 0));
+  const right = Math.min(sizes.right, most("right"), wide(beside.left ? left : 0));
   const max = {
     left: wide(beside.right ? right : 0),
     right: wide(beside.left ? left : 0),
@@ -187,6 +204,8 @@ function inSlot(state: ToolState): boolean {
 export class ToolLayout {
   tools: Record<ToolId, ToolState> = $state(defaultTools());
   sizes: Sizes = $state({ ...DEFAULT_SIZES });
+  /** The side that stays as it shows, of this session only. */
+  held: Held | null = $state(null);
   floats: Partial<Record<ToolId, Box>> = $state({});
   /** Where a tool window dragged out of the project window gets its own window, on the screen. */
   windowAt: Partial<Record<ToolId, { x: number; y: number }>> = $state({});
@@ -333,11 +352,25 @@ export class ToolLayout {
     this.floats = { ...this.floats, [id]: box };
   }
 
-  /** Sets a size by a divider, within its limits and at most `room`, what there is for it (`fitted`). */
-  resize(which: keyof Sizes, value: number, room = Number.POSITIVE_INFINITY) {
-    const { min, max: most } = limits(which);
-    const max = Math.min(most, room);
-    this.sizes = { ...this.sizes, [which]: Math.min(max, Math.max(min, value)) };
+  /** Sets a size by a divider, within its limits and, with `at`, what there is for it there (`fitted`): then the other
+   *  side stays as it shows, and a size that is all there is for it stays what it was set to. */
+  resize(which: keyof Sizes, value: number, at: { room: Room; beside: Beside } | null = null) {
+    const { min, max } = limits(which);
+    let next = Math.min(max, Math.max(min, value));
+    if (at !== null && (which === "left" || which === "right" || which === "bottom")) {
+      const fit = fitted(this.sizes, at.room, at.beside, this.held);
+      next = Math.min(next, fit.max[which]);
+      if (next === fit.sizes[which]) return;
+      this.hold(which, at);
+    }
+    this.sizes = { ...this.sizes, [which]: next };
+  }
+
+  /** The side beside `which`, which is about to change, stays as it shows. */
+  private hold(which: keyof Sizes, at: { room: Room; beside: Beside }) {
+    if (at.room === null || (which !== "left" && which !== "right")) return;
+    const side = which === "left" ? "right" : "left";
+    this.held = { side, size: fitted(this.sizes, at.room, at.beside, this.held).sizes[side], room: at.room.width };
   }
 
   /** View ▸ Restore Default Layout: the tool windows back in their slots, modes, sizes and visibility of
@@ -346,6 +379,7 @@ export class ToolLayout {
     this.tools = defaultTools();
     this.order = defaultOrder();
     this.sizes = { ...DEFAULT_SIZES };
+    this.held = null;
     this.floats = {};
     this.windowAt = {};
     this.restoring = null;
@@ -404,6 +438,7 @@ export class ToolLayout {
       if (typeof value === "number" && Number.isFinite(value) && value >= min && value <= max) sizes[key] = value;
     }
     this.sizes = sizes;
+    this.held = null;
     const floats: Partial<Record<ToolId, Box>> = {};
     const windowAt: Partial<Record<ToolId, { x: number; y: number }>> = {};
     for (const id of this.ids()) {
@@ -429,7 +464,8 @@ export class ToolLayout {
   }
 
   /** Double click on a divider: back to the default size. */
-  resetSize(which: keyof Sizes) {
+  resetSize(which: keyof Sizes, at: { room: Room; beside: Beside } | null = null) {
+    if (at !== null) this.hold(which, at);
     this.sizes = { ...this.sizes, [which]: DEFAULT_SIZES[which] };
   }
 

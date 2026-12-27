@@ -38,7 +38,7 @@ import type { ToolId } from "../tools/layout.svelte";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
 import { uiSettings } from "../settings.svelte";
-import { fileName, isAbsolute, partsOf, shownText, stemOf } from "../paths";
+import { fileName, isAbsolute, shownText, stemOf, toldApart } from "../paths";
 import type { TextBuffers } from "../text/textbuffers.svelte";
 import { ProjectSession, type SourceInput } from "./session.svelte";
 
@@ -2436,35 +2436,15 @@ export class Workspace {
   }
 }
 
-/** `entries` named so that no two are alike: a name shared by several gets the file name
- *  after it (`bfo (bfo-core)`); file names alike too get as many of their folders as tell them apart
- *  (`time (cache-1/content)`, `content (a/common/content)`), at most the whole path. */
+/** `entries` named so that no two are alike: a name shared by several gets after it what tells their files apart
+ *  (`toldApart`): `bfo (bfo-core)`, `pizza (pizza.omn)`, `time (cache-1/content)`. */
 export function uniqueNames(entries: Map<number, { name: string; path: string }>): Map<number, string> {
   const out = new Map<number, string>();
   const byName = new Map<string, number[]>();
   for (const [id, e] of entries) byName.set(e.name, [...(byName.get(e.name) ?? []), id]);
   for (const [name, ids] of byName) {
-    if (ids.length < 2) {
-      out.set(ids[0], name);
-      continue;
-    }
-    // The folders and the file's stem, the stem last.
-    const segments = ids.map((id) => {
-      const path = entries.get(id)?.path ?? "";
-      return [...partsOf(path).slice(0, -1), stemOf(path)];
-    });
-    ids.forEach((id, i) => {
-      const own = segments[i];
-      const tail = (parts: string[], n: number) => parts.slice(-n).join("/");
-      let detail = own.join("/");
-      for (let n = 1; n <= own.length; n++) {
-        if (segments.every((other, j) => j === i || tail(other, n) !== tail(own, n))) {
-          detail = tail(own, n);
-          break;
-        }
-      }
-      out.set(id, detail === name ? name : `${name} (${detail})`);
-    });
+    const details = ids.length < 2 ? [name] : toldApart(ids.map((id) => entries.get(id)?.path ?? ""));
+    ids.forEach((id, i) => out.set(id, details[i] === name ? name : `${name} (${details[i]})`));
   }
   return out;
 }

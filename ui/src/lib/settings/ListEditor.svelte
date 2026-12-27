@@ -6,7 +6,7 @@
   import { type Snippet, tick } from "svelte";
   import { t } from "../i18n/i18n.svelte";
   import { icons } from "../icons";
-  import { composing } from "../shell/keys";
+  import { byNumber, composing } from "../shell/keys";
   import Prose from "./Prose.svelte";
 
   /** What a row needs to show its entry. */
@@ -136,7 +136,7 @@
 
   function onkeydown(event: KeyboardEvent, at: number) {
     if (event.target instanceof HTMLSelectElement) return;
-    if (!event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || composing(event)) return;
+    if (!event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || composing(event) || byNumber(event)) return;
     const by = { ArrowUp: -1, ArrowDown: 1 }[event.key] as 1 | -1 | undefined;
     if (by === undefined) return;
     event.preventDefault();

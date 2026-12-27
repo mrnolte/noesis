@@ -428,6 +428,7 @@ lock-ontology = Schreibgeschützte Ontologie
 ## Zeilen einer Ansicht
 
 characteristic-inherited = In einer schreibgeschützten Ontologie ausgesagt
+characteristic-read-only = Die aktuelle Ontologie ist schreibgeschützt
 characteristic-remove = { $name } entfernen
 characteristic-make = { $name } setzen
 declarations-of = Deklarierende Ontologien

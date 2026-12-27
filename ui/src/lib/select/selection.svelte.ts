@@ -28,6 +28,11 @@ export class Selection {
     return this.keys.length > 1;
   }
 
+  /** Whether what is done at the row `key` is done to the whole selection: `key` is one of several. */
+  spans(key: string): boolean {
+    return this.many && this.has(key);
+  }
+
   /** The selected keys in the order of `order`. */
   ordered(order: readonly string[]): string[] {
     const set = new Set(this.keys);

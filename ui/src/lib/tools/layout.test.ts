@@ -122,6 +122,42 @@ describe("tool window layout", () => {
     expect(fitted(set, null, { left: true, right: true }).sizes).toEqual(set);
   });
 
+  it("a_side_made_narrower_gives_its_room_to_the_editor_and_gets_it_back", () => {
+    const layout = new ToolLayout();
+    layout.sizes = { ...DEFAULT_SIZES, left: 400, right: 900 };
+    const small = { width: 1000, height: 600 };
+    const both = { left: true, right: true };
+    const shown = (width = 1000) => fitted(layout.sizes, { width, height: 600 }, both, layout.held).sizes;
+    const before = shown();
+    layout.resize("left", before.left - 100, { room: small, beside: both });
+    expect(shown()).toMatchObject({ left: before.left - 100, right: before.right });
+    layout.resize("left", before.left, { room: small, beside: both });
+    expect(shown()).toMatchObject({ left: before.left, right: before.right });
+    // What the window grows by goes to the side that has less than was set, up to that.
+    expect(shown(1010).right).toBe(before.right + 10);
+    expect(shown(3000).right).toBe(900);
+    // The side that is changed itself is no longer held.
+    layout.resize("left", before.left - 100, { room: small, beside: both });
+    layout.resize("right", before.right + 50, { room: small, beside: both });
+    expect(shown()).toMatchObject({ left: before.left - 100, right: before.right + 50 });
+    // Alone, a side has all the room it was set to.
+    expect(fitted({ ...layout.sizes, right: 700 }, small, { left: false, right: true }, layout.held).sizes.right).toBe(700);
+  });
+
+  it("a_key_that_moves_nothing_keeps_the_size_set_in_a_larger_window", () => {
+    const layout = new ToolLayout();
+    layout.sizes = { ...DEFAULT_SIZES, right: 900, bottom: 700 };
+    const at = { room: { width: 1000, height: 600 }, beside: { left: true, right: true } };
+    const { sizes } = fitted(layout.sizes, at.room, at.beside, layout.held);
+    layout.resize("right", sizes.right + 10, at);
+    layout.resize("bottom", sizes.bottom + 10, at);
+    expect(layout.sizes).toMatchObject({ right: 900, bottom: 700 });
+    layout.resize("right", sizes.right - 10, at);
+    expect(layout.sizes.right).toBe(sizes.right - 10);
+    layout.resetSize("bottom", at);
+    expect(layout.sizes.bottom).toBe(DEFAULT_SIZES.bottom);
+  });
+
   it("restore_takes_only_sizes_a_divider_could_set", () => {
     const layout = new ToolLayout();
     layout.restore({ sizes: { left: 1, right: 300, bottom: Number.POSITIVE_INFINITY, leftSplit: 2, rightSplit: 0.3, bottomSplit: 0.05 } });

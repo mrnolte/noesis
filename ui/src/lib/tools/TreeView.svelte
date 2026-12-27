@@ -196,7 +196,7 @@
       <div
         class="trow"
         class:sel={row.key === model.selected}
-        class:multi={model.selection.many && model.selection.has(row.key)}
+        class:multi={model.selection.spans(row.key)}
         class:cur={row.node !== null && current(row.node)}
         class:drop={row.node !== null && target(row.node)}
         {...treeItem(uid, row.key, {

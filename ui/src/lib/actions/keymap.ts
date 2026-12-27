@@ -1,7 +1,7 @@
 // The one way a key runs an action: a place hands over its key, its scope, its context and its actions; the action
 // whose key it is runs if it is offered and works now.
 
-import { type Action, type Scope, eventKey, normalKey, offered } from "./action";
+import { type Action, type Scope, eventKey, normalKey, offered, typesCharacter } from "./action";
 
 /** The keys each scope keeps for moving around (rows, trees, filters); no action may take them there. */
 export const RESERVED: Record<Scope, readonly string[]> = {
@@ -38,13 +38,13 @@ export function actionFor<C>(event: KeyboardEvent, scope: Scope, actions: readon
 }
 
 /** Runs the action of `actions` whose key `event` is in `scope`, with the context `context()` gives: only if it is
- *  offered there and works now, and in a text field unless it leaves its key to the field. `true` if it ran; the key
+ *  offered there and works now, and in a text field unless the key is the field's. `true` if it ran; the key
  *  is then taken (`preventDefault`), and no other place runs it. The context is made only for a key of an action. */
 export function dispatch<C>(event: KeyboardEvent, scope: Scope, context: () => C, actions: readonly Action<C>[]): boolean {
   if (event.defaultPrevented) return false;
   const action = actionFor(event, scope, actions);
   if (!action?.run) return false;
-  if (inText(event.target) && action.inText === "skip") return false;
+  if (inText(event.target) && (action.inText === "skip" || typesCharacter(eventKey(event) ?? ""))) return false;
   const ctx = context();
   if (!offered(action, ctx)) return false;
   if ((action.enabled?.(ctx) ?? true) !== true) return false;

@@ -2,14 +2,13 @@
 // it is at. The dialogs have their own (`lib/shell/dialogs.scene.ts`).
 
 import { expect, test } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import App from "./App.svelte";
 import type { Diagnostic } from "./lib/api/bindings";
 import EditorPage from "./editor/EditorPage.svelte";
 import { uiSettings } from "./lib/settings.svelte";
 import { msg, t } from "./lib/i18n/i18n.svelte";
 import ProblemArea from "./lib/problems/ProblemArea.svelte";
-import { knownGap } from "./test/known";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
 import { Workspace } from "./lib/shell/workspace.svelte";
 import SourceEditor from "./lib/source/SourceEditor.svelte";
@@ -150,11 +149,108 @@ test("tab_stays_in_an_open_menu_or_closes_it", async () => {
   });
 });
 
-test("references_and_paths_of_a_view_are_reached_with_tab", async () => {
-  await knownGap("Tab does not reach a reference or a path", async () => {
-    await inProjectWindow(async () => {
-      await tabTo(labelled("Tab Actions"), (element) => element.matches(".editor [data-ref], .editor [data-menu]"), "a reference or a path");
+/** Goes through the rows of the view with ↓ and through the parts of each with →; `at` is told of every part. */
+async function throughParts(at: (part: HTMLElement, row: HTMLElement) => void | Promise<void> = () => {}): Promise<Set<HTMLElement>> {
+  await tabTo(labelled("Tab Actions"), (element) => element.matches('.editor [role="treeitem"]'), "a row of the view");
+  const reached = new Set<HTMLElement>();
+  for (let last: HTMLElement | null = null; focused() !== last; await press("{ArrowDown}")) {
+    const row = (last = focused());
+    await userEvent.keyboard("{ArrowRight}");
+    for (let before: HTMLElement = row; focused() !== before; await userEvent.keyboard("{ArrowRight}")) {
+      before = focused();
+      expect(row.contains(before), "→ stays in the row").toBe(true);
+      reached.add(before);
+      await at(before, row);
+      expect(focused(), "the focus is still there").toBe(before);
+    }
+    for (let steps = 0; focused() !== row && steps < 40; steps++) await userEvent.keyboard("{ArrowLeft}");
+    expect(focused(), "← leads back to the row").toBe(row);
+  }
+  return reached;
+}
+
+/** The time for a walk through all parts of a view with real keys: many times what it takes alone, as it slows with the
+ *  load of the machine, and one that is cut off goes on pressing keys in the next test. */
+const LONG = 60_000;
+
+for (const [name, inWindow] of [["project_window", inProjectWindow], ["editor_window", inEditorWindow]] as const) {
+  test(`every_reference_path_and_button_of_a_view_is_reached_with_the_keyboard: ${name}`, async () => {
+    await inWindow(async () => {
+      const seen = new Set<string | undefined>();
+      const reached = await throughParts(async (part) => {
+        if (!part.matches("[data-ref], [data-menu]") || part.matches("button")) return;
+        await press("{Shift>}{F10}{/Shift}");
+        expect(menu()?.contains(focused()), "the first entry has the focus").toBe(true);
+        actions().forEach((action) => seen.add(action));
+        await press("{Escape}");
+      });
+      const missed = [...document.querySelectorAll<HTMLElement>(".editor .cell :is(button:not(:disabled, .sec-t, .grp-t, .none-add), .ref[data-ref], .ref[data-doc], .ref[data-href], [data-menu])")].filter(
+        (part) => part.checkVisibility() && !reached.has(part),
+      );
+      expect(missed.map((part) => part.getAttribute("aria-label") ?? part.textContent)).toEqual([]);
+      for (const action of name === "project_window" ? ["file.copyRelativePath"] : ["reference.open", "reference.copyShortName"]) expect([...seen]).toContain(action);
     });
+  }, LONG);
+
+  test(`a_row_whose_text_enter_edits_says_so: ${name}`, async () => {
+    await inWindow(async () => {
+      const keys = [...document.querySelectorAll<HTMLElement>('.editor .cell[role="treeitem"][data-focus]')].map((row) => row.dataset.focus!);
+      const wrong: string[] = [];
+      let edited = 0;
+      for (const key of keys) {
+        const row = () => document.querySelector<HTMLElement>(`.editor [data-focus="${CSS.escape(key)}"]`);
+        // Folded away by the one before.
+        if (!row()) continue;
+        row()!.focus();
+        const says = row()!.getAttribute("aria-keyshortcuts") === "Enter";
+        await press("{Enter}");
+        const edits = row()?.querySelector("[contenteditable]") != null;
+        if (edits) edited++;
+        if (says !== edits) wrong.push(`${key}: ${says ? "says" : "does not say"} so`);
+        await press(edits ? "{Escape}" : "{Enter}");
+      }
+      expect(edited).toBeGreaterThan(1);
+      expect(wrong).toEqual([]);
+    });
+  }, LONG);
+
+  test(`a_row_of_a_view_is_one_stop_of_tab: ${name}`, async () => {
+    await inWindow(async () => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".editor .cell[data-focus]")];
+      expect(rows.length).toBeGreaterThan(5);
+      // The edges of the columns take the arrow keys themselves.
+      const stops = (row: HTMLElement) => [row, ...row.querySelectorAll<HTMLElement>("*")].filter((part) => part.tabIndex >= 0 && part.checkVisibility());
+      expect(rows.filter((row) => stops(row).length !== 1).map((row) => row.textContent)).toEqual([]);
+      // While a text is edited, Tab leads to the buttons beside it.
+      const field = document.querySelector<HTMLElement>('.editor .cell[data-focus]:has(button) .fb.hov')!;
+      const row = field.closest<HTMLElement>(".cell")!;
+      field.click();
+      await until(() => row.querySelector("[contenteditable]") !== null, "the field");
+      await settled();
+      expect([...row.querySelectorAll("button")].map((button) => button.tabIndex)).not.toContain(-1);
+      await press("{Escape}");
+      expect(stops(row)).toEqual([row]);
+    });
+  });
+}
+
+test("enter_opens_the_reference_that_has_the_focus", async () => {
+  await inEditorWindow(async () => {
+    const opened: string[] = [];
+    // As the pointer with Ctrl does.
+    window.addEventListener("click", (event) => {
+      const part = (event.target as HTMLElement).closest<HTMLElement>("[data-ref]");
+      if (part && event.ctrlKey) opened.push(part.dataset.ref!);
+      event.stopImmediatePropagation();
+    }, { capture: true, once: true });
+    let wanted: string | undefined;
+    await throughParts(async (part) => {
+      if (wanted !== undefined || !part.matches("span[data-ref]")) return;
+      wanted = part.dataset.ref!;
+      await press("{Enter}");
+    });
+    expect(wanted).toBeDefined();
+    expect(opened).toEqual([wanted]);
   });
 });
 
@@ -208,6 +304,68 @@ test("a_tool_area_grows_only_as_far_as_the_editor_keeps_its_room", async () => {
       await press("{Enter}");
     }
   });
+});
+
+test("a_tool_area_made_narrower_gives_its_room_to_the_editor_and_gets_it_back", async () => {
+  const [width, height] = [window.innerWidth, window.innerHeight];
+  await inProjectWindow(async () => {
+    try {
+      document.querySelector<HTMLElement>('[data-tool-button="notifications"]')!.click();
+      await settled();
+      labelled("Resize Right Tool Windows").focus();
+      await press(`{Shift>}${"{ArrowLeft}".repeat(8)}{/Shift}`);
+      await page.viewport(900, height);
+      await settled();
+      const sizes = () => ["Left", "Right"].map((side) => Number(labelled(`Resize ${side} Tool Windows`).getAttribute("aria-valuenow")));
+      const editor = () => document.querySelector<HTMLElement>(".center .ed")!.offsetWidth;
+      const [[left, right], room] = [sizes(), editor()];
+      labelled("Resize Left Tool Windows").focus();
+      await press("{ArrowLeft}{ArrowLeft}");
+      expect(sizes()).toEqual([left - 20, right]);
+      expect(editor()).toBe(room + 20);
+      await press("{ArrowRight}{ArrowRight}");
+      expect(sizes()).toEqual([left, right]);
+    } finally {
+      await page.viewport(width, height);
+    }
+  });
+});
+
+test("the_caret_of_a_field_in_a_table_that_moves_sideways_stays_in_sight", async () => {
+  const before = uiSettings.current;
+  await inProjectWindow(async () => {
+    uiSettings.current = { ...uiSettings.current!, wideTables: "Scroll" };
+    document.getElementById("app")!.style.width = "700px";
+    await settled();
+    // The column of the namespaces, wider than the view.
+    const splitters = [...document.querySelectorAll<HTMLElement>('[data-table="prefixes"].th [role="separator"]')];
+    splitters[1].focus();
+    await press(`{Shift>}${"{ArrowRight}".repeat(6)}{/Shift}`);
+    const field = document.querySelector<HTMLElement>(`[aria-label^="Prefix "] .cellf:nth-child(3) .fb.hov`)!;
+    field.click();
+    await until(() => document.querySelector(".fb.ed") !== null, "the field");
+    await settled();
+    const box = document.querySelector<HTMLElement>(".fb.ed")!;
+    const clip = box.closest(".tclip")!;
+    const caret = () => {
+      const selection = window.getSelection()!;
+      const range = document.createRange();
+      range.setStart(selection.focusNode!, selection.focusOffset);
+      const [at, within] = [range.getBoundingClientRect(), clip.getBoundingClientRect()];
+      return at.left >= within.left - 1 && at.right <= within.right + 1;
+    };
+    await press("{End}");
+    await userEvent.keyboard("x".repeat(60));
+    await settled();
+    expect(box.offsetWidth, "wider than the row").toBeGreaterThan(clip.clientWidth);
+    expect(caret(), "after typing").toBe(true);
+    await press("{Home}");
+    expect(caret(), "at the start").toBe(true);
+    await press("{End}");
+    expect(caret(), "at the end").toBe(true);
+    await press("{Escape}");
+  });
+  uiSettings.current = before;
 });
 
 test("an_unpinned_tool_window_stays_while_the_focus_is_on_its_divider", async () => {
@@ -391,7 +549,7 @@ async function deafButtons(): Promise<{ deaf: string[]; skipped: string[] }> {
   };
   const nameOf = (button: HTMLElement) => (button.getAttribute("aria-label") ?? button.textContent ?? "").replace(/\s+/g, " ").trim();
   const buttons = () =>
-    [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.tabIndex >= 0 && button.checkVisibility());
+    [...document.querySelectorAll<HTMLButtonElement>(".editor .viewport button:not(:disabled, .sec-t, .grp-t)")].filter((button) => button.checkVisibility());
   window.addEventListener("click", listen, true);
   const deaf = new Set<string>();
   const skipped: string[] = [];
@@ -423,18 +581,14 @@ test("enter_presses_the_button_that_has_the_focus", async () => {
   await inEditorWindow(async () => {
     const { deaf, skipped } = await deafButtons();
     expect(skipped, "skipped").toEqual([]);
-    // Of a group, and the ontology of a row.
-    expect(deaf).toEqual(expect.arrayContaining([t("view-declare"), "mfg"]));
-    await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
+    expect(deaf, "not pressed").toEqual([]);
   });
   await inProjectWindow(async () => {
     await until(() => document.querySelector('.editor [aria-label="Delete Prefix"]') !== null, "the rows of the prefixes");
     await settled();
     const { deaf, skipped } = await deafButtons();
     expect(skipped, "skipped").toEqual([]);
-    // Of a section and a group; of a line and a row, which begin to be edited instead.
-    expect(deaf).toEqual(expect.arrayContaining(["Add Prefixes", "Copy Ontology IRI", "Pin Ontology IRI", "Delete Prefix"]));
-    await knownGap("not pressed", () => expect(deaf, "not pressed").toEqual([]));
+    expect(deaf, "not pressed").toEqual([]);
   });
 });
 
@@ -525,6 +679,6 @@ test("the_message_of_a_refused_prefix_is_not_covered", async () => {
     await settled();
     const { left, top, width, height } = hint.getBoundingClientRect();
     const above = document.elementFromPoint(left + width / 2, top + height / 2);
-    await knownGap("on top of the line", () => expect(above === hint, "on top of the line").toBe(true));
+    expect(hint.contains(above), "on top of the line").toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-<!-- Property characteristics asserted by the closure. A read-only assertion cannot be switched off. -->
+<!-- Property characteristics asserted by the closure. One that cannot change says why; one that holds has a lock then. -->
 <script lang="ts">
   import type { FieldKind, Message, Row } from "../api/bindings";
   import { icons } from "../icons";
@@ -14,6 +14,7 @@
     {@const on = group.rows.length > 0}
     {@const locked = group.rows.some((r) => !r.provenance.editable)}
     {@const enabled = group.add !== null && !locked && ctx.subject !== null}
+    {@const why = locked ? t("characteristic-inherited") : ctx.ws.current === null ? t("new-no-current") : t("characteristic-read-only")}
     <button
       type="button"
       class="cc"
@@ -21,11 +22,11 @@
       class:rod={!enabled}
       aria-pressed={on}
       disabled={!enabled}
-      title={locked ? t("characteristic-inherited") : on ? t("characteristic-remove", { name: worded(group.title) }) : t("characteristic-make", { name: worded(group.title) })}
+      title={!enabled ? why : on ? t("characteristic-remove", { name: worded(group.title) }) : t("characteristic-make", { name: worded(group.title) })}
       onclick={() =>
         ctx.subject !== null && ctx.edit({ type: "AddToEntity", doc: ctx.ws.current, iri: ctx.subject, group: group.id }, { type: "Toggle", on: !on })}
     >
-      {#if locked}<span class="lk">{@html icons.lock}</span>{/if}{worded(group.title)}
+      {#if on && !enabled}<span class="lk">{@html icons.lock}</span>{/if}{worded(group.title)}
     </button>
   {/each}
 </div>

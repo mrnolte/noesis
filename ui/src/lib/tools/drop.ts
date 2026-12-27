@@ -47,7 +47,7 @@ function taken(layout: ToolLayout, slot: Slot, id: ToolId): boolean {
 /** The area tool window `id` takes when docked in `slot`, in the work area `center`. */
 export function slotRect(slot: Slot, center: Rect, layout: ToolLayout, id: ToolId): Rect {
   const beside = (top: Slot, bottom: Slot) => slot === top || slot === bottom || taken(layout, top, id) || taken(layout, bottom, id);
-  const s = fitted(layout.sizes, { width: center.w, height: center.h }, { left: beside("lt", "lb"), right: beside("rt", "rb") }).sizes;
+  const s = fitted(layout.sizes, { width: center.w, height: center.h }, { left: beside("lt", "lb"), right: beside("rt", "rb") }, layout.held).sizes;
   if (slot === "bl" || slot === "br") {
     const other: Slot = slot === "bl" ? "br" : "bl";
     const y = center.y + center.h - s.bottom;

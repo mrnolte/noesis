@@ -4,10 +4,17 @@
 <script lang="ts">
   import type { Message } from "../api/bindings";
   import { segments, type Segment } from "../i18n/i18n.svelte";
-  import { fileName } from "../paths";
+  import { toldApart } from "../paths";
 
   let { text }: { text: Message | Segment[] } = $props();
   const pieces = $derived(Array.isArray(text) ? text : segments(text));
+
+  /** The names of its files, those of one name told apart. */
+  const files = $derived.by(() => {
+    const paths = [...new Set(pieces.flatMap((piece) => (piece.type === "File" ? [piece.value] : [])))];
+    const names = toldApart(paths, true);
+    return new Map(paths.map((path, i) => [path, names[i]]));
+  });
 
   /** The short form of an IRI: its last segment. */
   function short(iri: string): string {
@@ -22,7 +29,7 @@
         data-ref={segment.value}
         title={segment.value}>{short(segment.value)}</span
       >{:else if segment.type === "Ontology"}<span class="ref k-Iri" data-href={segment.value} title={segment.value}>{segment.value}</span
-      >{:else if segment.type === "File"}<span class="ref file" data-file={segment.value} title={segment.value}>{fileName(segment.value)}</span
+      >{:else if segment.type === "File"}<span class="ref file" data-file={segment.value} title={segment.value}>{files.get(segment.value)}</span
       >{:else}<code>{segment.value}</code>{/if}{/each}</span
 >
 

@@ -102,6 +102,14 @@
     padding: 3px 0;
     line-height: var(--row-line);
   }
+  /* In a narrow view the label stands above, and the IRI has the whole width. */
+  :global(.narrow) .iri:not(.flat) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 3px;
+  }
+  :global(.narrow) .iri:not(.flat) .lbl {
+    grid-column: 1 / -1;
+  }
   .lbl {
     color: var(--text-muted);
     font-size: var(--size-mono);

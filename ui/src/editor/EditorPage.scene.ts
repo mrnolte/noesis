@@ -6,8 +6,7 @@ import { page } from "vitest/browser";
 import EditorPage from "./EditorPage.svelte";
 import type { EntityView } from "../lib/api/bindings";
 import { machineView, row, withIds } from "../lib/fixtures";
-import { msg } from "../lib/i18n/i18n.svelte";
-import { knownGap } from "../test/known";
+import { msg, t } from "../lib/i18n/i18n.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, settled, shoot, until } from "../lib/scene";
 
 for (const look of LOOKS) {
@@ -95,9 +94,9 @@ for (const look of LOOKS) {
 
 test("a_characteristic_that_cannot_be_switched_off_shows_a_lock_and_why", async () => {
   await withProperty(LOOKS[0], async () => {
-    await knownGap("without a lock: expected [ 'Irreflexive: Remove Irreflexive' ]", () => {
-      const open = [...document.querySelectorAll<HTMLElement>(".cc.on:disabled")].filter((chip) => !chip.querySelector(".lk"));
-      expect(open.map((chip) => `${chip.textContent?.trim()}: ${chip.title}`), "without a lock").toEqual([]);
-    });
+    const open = [...document.querySelectorAll<HTMLElement>(".cc.on:disabled")].filter((chip) => !chip.querySelector(".lk"));
+    expect(open.map((chip) => `${chip.textContent?.trim()}: ${chip.title}`), "without a lock").toEqual([]);
+    const why = Object.fromEntries([...document.querySelectorAll<HTMLElement>(".cc:disabled")].map((chip) => [chip.textContent?.trim(), chip.title]));
+    expect(why).toEqual({ Reflexive: t("characteristic-read-only"), Irreflexive: t("characteristic-read-only"), Transitive: t("characteristic-inherited") });
   });
 });

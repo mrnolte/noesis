@@ -78,7 +78,8 @@
   const br = $derived(layout.docked("br"));
 
   /** The areas as they show: what was set, as far as the editor keeps its room. */
-  const fit = $derived(fitted(layout.sizes, room, { left: !!(lt || lb), right: !!(rt || rb) }));
+  const beside = $derived({ left: !!(lt || lb), right: !!(rt || rb) });
+  const fit = $derived(fitted(layout.sizes, room, beside, layout.held));
   const sizes = $derived(fit.sizes);
   /** The most `which` can be set to now. */
   const most = (which: keyof Sizes) => (which === "left" || which === "right" || which === "bottom" ? fit.max[which] : limits(which).max);
@@ -155,7 +156,7 @@
     // A split is a share of the side column or of the bottom row.
     const parent = splitter.parentElement as HTMLElement;
     const whole = !isShare(which) ? 1 : Math.max(1, which === "bottomSplit" ? parent.clientWidth : parent.clientHeight);
-    return (px) => layout.resize(which, from + (px * sign) / whole, most(which));
+    return (px) => layout.resize(which, from + (px * sign) / whole, { room, beside });
   }
 
   /** Moving a floating tool window by its head, resizing it by its corner. */
@@ -216,7 +217,7 @@
     min={min * unit}
     max={Number.isFinite(max) ? max * unit : undefined}
     begin={(splitter) => size(which, sign, splitter)}
-    reset={() => layout.resetSize(which)}
+    reset={() => layout.resetSize(which, { room, beside })}
     divides={tools.filter((id) => id !== null).join(" ")}
     onfocusout={() => tools.forEach((id) => id && afterFocus(id, () => layout.focusLeft(id)))}
   />

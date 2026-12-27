@@ -45,8 +45,9 @@
   import { ViewFolding } from "./folding.svelte";
   import { ProblemNav } from "./problemnav.svelte";
   import { ViewKeys } from "./keys.svelte";
+  import { oneStopPerRow } from "./stops";
   import { RowMoves } from "./rowmove.svelte";
-  import { EMPTY_TARGET, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
+  import { EMPTY_TARGET, enterEdits, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
   import type { VGroup } from "./model";
   import { msg, t, worded } from "../i18n/i18n.svelte";
 
@@ -327,6 +328,9 @@
     return from ? { doc: from.doc.id, name: from.doc.name, title: from.title, tag: ws.tagClass(from.doc.id) } : null;
   }
 
+  /** Whether the ontology this view shows can change. */
+  const editableDoc = $derived(target.type === "ontology" && (ws.documents.get(target.doc)?.editable ?? false));
+
   // Context menus.
   let menu: OpenMenu | null = $state(null);
 
@@ -384,6 +388,19 @@
     });
   }
 
+  /** The width of the toolbar over the first row, in px; 0 until measured. */
+  let toolsWidth = $state(0);
+  let toolbar: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (!toolbar || typeof ResizeObserver === "undefined") return;
+    const element = toolbar;
+    const observer = new ResizeObserver(() => (toolsWidth = element.offsetWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
+  /** Beside its label and the toolbar an IRI would have next to no room: it goes beneath them. */
+  const narrow = $derived(tables.width > 0 && tables.width - toolsWidth < 430);
+
   // The width and height of the list: how far the tables scroll, where their bars lie.
   $effect(() => {
     const element = list?.element();
@@ -397,6 +414,11 @@
     const observer = new ResizeObserver(size);
     observer.observe(element);
     return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    const element = list?.element();
+    if (element) return oneStopPerRow(element);
   });
 
   // A new target after the first: load it.
@@ -480,7 +502,7 @@
   />
 {/snippet}
 
-<div class="editor" role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
+<div class="editor" class:narrow style:--view-tools={toolsWidth > 0 ? `${toolsWidth}px` : undefined} role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
   {#if view && !error && !overdue && floating}
     {@const head = view.head}
     <div class="float" class:stuck transition:fade>
@@ -514,7 +536,7 @@
     </div>
   {/if}
   {#if view && !error && !overdue && target.type !== "file"}
-    <div class="vtools"><ViewTools {ws} tab={current} {hidden} {problems} onjump={(id) => void jumpTo(id)} onstep={(forward) => void step(forward)} /></div>
+    <div class="vtools" bind:this={toolbar}><ViewTools {ws} tab={current} {hidden} {problems} onjump={(id) => void jumpTo(id)} onstep={(forward) => void step(forward)} /></div>
   {/if}
   {#if progress !== undefined && !error && !overdue}
     <div class="progress" transition:fade><ProgressBar value={progress} label={t("view-mapping")} track={false} /></div>
@@ -549,21 +571,22 @@
       onmark={(key) => void jumpToKey(key)}
     >
       {#snippet item(it, i)}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (the items the keys stop at have tabindex -1; others have none) -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (the items the keys stop at; others have none) -->
         <div
           class="cell"
           class:first={i === 0}
           class:before-sec={items[i + 1]?.type === "section" || items[i + 1]?.type === "group" || items[i + 1]?.type === "gap"}
           class:focused={current.focus === it.key}
-          class:selected={selection.many && selection.has(it.key)}
+          class:selected={selection.spans(it.key)}
           onclickcapture={(e) => onpress(e, it)}
           data-owner={owner(it) ?? undefined}
           data-key={it.key}
           data-tip={grip(it) === "why" && it.type === "entry" && it.group.id !== "imports.direct" ? (orderFor(it)?.reason || undefined) : undefined}
           style={"group" in it ? columnStyle(it.group) : undefined}
           data-focus={reachable(it) ? it.key : undefined}
-          tabindex={reachable(it) ? -1 : undefined}
+          tabindex={reachable(it) ? 0 : undefined}
           role={it.type === "gap" ? "none" : "treeitem"}
+          aria-keyshortcuts={enterEdits(it, editableDoc) ? "Enter" : undefined}
           aria-level={it.type === "gap" ? undefined : levelOf(it)}
           aria-selected={reachable(it) ? current.focus === it.key || selection.has(it.key) : undefined}
         >
@@ -749,6 +772,8 @@
   .editor {
     /* Where the text of title rows and rows starts: section, group and row alike. */
     --indent: 31px;
+    /* The toolbar at the top right, until it is measured. */
+    --view-tools: 50px;
     position: relative;
     height: 100%;
     min-height: 0;
@@ -766,8 +791,8 @@
     align-items: center;
     gap: 14px;
     height: 30px;
-    /* Clear of Expand All / Collapse All at its right. */
-    padding: 0 calc(var(--float-right, var(--scroll-guard)) + 56px) 0 12px;
+    /* Clear of the toolbar at its right. */
+    padding: 0 calc(var(--float-right, var(--scroll-guard)) + var(--view-tools) + 6px) 0 12px;
     background: var(--bg-editor);
     border-bottom: 1px solid var(--border);
     box-shadow: var(--shadow-menu);
@@ -828,6 +853,10 @@
     outline: none;
     position: relative;
   }
+  /* What hangs beneath a field lies over the rows that follow. */
+  .cell:has(:global([contenteditable])) {
+    z-index: 2;
+  }
   /* Rows of a selection of several. */
   .cell.selected {
     /* A chosen row keeps its color under the pointer; its buttons take the tint. */
@@ -857,10 +886,17 @@
   .cell:hover > .rgrip {
     opacity: 1;
   }
-  /* Title rows have no focus color, only hover; the keyboard's focus shows as a bar at the left. */
-  .cell:focus-visible :global(.sec-h),
-  .cell:focus-visible :global(.grp-h) {
-    box-shadow: inset 2px 0 0 var(--focus);
+  /* The focus shows as a bar at the left of its row; the tint of the current row stays when the focus is elsewhere. */
+  .cell:focus-visible::after,
+  .cell.focused:focus-within:has(:global(:is(.row, .tr)))::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+    background: var(--focus);
+    pointer-events: none;
   }
   /* No line under the last row of a group or section: the next title row follows; none at the top of the
      list. A little room before the next section shows where the groups belong. */
@@ -917,9 +953,12 @@
     width: 40%;
     height: 10px;
   }
-  /* An entity's IRI line, clear of Expand All / Collapse All at its right. */
+  /* An entity's IRI line, clear of the toolbar at its right; in a narrow view only its label stands beside that. */
   .head {
-    padding: 2px calc(var(--float-right, var(--scroll-guard)) + 56px) 4px var(--indent);
+    padding: 2px calc(var(--float-right, var(--scroll-guard)) + var(--view-tools) + 6px) 4px var(--indent);
+  }
+  .narrow .head {
+    padding-right: var(--scroll-guard);
   }
   /* Title rows: the whole row folds, hover tints whatever background is beneath (focus too),
      the + shows on hover of an open section only, no line beneath, as wide as the rows. */

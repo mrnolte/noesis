@@ -311,4 +311,32 @@ describe("source editor", () => {
     await emitCore("ProvisionalColors", { doc: 3 });
     await until(() => asked > before);
   });
+
+  it("f2_and_shift_f2_go_to_the_problems_of_the_text", async () => {
+    const asked: boolean[] = [];
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "open_source") return { editor: 1, view: source(false) };
+        if (cmd === "source_next_problem") asked.push((args as { forward: boolean }).forward);
+        if (cmd === "source_decorations") return { version: 5, doc: 3, highlights: [], folds: [], broken: [], problems: [], provisional: false };
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = new Workspace();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector(".cm-content") !== null);
+    for (const shiftKey of [false, true]) {
+      const event = new KeyboardEvent("keydown", { key: "F2", code: "F2", keyCode: 113, shiftKey, bubbles: true, cancelable: true });
+      document.querySelector(".cm-content")!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    await until(() => asked.length === 2);
+    expect(asked).toEqual([true, false]);
+  });
 });

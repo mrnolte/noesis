@@ -11,6 +11,7 @@ import { menuKey } from "../shell/keys";
 import { nounOf, type MenuTarget } from "./menus";
 import { axiomKey, pending } from "./model";
 import { FILL, type ViewState } from "./state.svelte";
+import { partKey } from "./stops";
 import { msg } from "../i18n/i18n.svelte";
 
 type Entry = Extract<Item, { type: "entry" }>;
@@ -111,19 +112,19 @@ export class ViewKeys {
     (event.currentTarget as HTMLElement).focus();
   };
 
-  /** The rows of editable axioms „Move Axioms“ takes: the selection, else the focused row. */
+  /** The rows of editable axioms „Move Axioms“ takes: the focused row, with the selection if it is part of that. */
   readonly movableIds = (): AxiomIdDto[] => {
     if (!this.s.live) return [];
-    const chosen = this.s.selection.size > 0 ? this.selectedRows() : [];
     const focused = this.s.items.find((it) => it.key === this.s.current.focus);
-    const rowsToMove = chosen.length > 0 ? chosen : selectable(focused) ? [focused.entry.row] : [];
-    return rowsToMove.filter((row) => row.provenance.editable).map((row) => row.id);
+    if (!selectable(focused)) return [];
+    const taken = this.s.selection.spans(focused.key) ? this.selectedRows() : [focused.entry.row];
+    return taken.filter((row) => row.provenance.editable).map((row) => row.id);
   };
 
   /** The ids a move of `row` takes: the editable rows of the selection if `row` is one of several, else `row`. */
   readonly moveIdsOf = (row: Row): AxiomIdDto[] => {
     const key = this.s.items.find((it) => selectable(it) && it.entry.row === row)?.key;
-    if (key !== undefined && this.s.selection.many && this.s.selection.has(key)) return this.selectedRows().filter((r) => r.provenance.editable).map((r) => r.id);
+    if (key !== undefined && this.s.selection.spans(key)) return this.selectedRows().filter((r) => r.provenance.editable).map((r) => r.id);
     return [row.id];
   };
 
@@ -183,12 +184,12 @@ export class ViewKeys {
     };
   };
 
-  /** The keys of the view: menus, the selection, the focus, the actions on rows, and Enter on a section or group. */
+  /** The keys of the view: menus, the parts of a row, the selection, the focus, the actions on rows, and Enter on a section or group. */
   readonly onkeydown = (event: KeyboardEvent) => {
     const s = this.s;
     const { selection, current, items } = s;
     if (event.key === "Escape" && s.ws.rejected.length > 0) s.ws.rejected = [];
-    if (s.editing.key !== null) return;
+    if (s.editing.key !== null || inText(event.target)) return;
     if (menuKey(event)) {
       event.preventDefault();
       const active = document.activeElement;
@@ -196,6 +197,7 @@ export class ViewKeys {
       this.act.openMenu(active instanceof HTMLElement && s.list?.element()?.contains(active) ? active : null, null);
       return;
     }
+    if (partKey(event, (part) => this.act.openMenu(part, null))) return;
     const index = s.indexOf(current.focus);
     if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.shiftKey && !event.altKey) {
       // Shift+↑/↓ widens the selection over the rows of axioms.

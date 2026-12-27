@@ -52,13 +52,10 @@ const PLACES: readonly Place[] = [
   view("selection", "Selected Rows"),
   view("prefixSelection", "Selected Prefixes"),
   view("empty", "View"),
-  view("reference", "Reference", false),
-  view("path", "Path", false),
-  view("catalog", "Catalog", false),
+  view("reference", "Reference"),
+  view("path", "Path"),
+  view("catalog", "Catalog"),
 ];
-
-/** What only the mouse reaches, for now. */
-const MOUSE_ONLY: readonly string[] = ["file.copyRelativePath", "reference.open", "reference.copyShortName"];
 
 const placesOf = (action: AnyAction) => PLACES.filter(({ actions }) => actions.includes(action));
 const byKeyboard = (action: AnyAction) => action.keys !== undefined || placesOf(action).some(({ keyboard }) => keyboard);
@@ -97,5 +94,5 @@ test("every_menu_of_the_registry_is_a_place", () => {
 });
 
 test("every_action_is_reachable_with_the_keyboard", () => {
-  expect(ALL_ACTIONS.filter((action) => !byKeyboard(action)).map(({ id }) => id)).toEqual(MOUSE_ONLY);
+  expect(ALL_ACTIONS.filter((action) => !byKeyboard(action)).map(({ id }) => id)).toEqual([]);
 });

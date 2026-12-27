@@ -2,7 +2,7 @@
 <script lang="ts">
   import { focusedElement } from "../focus.svelte";
   import LockMark from "./LockMark.svelte";
-  import Warning from "./icons/Warning.svelte";
+  import Failed from "./icons/Failed.svelte";
   import type { OwnerDto, Row } from "../api/bindings";
   import { icons } from "../icons";
   import { tab } from "../view/context";
@@ -65,7 +65,7 @@
   <TableRow table="usages" cls={[editable ? "" : "ro", row.stale ? "stale" : ""].join(" ")} label={row.tokens.map((t) => t.text).join("")}>
     <span class="mk">
       {#if row.stale}
-        <span class="warn" title={t("row-source-error", { line: String(row.stale.line) })}><Warning /></span>
+        <span class="warn" title={t("row-source-error", { line: String(row.stale.line) })}><Failed /></span>
       {/if}
     </span>
     <span class="td owners">
