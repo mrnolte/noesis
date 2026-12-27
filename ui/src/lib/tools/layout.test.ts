@@ -181,8 +181,20 @@ describe("tool window layout", () => {
     layout.resize("left", 320);
     layout.resize("bottomSplit", 0.7);
     layout.setFloat("entities", { x: 5, y: 6, w: 300, h: 240 });
+    // The right side is held at what it showed as the left one was dragged.
+    layout.held = { side: "right", size: 240, room: 1000 };
     const again = new ToolLayout();
     again.restore(layout.snapshot());
+    expect(again.held).toEqual(layout.held);
+    again.restore({ ...layout.snapshot(), held: { side: "top", size: 240, room: 1000 } });
+    expect(again.held).toBeNull();
+    again.restore({ ...layout.snapshot(), held: { side: "left", size: Number.NaN, room: 1000 } });
+    expect(again.held).toBeNull();
+    // Of a damaged file: a side would get no width, or less than none.
+    for (const held of [{ size: 0, room: 1000 }, { size: -240, room: 1000 }, { size: 20, room: 1000 }, { size: 240, room: 0 }, { size: 240, room: -1000 }]) {
+      again.restore({ ...layout.snapshot(), held: { side: "left", ...held } });
+      expect(again.held, JSON.stringify(held)).toBeNull();
+    }
     expect(again.sizes).toEqual(layout.sizes);
     expect(again.floats).toEqual(layout.floats);
   });

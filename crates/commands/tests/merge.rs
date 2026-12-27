@@ -63,6 +63,24 @@ fn has(writer: &Writer, doc: DocId, comp: &Comp) -> bool {
     version(writer, doc).store().find(comp).is_some()
 }
 
+/// Saves `doc` and returns the state of its file.
+fn save(writer: &mut Writer, doc: DocId) -> FileState {
+    let (snapshot, sources) = writer.snapshots().latest_with_sources();
+    let options = commands::save::SaveOptions {
+        allow_rewrite: true,
+        ..Default::default()
+    };
+    let job = commands::save::prepare(&snapshot, &sources, doc, &options, &[])
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("nothing to save"));
+    let written = FileState::of(&job.bytes);
+    assert_eq!(
+        writer.mark_saved(&job, written.clone()),
+        SaveRecord::Recorded
+    );
+    written
+}
+
 /// `o0` as a file: the given body after the default prefix.
 fn file(body: &str) -> ParsedOntology {
     parse(&format!("Prefix(:=<{EX}>)\nOntology(<{EX}o0>\n{body})"))
@@ -396,23 +414,38 @@ fn the_bases_of_two_merges_come_back_with_their_steps() {
     for _ in 0..2 {
         writer.undo().unwrap_or_else(|r| panic!("{r}"));
     }
-    let (snapshot, sources) = writer.snapshots().latest_with_sources();
-    let options = commands::save::SaveOptions {
-        allow_rewrite: true,
-        ..Default::default()
-    };
-    let job = commands::save::prepare(&snapshot, &sources, a, &options, &[])
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("nothing to save"));
-    let written = FileState::of(&job.bytes);
-    assert_eq!(
-        writer.mark_saved(&job, written.clone()),
-        SaveRecord::Recorded
-    );
+    let written = save(&mut writer, a);
     for _ in 0..2 {
         writer.redo().unwrap_or_else(|r| panic!("{r}"));
         assert_eq!(version(&writer, a).file(), &written);
     }
+}
+
+/// Once the document is saved, redoing a merge that would only bring its base back has nothing to do: the step goes, and
+/// one key press takes the step it names.
+#[test]
+fn an_undone_merge_that_changed_nothing_is_no_step_any_more_once_saved() {
+    let (mut writer, a, _, _) = writer();
+    add_class(&mut writer, a, "X");
+    let same = "Declaration(Class(:C))\nDeclaration(Class(:X))\n";
+    merge(&mut writer, a, file(same));
+    merge(
+        &mut writer,
+        a,
+        file(&format!("{same}Declaration(Class(:X))\n")),
+    );
+    add_class(&mut writer, a, "Y");
+    for _ in 0..2 {
+        writer.undo().unwrap_or_else(|r| panic!("{r}"));
+    }
+    let named = |writer: &Writer| writer.undo_state().redo.map(|label| label.to_string());
+    assert_eq!(named(&writer).as_deref(), Some(commands::merge::LABEL));
+    let written = save(&mut writer, a);
+    assert_eq!(writer.undo_state().redo_len, 1);
+    assert_ne!(named(&writer).as_deref(), Some(commands::merge::LABEL));
+    writer.redo().unwrap_or_else(|r| panic!("{r}"));
+    assert!(has(&writer, a, &declare_class("Y")));
+    assert_eq!(version(&writer, a).file(), &written);
 }
 
 /// A merge that changes nothing in the document changes its base all the same: that is a step of its own.
@@ -1025,6 +1058,62 @@ fn a_merge_names_a_comment_of_an_axiom_removed_and_added_again() {
         }
     }
     assert!(dropped > 0, "no format drops the comment");
+}
+
+/// Also in another language, or as an axiom of the same kind about the same entity.
+#[test]
+fn a_merge_names_a_comment_of_an_axiom_whose_place_another_took() {
+    let with_comment =
+        |axiom: &str| format!("SubClassOf(\n    # check with Graz\n    :A :{axiom})\n");
+    let label = |label: &str| {
+        format!(
+            "AnnotationAssertion(<http://www.w3.org/2000/01/rdf-schema#label>\n    # check with Graz\n    :A {label})\n"
+        )
+    };
+    let classes: String = ["A", "B", "C", "D"]
+        .map(|name| format!("Declaration(Class(:{name}))\n"))
+        .concat();
+    let file = |axiom: &str| format!("{}{classes}{axiom})\n", SAMPLES[2].head);
+    let lost = |old: &str, new: Option<&str>| {
+        let base = file(old);
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, Format::Functional, &base);
+        let only = |text: &str| {
+            let empty = read_alone(Format::Functional, &file(""));
+            let options = model::LoadOptions {
+                format: Some(Format::Functional),
+                ..Default::default()
+            };
+            let read = model::load(file(text).as_bytes(), &options);
+            let read = read.unwrap_or_else(|e| panic!("{e}"));
+            let mut found = read.components.into_iter();
+            found
+                .find(|comp| !empty.contains(&format!("{comp:?}")))
+                .unwrap_or_else(|| panic!("nothing in {text}"))
+        };
+        let id = key_of(&writer.snapshot(), doc, &only(old));
+        apply(&mut writer, vec![Command::RemoveComponent { id }]);
+        if let Some(new) = new {
+            let component = only(new);
+            apply(&mut writer, vec![Command::AddComponent { doc, component }]);
+        }
+        let theirs = file(&format!("{old}Declaration(Class(:E))\n"));
+        let plan = plan(
+            &writer,
+            &compared_text(&writer, doc, Format::Functional, &theirs),
+        );
+        plan.lost().to_vec()
+    };
+    let named = ["# check with Graz"];
+    assert_eq!(lost(&with_comment("B"), Some("SubClassOf(:A :C)\n")), named);
+    assert_eq!(
+        lost(&label("\"old\"@en"), Some(&label("\"alt\"@de"))),
+        named
+    );
+    // About another entity or of another kind, it does not stand for the one that went.
+    assert!(lost(&with_comment("B"), None).is_empty());
+    assert!(lost(&with_comment("B"), Some("SubClassOf(:D :C)\n")).is_empty());
+    assert!(lost(&with_comment("B"), Some("DisjointClasses(:A :C)\n")).is_empty());
 }
 
 /// Taken out with the axiom around it, a comment is given up.
@@ -1670,4 +1759,21 @@ proptest! {
             prop_assert_eq!(has(&writer, doc, &comp), if m == b { t } else { m }, "{:?}", comp);
         }
     }
+}
+
+#[test]
+fn a_merge_names_a_label_both_replaced_of_an_individual_without_iri() {
+    let text = |label: &str| {
+        format!(
+            "{OBJECTS}\n_:x a :A ; <http://www.w3.org/2000/01/rdf-schema#label> \"{label}\" .\n"
+        )
+    };
+    let plan = plan_typed(Format::Turtle, &text("old"), &text("mine"), &text("theirs"));
+    let plan = plan.unwrap_or_else(|r| panic!("{r}"));
+    let subjects: Vec<_> = plan
+        .both()
+        .iter()
+        .map(|both| both.subject.as_deref())
+        .collect();
+    assert_eq!(subjects, [Some("_:x")]);
 }

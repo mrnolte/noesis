@@ -1,9 +1,9 @@
-// The tables of a view: Usages, Imports, Indirect and
-// Prefixes. Every row of a table is a grid of its own in the virtual list, so the columns are fixed per table: each
-// has a least width and a share of the rest. How a table wider than the view shows is a choice per window
-// (`WideTables`): each table scrolls sideways on its own, with one offset for all its rows; cells wrap and the table
-// takes the view's width; or the whole list gets the width of the widest table and scrolls as a whole. A column the
-// user dragged has that width (`Widths`).
+// The tables of a view: Usages, Imports, Indirect and Prefixes. Every row of a table is a grid of its own in the virtual
+// list, so the columns are fixed per table: each has a least width and a share of the rest. How a table wider than the
+// view shows is a choice per window (`WideTables`): each table scrolls sideways on its own, with one offset for all its
+// rows; cells wrap and the table takes the view's width, down to a least one below which it scrolls like the first; or
+// the whole list gets the width of the widest table and scrolls as a whole. A column the user dragged has that width
+// (`Widths`).
 
 import type { Message, WideTables } from "../api/bindings";
 import { offsetOf, thumbOf } from "../scroll/thumb";
@@ -89,21 +89,29 @@ export function isTable(id: string): boolean {
   return id in TABLES;
 }
 
-/** The least width of the rows of table `id` in the modes with one, in px; 0 for no table. */
-export function minWidth(id: string, widths: Widths = {}): number {
+/** The least width of a column whose cells wrap, in px: words of the usual length stay whole. */
+const WRAP_MIN = 120;
+
+/** Whether each table scrolls sideways on its own in `mode`. */
+export const scrollsAlone = (mode: WideTables): boolean => mode !== "Whole";
+
+/** The least width of the column `c`: one with a share of the room can be narrower where its cells wrap. */
+const least = (c: Column, mode: WideTables): number => (mode === "Wrap" && c.share > 0 ? Math.min(c.min, WRAP_MIN) : c.min);
+
+/** The least width of the rows of table `id`, in px; 0 for no table. */
+export function minWidth(id: string, widths: Widths = {}, mode: WideTables = "Scroll"): number {
   const columns = TABLES[id];
   if (!columns) return 0;
-  return LEAD + GUARD + columns.reduce((n, c, i) => n + (setWidth(id, i, widths) ?? c.min), 0) + GAP * (columns.length - 1);
+  return LEAD + GUARD + columns.reduce((n, c, i) => n + (setWidth(id, i, widths) ?? least(c, mode)), 0) + GAP * (columns.length - 1);
 }
 
-/** The `grid-template-columns` of table `id`: in „Wrap to View Width“ the shared columns may shrink to nothing. A
- *  column the user set keeps its width. */
+/** The `grid-template-columns` of table `id`. A column the user set keeps its width. */
 export function gridColumns(id: string, mode: WideTables, widths: Widths = {}): string {
   return (TABLES[id] ?? [])
     .map((c, i) => {
       const set = setWidth(id, i, widths);
       if (set !== undefined) return `${set}px`;
-      return c.share === 0 ? `${c.min}px` : mode === "Wrap" ? `minmax(0, ${c.share}fr)` : `minmax(${c.min}px, ${c.share}fr)`;
+      return c.share === 0 ? `${c.min}px` : `minmax(${least(c, mode)}px, ${c.share}fr)`;
     })
     .join(" ");
 }
@@ -116,28 +124,31 @@ export function widest(ids: Iterable<string>, widths: Widths = {}): number {
 }
 
 /** How far table `id` scrolls sideways at most in rows `width` px wide. */
-export function maxOffset(id: string, width: number, widths: Widths = {}): number {
-  return Math.max(0, minWidth(id, widths) - width);
+export function maxOffset(id: string, width: number, widths: Widths = {}, mode: WideTables = "Scroll"): number {
+  return Math.max(0, minWidth(id, widths, mode) - width);
 }
 
-/** The sideways offsets of the tables of one view in „Scroll Each Table“: one value per table, which all its rows
+/** The sideways offsets of the tables of one view that scroll on their own: one value per table, which all its rows
  *  share, kept in bounds of the width of the rows. */
 export class TableScroll {
   offsets: Record<string, number> = $state({});
   /** The width of the rows, in px; 0 until measured. */
   width = $state(0);
 
-  /** `widths` gives the widths of columns the user set. */
-  constructor(readonly widths: () => Widths = () => ({})) {}
+  /** `widths` gives the widths of columns the user set, `mode` how wide tables show. */
+  constructor(
+    readonly widths: () => Widths = () => ({}),
+    readonly mode: () => WideTables = () => "Scroll",
+  ) {}
 
   /** The offset of table `id`. */
   of(id: string): number {
-    return Math.min(this.offsets[id] ?? 0, maxOffset(id, this.width, this.widths()));
+    return Math.min(this.offsets[id] ?? 0, maxOffset(id, this.width, this.widths(), this.mode()));
   }
 
   /** Scrolls table `id` to `x`, in bounds; whether it moved. */
   set(id: string, x: number): boolean {
-    const next = Math.round(Math.max(0, Math.min(maxOffset(id, this.width, this.widths()), x)));
+    const next = Math.round(Math.max(0, Math.min(maxOffset(id, this.width, this.widths(), this.mode()), x)));
     if (next === this.of(id)) return false;
     this.offsets[id] = next;
     return true;
@@ -180,15 +191,16 @@ export function tableBars(spans: TableSpan[], scroll: TableScroll): TableBar[] {
   const track = width - RAIL;
   if (track <= 0) return out;
   for (const span of spans) {
-    const thumb = thumbOf(track, width, minWidth(span.id, scroll.widths()), scroll.of(span.id));
+    const thumb = thumbOf(track, width, minWidth(span.id, scroll.widths(), scroll.mode()), scroll.of(span.id));
     if (thumb) out.push({ id: span.id, top: span.top, height: span.bottom - span.top, track, ...thumb });
   }
   return out;
 }
 
-/** The offset of table `id` in rows `width` px wide with its thumb at `from` on the rail of `bar`. */
-export function offsetAt(id: string, width: number, bar: { track: number; size: number }, from: number, widths: Widths = {}): number {
-  return offsetOf(bar.track, width, Math.max(width, minWidth(id, widths)), from, bar.size);
+/** The offset of the table of `bar` with its thumb at `from` on the rail. */
+function offsetAt(scroll: TableScroll, bar: TableBar, from: number): number {
+  const { width } = scroll;
+  return offsetOf(bar.track, width, Math.max(width, minWidth(bar.id, scroll.widths(), scroll.mode())), from, bar.size);
 }
 
 /** The sideways move, in px, of a wheel move `by` px over a table: Shift turns the wheel sideways, a touchpad moves
@@ -222,13 +234,13 @@ export function columnStyle(widths: Widths, group: VGroup): string | undefined {
 }
 
 /** Dragging the thumb of a table's bar scrolls the table. */
-export function grabBar(event: PointerEvent, bar: TableBar, scroll: TableScroll, widths: Widths) {
+export function grabBar(event: PointerEvent, bar: TableBar, scroll: TableScroll) {
   if (event.button !== 0) return;
   event.preventDefault();
   const thumb = event.currentTarget as HTMLElement;
   thumb.classList.add("held");
   const start = event.clientX;
   const from = bar.from;
-  const move = (e: PointerEvent) => scroll.set(bar.id, offsetAt(bar.id, scroll.width, bar, from + e.clientX - start, widths));
+  const move = (e: PointerEvent) => scroll.set(bar.id, offsetAt(scroll, bar, from + e.clientX - start));
   followPress(event, move, () => thumb.classList.remove("held"));
 }

@@ -427,6 +427,8 @@ export class Workspace {
   }
   /** The saved UI state of this window, set by the window; `null` keeps nothing. */
   saved: SavedState | null = null;
+  /** Sends what the window shows to the app, to keep; `null` while nothing keeps it. */
+  keepState: (() => Promise<void>) | null = null;
   /** The tabs of the saved state while the project opens: their titles show at once. */
   restoring: { title: string; kind: string; active?: boolean }[] = $state([]);
   /** The kept state was saved in the focus mode: the first picture has no tab bar. */
@@ -1104,10 +1106,18 @@ export class Workspace {
     return entries;
   }
 
-  /** The file name of `doc`, for dialogs. */
+  /** The file name of `doc`, for dialogs and messages, told apart as in `nameOfFile`. */
   fileName(doc: number): string {
-    const path = this.infos().find((d) => d.id === doc)?.path.path ?? this.documents.get(doc)?.path.path;
-    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? t("notify-document", { id: String(doc) });
+    const path = this.infos().find((d) => d.id === doc)?.path ?? this.documents.get(doc)?.path;
+    return path === undefined ? t("notify-document", { id: String(doc) }) : this.nameOfFile(path.relative ?? path.path);
+  }
+
+  /** The name of the file `path` (relative to the project folder, or absolute), for dialogs and messages: with as many
+   *  of its folders as it takes to tell it from the other files of the project and the open texts. */
+  nameOfFile(path: string): string {
+    const name = fileName(path);
+    const others = [...this.infos().map((d) => d.path.relative ?? d.path.path), ...this.texts.paths()];
+    return toldApart([...new Set([path, ...others.filter((other) => fileName(other) === name)])], true)[0];
   }
 
   /** Whether the project of this window may close: every window of it agreed (saved, or its changes may go). The app
@@ -1430,6 +1440,12 @@ export class Workspace {
     this.editors.activate(id);
   }
 
+  /** The user went to the editor group `group`. */
+  focusGroup(group: string) {
+    if (group !== this.editors.focused) this.dropPlaces();
+    this.editors.focus(group);
+  }
+
   /** Activates a tab the user chose by hand: its entity kind is what „+“ of the Entities tool window makes next
    *. */
   pickTab(id: string) {
@@ -1742,6 +1758,7 @@ export class Workspace {
     while (found !== undefined && !this.canReopen(found)) found = stack.pop();
     this.closed = stack;
     if (!found) return null;
+    this.dropPlaces();
     const tab = this.newTab(found.target, found.title, found.kind);
     tab.mode = found.mode;
     this.tabs = [...this.tabs, tab];
@@ -1780,6 +1797,7 @@ export class Workspace {
     const tab = this.tab(id);
     const group = this.editors.groupOf(id);
     if (!tab || !group) return null;
+    this.dropPlaces();
     let idOfCopy: string | null = null;
     this.changeEditorLayout([group.id], "Split", () => {
       const copy: Tab = {
@@ -1871,6 +1889,7 @@ export class Workspace {
     kind?: TabKind,
     mode: "editor" | "source" = "editor",
   ): string | null {
+    this.dropPlaces();
     const key = targetKey(target);
     if ("index" in place) {
       const there = this.editors.group(place.group)?.tabs.find((id) => this.tab(id)?.key === key && !this.tab(id)?.preview);
@@ -1968,6 +1987,7 @@ export class Workspace {
   /** Open Preview Tab: shows the last selection (or what the active tab shows) in the focused group; an open one
    *  becomes active. Returns its id. */
   openPreview(): string | null {
+    this.dropPlaces();
     const open = this.previewTab;
     if (open) {
       this.editors.activate(open.id);
@@ -2228,7 +2248,10 @@ export class Workspace {
     const then = (tab: Tab) => {
       if (line !== null) this.pendingLine = { tab: tab.id, path, line };
     };
-    if ((await session.texts.open(path, false, ticket)) && ticket.current) this.openTab({ type: "file", path }, undefined, undefined, then);
+    if (!(await session.texts.open(path, false, ticket)) || !ticket.current) return;
+    this.openTab({ type: "file", path }, undefined, undefined, then);
+    // The question before leaving a source can keep the tab from coming.
+    this.unshown(path);
   }
 
   /** A click on a file in the Project tool window: the preview tab or the focus mode shows it as text. */
@@ -2239,7 +2262,10 @@ export class Workspace {
     const ticket = session.places.next();
     const opened = await session.texts.open(path, false, ticket);
     // A later selection or another project came meanwhile: this one does not select.
-    if (opened && ticket.current) this.select({ type: "file", path });
+    if (!opened || !ticket.current) return;
+    this.select({ type: "file", path });
+    // Without a tab that shows it, the text goes again: one that comes later loads it.
+    this.unshown(path);
   }
 
   /** Hold the origin only once the user has answered any question about leaving the source. */

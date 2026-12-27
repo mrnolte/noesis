@@ -198,7 +198,7 @@ export class FileDrops {
         LinkedTarget: msg("drop-behind-link"),
       };
       const files = skipped
-        .map((s) => ({ file: fileName(s.path), why: why[s.reason] }))
+        .map((s) => ({ file: fileName(s.path), why: s.reason === "Unreadable" && s.detail ? msg("drop-unreadable-why", { why: s.detail }) : why[s.reason] }))
         .reduce<Message | null>((files, one) => (files ? msg("drop-file-next", { files, ...one }) : msg("drop-file-why", one)), null);
       this.ws.notify({ kind: "warning", text: msg("drop-not-copied", { files: files ?? "" }) });
     }

@@ -451,3 +451,21 @@ it("the_focus_stays_at_its_place_when_the_list_changes_elsewhere", async () => {
     expect(document.activeElement).toBe(fields(LANGUAGES)[place]);
   }
 });
+
+it("the_focus_stays_in_its_field_when_the_entry_of_a_table_changes_elsewhere", async () => {
+  const files = new Project();
+  files.values[NAMESPACES] = map(["a.ttl", "http://e/a#"], ["b.ttl", "http://e/b#"]);
+  await opened("new-entities", files);
+  const change = async (...now: [string, string][]) => {
+    files.values[NAMESPACES] = map(...now);
+    await emitCore("SettingsChanged", { keys: [NAMESPACES], layers: [NAMESPACES] });
+    await until(() => texts(NAMESPACES).join() === now.flat().join());
+  };
+  fields(NAMESPACES)[3].focus();
+  await change(["a.ttl", "http://e/a#"], ["b.ttl", "http://e/other#"]);
+  expect(document.activeElement).toBe(fields(NAMESPACES)[3]);
+  // From a button to a field, never to a button that changes the list.
+  button("Remove: b.ttl").focus();
+  await change(["a.ttl", "http://e/a#"], ["c.ttl", "http://e/c#"]);
+  expect(document.activeElement).toBe(fields(NAMESPACES)[2]);
+});

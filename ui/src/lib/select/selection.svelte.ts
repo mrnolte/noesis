@@ -33,6 +33,12 @@ export class Selection {
     return this.many && this.has(key);
   }
 
+  /** Whether the selection stands apart from `focus`, the row the keyboard is on: several, or one the focus is not on. Then
+   *  actions take it, and it shows; else they take the row in focus. */
+  stands(focus: string | null): boolean {
+    return this.many || (this.size === 1 && !(focus !== null && this.has(focus)));
+  }
+
   /** The selected keys in the order of `order`. */
   ordered(order: readonly string[]): string[] {
     const set = new Set(this.keys);

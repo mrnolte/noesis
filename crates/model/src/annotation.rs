@@ -173,6 +173,17 @@ pub fn assertion_subject(component: &Component) -> Option<String> {
     }
 }
 
+/// The name (`_:x`) of the subject of `component` if it is an annotation assertion on an anonymous individual.
+pub fn assertion_node(component: &Component) -> Option<String> {
+    match component {
+        Component::AnnotationAssertion(AnnotationAssertion {
+            subject: AnnotationSubject::AnonymousIndividual(node),
+            ..
+        }) => Some(node.0.to_string()),
+        _ => None,
+    }
+}
+
 /// The annotation assertion of `annotation` on the IRI `subject`.
 pub fn assertion(subject: &str, annotation: Annotation) -> Component {
     Component::AnnotationAssertion(AnnotationAssertion {

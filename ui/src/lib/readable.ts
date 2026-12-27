@@ -71,17 +71,29 @@ export async function unreadable(scene: string, unjudged: readonly Unjudged[] = 
   return problems;
 }
 
-/** Whether a list that scrolls cuts `element` off at its edge. Which row that is, if any, depends on the measures of the
- *  font, so on the system: no exception of a scene could name it. */
+/** Whether a list that scrolls cuts `element` off at its edge, and nothing else covers what shows of it. Which row that
+ *  is, if any, depends on the measures of the font, so on the system: no exception of a scene could name it. */
 function atEdge(element: Element): boolean {
   const box = element.getBoundingClientRect();
   for (let list = element.parentElement; list !== null; list = list.parentElement) {
     const { overflowX, overflowY } = getComputedStyle(list);
     const edge = list.getBoundingClientRect();
-    if (/auto|scroll/.test(overflowY) && (box.top < edge.top || box.bottom > edge.bottom)) return true;
-    if (/auto|scroll/.test(overflowX) && (box.left < edge.left || box.right > edge.right)) return true;
+    const cut =
+      (/auto|scroll/.test(overflowY) && (box.top < edge.top || box.bottom > edge.bottom)) ||
+      (/auto|scroll/.test(overflowX) && (box.left < edge.left || box.right > edge.right));
+    if (cut) return !covered(element, box, edge);
   }
   return false;
+}
+
+/** Whether something else lies over what shows of `element`, with the place `box`, within `edge`. */
+function covered(element: Element, box: DOMRect, edge: DOMRect): boolean {
+  const [left, right] = [Math.max(box.left, edge.left), Math.min(box.right, edge.right)];
+  const y = (Math.max(box.top, edge.top) + Math.min(box.bottom, edge.bottom)) / 2;
+  return [left + 1, (left + right) / 2, right - 1].some((x) => {
+    const over = document.elementFromPoint(x, y);
+    return over !== null && !over.contains(element) && !element.contains(over);
+  });
 }
 
 /** Takes away what axe holds for an image behind the text but covers none of it: drawings over the text, such as the

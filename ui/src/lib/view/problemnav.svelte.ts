@@ -5,7 +5,7 @@ import type { Anchor, Message, ViewProblem } from "../api/bindings";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
-import { NO_PROBLEMS_HERE, applyFirstFixAt, problemIds, showFixesAt } from "../problems/quickfix";
+import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, showFixesAt } from "../problems/quickfix";
 import { stripeMarks } from "../problems/stripe";
 import type { RailMark } from "../scroll/overlay";
 import { everything, filters } from "../shell/scope";
@@ -82,12 +82,15 @@ export class ProblemNav {
   /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. */
   readonly show = async (problem: ViewProblem, position: { n: number; of: number } | null) => {
     const s = this.s;
-    const key = s.view && locateInView(s.view, problem.anchor)?.key;
-    if (!key) return;
-    const index = await this.reveal(problem.anchor);
-    if (index < 0 || !s.list || s.items[index]?.key !== key) return;
+    if ((await this.reveal(problem.anchor)) < 0) return;
+    // The view can change at each step: the row is where its place is then.
+    let index = this.itemOf(problem);
+    if (index === null || !s.list) return;
     await s.focusAt(index);
-    if (!s.list || s.items[index]?.key !== key) return;
+    index = this.itemOf(problem);
+    if (index === null || !s.list) return this.s.ws.notify({ kind: "info", text: PROBLEM_GONE });
+    const { key } = s.items[index];
+    if (s.current.focus !== key) await s.focusAt(index);
     const element = s.list.element();
     if (element) s.list.scrollTo(Math.max(0, s.list.offset(index) - element.clientHeight / 3));
     await tick();
@@ -173,5 +176,5 @@ export class ProblemNav {
   readonly showFixesHere = () => showFixesAt(this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));
 
   /** Alt+Shift+Enter: apply a single fix or show the choices for the focused item. */
-  readonly applyFirstFixHere = () => void applyFirstFixAt(this.s.ws, this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));
+  readonly applyFirstFixHere = () => void applyFirstFixAt(this.s.ws, () => this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));
 }

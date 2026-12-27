@@ -202,22 +202,26 @@ fn current(open: &Open) -> Option<DocId> {
     open.core.snapshots().latest().current_ontology()
 }
 
-// Known gap: the second „and“ becomes the class :and.
 #[test]
-#[should_panic(expected = "a keyword became a class")]
 fn a_keyword_typed_twice_is_no_class() {
     let open = project();
     let view = entity(&open, "C");
-    let edited = open.core.edit_field(edit(
-        FieldTarget::AddToEntity {
-            doc: current(&open).map(Into::into),
-            iri: format!("{MAIN}C"),
-            group: "class.subClassOf".to_owned(),
-        },
-        text("A and and"),
-        view.revision,
-    ));
-    assert!(edited.is_err(), "a keyword became a class");
+    let add = |typed: &str| {
+        open.core.edit_field(edit(
+            FieldTarget::AddToEntity {
+                doc: current(&open).map(Into::into),
+                iri: format!("{MAIN}C"),
+                group: "class.subClassOf".to_owned(),
+            },
+            text(typed),
+            view.revision,
+        ))
+    };
+    for typed in ["A and and", "A and (or or B)", "not not", "some"] {
+        assert!(add(typed).is_err(), "a keyword became a class: {typed}");
+    }
+    // Written with the colon of the default prefix it is a name.
+    assert!(add("A and :and").is_ok());
 }
 
 #[test]
@@ -1080,6 +1084,46 @@ fn a_row_for_an_entity_that_is_gone_does_not_make_it_again() {
     // One that is only used, without a declaration, is there.
     add("A", "class.subClassOf", text("Used")).unwrap_or_else(|e| panic!("{e}"));
     add("Used", "annotations", label()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A text typed on in the row to add goes to what the add made: there is one axiom, with the later text.
+#[test]
+fn an_added_row_is_changed_by_what_it_created() {
+    let open = project();
+    let iri = format!("{MAIN}A");
+    let count = || {
+        let snapshot = open.core.snapshots().latest();
+        let main = snapshot.document(doc(&open, "main.ttl")).unwrap();
+        main.store().iter().count()
+    };
+    let before = count();
+    let added = open
+        .core
+        .edit_field(edit(
+            FieldTarget::AddToEntity {
+                doc: current(&open).map(Into::into),
+                iri: iri.clone(),
+                group: "class.subClassOf".to_owned(),
+            },
+            text("not A"),
+            open.core.snapshots().latest().revision().into(),
+        ))
+        .unwrap();
+    assert_eq!(count(), before + 1);
+    let changed = open
+        .core
+        .edit_field(edit(
+            FieldTarget::Row {
+                id: added.created[0],
+                annotation: None,
+                subject: Some(iri),
+            },
+            text("B or A"),
+            added.revision,
+        ))
+        .unwrap();
+    assert!(changed.effect);
+    assert_eq!(count(), before + 1);
 }
 
 /// An add row belongs to the ontology that was the current one when it was filled in.

@@ -32,6 +32,9 @@ export const FILL = 200;
 /** How long the view waits at most for a pressed button of the pointer: a row being dragged keeps it down for long. */
 const PRESS_MS = 500;
 
+/** How long a view with other annotations of an axiom waits at most for the answer to an own change of it. */
+const ANSWER_MS = 2000;
+
 /** The annotations of `list` and those in them, by their marks, in their order. */
 const marksOf = (list: NestedAnnotation[]): string => list.map((one) => `${one.mark}(${marksOf(one.annotations)})`).join();
 
@@ -101,7 +104,7 @@ export class ViewState {
     readonly ws: Workspace,
     private readonly tab: () => Tab,
   ) {
-    this.tables = new TableScroll(() => ws.columns);
+    this.tables = new TableScroll(() => ws.columns, () => ws.wideTables);
   }
 
   /** The tab this state is of. */
@@ -293,7 +296,10 @@ export class ViewState {
       const now = this.view?.rows.get(axiom);
       return now !== undefined && marksOf(now.annotations) !== marksOf(row.annotations);
     });
-    if (changed.length > 0) await fieldEdits.answered(changed.map((row) => axiomKey(row.id)));
+    if (changed.length > 0) {
+      const late = new Promise((resolve) => setTimeout(resolve, ANSWER_MS));
+      await Promise.race([fieldEdits.answered(changed.map((row) => axiomKey(row.id))), late]);
+    }
     this.known(list, revision);
     if (this.pressing !== null) await this.pressing;
   }
@@ -301,16 +307,22 @@ export class ViewState {
   /** While a button of the pointer is down in the view, until what its click does is done. */
   private pressing: Promise<void> | null = null;
   private release: (() => void) | null = null;
+  /** The button is down with a key that adds to the selection: the row gets the focus before the click selects it. */
+  private adding = false;
 
   /** A button of the pointer went down in the view. */
-  readonly pressed = () => {
+  readonly pressed = (event: PointerEvent) => {
     this.release?.();
+    this.adding = event.ctrlKey || event.metaKey || event.shiftKey;
     this.pressing = new Promise((resolve) => {
       const events = ["pointerup", "pointercancel", "dragstart", "blur"] as const;
       const done = () => {
         clearTimeout(timer);
         for (const name of events) window.removeEventListener(name, up, true);
-        if (this.release === done) this.pressing = this.release = null;
+        if (this.release === done) {
+          this.pressing = this.release = null;
+          this.adding = false;
+        }
         resolve();
       };
       // The click comes after the button is up.
@@ -626,11 +638,17 @@ export class ViewState {
     if (this.parts) this.parts.index += ms;
   };
 
+  /** The focus is on the item `key`: a selection it leaves ends, unless the pointer is about to add to it. */
+  readonly focusOn = (key: string) => {
+    if (key !== this.current.focus && !this.adding && !this.selection.has(key)) this.selection.clear();
+    this.current.focus = key;
+  };
+
   /** Focuses the item at `index`, scrolled into sight. */
   readonly focusAt = async (index: number) => {
     const item = this.items[index];
     if (!item) return;
-    this.current.focus = item.key;
+    this.focusOn(item.key);
     this.list?.scrollToIndex(index);
     await tick();
     const node = this.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(item.key)}"]`);

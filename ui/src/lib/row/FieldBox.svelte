@@ -140,7 +140,11 @@
     if (mine.done) over(mine);
     // The commit under way goes on with the text.
     else if (mine.busy !== null) return;
-    else if (!changed || mine.of.part) over(mine);
+    else if (!changed) over(mine);
+    else if (mine.of.part) {
+      over(mine);
+      if (mine.typed.trim() !== "") mine.of.dropped?.(mine.typed);
+    }
     else if (mine.refused?.text === mine.typed) tell(mine, mine.refused.error);
     else run(mine, rest(mine, null));
   }

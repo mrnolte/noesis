@@ -439,9 +439,7 @@ describe("entity tab", () => {
     press(440, { shiftKey: true });
     expect(keys.movableIds()).toEqual(rows.slice(5, 441).map((r) => r.id));
     // The focus went on to a row outside the selection, as Tab leads: that row alone.
-    state.current.focus = at(3).key;
-    expect(keys.movableIds()).toEqual([rows[3].id]);
-    state.selection.only(at(5).key);
+    state.focusOn(at(3).key);
     expect(keys.movableIds()).toEqual([rows[3].id]);
     press(5);
     press(440, { shiftKey: true });
@@ -778,14 +776,14 @@ describe("entity tab", () => {
   /** Lets each edit wait for `answers[i]`, which says what it made of which annotation. */
   function slowEdits() {
     const sent: FieldEditDto[] = [];
-    const answers: ((revision: number, before?: Said, after?: Said) => void)[] = [];
+    const answers: ((revision: number, before?: Said, after?: Said, created?: { doc: number; key: number }[]) => void)[] = [];
     const answer = (cmd: string, args: unknown): unknown => {
       if (cmd !== "edit_field") return undefined;
       sent.push((args as { edit: FieldEditDto }).edit);
       return new Promise((resolve) =>
-        answers.push((revision, before, after) => {
+        answers.push((revision, before, after, created = []) => {
           const renamed = before && after ? [{ axiom: { doc: 3, key: 86 }, before: markOf(before), after: markOf(after) }] : [];
-          resolve({ revision, label: foreign(""), effect: true, changed_docs: [3], created: [], renamed });
+          resolve({ revision, label: foreign(""), effect: true, changed_docs: [3], created, renamed });
         }),
       );
     };
@@ -1135,6 +1133,45 @@ describe("entity tab", () => {
     expect(editor().textContent).toBe("second");
   });
 
+  it("a_view_waits_only_so_long_for_the_answer_to_an_edit", async () => {
+    const { sent, answer } = slowEdits();
+    const views = { current: noted(4, FIRST, SECOND) };
+    await mountMachine(views, answer);
+    await openNote(0, "vf");
+    editor().textContent = "zeta";
+    key(editor(), "Enter");
+    await until(() => sent.length === 1);
+    views.current = noted(5, SECOND, ["zeta", "de"]);
+    await emitCore("ModelChanged", annotatedHere(5));
+    await sleep(100);
+    const zeta = () => document.querySelector('[data-row^="n:3:86:"][aria-label="rdfs:comment zeta"]');
+    expect(zeta()).toBeNull();
+    // The answer never comes.
+    await sleep(2100);
+    await until(() => zeta() !== null);
+  });
+
+  it("a_value_type_the_core_refuses_is_told_though_its_row_is_gone", async () => {
+    let refuse: (() => void) | undefined;
+    const views = { current: noted(4, FIRST, SECOND) };
+    await mountMachine(views, (cmd) => {
+      if (cmd === "value_types") return { revision: 4, languages: [], datatypes: [] };
+      return cmd === "edit_field" ? new Promise((_, no) => (refuse = () => no({ code: "Rejected", message: foreign("the row changed meanwhile") }))) : undefined;
+    });
+    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => noteAt(1) !== undefined);
+    noteAt(1)!.querySelector<HTMLElement>(".vtt button")!.click();
+    await until(() => document.querySelectorAll(".seg button").length === 4);
+    document.querySelectorAll<HTMLElement>(".seg button")[3].click();
+    await until(() => refuse !== undefined);
+    views.current = noted(5, FIRST);
+    await emitCore("ModelChanged", annotatedHere(5));
+    await sleep(20);
+    refuse!();
+    await until(() => told().length === 1);
+    expect(told()[0]).toBe("Value Type not changed to “None”: the row changed meanwhile");
+  });
+
   const ASSET = "https://w3id.org/acme/mfg#Asset";
   const withAdd = (view: EntityView): EntityView => ({
     ...view,
@@ -1173,9 +1210,12 @@ describe("entity tab", () => {
     editor().dispatchEvent(new FocusEvent("blur"));
     ws!.current = 1;
     await showAsset();
-    answers[0](10);
+    const made = { doc: 3, key: 500 };
+    answers[0](10, undefined, undefined, mode === "add" ? [made] : []);
     await until(() => sent.length === 2);
-    expect(sent.map((edit) => edit.target)).toEqual([forMachine(mode), forMachine(mode)]);
+    // What is typed on in a new row changes the axiom it made, which is no second one.
+    const then = mode === "add" ? { type: "Row", id: made, annotation: null, subject: MACHINE } : forMachine(mode);
+    expect(sent.map((edit) => edit.target)).toEqual([forMachine(mode), then]);
     expect(sent[1].value).toEqual({ type: "Text", text: "Gear and Motor" });
     expect(sent[1].expected).toBe(10);
     answers[1](11);

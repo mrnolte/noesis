@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use model::annotation::{self as ann, ValueType};
+use model::frame::is_general_class_axiom;
 use model::frame::{Slot, characteristic_axiom, place};
 use model::manchester::{EntryContext, read_entry, read_general_class_axiom};
 use model::wellformed::{is_absolute_iri, is_full_iri};
@@ -50,7 +51,7 @@ pub enum FieldTarget {
         /// for the row itself. An annotation the axiom does not have any more is not edited, nor is the one in its
         /// place.
         annotation: Option<String>,
-        /// The entity of the view; expressions are read in its frame.
+        /// The entity of the view; expressions are read in its frame. `None` in an ontology view.
         subject: Option<String>,
     },
     /// The add row of a group of an entity view: a new component in an ontology.
@@ -461,6 +462,28 @@ fn read(
     })
 }
 
+/// The general class axiom `text` says in `document`.
+fn read_general(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    document: &Document,
+    text: &str,
+) -> Result<model::Component, FieldError> {
+    let scope = crate::view::Imports::new(state, snapshot, sources).closure(document.id());
+    let (data_properties, datatypes) = stubs(snapshot, &scope);
+    let context = EntryContext {
+        prefixes: document.prefixes(),
+        data_properties: &data_properties,
+        datatypes: &datatypes,
+    };
+    read_general_class_axiom(text, &context).map_err(|err| FieldError {
+        range: err.range.map(|range| utf16_range(text, range)),
+        message: crate::refusal::entry(&err.problem),
+        part: FieldPart::Text,
+    })
+}
+
 /// The UTF-16 range of byte range `range` of a field text, which counts line breaks as JavaScript strings do.
 fn utf16_range(text: &str, range: Range<usize>) -> RangeDto {
     let index = Utf16Index::new(text);
@@ -606,6 +629,11 @@ fn edit_row(
             msg!("undo-edit-import", iri = ontology(iri.clone())),
             ann::import(&iri),
         ))
+    } else if subject.is_none() && is_general_class_axiom(&comp.component) {
+        // In the ontology view, whole and of no entity.
+        let text = text_of(value)?;
+        let new = read_general(state, snapshot, sources, document, text)?;
+        Some((msg!("undo-edit", name = text(text.trim().to_owned())), new))
     } else {
         let text = text_of(value)?;
         let subject =
@@ -939,19 +967,7 @@ fn add_to_ontology(
             )))
         }
         OntologyGroup::GeneralClassAxioms => {
-            let text = text_of(value)?;
-            let scope = crate::view::Imports::new(state, snapshot, sources).closure(doc);
-            let (data_properties, datatypes) = stubs(snapshot, &scope);
-            let context = EntryContext {
-                prefixes: document.prefixes(),
-                data_properties: &data_properties,
-                datatypes: &datatypes,
-            };
-            let component = read_general_class_axiom(text, &context).map_err(|err| FieldError {
-                range: err.range.map(|range| utf16_range(text, range)),
-                message: crate::refusal::entry(&err.problem),
-                part: FieldPart::Text,
-            })?;
+            let component = read_general(state, snapshot, sources, document, text_of(value)?)?;
             Ok(Some((
                 msg!("undo-add-general-class-axiom"),
                 vec![add(doc, component)],

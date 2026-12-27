@@ -169,8 +169,10 @@ export interface EditedIn {
 export class FieldEdit {
   /** The latest revision the user saw what is edited at. */
   private seen: number;
+  /** Whether it is for an axiom its own first answer made, which the field never showed as the view has it. */
+  private made = false;
   private readonly since: number;
-  private readonly place: string;
+  private place: string;
 
   constructor(
     private readonly edits: FieldEdits,
@@ -221,12 +223,20 @@ export class FieldEdit {
       let before = 0;
       const answer = await this.edits.inTurn(this.place, async () => {
         const { view, place, edits } = this;
-        if (this.here) this.seen = Math.max(this.seen, view.revision());
+        if (this.here && !this.made) this.seen = Math.max(this.seen, view.revision());
         before = Math.max(view.revision(), edits.last(place));
         return await call(commands.editField({ target: this.target, value, expected: Math.max(this.seen, edits.last(place)) }));
       });
       // The prefix is there now: what is typed on is for it.
       if (this.of.type === "Prefix" && this.of.name === null && value.type === "Prefix") this.of = { ...this.of, name: value.name };
+      // So is the axiom: what is typed on changes it, instead of making a second one.
+      const { of } = this;
+      if ((of.type === "AddToEntity" || of.type === "AddToOntology") && answer.created.length === 1) {
+        this.of = { type: "Row", id: answer.created[0], annotation: null, subject: of.type === "AddToEntity" ? of.iri : null };
+        this.place = placeOf(this.of);
+        this.seen = answer.revision;
+        this.made = true;
+      }
       // The field stays as typed until the view shows the new row: no gap between the two.
       if (this.here && (answer.effect || answer.revision > before)) await this.view.settled(before);
       return null;

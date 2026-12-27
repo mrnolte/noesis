@@ -69,7 +69,7 @@
   /** The UI state of this window: read before its project opens, the layout
    *  at once, the tabs once the documents are known; sent to the app whenever it changes. */
   ws.saved = keptState(ws, layout);
-  const persister = new Persister(() => windowPart(ws, layout));
+  const persister = new Persister(ws, () => windowPart(ws, layout));
 
   ws.shell = {
     maximized: () => layout.maximized,

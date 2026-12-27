@@ -278,7 +278,7 @@ describe("files from the Explorer", () => {
     setElement(document.getElementById("folder"));
     await drops.drop(["/far/pack"], at);
     expect(ws.notifications.list.map((n) => [n.kind, worded(n.text)])).toEqual([
-      ["warning", "Not Copied: loop (Link to a Folder), broken.txt (Unreadable)"],
+      ["warning", "Not Copied: loop (Link to a Folder), broken.txt (Unreadable: it does not exist)"],
     ]);
     // Nothing skipped: nothing to tell.
     core.skipped.clear();

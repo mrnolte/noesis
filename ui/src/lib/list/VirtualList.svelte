@@ -274,6 +274,11 @@
           if (Math.abs(next - viewport.scrollTop) > 0.5) viewport.scrollTop = next;
         }
       }
+      if (aim !== null && performance.now() < aim.until) {
+        const { of, align, until } = aim;
+        scrollToIndex(items.findIndex((it) => key(it) === of), align);
+        if (aim !== null) aim.until = until;
+      }
     });
   }
 
@@ -293,24 +298,32 @@
     if (viewport) height = viewport.clientHeight;
   });
 
+  /** How long after `scrollToIndex` its item is kept in sight, in ms: long enough for the rows there to be measured. */
+  const AIM_MS = 500;
+  /** The item scrolled to last: the rows come into the DOM with it, and those that turn out higher than estimated would
+   *  push it out of sight. It ends when the list is scrolled on. */
+  let aim: { of: string; align: "start" | "nearest"; at: number; until: number } | null = null;
+
   function onscroll() {
     if (!viewport) return;
+    if (aim !== null && Math.abs(viewport.scrollTop - aim.at) > 1) aim = null;
     scrollTop = viewport.scrollTop;
     onscrolled?.(scrollTop);
   }
 
-  /** Scrolls so that item `i` is visible; `align` "start" puts it at the top. */
+  /** Scrolls so that item `i` is visible, of one higher than the view its start; `align` "start" puts it at the top. */
   export function scrollToIndex(i: number, align: "start" | "nearest" = "nearest") {
     if (!viewport || i < 0 || i >= items.length) return;
     const index = sync(items);
     const y = pad + index.offset(i);
     const h = index.height(i);
-    if (align === "start" || y < viewport.scrollTop) {
+    if (align === "start" || h > viewHeight || y < viewport.scrollTop) {
       viewport.scrollTop = y;
     } else if (y + h > viewport.scrollTop + viewHeight) {
       viewport.scrollTop = y + h - viewHeight;
     }
     scrollTop = viewport.scrollTop;
+    aim = { of: key(items[i]), align, at: scrollTop, until: performance.now() + AIM_MS };
   }
 
   /** Ends a running fold: the parts show as the items say. Its promises tell where it was going, or `null` when it was
@@ -392,6 +405,7 @@
   /** Sets the scroll position. */
   export function scrollTo(y: number) {
     if (!viewport) return;
+    aim = null;
     viewport.scrollTop = y;
     scrollTop = viewport.scrollTop;
   }

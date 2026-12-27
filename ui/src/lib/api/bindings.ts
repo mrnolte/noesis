@@ -1662,7 +1662,7 @@ id: AxiomIdDto;
  *  place.
  */
 annotation: string | null; 
-/**  The entity of the view; expressions are read in its frame. */
+/**  The entity of the view; expressions are read in its frame. `None` in an ontology view. */
 subject: string | null } | 
 /**  The add row of a group of an entity view: a new component in an ontology. */
 { type: "AddToEntity"; 
@@ -1913,6 +1913,16 @@ export type HeaderField =
 "OntologyIri" | 
 /**  The version IRI. */
 "VersionIri";
+
+/**  A side of the project window that keeps the width it showed when the other one was dragged. */
+export type HeldPart = {
+	/**  `left` or `right`. */
+	side?: string,
+	/**  Its width in px. */
+	size?: number | null,
+	/**  The width of the window then, in px. */
+	room?: number | null,
+};
 
 /**  One highlighted range. */
 export type HighlightDto = {
@@ -2266,6 +2276,8 @@ export type LayoutPart = {
 	restoring?: string[] | null,
 	/**  The order of the tool window buttons on the stripes; empty: the default. */
 	order?: string[],
+	/**  The side that keeps its width after the other one was dragged. */
+	held?: HeldPart | null,
 };
 
 /**  The document of a line of an entity's source. */

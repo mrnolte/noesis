@@ -61,6 +61,69 @@ describe("virtual list", () => {
     expect(await fold).toBeNull();
   });
 
+  /** A list in its measured viewport; `measured` gives the rows in the DOM the height `height`. */
+  function measuredList() {
+    const watching: ResizeObserverCallback[] = [];
+    const nodes: Element[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        watching.push(callback);
+      }
+      observe(node: Element) {
+        nodes.push(node);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    const component = list();
+    const element = component.element()!;
+    // Of the viewport and of the rows, in whatever order they were made.
+    const resized = (entries: ResizeObserverEntry[]) => watching.forEach((callback) => callback(entries, {} as ResizeObserver));
+    resized([]);
+    flushSync();
+    const measured = async (height: number) => {
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
+      const entries = nodes.filter((node) => node.isConnected && node.matches(".item")).map((target) => ({ target }) as ResizeObserverEntry);
+      resized(entries);
+      await new Promise((resolve) => setTimeout(resolve));
+      flushSync();
+    };
+    return { component, element, measured };
+  }
+
+  it("a_row_higher_than_the_view_shows_its_start_however_often_it_is_measured", async () => {
+    const { component, element, measured } = measuredList();
+    component.scrollToIndex(1000);
+    flushSync();
+    for (const height of [300, 310, 320]) {
+      await measured(height);
+      expect(component.offset(1001) - component.offset(1000), "measured").toBe(height);
+      expect(element.scrollTop - component.offset(1000), `${height} px`).toBe(0);
+    }
+    component.scrollToIndex(1000);
+    expect(element.scrollTop - component.offset(1000), "again").toBe(0);
+  });
+
+  it("the_row_scrolled_to_stays_in_sight_as_rows_turn_out_higher", async () => {
+    const { component, element, measured } = measuredList();
+    component.scrollToIndex(1000);
+    flushSync();
+    expect(element.scrollTop).toBe(9810);
+    // Each row wraps into three lines.
+    await measured(30);
+    expect(component.offset(1001) - component.offset(1000), "measured").toBe(30);
+    const bottom = component.offset(1001);
+    expect(bottom - element.scrollTop).toBe(200);
+    // Scrolled on by hand, a later measurement brings nothing back.
+    element.scrollTop -= 500;
+    element.dispatchEvent(new Event("scroll"));
+    flushSync();
+    const at = element.scrollTop;
+    await measured(31);
+    expect(component.offset(1001) - element.scrollTop).toBeGreaterThan(200);
+    expect(Math.abs(element.scrollTop - at)).toBeLessThan(1200);
+  });
+
   it("rows_folding_shut_above_the_view_stay_out_of_the_dom", async () => {
     const time = clock();
     const component = list();

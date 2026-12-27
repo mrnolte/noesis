@@ -9,6 +9,8 @@ export interface Messages {
   "action-apply-again": never;
   "action-benchmark": never;
   "action-catalog": never;
+  "action-change-name": never;
+  "action-change-property": never;
   "action-change-value-type": never;
   "action-close-all": never;
   "action-close-left": never;
@@ -139,6 +141,7 @@ export interface Messages {
   "age-hours": "count";
   "age-minutes": "count";
   "age-moments": never;
+  "annotation-half-new": "property";
   "annotation-property-missing": never;
   "annotations-count": "count";
   "app-about": never;
@@ -354,6 +357,7 @@ export interface Messages {
   "drop-there": never;
   "drop-tool-window": never;
   "drop-unreadable": never;
+  "drop-unreadable-why": "why";
   "edit-in-character": "offset";
   "editors": never;
   "edits-not-composed": never;
@@ -626,6 +630,7 @@ export interface Messages {
   "import-itself-tip": never;
   "import-loaded": never;
   "import-named": "name";
+  "import-new": never;
   "import-open-missing": "file";
   "import-open-named": "name";
   "import-references": never;
@@ -1105,6 +1110,7 @@ export interface Messages {
   "popup-visible": never;
   "popup-will-be-created": never;
   "popup-will-be-created-in": "name";
+  "prefix-half-new": "name";
   "prefix-name": never;
   "prefix-name-hint": never;
   "prefix-named": "name";

@@ -408,11 +408,14 @@ test("dragging_a_divider_leaves_the_focus_where_it_was", async () => {
   });
 });
 
-test("the_focus_in_a_table_that_moves_sideways_comes_into_sight", async () => {
+test.each([
+  ["Scroll", 760],
+  ["Wrap", 640],
+] as const)("the_focus_in_a_table_that_moves_sideways_comes_into_sight: %s", async (wideTables, width) => {
   const before = uiSettings.current;
   await inProjectWindow(async () => {
-    uiSettings.current = { ...uiSettings.current!, wideTables: "Scroll" };
-    document.getElementById("app")!.style.width = "760px";
+    uiSettings.current = { ...uiSettings.current!, wideTables };
+    document.getElementById("app")!.style.width = `${width}px`;
     await settled();
     const rows = [...document.querySelectorAll<HTMLElement>(".editor .tclip")];
     const hidden: string[] = [];

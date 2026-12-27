@@ -243,6 +243,20 @@ pub struct LayoutPart {
     pub restoring: Option<Vec<String>>,
     /// The order of the tool window buttons on the stripes; empty: the default.
     pub order: Vec<String>,
+    /// The side that keeps its width after the other one was dragged.
+    pub held: Option<HeldPart>,
+}
+
+/// A side of the project window that keeps the width it showed when the other one was dragged.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct HeldPart {
+    /// `left` or `right`.
+    pub side: String,
+    /// Its width in px.
+    pub size: f64,
+    /// The width of the window then, in px.
+    pub room: f64,
 }
 
 /// The state of the tree of a tool window: its open rows, the row with the focus and the selected rows, by row key.

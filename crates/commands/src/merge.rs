@@ -19,11 +19,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use model::annotation::{self as ann, ValueType};
+use model::frame::Owner;
 use model::prefixes::{name_fits, namespace_fits};
 use model::wellformed::Malformed;
 use model::{
     Annotation, AxiomId, Comp, Component, ComponentKind, DocDiff, DocId, Document, EntityKind,
-    Format, Iri, OntologyId, ParsedOntology, Prefixes, Revision,
+    Format, Iri, Kinded, OntologyId, ParsedOntology, Prefixes, Revision,
 };
 use syntax::{DocChange, PendingSource, PrefixChange, SourceText, Text, TextEdit};
 
@@ -369,12 +370,13 @@ impl External {
         // was added in its place. A comment that went with its axiom, or from an axiom that is as it was, was given up.
         if let (false, Some(text)) = (both.is_empty(), &self.text) {
             let base = self.base.version.store();
-            let own_places: HashSet<Place> = store
-                .by_kind(ComponentKind::OntologyAnnotation)
-                .chain(store.by_kind(ComponentKind::AnnotationAssertion))
-                .filter_map(|key| store.get(key))
-                .filter(|comp| base.find(comp).is_none())
-                .filter_map(place)
+            let own_spots: HashSet<Spot> = store
+                .iter_shared()
+                .filter(|(key, comp)| {
+                    let same = base.get_shared(*key).is_some_and(|b| Arc::ptr_eq(b, comp));
+                    !same && base.find(comp).is_none()
+                })
+                .flat_map(|(_, comp)| spots(comp))
                 .collect();
             let rewritten = base
                 .iter_shared()
@@ -383,7 +385,7 @@ impl External {
                     None => {
                         let mut same = store.logically_equal(&old.component);
                         same.any(|key| store.get(key).is_some_and(|now| base.find(now).is_none()))
-                            || place(old).is_some_and(|place| own_places.contains(&place))
+                            || spots(old).iter().any(|spot| own_spots.contains(spot))
                     }
                 });
             let blocks: BTreeSet<usize> = rewritten
@@ -779,16 +781,37 @@ fn without(texts: &[String], others: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// What a component says something of: its kind and an entity whose frame it stands in; for an annotation its subject and
+/// property. An own component at the spot of one that went may be that one, written anew.
+#[derive(PartialEq, Eq, Hash)]
+enum Spot {
+    Annotation(Option<String>, String),
+    Axiom(ComponentKind, Owner),
+}
+
+fn spots(comp: &Comp) -> Vec<Spot> {
+    if let Some((subject, property, _)) = place(comp) {
+        return vec![Spot::Annotation(subject, property)];
+    }
+    let owners = model::frame::owners(comp).into_iter();
+    owners
+        .map(|owner| Spot::Axiom(comp.kind(), owner))
+        .collect()
+}
+
 /// Where an annotation stands: subject (`None`: the ontology), property and language. Two annotations at one place say
 /// the same in other words.
 type Place = (Option<String>, String, String);
 
-/// The place of `comp`, an annotation of the ontology or of an IRI.
+/// The place of `comp`, an annotation. An individual without an IRI is its node here (`_:x`); one the text gives no label
+/// has another in each version of the document, so nothing is at its place in two of them.
 fn place(comp: &Comp) -> Option<Place> {
     let parts = ann::parts(ann::of_component(&comp.component)?);
     let subject = match &comp.component {
         Component::OntologyAnnotation(_) => None,
-        assertion => Some(ann::assertion_subject(assertion)?),
+        assertion => {
+            Some(ann::assertion_subject(assertion).or_else(|| ann::assertion_node(assertion))?)
+        }
     };
     let language = match parts.value_type {
         ValueType::Language(tag) => tag.to_lowercase(),
@@ -887,7 +910,7 @@ impl Plan {
 /// it has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplacedTwice {
-    /// The IRI it is said of; `None` for the ontology.
+    /// The IRI it is said of, or the node (`_:x`) of an individual without one; `None` for the ontology.
     pub subject: Option<String>,
     /// The new values of the document; all of one property.
     pub mine: Vec<Annotation>,

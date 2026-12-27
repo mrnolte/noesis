@@ -17,7 +17,8 @@ const CANNOT_OPEN = {
   NotFound: "text-not-found",
 } as const;
 
-/** How long after a file did not open another try says nothing, in ms: the clicks of a double click each try it. */
+/** How long after it was said why a file did not open another try with the same outcome says nothing, in ms: the clicks
+ *  of a double click each try it. */
 const SAME_TRY = 1000;
 
 /** How often `saveAll` saves again what was typed while it saved. */
@@ -110,8 +111,8 @@ export class TextBuffers {
   private buffers: Record<string, TextBuffer> = $state({});
   private host: TextHost;
   private stopIdle: (() => void) | null = null;
-  /** The file that did not open last, and when. */
-  private refused: { path: string; at: number } | null = null;
+  /** The file that did not open last, why, and when that was said. */
+  private refused: { path: string; code: string; at: number } | null = null;
 
   constructor(host: TextHost) {
     this.host = host;
@@ -155,9 +156,8 @@ export class TextBuffers {
       if (!quiet) {
         const code = err instanceof CoreError ? err.error.code : "";
         const now = performance.now();
-        const again = this.refused?.path === path && now - this.refused.at < SAME_TRY;
-        this.refused = { path, at: now };
-        if (again) return false;
+        if (this.refused?.path === path && this.refused.code === code && now - this.refused.at < SAME_TRY) return false;
+        this.refused = { path, code, at: now };
         const why = CANNOT_OPEN[code as keyof typeof CANNOT_OPEN];
         if (why) this.host.notify({ kind: "warning", text: msg(why, { file: fileName(path) }) });
         else this.host.report(err);

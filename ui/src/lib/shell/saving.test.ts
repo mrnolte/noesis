@@ -4,7 +4,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { ChangeSet } from "@codemirror/state";
-import type { InputResult, ProjectInfo, SaveErrorDto, SaveReport } from "../api/bindings";
+import { commands, type InputResult, type ProjectInfo, type SaveErrorDto, type SaveReport, type WindowPart } from "../api/bindings";
 import App from "../../App.svelte";
 import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
@@ -412,6 +412,27 @@ describe("saving", () => {
     await w.saving.settleRequested(7);
     expect(calls.indexOf("input_text")).toBeLessThan(calls.indexOf("answer_settle"));
     expect(files).toEqual(["/p/a.ttl"]);
+  });
+
+  it("text_typed_while_the_state_of_a_closing_window_is_kept_is_named_unsaved", async () => {
+    let files: string[] | null = null;
+    let kept: (() => void) | null = null;
+    mockIPC((cmd, args) => {
+      if (cmd === "set_workspace_part") return new Promise<null>((resolve) => (kept = () => resolve(null)));
+      if (cmd === "read_file") return { path: "n.md", text: "one", hash: "h" };
+      if (cmd === "answer_settle") files = (args as { files: string[] }).files;
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    await w.texts.open("n.md");
+    w.keepState = () => Promise.resolve(commands.setWorkspacePart({} as WindowPart)).then(() => {});
+    const settled = w.saving.settleRequested(5);
+    await until(() => kept !== null);
+    w.texts.edit("n.md", "typed meanwhile");
+    kept!();
+    await settled;
+    expect(files).toEqual(["n.md"]);
   });
 
   it("a_settle_request_after_the_session_ended_answers_with_nothing_unsaved", async () => {
@@ -923,6 +944,23 @@ describe("saving", () => {
     button("Save All").click();
     await until(() => answers.length === 4);
     expect(answers[3]).toEqual({ attempt: 4, answer: "Save" });
+  });
+
+  it("files_of_one_name_are_told_apart_wherever_they_are_named", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    const files = ["/p/a/x.ttl", "/p/b/x.ttl", "/p/y.ttl"];
+    w.project = {
+      ...project(),
+      documents: files.map((path, i) => ({ ...project().documents[0], id: i + 1, path: shownAt(path), key: path.slice(3) })),
+    };
+    w.saving.closeRequested({ attempt: 1, unsaved: [1, 2, 3], lost: [], texts: ["c/y.ttl"], ask: true });
+    flushSync();
+    expect(document.querySelector(".files")?.textContent).toBe("a/x.ttl, b/x.ttl, y.ttl, c/y.ttl");
+    w.saving.dismiss();
+    // One file alone says which it is, too.
+    w.saving.autoSaveFailed(report([failure(2, "Io")]));
+    expect(noticeText(w)).toContain("b/x.ttl");
   });
 
   it("closing_the_window_saves_all_first", async () => {

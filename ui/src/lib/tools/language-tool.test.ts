@@ -297,6 +297,37 @@ describe("pages of the language window as the model changes", () => {
     expect(chosen()).toBe("second");
   });
 
+  it("the_selection_stays_on_its_entry_as_an_earlier_page_names_the_same_one", async () => {
+    const front = deferred<unknown>();
+    const many = (first: number, last: number, text: string) =>
+      Array.from({ length: last - first }, (_, i) => item(first + i === last - 1 ? text : `${first + i}`, 5, first + i === last - 1 ? 999 : first + i));
+    mockIPC((cmd, args) => {
+      const a = args as Record<string, unknown>;
+      if (cmd === "language_details") return { ...details(a.doc as number, false), groups: [{ key: { type: "Profile", profile: "EL" }, title: foreign("OWL 2 EL"), detail: foreign("Not Met"), met: false, count: 150, total: 150 }] };
+      if (cmd !== "language_page") return null;
+      const { offset } = a as { offset: number };
+      return offset === 0 ? front.promise : { revision: 4, pending: false, total: 150, items: many(100, 150, "back") };
+    });
+    const ws = new Workspace();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 5, name: "p", has_settings: true };
+    ws.current = 5;
+    ws.languageUi = { ...ws.languageUi, tab: "EL" };
+    mountTest(LanguageTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+    await until(() => q('[role="tree"], [role="listbox"]') !== null);
+    const list = q('[role="tree"], [role="listbox"]') as HTMLElement;
+    list.focus();
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    const chosen = () => q('.it[aria-selected="true"] > .msg')?.textContent;
+    await until(() => chosen() === "back");
+    // The same axiom is named in the page before, which comes later.
+    front.resolve({ revision: 4, pending: false, total: 150, items: many(0, 100, "front") });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(chosen()).toBe("back");
+    // Up and down again: the page before is there, and the chosen row is still the last one.
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    await until(() => chosen() === "148");
+  });
+
   it("completion_refreshes_a_pending_page_at_the_same_revision", async () => {
     const core = {
       revision: 4,

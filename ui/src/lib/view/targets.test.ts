@@ -20,6 +20,7 @@ function viewOf(items: Item[], selection = new Selection()): MenuView {
     rowInfo: () => undefined,
     orderFor: () => null,
     selection,
+    marked: () => selection.many,
     selectionTarget: (): MenuTarget => ({ type: "selection", keys: [...selection.keys], count: selection.size, editable: 0, noun: "axiom" }),
   };
 }

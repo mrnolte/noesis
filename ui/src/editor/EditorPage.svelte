@@ -22,7 +22,7 @@
   /** Whether its first tabs are open: from then on the window closes with its last tab. */
   let started = $state(false);
   /** Its part of the UI state of the project: sent to the app when it changes. */
-  const persister = new Persister(() => windowPart(ws, null));
+  const persister = new Persister(ws, () => windowPart(ws, null));
 
   const name = $derived(ws.project?.name ?? "");
 

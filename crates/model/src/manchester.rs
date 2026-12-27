@@ -368,6 +368,13 @@ fn read_part(
     }
     let component = found.remove(0);
     let comp: Comp = component.clone().into();
+    if let Some(range) = word_as_name(&comp, text, part, context.prefixes) {
+        let problem = EntryProblem::Token(text[range.clone()].to_owned());
+        return Err(EntryError {
+            problem,
+            range: Some(range),
+        });
+    }
     let placed = place(&comp, iri, context.prefixes);
     let facts = |s: Slot| {
         matches!(
@@ -388,6 +395,43 @@ fn read_part(
         return Err(error(EntryProblem::OtherGroup));
     }
     Ok(component)
+}
+
+/// The words that join the parts of an expression.
+const CONNECTIVES: [&str; 9] = [
+    "and", "or", "not", "that", "some", "only", "min", "max", "exactly",
+];
+
+/// Where `part` of `text` has a word of [`CONNECTIVES`] that the reader took for a name of the default prefix in
+/// `comp`: a word typed twice, as a rule. With its colon (`:and`) it is a name.
+fn word_as_name(
+    comp: &Comp,
+    text: &str,
+    part: Range<usize>,
+    prefixes: &Prefixes,
+) -> Option<Range<usize>> {
+    let namespace = prefixes.get("")?;
+    let iris = crate::component_iris(comp);
+    CONNECTIVES.iter().find_map(|word| {
+        let iri = format!("{namespace}{word}");
+        let named = iris.iter().any(|used| **used == iri);
+        let typed = text.get(part.clone())?;
+        let ends = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || "()[]{},".contains(c));
+        let mut words = typed
+            .match_indices(word)
+            .filter(|(at, _)| ends(typed[at + word.len()..].chars().next()));
+        if !named || words.any(|(at, _)| typed[..at].ends_with(':')) || typed.contains(&iri) {
+            return None;
+        }
+        let (at, _) = typed
+            .match_indices(word)
+            .filter(|(at, _)| {
+                ends(typed[..*at].chars().next_back())
+                    && ends(typed[at + word.len()..].chars().next())
+            })
+            .last()?;
+        Some(part.start + at..part.start + at + word.len())
+    })
 }
 
 /// Reads a general class axiom in Manchester notation.

@@ -68,7 +68,10 @@ describe("tables", () => {
     expect(widest(["usages", "prefixes", "imports.direct"])).toBe(minWidth("imports.direct"));
     // Fixed columns stay; shared ones have their least width, except when cells wrap.
     expect(gridColumns("usages", "Scroll")).toBe("16px minmax(150px, 1fr) minmax(320px, 2.4fr) 96px 70px");
-    expect(gridColumns("usages", "Wrap")).toBe("16px minmax(0, 1fr) minmax(0, 2.4fr) 96px 70px");
+    expect(gridColumns("usages", "Wrap")).toBe("16px minmax(120px, 1fr) minmax(120px, 2.4fr) 96px 70px");
+    expect(minWidth("usages", {}, "Wrap")).toBe(minWidth("usages") - 30 - 200);
+    // A column that needs less than that keeps its own least width.
+    expect(minWidth("prefixes", {}, "Wrap")).toBe(minWidth("prefixes") - 160);
     // Numbers are right-aligned.
     expect(TABLES.prefixes.find((c) => c.title?.id === "column-usages")?.num).toBe(true);
   });
@@ -137,16 +140,31 @@ describe("tables", () => {
     await machine("Wrap");
     for (const row of usageRows()) {
       expect(row.classList.contains("wrap")).toBe(true);
-      // No least width: the rows take the view's width, their cells wrap and the list measures their height.
-      expect(row.style.minWidth).toBe("");
-      expect(row.style.gridTemplateColumns).toContain("minmax(0, 1fr)");
+      // The rows take the view's width, their cells wrap and the list measures their height; each column stays wide
+      // enough for a word.
+      expect(row.style.minWidth).toBe(`${minWidth("usages", {}, "Wrap")}px`);
+      expect(row.style.gridTemplateColumns).toContain("minmax(120px, 1fr)");
     }
-    // Shift+wheel does not move a table here.
+    // A narrower view scrolls the table sideways, as in „Scroll Each Table“.
     const clip = usageRows()[1].parentElement;
     const wheel = new WheelEvent("wheel", { deltaY: 120, shiftKey: true, cancelable: true, bubbles: true });
     clip?.dispatchEvent(wheel);
-    expect(wheel.defaultPrevented).toBe(false);
-    expect(usageRows()[1].style.transform).toBe("");
+    flushSync();
+    expect(wheel.defaultPrevented).toBe(true);
+    for (const row of usageRows()) expect(row.style.transform).toBe("translateX(-120px)");
+  });
+
+  it("a_wrapped_table_scrolls_only_as_far_as_its_least_width", () => {
+    let mode: WideTables = "Wrap";
+    const scroll = new TableScroll(() => ({}), () => mode);
+    scroll.width = minWidth("usages", {}, "Wrap") - 50;
+    scroll.by("usages", 10_000);
+    expect(scroll.of("usages")).toBe(50);
+    expect(tableBars([{ id: "usages", top: 0, bottom: 300 }], scroll)).toHaveLength(1);
+    scroll.width += 50;
+    expect(tableBars([{ id: "usages", top: 0, bottom: 300 }], scroll)).toEqual([]);
+    mode = "Scroll";
+    expect(tableBars([{ id: "usages", top: 0, bottom: 300 }], scroll)).toHaveLength(1);
   });
 
   it("kap9_table_scroll_whole_view_keeps_bars", async () => {

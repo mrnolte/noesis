@@ -148,7 +148,7 @@ function layoutPart(layout: ToolLayout): LayoutPart {
   const kept = layout.snapshot();
   const windowAt: LayoutPart["window_at"] = {};
   for (const [id, at] of Object.entries(kept.windowAt)) windowAt[id] = { x: at.x, y: at.y, w: 0, h: 0 };
-  return { tools: kept.tools, sizes: kept.sizes, floats: kept.floats, window_at: windowAt, restoring: kept.restoring, order: kept.order };
+  return { tools: kept.tools, sizes: kept.sizes, floats: kept.floats, window_at: windowAt, restoring: kept.restoring, order: kept.order, held: kept.held };
 }
 
 function closedPart(ws: Workspace, closed: ClosedTab): ClosedPart | null {
@@ -233,6 +233,7 @@ export function restoreLook(ws: Workspace, layout: ToolLayout | null, part: Wind
       windowAt: boxes(part.layout.window_at),
       restoring: part.layout.restoring,
       order: part.layout.order ?? [],
+      held: part.layout.held,
     });
   }
   if (part.pin_iri !== null && part.pin_iri !== undefined) ws.pinIri = part.pin_iri;
@@ -362,22 +363,47 @@ export class Persister {
   private last = "";
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
+  /** Whether the part is asked for again once the one under way went. */
+  private again = false;
+  private running: Promise<void> = Promise.resolve();
 
-  constructor(private collect: () => Promise<WindowPart | null>) {}
+  constructor(
+    private readonly ws: Workspace,
+    private readonly collect: () => Promise<WindowPart | null>,
+  ) {}
 
+  /** Before `ws` closes, it sends what changed since the last tick. */
   start(every = 1000) {
-    this.timer = setInterval(() => void this.flush(), every);
+    this.timer = setInterval(() => void (this.busy || this.flush()), every);
+    this.ws.keepState = () => this.flush();
   }
 
   stop() {
+    this.ws.keepState = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
 
-  /** Sends the part now if it changed. */
-  async flush() {
-    if (this.busy) return;
+  /** Sends the part as it is now if it changed; after the one under way. */
+  flush(): Promise<void> {
+    if (this.busy) {
+      this.again = true;
+      return this.running;
+    }
     this.busy = true;
+    this.running = this.sendAll();
+    return this.running;
+  }
+
+  private async sendAll() {
+    do {
+      this.again = false;
+      await this.send();
+    } while (this.again);
+    this.busy = false;
+  }
+
+  private async send() {
     try {
       const part = await this.collect();
       if (!part) return;
@@ -387,8 +413,6 @@ export class Persister {
       this.last = text;
     } catch {
       // Collection and transport failures must not interrupt the polling timer.
-    } finally {
-      this.busy = false;
     }
   }
 }

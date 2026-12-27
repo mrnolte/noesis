@@ -3,7 +3,6 @@
   unsaved-close questions. Saving owns the queue and all save/close operations.
 -->
 <script lang="ts">
-  import { fileName } from "../paths";
   import Dialog from "./Dialog.svelte";
   import type { Workspace } from "./workspace.svelte";
   import { type Given, msg, oneOf, t, worded } from "../i18n/i18n.svelte";
@@ -126,7 +125,7 @@
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "unsaved"}
-  {@const all = [...dialog.docs.map((doc) => ws.fileName(doc)), ...dialog.files.map(fileName)]}
+  {@const all = [...dialog.docs.map((doc) => ws.fileName(doc)), ...dialog.files.map((path) => ws.nameOfFile(path))]}
   {@const { lost } = dialog}
   <Dialog title={all.length > 0 ? t("save-unsaved-title", { name: dialog.subject }) : t("disk-deleted", { name: subject(lost) })} onclose={() => saving.dismiss()}>
     {#if all.length > 0}
@@ -150,7 +149,7 @@
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "textConflict"}
-  <Dialog title={t("disk-changed", { name: fileName(dialog.path) })} onclose={() => saving.dismiss()}>
+  <Dialog title={t("disk-changed", { name: ws.nameOfFile(dialog.path) })} onclose={() => saving.dismiss()}>
     <p>{t("disk-changed-why")}</p>
     <p class="files">{dialog.path}</p>
     {#snippet footer()}
@@ -163,7 +162,7 @@
   {@const doc = dialog.doc === undefined ? undefined : ws.documents.get(dialog.doc)}
   {@const gone = dialog.doc !== undefined || (ws.texts.get(dialog.path)?.gone ?? false)}
   {@const writable = doc?.editable ?? true}
-  <Dialog title={gone ? t("disk-deleted", { name: fileName(dialog.path) }) : t("save-question", { name: fileName(dialog.path) })} onclose={() => saving.dismiss()}>
+  <Dialog title={gone ? t("disk-deleted", { name: ws.nameOfFile(dialog.path) }) : t("save-question", { name: ws.nameOfFile(dialog.path) })} onclose={() => saving.dismiss()}>
     <p>
       {#if gone}
         {writable

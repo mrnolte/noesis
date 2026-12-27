@@ -1,6 +1,6 @@
 <!-- Ontology headers, imports, metrics and prefixes. The core supplies editable fields; indirect imports and built-in prefixes stay read-only. -->
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import Lock from "./icons/Lock.svelte";
   import LockMark from "./LockMark.svelte";
   import Warning from "./icons/Warning.svelte";
@@ -37,6 +37,20 @@
   let newName = $state("");
   let newNamespace = $state("");
   let nameProblem: FieldError | null = $state(null);
+  /** What was typed for the new prefix went out, or was given up. */
+  let settled = false;
+  onDestroy(() => {
+    // After its fields, whose text can go out now.
+    if (newName !== "") queueMicrotask(() => settled || dropped(newName));
+  });
+  /** The row of a new prefix went before it had a namespace: what was typed is told, as nothing else shows it. */
+  function dropped(name: string) {
+    ctx.ws.notify({ kind: "warning", text: msg("prefix-half-new", { name }) });
+  }
+  function cancelNew() {
+    settled = true;
+    ctx.adding("prefixes", false);
+  }
 
   function bind(part: string) {
     return {
@@ -59,6 +73,7 @@
       doc,
       begun: name !== "",
       commit: async (text, moved) => {
+        settled = true;
         const error = await to.send({ type: "Prefix", name, namespace: text });
         if (!to.here || moved()) return error;
         if (error === null) {
@@ -68,6 +83,7 @@
         } else if (error.part === "Name") {
           newNamespace = text;
           nameProblem = error;
+          settled = false;
           edit("name");
           return null;
         }
@@ -222,6 +238,7 @@
         onopen={() => ({
           doc,
           part: true,
+          dropped: (text) => dropped(text.trim().replace(/:$/, "")),
           commit: async (text) => {
             const name = text.trim().replace(/:$/, "");
             if (name === "") return { message: msg("field-type-prefix"), range: null, part: "Name" };
@@ -231,7 +248,7 @@
             return null;
           },
         })}
-        oncancel={() => ctx.adding("prefixes", false)}
+        oncancel={cancelNew}
       />
     </span>
     <span class="cellf">
@@ -245,7 +262,7 @@
         outside={ctx.editing.outside(key)}
         bind:editing={valueEdit.get, valueEdit.set}
         onopen={openNewNamespace}
-        oncancel={() => ctx.adding("prefixes", false)}
+        oncancel={cancelNew}
       />
     </span>
     <span></span>

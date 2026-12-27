@@ -113,6 +113,12 @@ export function limits(which: keyof Sizes): { min: number; max: number } {
   return { min: which === "bottom" ? MIN_BOTTOM : MIN_SIDE, max: Number.POSITIVE_INFINITY };
 }
 
+/** Whether `value`, read from a file, is a size `which` can have. */
+function inLimits(which: keyof Sizes, value: unknown): value is number {
+  const { min, max } = limits(which);
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
 /** The gap between the areas, which is also the divider. */
 export const GAP = 6;
 /** What the areas leave to the editor in the middle. */
@@ -204,7 +210,7 @@ function inSlot(state: ToolState): boolean {
 export class ToolLayout {
   tools: Record<ToolId, ToolState> = $state(defaultTools());
   sizes: Sizes = $state({ ...DEFAULT_SIZES });
-  /** The side that stays as it shows, of this session only. */
+  /** The side that stays as it shows. */
   held: Held | null = $state(null);
   floats: Partial<Record<ToolId, Box>> = $state({});
   /** Where a tool window dragged out of the project window gets its own window, on the screen. */
@@ -393,6 +399,7 @@ export class ToolLayout {
     windowAt: Record<string, { x: number; y: number }>;
     restoring: ToolId[] | null;
     order: ToolId[];
+    held: Held | null;
   } {
     return {
       tools: { ...this.tools },
@@ -401,6 +408,7 @@ export class ToolLayout {
       windowAt: { ...this.windowAt },
       restoring: this.restoring ? [...this.restoring] : null,
       order: [...this.order],
+      held: this.held && { ...this.held },
     };
   }
 
@@ -413,6 +421,7 @@ export class ToolLayout {
     windowAt?: Record<string, { x?: number; y?: number }>;
     restoring?: string[] | null;
     order?: string[];
+    held?: { side?: string; size?: number | null; room?: number | null } | null;
   }) {
     const tools = defaultTools();
     for (const id of this.ids()) {
@@ -434,11 +443,12 @@ export class ToolLayout {
     const sizes = { ...DEFAULT_SIZES };
     for (const key of Object.keys(DEFAULT_SIZES) as (keyof Sizes)[]) {
       const value = kept.sizes?.[key];
-      const { min, max } = limits(key);
-      if (typeof value === "number" && Number.isFinite(value) && value >= min && value <= max) sizes[key] = value;
+      if (inLimits(key, value)) sizes[key] = value;
     }
     this.sizes = sizes;
-    this.held = null;
+    const { side, size, room } = kept.held ?? {};
+    const whole = (side === "left" || side === "right") && inLimits(side, size) && typeof room === "number" && Number.isFinite(room) && room > 0;
+    this.held = whole ? { side, size, room } : null;
     const floats: Partial<Record<ToolId, Box>> = {};
     const windowAt: Partial<Record<ToolId, { x: number; y: number }>> = {};
     for (const id of this.ids()) {

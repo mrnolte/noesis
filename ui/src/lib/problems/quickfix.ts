@@ -229,11 +229,15 @@ export function showFixesAt(marked: HTMLElement[], pin: (element: HTMLElement, i
   if (ids.length > 0) pin(marked[0], ids);
 }
 
-/** Ask for the current fixes at the marks before deciding whether to show the choices. */
-export async function applyFirstFixAt(ws: Workspace, marked: HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {
-  const ids = problemIds(marked);
+/** Ask for the current fixes at the marks before deciding whether to show the choices, at the mark there then: they can
+ *  be drawn anew meanwhile. */
+export async function applyFirstFixAt(ws: Workspace, marked: () => HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {
+  const ids = problemIds(marked());
   if (ids.length === 0) return;
   const found = await problemsNow(ws, ids);
   if (found?.length === 0) ws.notify({ kind: "info", text: PROBLEM_GONE });
-  else if (found) await applyFirstFixOf(ws, found, () => pin(marked[0], ids));
+  else if (found) await applyFirstFixOf(ws, found, () => {
+    const at = marked().find((mark) => problemIds([mark]).some((id) => ids.includes(id)));
+    if (at) pin(at, ids);
+  });
 }

@@ -11,6 +11,7 @@
   import { external } from "../source/input";
   import { applyEditorEdits, breaksFrom, editorText, fileText, lineBreaks, type EditorEdit } from "./lineBreaks";
   import { editorTheme } from "../source/theme";
+  import { leaveNumbers } from "../shell/keys";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import Skeleton from "../view/Skeleton.svelte";
   import type { Message } from "../api/bindings";
@@ -152,7 +153,7 @@
 <div class="text">
   {#if error}<p class="error" role="alert">{worded(error)}</p>{/if}
   <div class="body">
-    <div class="host" bind:this={host}></div>
+    <div class="host" role="presentation" bind:this={host} onkeydowncapture={leaveNumbers}></div>
     {#if shown === null && !error}<div class="wait"><Skeleton shape="text" /></div>{/if}
   </div>
 </div>

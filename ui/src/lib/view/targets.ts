@@ -21,8 +21,10 @@ export interface MenuView {
   /** The menu information of the row in the DOM with the item key `key`. */
   rowInfo(key: string): RowInfo | undefined;
   orderFor(item: Item): Order | null;
-  selection: { spans(key: string): boolean; has(key: string): boolean; only(key: string): void };
-  /** What the menu offers for the selection of several. */
+  selection: { has(key: string): boolean; only(key: string): void };
+  /** Whether actions take the selection rather than the row in focus. */
+  marked(): boolean;
+  /** What the menu offers for the selection. */
   selectionTarget(): MenuTarget;
 }
 
@@ -51,8 +53,9 @@ export interface MenuHost {
 export const EMPTY_TARGET: MenuTarget = { type: "empty" };
 
 /** What `element` is part of, most specific first: a file path, a reference or an ontology pill, then its row. A row
- *  outside the selection is selected alone. */
-export function menuTargets(element: Element, v: MenuView): MenuTarget[] {
+ *  outside the selection is selected alone; opened by a key (`byKey`), the menu is that of the selection wherever the
+ *  focus is. */
+export function menuTargets(element: Element, v: MenuView, byKey = false): MenuTarget[] {
   const cell = element.closest<HTMLElement>(".cell[data-key]");
   const item = cell ? v.items.find((it) => it.key === cell.dataset.key) : undefined;
   if (!item) return [];
@@ -74,8 +77,8 @@ export function menuTargets(element: Element, v: MenuView): MenuTarget[] {
     const ref = referenceOf(reference, v.ws);
     if (ref) out.push(ref);
   }
-  // A row of a selection of several: the menu acts on all of them; another row is selected alone.
-  if ((selectable(item) || prefixSelectable(item)) && v.selection.spans(item.key)) {
+  // At the selection the menu acts on all of it; another row is selected alone.
+  if (v.marked() && (byKey || v.selection.has(item.key))) {
     out.push(v.selectionTarget());
     return out;
   }
@@ -85,14 +88,14 @@ export function menuTargets(element: Element, v: MenuView): MenuTarget[] {
   return out;
 }
 
-/** What a key at `element` acts on: the selection of several rows it is in, then its row itself. Unlike the menu it
- *  selects nothing. */
+/** What a key at `element` acts on: the selection, then the row of `element` itself. Unlike the menu it selects
+ *  nothing. */
 export function keyTargets(element: Element, v: MenuView): MenuTarget[] {
   const cell = element.closest<HTMLElement>(".cell[data-key]");
   const item = cell ? v.items.find((it) => it.key === cell.dataset.key) : undefined;
   if (!item) return [];
   const out: MenuTarget[] = [];
-  if ((selectable(item) || prefixSelectable(item)) && v.selection.spans(item.key)) out.push(v.selectionTarget());
+  if (v.marked()) out.push(v.selectionTarget());
   const own = itemTarget(item, element, v);
   if (own) out.push(own);
   return out;

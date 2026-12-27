@@ -60,6 +60,9 @@ test("a_text_a_scrolling_list_cuts_off_needs_no_exception", async () => {
     app.innerHTML = list(height);
     expect(await unreadable("made-up"), `${height} px`).toEqual([]);
   }
+  // One at the edge that something else covers is still told.
+  app.innerHTML = `<div style="position: relative">${list(75)}<div style="position: absolute; bottom: 0; height: 20px; width: 60%; background: #eee"></div></div>`;
+  expect(await unreadable("made-up")).toEqual([expect.stringContaining("“Three”: cannot be judged (elmPartiallyObscured)")]);
   // A text beyond its own ground, whole in the list, is still told.
   app.innerHTML = list(150, `<div style="width: 90px; white-space: nowrap; background: #eee">Beyond its ground</div>`);
   expect(await unreadable("made-up")).toEqual([expect.stringContaining("“Beyond its ground”: cannot be judged (elmPartiallyObscured)")]);

@@ -103,15 +103,28 @@ describe("text tab", () => {
     const told: unknown[] = [];
     const host = { notify: (notice: unknown) => told.push(notice), report: () => {}, askConflict: () => {}, changed: () => {}, shows: () => true };
     mockIPC((cmd) => {
-      if (cmd === "read_file") throw { code: "NotUtf8", message: foreign("x"), rejection: null, field: null, unsaved: null };
+      if (cmd === "read_file") throw { code, message: foreign("x"), rejection: null, field: null, unsaved: null };
       return null;
     });
+    let code = "NotUtf8";
     const texts = new TextBuffers(host);
     // The clicks of a double click.
     for (let click = 0; click < 3; click++) expect(await texts.open("docs/latin.md")).toBe(false);
     expect(told.map((notice) => worded((notice as { text: Message }).text))).toEqual(["Cannot Open latin.md: Not UTF-8 Text"]);
     await texts.open("docs/other.md");
     expect(told).toHaveLength(2);
+    // Another reason is news, and the silence ends though the clicks go on.
+    code = "Binary";
+    await texts.open("docs/other.md");
+    expect(told).toHaveLength(3);
+    const now = vi.spyOn(performance, "now");
+    const start = performance.now();
+    for (const later of [600, 1200]) {
+      now.mockReturnValue(start + later);
+      await texts.open("docs/other.md");
+    }
+    now.mockRestore();
+    expect(told).toHaveLength(4);
   });
 
   it("back_from_a_missing_file_in_the_focus_mode_the_text_takes_edits", async () => {
@@ -551,6 +564,8 @@ describe("text tab of a deleted file", () => {
       if (focus) ws.enterFocus();
       await ws.selectFile("n.md");
       if (!focus) ws.openPreview();
+      // The editor of the tab loads it.
+      await ws.texts.open("n.md");
       await deletedElsewhere(ws, disk, "n.md");
       await ws.selectFile("m.md");
       const shown = ws.tab(ws.active);

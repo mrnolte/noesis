@@ -1,5 +1,6 @@
 // What differs in meaning differs in more than its color: compared are the shapes and lines, with every color left out.
 
+import { mount, unmount } from "svelte";
 import { expect, test } from "vitest";
 import App from "./App.svelte";
 import type { Diagnostic } from "./lib/api/bindings";
@@ -7,6 +8,7 @@ import { mfgView } from "./lib/fixtures";
 import { foreign, msg } from "./lib/i18n/i18n.svelte";
 import FixDialogs from "./lib/problems/FixDialogs.svelte";
 import "./lib/problems/squiggles.css";
+import TagPill from "./lib/row/TagPill.svelte";
 import { coreMock, LOOKS, mockApp, mounted, projectInfo, target, until } from "./lib/scene";
 import { Workspace } from "./lib/shell/workspace.svelte";
 import { ToolLayout } from "./lib/tools/layout.svelte";
@@ -71,9 +73,7 @@ test("severities_have_lines_of_their_own_under_the_text", async () => {
 
 test("severities_have_marks_of_their_own_at_the_scroll_bar", async () => {
   target();
-  await knownGap("the same: expected [ 'Error = Warning' ]", () => {
-    expect(same(["Error", "Warning"].map((severity) => [severity, shapeOf(`ovs-mark ovs-mark-${severity}`)] as const)), "the same").toEqual([]);
-  });
+  expect(same(["Error", "Warning"].map((severity) => [severity, shapeOf(`ovs-mark ovs-mark-${severity}`)] as const)), "the same").toEqual([]);
 });
 
 test("loaded_unresolved_and_skipped_imports_have_signs_of_their_own", async () => {
@@ -111,4 +111,19 @@ test("removed_and_added_rows_of_a_fix_have_signs_and_its_warnings_too", async ()
     expect(document.querySelector('.note.warn [role=img][aria-label="Warning"] svg'), "the sign of the warning").not.toBeNull();
   });
   ws.stop();
+});
+
+test("a_value_type_that_cannot_change_has_no_frame_of_a_button", async () => {
+  target();
+  for (const none of [false, true]) {
+    const looks = [false, true].map((disabled) => {
+      const app = document.createElement("div");
+      document.querySelector("#app")!.append(app);
+      const pill = mount(TagPill, { target: app, props: { text: "@en", none, disabled, title: "", label: "", onclick: () => {} } });
+      const { borderStyle, borderColor } = getComputedStyle(app.querySelector("button")!);
+      void unmount(pill);
+      return /, 0\)$/.test(borderColor) ? "no frame" : borderStyle;
+    });
+    expect(looks).toEqual([none ? "dashed" : "solid", "no frame"]);
+  }
 });

@@ -7,7 +7,8 @@ import type { ModelChanged, SourceView } from "../api/bindings";
 import { foreign, msg } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { setPopupContext } from "../popup/side.svelte";
+import { cleanUp, emitCore, mountTest, pressAt, until } from "../../test/helpers";
 import { shownAt } from "../fixtures";
 
 let ws: Workspace | null = null;
@@ -310,6 +311,67 @@ describe("source editor", () => {
 
     await emitCore("ProvisionalColors", { doc: 3 });
     await until(() => asked > before);
+  });
+
+  it("a_character_typed_by_its_number_moves_no_line", async () => {
+    mockIPC((cmd) => (cmd === "open_source" ? { editor: 1, view: source(false) } : null), { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => ws?.sources.size === 1);
+    const view = ws.sources.get(tab.id);
+    if (!view) throw new Error("no editor");
+    const lines = view.state.doc.toString();
+    for (const [key, code] of [["ArrowDown", "Numpad2"], ["ArrowUp", "Numpad8"], ["ArrowLeft", "Numpad4"]]) {
+      expect(pressAt(view.contentDOM, { key, code, altKey: true }).defaultPrevented, code).toBe(false);
+    }
+    expect(view.state.doc.toString()).toBe(lines);
+    // The arrow keys themselves move the line.
+    expect(pressAt(view.contentDOM, { key: "ArrowDown", code: "ArrowDown", altKey: true }).defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).not.toBe(lines);
+  });
+
+  it.each([false, true])("the_popup_of_a_jump_does_not_follow_once_the_user_scrolled_on: %s", async (scrolled) => {
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    let marks: (() => void) | undefined;
+    const mark = { from: 1, to: 4, severity: "Error", ids: ["d1"] };
+    const part = (problems: unknown[]) => ({ version: 5, doc: 3, highlights: [], folds: [], broken: [], problems, provisional: false });
+    let jumped = false;
+    mockIPC(
+      (cmd) => {
+        if (cmd === "open_source") return { editor: 1, view: source(false) };
+        if (cmd === "source_next_problem") return (jumped = true), mark;
+        if (cmd === "source_decorations") return jumped ? new Promise((resolve) => (marks = () => resolve(part([mark])))) : part([]);
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = new Workspace();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    const pinned: string[] = [];
+    const editor = ((anchor: never, props: never) => {
+      setPopupContext({ revision: () => 0, tagClass: () => "", showAt: () => undefined, pin: (element) => void pinned.push(element.dataset.problems ?? "") });
+      return (SourceEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
+    }) as unknown as typeof SourceEditor;
+    mountTest(editor, { target: document.body, props: { ws, tab }, context: new Map() });
+    await until(() => document.querySelector(".cm-content") !== null);
+    const content = document.querySelector(".cm-content")!;
+    content.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", keyCode: 113, bubbles: true, cancelable: true }));
+    await until(() => marks !== undefined);
+    if (scrolled) content.dispatchEvent(new WheelEvent("wheel", { deltaY: 300, bubbles: true }));
+    marks!();
+    await until(() => document.querySelector("[data-problems]") !== null);
+    expect(pinned).toEqual(scrolled ? [] : ["d1"]);
   });
 
   it("f2_and_shift_f2_go_to_the_problems_of_the_text", async () => {

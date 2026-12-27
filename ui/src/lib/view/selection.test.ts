@@ -25,8 +25,11 @@ afterEach(() =>
 );
 
 /** Mounts the ontology tab of mfg; returns the transactions executed. */
-async function mountMfg(): Promise<TransactionDto[]> {
+async function mountMfg(axioms = 1): Promise<TransactionDto[]> {
   const view = mfgView();
+  const [axiom] = view.general_class_axioms;
+  view.general_class_axioms = Array.from({ length: axioms }, (_, i) => ({ ...axiom, id: { ...axiom.id, key: axiom.id.key + i } }));
+  view.general_class_axiom_ids = view.general_class_axioms.map(({ id }) => id);
   const executed: TransactionDto[] = [];
   mockIPC(
     (cmd, args) => {
@@ -55,7 +58,7 @@ async function mountMfg(): Promise<TransactionDto[]> {
   const tab = w.tab(w.active);
   if (!tab) throw new Error("no tab");
   mountTest(ViewTab, { target: document.body, props: { ws: w, tab } });
-  await until(() => rowCells().length >= 2);
+  await until(() => rowCells().length >= axioms + 1);
   return executed;
 }
 
@@ -157,6 +160,79 @@ describe("keys of the rows", () => {
     // Alt+↓ on a row of axioms acts on that row only, and the prefixes stay selected.
     key(cells[0], { key: "ArrowDown", altKey: true });
     expect(document.querySelectorAll(".cell.selected").length).toBe(2);
+  });
+
+  /** What Move Axioms takes, as keys of the cells. */
+  const moved = (): string[] => {
+    const ids = ws?.movable.get(ws.active ?? "")?.() ?? [];
+    return rowCells().filter((cell) => ids.some((id) => cell.dataset.key?.endsWith(`:${id.key}`))).map((cell) => cell.dataset.key ?? "");
+  };
+  const marked = (): string[] => [...document.querySelectorAll<HTMLElement>(".cell.selected")].map((cell) => cell.dataset.key ?? "");
+
+  it("a_row_taken_out_of_the_selection_is_not_what_actions_take", async () => {
+    const executed = await mountMfg(2);
+    const copied = stubClipboard();
+    const [first, second, third] = rowCells();
+    for (const cell of [first, second, third]) press(cell, { ctrlKey: true });
+    press(third, { ctrlKey: true });
+    expect(marked()).toEqual([first.dataset.key, second.dataset.key]);
+    expect(moved()).toEqual(marked());
+    key(third, { key: "c", code: "KeyC", ctrlKey: true });
+    await until(() => copied.length === 1);
+    expect(copied[0].split("\n")).toHaveLength(2);
+    // The menu the keyboard opens, too.
+    key(third, { key: "F10", shiftKey: true });
+    expect([...document.querySelectorAll(".menu-pop .mi")].some((b) => b.textContent?.trim().startsWith("Delete Selected 2 Axioms"))).toBe(true);
+    // Down to one: it shows, as the focus is elsewhere.
+    press(second, { ctrlKey: true });
+    expect(marked()).toEqual([first.dataset.key]);
+    expect(moved()).toEqual(marked());
+    key(second, { key: "Delete" });
+    await until(() => executed.length === 1);
+    expect(executed[0].commands).toHaveLength(1);
+  });
+
+  it("all_rows_selected_from_a_title_are_what_actions_take", async () => {
+    await mountMfg();
+    const title = [...document.querySelectorAll<HTMLElement>(".cell[data-focus]")].find((cell) => cell.querySelector(".sec-h"));
+    if (!title) throw new Error("no title");
+    title.focus();
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", ctrlKey: true, bubbles: true, cancelable: true }));
+    flushSync();
+    expect(marked().length).toBeGreaterThan(1);
+    expect(moved()).toEqual(marked());
+  });
+
+  it("the_focus_leaving_the_selection_ends_it", async () => {
+    await mountMfg(2);
+    const [first, second, third] = rowCells();
+    press(first, {});
+    // Tab leads on to another row.
+    third.focus();
+    flushSync();
+    expect(marked()).toEqual([]);
+    expect(moved()).toEqual([third.dataset.key]);
+    // Within the selection it stays.
+    press(first, {});
+    press(second, { shiftKey: true });
+    first.focus();
+    flushSync();
+    expect(marked()).toEqual([first.dataset.key, second.dataset.key]);
+    third.focus();
+    flushSync();
+    expect(marked()).toEqual([]);
+    expect(moved()).toEqual([third.dataset.key]);
+  });
+
+  it("a_press_with_ctrl_adds_the_row_though_it_takes_the_focus_first", async () => {
+    await mountMfg();
+    const [first, second] = rowCells();
+    press(first, {});
+    second.querySelector(".row")?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, ctrlKey: true }));
+    second.focus();
+    press(second, { ctrlKey: true });
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    expect(marked()).toEqual([first.dataset.key, second.dataset.key]);
   });
 
   it("delete_removes_the_row_in_focus", async () => {

@@ -4,6 +4,7 @@
 
 view-loading-another = Eine andere Ansicht wird geladen
 annotation-property-missing = Annotationseigenschaft eingeben
+annotation-half-new = Neue Annotation „{ $property }“ nicht hinzugefügt: kein Wert
 source-of-entity-read-only = Der Quelltext einer Entität ist in dieser Version schreibgeschützt; im strukturierten Editor bearbeiten
 
 ## Das Fenster Probleme
@@ -84,6 +85,8 @@ why-no-rows = Zeilen bearbeitbarer Axiome auswählen
 action-edit = Bearbeiten
 action-add-annotation = Annotation hinzufügen
 action-change-value-type = Werttyp ändern …
+action-change-property = Eigenschaft ändern …
+action-change-name = Namen ändern …
 action-copy = Kopieren
 action-copy-value = Wert kopieren
 action-copy-to-current = In die aktuelle Ontologie kopieren
@@ -449,6 +452,7 @@ copy-path-tip =
     { $path }
     Strg+Klick zum Öffnen
 row-new = Neu
+import-new = Neuer Import
 row-property = Eigenschaft
 row-annotation-value = Wert der Annotation
 row-value = Wert
@@ -486,6 +490,7 @@ import-iri-cached =
     { $iri }
     Zwischengespeichert { $when }
 prefix-new = Neues Präfix
+prefix-half-new = Neues Präfix „{ $name }“ nicht hinzugefügt: kein Namensraum
 prefix-name = Präfixname
 prefix-name-hint = Name
 prefix-namespace = Namensraum des Präfixes
@@ -1055,6 +1060,7 @@ save-input-discard = { $action ->
    *[Close] Schließen und verwerfen
     }
 drop-unreadable = Nicht lesbar
+drop-unreadable-why = nicht lesbar: { $why }
 drop-file-why = { $file } ({ $why })
 problems-hide = { $name } ausblenden
 problems-count = { $severity ->

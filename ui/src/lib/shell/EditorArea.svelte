@@ -364,7 +364,7 @@
       <main
         class="island"
         data-group={group.id}
-        onpointerdowncapture={() => ws.editors.focus(group.id)}
+        onpointerdowncapture={() => ws.focusGroup(group.id)}
       >
         {#if group.tabs.length === 0}
           <!-- An empty group: no bar, hints in the middle; a double click maximizes. -->

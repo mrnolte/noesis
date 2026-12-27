@@ -133,8 +133,10 @@ test("what_is_typed_on_in_a_new_row_stays_with_its_entity_when_the_tab_shows_ano
     // The statements about `name` in the current ontology, to which new axioms go.
     const file = join(app.project as string, "ontologies", "mfg-de.ttl");
     const about = (text: string, name: string) => text.split(new RegExp(`^:${name} `, "m")).slice(1).map((rest) => rest.split(/ \.\r?$/m)[0]).join("\n");
-    const both = (text: string) => ["Sensor", "Controller"].every((name) => about(text, "Machine").includes(`owl:someValuesFrom :${name}`));
-    await fileHolds(b, file, both, "both texts added to the first entity");
+    const added = (text: string, name: string) => about(text, "Machine").includes(`owl:someValuesFrom :${name}`);
+    await fileHolds(b, file, (text) => added(text, "Controller"), "the last text added to the first entity");
+    // It changed what the first one had made: one entry, not two.
+    expect(added(readFileSync(file, "utf8"), "Sensor"), "the first text stayed beside it").toBe(false);
     expect(about(readFileSync(file, "utf8"), "Component"), "nothing added to the other").not.toContain("owl:someValuesFrom");
   });
 });

@@ -865,7 +865,9 @@ button {
 .ovs-mark-Error {
   background: var(--squiggle-error);
 }
+/* Shorter than one of an error, so that not only the color tells them apart. */
 .ovs-mark-Warning {
+  width: 5px;
   background: var(--squiggle-warning);
 }
 .ovs-mark-WeakWarning {

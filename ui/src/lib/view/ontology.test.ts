@@ -13,8 +13,7 @@ import { flatten, folding } from "./flatten";
 import { arrangeOntology, typeColumn } from "./model";
 import ViewTab from "./ViewTab.svelte";
 import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
-import { foreign, msg } from "../i18n/i18n.svelte";
-import { knownGap } from "../../test/known";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 
 let component: ReturnType<typeof mount> | null = null;
 let ws: Workspace | null = null;
@@ -331,7 +330,72 @@ describe("ontology view polish", () => {
     head?.querySelector<HTMLButtonElement>(".add")?.click();
     await until(() => document.querySelector('[contenteditable="plaintext-only"]') !== null);
     const label = document.querySelector('[contenteditable="plaintext-only"]')?.getAttribute("aria-label");
-    await knownGap("the name of the field", () => expect(label, "the name of the field").toContain("Import"));
+    expect(label).toBe("New Import");
+  });
+
+  const told = () => ws!.notifications.list.map((n) => worded(n.text));
+  /** Opens the row to add of the group `title` and types `texts` into its fields, with Enter between them. */
+  async function begin(title: string, ...texts: string[]) {
+    await mountMfg();
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h, .sec-h")].find((h) => h.textContent?.includes(title));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    let last: Element | null = null;
+    for (const [at, text] of texts.entries()) {
+      await until(() => document.activeElement?.hasAttribute("contenteditable") === true && document.activeElement !== last);
+      last = document.activeElement;
+      last!.textContent = text;
+      if (at < texts.length - 1) last!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }
+  }
+
+  it.each([
+    ["Annotations", ["rdfs:comment"], "New Annotation “rdfs:comment” Not Added: No Value"],
+    ["Annotations", ["rdfs:comment", ""], "New Annotation “rdfs:comment” Not Added: No Value"],
+    ["Prefixes", ["ab"], "New Prefix “ab” Not Added: No Namespace"],
+    ["Prefixes", ["ab", ""], "New Prefix “ab” Not Added: No Namespace"],
+  ])("a_new_entry_half_typed_is_told_as_its_row_goes: %s %j", async (title, texts, says) => {
+    await begin(title, ...texts);
+    await unmountTest(component!);
+    await until(() => told().length > 0);
+    expect(told()).toEqual([says]);
+  });
+
+  it.each(["escape", "whole", "empty"])("a_new_entry_given_up_or_whole_is_not_told: %s", async (how) => {
+    await begin("Annotations", ...{ escape: ["rdfs:comment", ""], whole: ["rdfs:comment", "a"], empty: [""] }[how]!);
+    if (how === "escape") document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await unmountTest(component!);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(told()).toEqual([]);
+  });
+
+  it.each([
+    ["p:bfo", "Change Name…", "Prefix Name", "bfo:"],
+    ["r:3:5", "Change Property…", "Annotation Property", null],
+  ])("the_name_and_the_property_are_changed_from_the_menu_of_the_keyboard: %s", async (at, entry, field, text) => {
+    await mountMfg();
+    const row = document.querySelector<HTMLElement>(`[data-focus="${at}"]`);
+    row!.focus();
+    row!.dispatchEvent(new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true, cancelable: true }));
+    const entries = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    await until(() => entries().length > 0);
+    entries().find((e) => e.textContent?.includes(entry))!.click();
+    await until(() => document.activeElement?.getAttribute("aria-label") === field);
+    if (text !== null) expect(document.activeElement?.textContent).toBe(text);
+  });
+
+  it("each_row_of_the_tree_says_its_place_among_its_siblings", async () => {
+    await mountMfg();
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].map((e) => ["level", "posinset", "setsize"].map((name) => Number(e.getAttribute(`aria-${name}`))));
+    expect(rows.length).toBeGreaterThan(5);
+    const seen: number[] = [];
+    for (const [level, at, of] of rows) {
+      seen.length = level + 1;
+      expect(at).toBe((seen[level] ?? 0) + 1);
+      expect(of).toBeGreaterThanOrEqual(at);
+      seen[level] = at;
+    }
+    const sections = rows.filter(([level]) => level === 1);
+    expect(sections.every(([, , of]) => of === sections[0][2])).toBe(true);
   });
 
   it("escape_in_the_property_of_a_new_annotation_ends_it", async () => {
