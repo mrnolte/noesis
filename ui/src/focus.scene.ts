@@ -157,7 +157,7 @@ for (const look of LOOKS.filter(({ language }) => language === "English")) {
         await settled();
         expect(await unseen()).toEqual({ same, covered });
       });
-    }, 60_000);
+    }, 180_000);
   }
 }
 

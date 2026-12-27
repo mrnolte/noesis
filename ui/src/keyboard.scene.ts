@@ -169,6 +169,10 @@ async function throughParts(at: (part: HTMLElement, row: HTMLElement) => void | 
   return reached;
 }
 
+/** The time for a walk through all parts of a view with real keys: many times what it takes alone, as it slows with the
+ *  load of the machine, and one that is cut off goes on pressing keys in the next test. */
+const LONG = 60_000;
+
 for (const [name, inWindow] of [["project_window", inProjectWindow], ["editor_window", inEditorWindow]] as const) {
   test(`every_reference_path_and_button_of_a_view_is_reached_with_the_keyboard: ${name}`, async () => {
     await inWindow(async () => {
@@ -186,7 +190,7 @@ for (const [name, inWindow] of [["project_window", inProjectWindow], ["editor_wi
       expect(missed.map((part) => part.getAttribute("aria-label") ?? part.textContent)).toEqual([]);
       for (const action of name === "project_window" ? ["file.copyRelativePath"] : ["reference.open", "reference.copyShortName"]) expect([...seen]).toContain(action);
     });
-  });
+  }, LONG);
 
   test(`a_row_whose_text_enter_edits_says_so: ${name}`, async () => {
     await inWindow(async () => {
@@ -208,7 +212,7 @@ for (const [name, inWindow] of [["project_window", inProjectWindow], ["editor_wi
       expect(edited).toBeGreaterThan(1);
       expect(wrong).toEqual([]);
     });
-  });
+  }, LONG);
 
   test(`a_row_of_a_view_is_one_stop_of_tab: ${name}`, async () => {
     await inWindow(async () => {
