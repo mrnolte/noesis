@@ -244,6 +244,10 @@ test("dragging_a_divider_leaves_the_focus_where_it_was", async () => {
     expect(pressed).toBe(true);
     expect(focused()).toBe(button);
   });
+  // Nor does the pointer stay for the next scene.
+  await inProjectWindow(async () => {
+    expect(labelled("Resize Left Tool Windows").matches(":hover")).toBe(false);
+  });
 });
 
 test("the_focus_in_a_table_that_moves_sideways_comes_into_sight", async () => {
@@ -294,7 +298,6 @@ test("the_keys_of_a_hidden_button_are_told_with_its_entry", async () => {
 
 test("editors_side_by_side_change_their_size_with_the_keyboard", async () => {
   await inProjectWindow(async () => {
-    // Not with the pointer, which would stay there for the scenes after this one.
     labelled("Tab Actions").click();
     await settled();
     document.querySelector<HTMLElement>('[data-action="tab.splitRight"]')!.click();
