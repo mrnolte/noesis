@@ -7,7 +7,8 @@
 # `target/ui-references-linux/` (`ci/linux-references.sh`), and no others: a scene without one fails. The first run
 # installs what CI installs.
 #
-# Usage: ci/ui-wsl.sh <path of the working tree in WSL> [components|scenes|flows|all] [arguments for Vitest]
+# Usage: ci/ui-wsl.sh <path of the working tree in WSL> [components|scenes|flows|nightly|all] [arguments for Vitest]
+# `nightly`: the flows of `ui/e2e/nightly/`, which `all` leaves out; its scenes are for Windows only.
 set -euo pipefail
 
 source_dir="$1"
@@ -80,7 +81,7 @@ rm -rf "${copy:?}/$references"
 if [ -d "$source_dir/target/ui-references-linux" ]; then
   mkdir -p "$copy/$references"
   cp -R "$source_dir/target/ui-references-linux/." "$copy/$references/"
-elif [ "$kind" != flows ]; then
+elif [ "$kind" != flows ] && [ "$kind" != nightly ]; then
   echo "ui-wsl: no references of CI were loaded; every scene will fail for the one it misses" >&2
 fi
 cd "$copy"
@@ -89,7 +90,7 @@ pnpm -C ui install --frozen-lockfile
 pnpm -C ui build
 cargo build --workspace --bins
 bash corpus/fetch.sh
-[ "$kind" = flows ] || pnpm -C ui exec playwright install --with-deps chromium
+[ "$kind" = flows ] || [ "$kind" = nightly ] || pnpm -C ui exec playwright install --with-deps chromium
 
 run() {
   # The display of Xvfb only: WSLg's Wayland would put the windows on the desktop of the machine. Without the lock: a
@@ -102,6 +103,7 @@ case "$kind" in
 all)
   for project in components scenes flows; do run "$project" "$@" || status=1; done
   ;;
+nightly) run nightly-flows "$@" || status=1 ;;
 *) run "$kind" "$@" || status=1 ;;
 esac
 # A whole run of the scenes compares every reference; with arguments for Vitest it is a selection.

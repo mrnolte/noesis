@@ -68,6 +68,7 @@ beforeEach(() => {
     bin,
     "pnpm",
     `if [ "$1" = --version ]; then echo 1.2.3; exit; fi
+case "$*" in *"exec vitest run"*) echo "$*" >> "$HOME/projects" ;; esac
 case "$*" in *"exec vitest run --project scenes"*) ;; *) exit 0 ;; esac
 filter="\${8:-}"
 status=0
@@ -127,9 +128,11 @@ test("the_folder_of_the_references_holds_only_what_ci_accepted_last", () => {
 });
 
 test("flows_ask_ci_for_no_references", () => {
-  load(["menu"], "flows");
-  assert.deepEqual(loaded(), {});
-  assert.equal(existsSync(join(dir, "gh", "calls")), false);
+  for (const kind of ["flows", "nightly"]) {
+    load(["menu"], kind);
+    assert.deepEqual(loaded(), {});
+    assert.equal(existsSync(join(dir, "gh", "calls")), false);
+  }
 });
 
 test("accepted_scenes_without_a_picture_are_named", () => {
@@ -213,10 +216,13 @@ test("a_whole_run_that_leaves_out_an_accepted_scene_fails_and_names_it", (t) => 
 
 test("flows_need_no_references", (t) => {
   if (elsewhere) return t.skip(elsewhere);
-  load(null, "flows");
-  const run = ui("flows");
-  assert.equal(run.status, 0, run.out);
-  assert.doesNotMatch(run.out, /references/);
+  for (const [kind, project] of [["flows", "flows"], ["nightly", "nightly-flows"]]) {
+    load(null, kind);
+    const run = ui(kind);
+    assert.equal(run.status, 0, run.out);
+    assert.doesNotMatch(run.out, /references/);
+    assert.match(readFileSync(join(home, "projects"), "utf8"), new RegExp(`--project ${project}\\n$`));
+  }
 });
 
 test("a_selection_returns_only_its_own_pictures", (t) => {
