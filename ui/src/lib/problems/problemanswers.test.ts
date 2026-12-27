@@ -116,6 +116,21 @@ describe("problem pills", () => {
     expect(document.querySelector(".pop")?.textContent).not.toContain("old");
   });
 
+  it("a_problem_with_two_places_in_the_view_counts_and_lists_once", async () => {
+    const asked: string[][] = [];
+    const elsewhere: ViewProblem = { ...problem("d1"), anchor: { type: "Entity", iri: "http://e/B", doc: 1 } };
+    // As the core answers: a diagnostic for each id asked for.
+    await pills([problem("d1"), elsewhere, problem("d2")], (ids) => {
+      asked.push(ids);
+      return ids.map((id) => diagnostic(id));
+    });
+    document.querySelector(".wrap")!.dispatchEvent(new Event("pointerenter", { bubbles: true }));
+    await settle();
+    expect(asked).toEqual([["d1", "d2"]]);
+    expect([...document.querySelectorAll(".pop .item > .msg")].map((m) => m.textContent?.trim())).toEqual(["d1", "d2"]);
+    expect(document.querySelector(".pill")?.textContent?.trim()).toBe("2");
+  });
+
   it("the_list_of_one_pill_never_shows_under_another", async () => {
     const warnings = deferred<Diagnostic[]>();
     await pills([problem("e", "Error"), problem("w")], (ids) => (ids[0] === "w" ? warnings.promise : [diagnostic("e", "Error")]));

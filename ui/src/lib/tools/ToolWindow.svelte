@@ -154,7 +154,7 @@
     }
   }
 
-  const onfocusout = () => afterFocus(id, () => layout.focusLeft(id));
+  const onfocusout = () => afterFocus(id, layout);
 </script>
 
 {#snippet finder()}

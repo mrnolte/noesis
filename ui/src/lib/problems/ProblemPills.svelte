@@ -38,8 +38,10 @@
   /** There is a problem to go to. */
   const anywhere = $derived(problems.counted.length > 0);
 
+  /** The problems of each severity, once each: one with several places in the view is one problem, as in the Problems
+   *  window. */
   const counts = $derived(
-    KINDS.map((k) => ({ ...k, ids: problems.counted.filter((p) => p.severity === k.severity).map((p) => p.id) })).filter((k) => k.ids.length > 0),
+    KINDS.map((k) => ({ ...k, ids: [...new Set(problems.counted.filter((p) => p.severity === k.severity).map((p) => p.id))] })).filter((k) => k.ids.length > 0),
   );
 
   /** The pill whose list shows. */
