@@ -925,6 +925,23 @@ describe("saving", () => {
     expect(answers[3]).toEqual({ attempt: 4, answer: "Save" });
   });
 
+  it("files_of_one_name_are_told_apart_wherever_they_are_named", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    const files = ["/p/a/x.ttl", "/p/b/x.ttl", "/p/y.ttl"];
+    w.project = {
+      ...project(),
+      documents: files.map((path, i) => ({ ...project().documents[0], id: i + 1, path: shownAt(path), key: path.slice(3) })),
+    };
+    w.saving.closeRequested({ attempt: 1, unsaved: [1, 2, 3], lost: [], texts: ["c/y.ttl"], ask: true });
+    flushSync();
+    expect(document.querySelector(".files")?.textContent).toBe("a/x.ttl, b/x.ttl, y.ttl, c/y.ttl");
+    w.saving.dismiss();
+    // One file alone says which it is, too.
+    w.saving.autoSaveFailed(report([failure(2, "Io")]));
+    expect(noticeText(w)).toContain("b/x.ttl");
+  });
+
   it("closing_the_window_saves_all_first", async () => {
     const calls: string[] = [];
     mockIPC(

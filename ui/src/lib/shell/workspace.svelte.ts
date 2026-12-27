@@ -1104,10 +1104,18 @@ export class Workspace {
     return entries;
   }
 
-  /** The file name of `doc`, for dialogs. */
+  /** The file name of `doc`, for dialogs and messages, told apart as in `nameOfFile`. */
   fileName(doc: number): string {
-    const path = this.infos().find((d) => d.id === doc)?.path.path ?? this.documents.get(doc)?.path.path;
-    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? t("notify-document", { id: String(doc) });
+    const path = this.infos().find((d) => d.id === doc)?.path ?? this.documents.get(doc)?.path;
+    return path === undefined ? t("notify-document", { id: String(doc) }) : this.nameOfFile(path.relative ?? path.path);
+  }
+
+  /** The name of the file `path` (relative to the project folder, or absolute), for dialogs and messages: with as many
+   *  of its folders as it takes to tell it from the other files of the project and the open texts. */
+  nameOfFile(path: string): string {
+    const name = fileName(path);
+    const others = [...this.infos().map((d) => d.path.relative ?? d.path.path), ...this.texts.paths()];
+    return toldApart([...new Set([path, ...others.filter((other) => fileName(other) === name)])], true)[0];
   }
 
   /** Whether the project of this window may close: every window of it agreed (saved, or its changes may go). The app
