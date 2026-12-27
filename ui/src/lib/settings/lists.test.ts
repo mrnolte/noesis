@@ -176,6 +176,8 @@ it("alt_and_the_arrows_move_an_entry_and_keep_the_focus", async () => {
     await until(() => fields(LANGUAGES)[place] === field);
     await until(() => document.activeElement === field);
   }
+  // Alt and the keypad type a character by its number.
+  expect(pressAt(field, { key: "ArrowUp", code: "Numpad8", altKey: true }).defaultPrevented).toBe(false);
   pressAt(field, { key: "ArrowUp", altKey: true });
   await new Promise((resolve) => setTimeout(resolve));
   expect(fields(LANGUAGES)[0]).toBe(field);

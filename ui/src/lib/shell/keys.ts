@@ -1,10 +1,17 @@
-// Which letter a shortcut key means, whether a key belongs to an input method, which one is Tab, and which keys ask for
+// Which letter a shortcut key means, whether a key belongs to an input method or types a character by its number, which
+// one is Tab, and which keys ask for
 // the context menu.
 
 /** Whether `event` is part of an input method's composition (also the Enter that confirms it, which some systems
  *  report only as key code 229): the composition's, never a command's. */
 export function composing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
+}
+
+/** Whether `event` is Alt with a digit of the keypad, which types a character by its number on Windows (Alt+0150 „–“): no
+ *  command's, whatever the key is called without Num Lock. */
+export function byNumber(event: Pick<KeyboardEvent, "altKey" | "code">): boolean {
+  return event.altKey && /^Numpad[0-9]$/.test(event.code);
 }
 
 /** Whether `event` is of the Tab key, with whatever modifiers: WebKitGTK gives it no name (`Unidentified`) with Shift,

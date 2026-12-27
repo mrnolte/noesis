@@ -9,7 +9,7 @@ import FieldBox from "../row/FieldBox.svelte";
 import type { MenuEntry } from "../shell/menu";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "../tools/layout.svelte";
-import { type AnyAction, defineAction, definedActions, type Enabled, keyText, nameOf, normalKey } from "./action";
+import { type AnyAction, defineAction, definedActions, type Enabled, keyText, nameOf, normalKey, parseKey, type Platform } from "./action";
 import type { Moving, ProjectWindow } from "./context";
 import { RESERVED, dispatch } from "./keymap";
 import { type LayoutItem, entries } from "./menus";
@@ -555,6 +555,93 @@ describe("keys of the window", () => {
         return document.querySelector<HTMLElement>('[contenteditable="plaintext-only"]')!;
       });
       expect(saved, "saved with Ctrl+S").toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("keys that type a character", () => {
+    /** The places that take text: an open field of a view, a plain one and the source. */
+    const PLACES: Record<string, () => HTMLElement> = {
+      field: () => {
+        mountTest(FieldBox, { target: document.body, props: { editing: true, text: "Machine", editable: true, label: "Label", onopen: () => ({ doc: null, commit: async () => null }) } });
+        flushSync();
+        return document.querySelector<HTMLElement>('[contenteditable="plaintext-only"]')!;
+      },
+      input: () => document.body.appendChild(document.createElement("input")),
+      source: () => {
+        const source = document.body.appendChild(document.createElement("div"));
+        source.className = "cm-editor";
+        return source.appendChild(document.createElement("div"));
+      },
+    };
+
+    for (const [name, place] of Object.entries(PLACES)) {
+      it(`a_character_typed_by_its_number_opens_no_tool_window: ${name}`, () => {
+        const { ws, own } = setup();
+        windowKeys(ws, own);
+        const field = place();
+        for (const digit of "0123456789") expect(pressAt(field, { key: digit, code: `Numpad${digit}`, altKey: true }).defaultPrevented, digit).toBe(false);
+        expect(own.toggleTool).not.toHaveBeenCalled();
+        expect(pressAt(field, { key: "1", code: "Digit1", altKey: true }).defaultPrevented).toBe(true);
+      });
+
+      it(`option_and_a_digit_type_a_character_on_macos: ${name}`, () => {
+        app.info = { ...app.info, platform: "macos" };
+        const { ws, own } = setup();
+        windowKeys(ws, own);
+        expect(pressAt(place(), { key: "¡", code: "Digit1", altKey: true }).defaultPrevented).toBe(false);
+        expect(own.toggleTool).not.toHaveBeenCalled();
+        expect(pressAt(document.body, { key: "¡", code: "Digit1", altKey: true }).defaultPrevented).toBe(true);
+      });
+    }
+
+    /** What a key of an action is as an event on `platform`. */
+    function eventOf(text: string, platform: Platform, more: KeyboardEventInit = {}): KeyboardEvent {
+      const k = parseKey(text);
+      const code = /^[A-Z]$/.test(k.key) ? `Key${k.key}` : /^[0-9]$/.test(k.key) ? `Digit${k.key}` : k.key;
+      const mac = platform === "macos";
+      return key({ key: k.key, code, altKey: k.alt, shiftKey: k.shift, metaKey: k.mod && mac, ctrlKey: k.ctrl || (k.mod && !mac), ...more });
+    }
+
+    /** The keys of all actions that run while `target` has the focus on `platform`. */
+    function runningIn(target: HTMLElement, platform: Platform, more: (text: string) => KeyboardEventInit | null): string[] {
+      app.info = { ...app.info, platform };
+      return ALL_ACTIONS.flatMap((action) =>
+        (action.keys ?? []).filter((text) => {
+          const init = more(text);
+          if (init === null) return false;
+          const event = eventOf(text, platform, init);
+          target.dispatchEvent(event);
+          const run = vi.fn();
+          return dispatch(event, action.scope, () => ({}) as never, [{ ...action, run, enabled: undefined, shown: undefined }]);
+        }),
+      );
+    }
+
+    it("no_key_of_an_action_that_types_a_character_runs_in_text", () => {
+      const input = document.body.appendChild(document.createElement("input"));
+      const printable = (text: string) => parseKey(text).key.length === 1;
+      for (const platform of ["windows", "linux", "macos"] as const) {
+        // Alone or with Shift, and on macOS with Option, a key with a sign types one.
+        const types = (text: string) => {
+          const k = parseKey(text);
+          return printable(text) && !k.mod && !k.ctrl && (!k.alt || platform === "macos");
+        };
+        expect(runningIn(input, platform, (text) => (types(text) ? {} : null)), platform).toEqual([]);
+        // AltGr is Ctrl+Alt to the page.
+        const altGr = (text: string) => (printable(text) && parseKey(text).alt ? { ctrlKey: true, altKey: true, modifierAltGraph: true } : null);
+        expect(runningIn(input, platform, altGr), `${platform}, AltGr`).toEqual([]);
+      }
+      // The keypad gives its digits, or without Num Lock what else its keys do.
+      const keypad: Record<string, string> = { ArrowUp: "Numpad8", ArrowDown: "Numpad2", ArrowLeft: "Numpad4", ArrowRight: "Numpad6", Home: "Numpad7", End: "Numpad1" };
+      const byNumber = (text: string) => {
+        const k = parseKey(text);
+        const code = /^[0-9]$/.test(k.key) ? `Numpad${k.key}` : keypad[k.key];
+        return k.alt && code ? { code } : null;
+      };
+      expect(ALL_ACTIONS.flatMap(({ keys }) => keys ?? []).filter((text) => byNumber(text) !== null).length).toBeGreaterThan(3);
+      expect(runningIn(document.body, "windows", byNumber)).toEqual([]);
+      // Told by the page's keys apart from AltGr, these stay: they switch to the source and back while the caret is in it.
+      expect(runningIn(input, "windows", (text) => (printable(text) && parseKey(text).mod && parseKey(text).alt ? {} : null))).toEqual(["Mod+Alt+S", "Mod+Alt+E"]);
     });
   });
 

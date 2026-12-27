@@ -4,7 +4,7 @@
 
 import type { AppInfo, Message } from "../api/bindings";
 import { msg, t, worded } from "../i18n/i18n.svelte";
-import { composing, shortcutLetter, tabKey } from "../shell/keys";
+import { byNumber, composing, shortcutLetter, tabKey } from "../shell/keys";
 import type { MenuEntry } from "../shell/menu";
 import { app } from "./platform.svelte";
 
@@ -32,7 +32,7 @@ export interface Action<C> {
   readonly keys?: readonly string[];
   readonly scope: Scope;
   /** What its key does in a text field: `run` the action (the default: Save All, Ctrl+Tab), or `skip` and leave the
-   *  key to the field (Undo, Ctrl+F of the source editor). */
+   *  key to the field (Undo, Ctrl+F of the source editor). One that types a character there is always the field's. */
   readonly inText?: "run" | "skip";
   /** Only in a development build. */
   readonly developer?: boolean;
@@ -123,11 +123,11 @@ export function normalKey(text: string): string {
 
 const MODIFIERS = new Set(["Control", "Shift", "Alt", "AltGraph", "Meta"]);
 
-/** The key `event` presses, or `null` for one no shortcut can be: a modifier alone, and a character typed with AltGr
- *  or in an input method. A letter is the one the key types where it types a Latin letter, else the one at its place;
+/** The key `event` presses, or `null` for one no shortcut can be: a modifier alone, and a character typed with AltGr,
+ *  by its number or in an input method. A letter is the one the key types where it types a Latin letter, else the one at its place;
  *  with Ctrl+Alt (Option on macOS types other characters) and for digits always the place. */
 export function eventKey(event: KeyboardEvent, platform: Platform = app.info.platform): string | null {
-  if (composing(event) || event.getModifierState?.("AltGraph") || MODIFIERS.has(event.key)) return null;
+  if (composing(event) || byNumber(event) || event.getModifierState?.("AltGraph") || MODIFIERS.has(event.key)) return null;
   // Mod is ⌘ on macOS, where Ctrl is a key of its own; elsewhere Ctrl.
   const mac = platform === "macos";
   const mod = mac ? event.metaKey : event.ctrlKey;
@@ -141,6 +141,13 @@ export function eventKey(event: KeyboardEvent, platform: Platform = app.info.pla
   // Ctrl+Tab is Ctrl on every system.
   const ctrl = event.ctrlKey && (mac || key === "Tab");
   return keyName({ mod: mod && !(key === "Tab" && !mac), ctrl, alt: event.altKey, shift: event.shiftKey, key });
+}
+
+/** Whether `key` (as `eventKey` gives it) types a character on `platform`: a letter or digit alone, with Shift, and on
+ *  macOS with Option. */
+export function typesCharacter(key: string, platform: Platform = app.info.platform): boolean {
+  const k = parseKey(key);
+  return k.key.length === 1 && !k.mod && !k.ctrl && (!k.alt || platform === "macos");
 }
 
 /** How keys without a letter show on Windows and Linux: as arrows, or as their caps are labelled in the language. */
