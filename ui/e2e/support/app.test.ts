@@ -45,7 +45,6 @@ vi.mock("webdriverio", () => ({
   remote: async () => {
     if (!session.exists) throw new Error("no session");
     return {
-      $: () => ({ waitForDisplayed: async () => undefined }),
       deleteSession: async () => void steps.push("session closed"),
     };
   },
@@ -55,6 +54,7 @@ vi.mock("./ui", () => ({
     if (!session.ready) throw new Error("no window welcome");
   },
   idle: async () => undefined,
+  until: async () => undefined,
 }));
 vi.mock("./failure-record", () => ({
   recordFailure: async (_dir: string, name: string) => {
