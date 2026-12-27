@@ -65,7 +65,7 @@ describe("virtual list", () => {
   /** A list in its measured viewport; `measured` gives the rows in the DOM the height `height`. Its time goes on only
    *  when the test says so: the list holds what it scrolled to for a while. */
   function measuredList() {
-    vi.useFakeTimers({ toFake: ["performance"] });
+    vi.useFakeTimers({ toFake: ["performance", "requestAnimationFrame", "cancelAnimationFrame"] });
     const watching: ResizeObserverCallback[] = [];
     const nodes: Element[] = [];
     vi.stubGlobal("ResizeObserver", class {
@@ -90,6 +90,8 @@ describe("virtual list", () => {
       resized(entries);
       await new Promise((resolve) => setTimeout(resolve));
       flushSync();
+      // Rows a measurement brings into the DOM are observed from the next frame on.
+      vi.advanceTimersToNextFrame();
     };
     return { component, element, measured };
   }
