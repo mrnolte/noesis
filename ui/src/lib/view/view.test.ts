@@ -1142,12 +1142,17 @@ describe("entity tab", () => {
     key(editor(), "Enter");
     await until(() => sent.length === 1);
     views.current = noted(5, SECOND, ["zeta", "de"]);
-    await emitCore("ModelChanged", annotatedHere(5));
-    await sleep(100);
     const zeta = () => document.querySelector('[data-row^="n:3:86:"][aria-label="rdfs:comment zeta"]');
-    expect(zeta()).toBeNull();
-    // The answer never comes.
-    await sleep(2100);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await emitCore("ModelChanged", annotatedHere(5));
+      await vi.advanceTimersByTimeAsync(1900);
+      expect(zeta()).toBeNull();
+      // The answer never comes.
+      await vi.advanceTimersByTimeAsync(1000);
+    } finally {
+      vi.useRealTimers();
+    }
     await until(() => zeta() !== null);
   });
 
@@ -1745,13 +1750,20 @@ describe("entity tab", () => {
     motionOn();
     await mountGcas(900);
     const shown = document.querySelectorAll(".item").length;
-    sectionButton("gca")?.click();
-    flushSync();
-    // While it shuts (200 ms; a fixed sleep missed it on the slower CI runner).
-    await until(() => folding());
-    // The rows below the shutting part move up; those it cuts off do not come into the DOM.
-    expect(document.querySelectorAll(".item").length).toBeLessThanOrEqual(shown + 2);
-    await until(() => !folding());
+    // The animation stays under way until the test moves the clock on.
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      sectionButton("gca")?.click();
+      flushSync();
+      vi.advanceTimersByTime(80);
+      await until(() => folding());
+      // The rows below the shutting part move up; those it cuts off do not come into the DOM.
+      expect(document.querySelectorAll(".item").length).toBeLessThanOrEqual(shown + 2);
+      vi.advanceTimersByTime(200);
+      await until(() => !folding());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("long_list_rows_come_as_they_come_into_sight", async () => {
