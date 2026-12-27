@@ -1086,6 +1086,46 @@ fn a_row_for_an_entity_that_is_gone_does_not_make_it_again() {
     add("Used", "annotations", label()).unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// A text typed on in the row to add goes to what the add made: there is one axiom, with the later text.
+#[test]
+fn an_added_row_is_changed_by_what_it_created() {
+    let open = project();
+    let iri = format!("{MAIN}A");
+    let count = || {
+        let snapshot = open.core.snapshots().latest();
+        let main = snapshot.document(doc(&open, "main.ttl")).unwrap();
+        main.store().iter().count()
+    };
+    let before = count();
+    let added = open
+        .core
+        .edit_field(edit(
+            FieldTarget::AddToEntity {
+                doc: current(&open).map(Into::into),
+                iri: iri.clone(),
+                group: "class.subClassOf".to_owned(),
+            },
+            text("not A"),
+            open.core.snapshots().latest().revision().into(),
+        ))
+        .unwrap();
+    assert_eq!(count(), before + 1);
+    let changed = open
+        .core
+        .edit_field(edit(
+            FieldTarget::Row {
+                id: added.created[0],
+                annotation: None,
+                subject: Some(iri),
+            },
+            text("B or A"),
+            added.revision,
+        ))
+        .unwrap();
+    assert!(changed.effect);
+    assert_eq!(count(), before + 1);
+}
+
 /// An add row belongs to the ontology that was the current one when it was filled in.
 #[test]
 fn an_added_row_goes_to_the_ontology_it_names() {
