@@ -952,14 +952,17 @@ pub enum ErrorCode {
 }
 
 impl From<&ApiError> for ErrorDto {
+    /// The error leaves the core here, so it is told to the log here, once.
     fn from(error: &ApiError) -> ErrorDto {
+        error.told(None);
         let code = match error {
             ApiError::Open(_) => ErrorCode::Open,
             ApiError::Tasks(_)
             | ApiError::Stopped
             | ApiError::SourceMapping { .. }
             | ApiError::Reload(_)
-            | ApiError::TaskFailed(_) => ErrorCode::Internal,
+            | ApiError::TaskFailed(_)
+            | ApiError::Panicked(_) => ErrorCode::Internal,
             ApiError::Cancelled => ErrorCode::Cancelled,
             ApiError::NoProject => ErrorCode::NoProject,
             ApiError::AlreadyOpen => ErrorCode::AlreadyOpen,

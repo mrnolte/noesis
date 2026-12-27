@@ -164,6 +164,28 @@ impl Unmapped {
         *self == Unmapped::default()
     }
 
+    /// How many parts were not mapped, of every kind together.
+    fn count(&self) -> usize {
+        let Unmapped {
+            simple,
+            annotation,
+            bnode,
+            bnode_seq,
+            class_expression,
+            object_property_expression,
+            data_range,
+            atom,
+        } = *self;
+        simple
+            + annotation
+            + bnode
+            + bnode_seq
+            + class_expression
+            + object_property_expression
+            + data_range
+            + atom
+    }
+
     fn from_incomplete(incomplete: &IncompleteParse<ArcStr>) -> Unmapped {
         Unmapped {
             simple: incomplete.simple.len(),
@@ -227,10 +249,10 @@ pub fn load(bytes: &[u8], options: &LoadOptions<'_>) -> Result<ParsedOntology, L
     })?
     .map_err(|err| parse_error(format, &err, skipped))?;
     if !parsed.unmapped.is_empty() {
-        tracing::warn!(
-            format = %format,
-            unmapped = ?parsed.unmapped,
-            "Horned-OWL left parts of the RDF document unmapped"
+        logging::warn!(
+            "parts of an RDF document map to no component",
+            format = format,
+            parts = parsed.unmapped.count()
         );
     }
     Ok(parsed)
@@ -634,5 +656,21 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         s.clone()
     } else {
         "no message".to_owned()
+    }
+}
+
+/// Not in the reader's words, which quote the text.
+impl logging::LogValue for LoadError {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadError::UnknownFormat => f.write_str("unknown format"),
+            LoadError::Parse {
+                format,
+                offset: Some(offset),
+                ..
+            } => write!(f, "{format} does not read at byte {offset}"),
+            LoadError::Parse { format, .. } => write!(f, "{format} does not read"),
+            LoadError::ParserPanic { format, .. } => write!(f, "the {format} reader panicked"),
+        }
     }
 }

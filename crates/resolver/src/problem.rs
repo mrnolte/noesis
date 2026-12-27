@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::time::SystemTime;
 
 use camino::Utf8PathBuf;
+use logging::LogValue;
 
 /// A problem found while loading a project.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,4 +190,30 @@ pub enum Obtained {
         /// Whether the entry is older than its validity.
         stale: bool,
     },
+}
+
+impl LogValue for LoadFailure {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadFailure::Unreadable(_) => f.write_str("the file cannot be read"),
+            LoadFailure::Task(_) => f.write_str("the task that reads it failed"),
+            LoadFailure::Load(err) => err.log(f),
+            LoadFailure::Parse(err) => err.log(f),
+        }
+    }
+}
+
+impl LogValue for Attempt {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Attempt::CatalogTargetMissing { line, target, .. } => {
+                target.log(f)?;
+                write!(f, " of line {line} of the catalog is missing")
+            }
+            Attempt::NotHttp => f.write_str("no address of the web"),
+            Attempt::Offline => f.write_str("offline"),
+            Attempt::Http { status } => write!(f, "status {status}"),
+            Attempt::Network { .. } => f.write_str("no connection"),
+        }
+    }
 }

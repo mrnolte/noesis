@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use logging::LogValue;
 use model::wellformed::Malformed;
 use model::{AxiomId, Comp, DocId, ReadOnly, Revision};
 
@@ -290,4 +291,26 @@ fn list<T: fmt::Display>(items: &[T]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// Not what the commands hold: the documents, the revisions and how many violations there are.
+impl LogValue for Rejection {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Rejection::ReadOnly(docs) => {
+                f.write_str("read-only ")?;
+                docs.iter().map(|doc| doc.doc).collect::<Vec<_>>().log(f)
+            }
+            Rejection::Conflict {
+                expected, current, ..
+            } => write!(f, "conflict, based on {expected}, now at {current}"),
+            Rejection::UnknownRevision { expected, current } => {
+                write!(f, "no revision {expected} yet, now at {current}")
+            }
+            Rejection::SourcePending(doc) => {
+                write!(f, "the source text of {doc} is still being mapped")
+            }
+            Rejection::Invalid(violations) => write!(f, "invalid, {} violations", violations.len()),
+        }
+    }
 }

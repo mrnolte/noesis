@@ -855,7 +855,7 @@ impl Task for Checking {
     }
 
     fn run(self: Box<Self>, ctx: &TaskCtx<()>) -> Result<(), TaskError> {
-        let _span = tracing::info_span!("language_check").entered();
+        let _span = logging::span!("language_check").entered();
         // However the run leaves otherwise (closed, panicked), the next request may start one.
         struct Abandon<'a> {
             findings: &'a LanguageFindings,

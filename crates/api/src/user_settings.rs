@@ -94,7 +94,11 @@ impl UserSettings {
             return;
         };
         if let Err(err) = std::fs::create_dir_all(folder) {
-            tracing::warn!(%err, %folder, "cannot make the folder of the user settings; changes on disk go unnoticed");
+            logging::warn!(
+                "cannot make the folder of the user settings; changes on disk go unnoticed",
+                folder = folder,
+                why = err
+            );
             return;
         }
         let weak = Arc::downgrade(&self.inner);
@@ -123,7 +127,10 @@ impl UserSettings {
                     .unwrap_or_else(PoisonError::into_inner) = Some(watcher);
             }
             Err(err) => {
-                tracing::warn!(%err, "cannot watch the user settings; changes on disk go unnoticed")
+                logging::warn!(
+                    "cannot watch the user settings; changes on disk go unnoticed",
+                    why = err
+                )
             }
         }
     }

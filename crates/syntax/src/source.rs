@@ -198,12 +198,13 @@ impl PendingSource {
         let tree = match self.tree {
             Pending::Tree(tree) => tree,
             Pending::Text(text, language, _) => {
-                match tracing::info_span!("syntax_parse")
+                match logging::span!("syntax_parse")
                     .in_scope(|| crate::tree::parse_text(language, text))
                 {
                     Ok(tree) => tree,
                     Err(err) => {
-                        tracing::error!(%err, "the source text does not parse");
+                        // Reported by whoever waits for the text.
+                        logging::debug!("the source text does not parse", why = err);
                         return None;
                     }
                 }

@@ -190,10 +190,10 @@ impl XmlFacts {
             }
         }
         if self.blocks.len() != blocks {
-            tracing::debug!(
+            logging::debug!(
+                "RDF/XML facts incomplete; all made anew",
                 kept = self.blocks.len(),
-                blocks,
-                "RDF/XML facts incomplete; all made anew"
+                blocks = blocks
             );
             let all: Vec<usize> = (0..blocks).collect();
             return XmlFacts::new(table, xml_block_facts(tree, &all));

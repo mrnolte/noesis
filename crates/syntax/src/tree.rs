@@ -148,13 +148,13 @@ pub fn parse_for_loading(
     if language != SyntaxLanguage::Turtle {
         return Ok(LoadingTree::new(parse(language, text)?, None));
     }
-    let text = tracing::info_span!("turtle_load_text").in_scope(|| Text::new(&text.into()));
+    let text = logging::span!("turtle_load_text").in_scope(|| Text::new(&text.into()));
     let mut loading = crate::turtle::LoadingEvaluation::new(&text);
     let syntax = SegmentSyntax::Turtle;
     let segments = segments::parse_visiting(syntax, &text, &mut |segments, trees| {
         loading.visit(segments, trees);
     })?;
-    let _finish = tracing::info_span!("turtle_load_finish").entered();
+    let _finish = logging::span!("turtle_load_finish").entered();
     let evaluated = loading.finish();
     Ok(LoadingTree::new(
         segmented(syntax, text, segments),
@@ -429,7 +429,7 @@ impl SyntaxTree {
     pub(crate) fn segment_tree(&self, segment: &Segment) -> Option<Tree> {
         segment
             .tree(&self.text)
-            .inspect_err(|err| tracing::error!(%err, "a segment does not parse again"))
+            .inspect_err(|err| logging::error!("a segment does not parse again", why = err))
             .ok()
     }
 
@@ -652,6 +652,17 @@ fn may_name_header(tree: &SyntaxTree, text: &str) -> bool {
             rest[end..].starts_with(['"', '\''])
                 && splits_header_name(&resolved[at..at + OWL.len() + end])
         })
+}
+
+impl logging::LogValue for ParseError {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParseError::IncompatibleGrammar { language, .. } => {
+                write!(f, "the {language} grammar does not fit the parser")
+            }
+            ParseError::NoTree { language } => write!(f, "the {language} parser gave no tree"),
+        }
+    }
 }
 
 #[cfg(test)]

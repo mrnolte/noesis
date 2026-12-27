@@ -18,13 +18,13 @@ horned-owl.workspace = true
 horned-pretty-rdf.workspace = true
 horned-profile.workspace = true
 imbl.workspace = true
+logging.workspace = true
 oxilangtag.workspace = true
 oxiri.workspace = true
 # Blank nodes and literals of the triples `load` reads with oxrdfio.
 oxrdf.workspace = true
 oxrdfio.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

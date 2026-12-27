@@ -494,7 +494,7 @@ pub(crate) fn block_facts_of(
     index: &RdfIndex,
     nodes: Vec<Option<NodeFacts>>,
 ) -> Vec<(usize, BlockFacts)> {
-    let _facts = tracing::info_span!("block_facts").entered();
+    let _facts = logging::span!("block_facts").entered();
     // The gap before a counted statement reaches back to the counted statement before it.
     let mut last_counted: Option<usize> = None;
     let parts = nodes

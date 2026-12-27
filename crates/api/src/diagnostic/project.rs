@@ -22,7 +22,7 @@ impl ProjectState {
         sources: &syntax::Sources,
         analysis: &analysis::Analysis,
     ) -> Vec<Diagnostic> {
-        let _span = tracing::info_span!("check_with").entered();
+        let _span = logging::span!("check_with").entered();
         let settings = self.diagnostic_settings();
         let mut out = Vec::new();
         out.extend(self.web.diagnostics(self, snapshot, sources));

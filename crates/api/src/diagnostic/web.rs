@@ -188,14 +188,14 @@ impl Task for Checking {
     }
     fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<(), TaskError> {
         if self.probes {
-            let _span = tracing::info_span!("web_probes").entered();
+            let _span = logging::span!("web_probes").entered();
             ctx.indeterminate();
             self.state.web.check(&self.state, &self.snapshot);
         }
         if !self.residual {
             return Ok(());
         }
-        let _span = tracing::info_span!("residual_triples").entered();
+        let _span = logging::span!("residual_triples").entered();
         let docs = super::context::context(&self.state, &self.snapshot).project;
         let total = docs.len().max(1);
         for (done, doc) in docs.into_iter().enumerate() {

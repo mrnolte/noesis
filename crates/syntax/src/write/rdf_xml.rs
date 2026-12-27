@@ -953,10 +953,10 @@ impl<'a> Rubrics<'a> {
                 .collect()
         } else {
             // Not expected: every block has facts (see `XmlFacts`).
-            tracing::warn!(
+            logging::warn!(
+                "RDF/XML facts incomplete; rubrics read from the text",
                 facts = facts.len(),
-                blocks = table.blocks().len(),
-                "RDF/XML facts incomplete; rubrics read from the text"
+                blocks = table.blocks().len()
             );
             let text = source.text();
             (first..first + xml.blocks().len())

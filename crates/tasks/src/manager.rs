@@ -15,7 +15,7 @@ use crate::event::{Children, Progress, TaskEnd, TaskEvent, TaskState, TaskStatus
 use crate::group::TaskGroup;
 use crate::handle::{Outcome, Slot, TaskHandle};
 use crate::task::{Pool, Priority, Task, TaskError, TaskId, TaskKind};
-use crate::words::Words;
+use crate::words::{Panicked, Words};
 
 /// How long after the last user input low-priority tasks stay paused, unless configured otherwise.
 pub const DEFAULT_IDLE: Duration = Duration::from_millis(500);
@@ -151,7 +151,7 @@ impl TaskManager {
         let mut state = lock(&self.inner.state);
         let id = TaskId(state.next_id);
         state.next_id += 1;
-        tracing::debug!(%id, %title, ?kind, "group started");
+        logging::debug!("group started", id = id, title = title, kind = kind);
         let now = self.inner.clock.now();
         let mut record = Record::new(title, kind, kind.priority(), cancellable, None);
         record.state = TaskState::Running;
@@ -258,7 +258,8 @@ impl Drop for TaskManager {
         }
         for worker in self.workers.drain(..) {
             if worker.join().is_err() {
-                tracing::warn!("task worker ended with a panic");
+                // The panic itself is in the log.
+                logging::debug!("a task worker ended with a panic");
             }
         }
     }
@@ -493,12 +494,8 @@ impl State {
             return;
         };
         let end = closing.end(record.cancelled);
-        match &end {
-            TaskEnd::Failed(message) => {
-                tracing::warn!(%id, title = %record.title, %message, "group failed");
-            }
-            _ => tracing::debug!(%id, title = %record.title, ?end, "group finished"),
-        }
+        // Whoever waits for it reports a failure.
+        logging::debug!("group ended", id = id, title = record.title, end = end);
         self.emit(TaskEvent::Finished { id, end });
     }
 
@@ -590,7 +587,7 @@ impl Inner {
         }
         // Shutdown and acceptance are decided under the same lock: no worker would ever take the task.
         stillborn |= state.shutdown;
-        tracing::debug!(%id, %title, ?kind, "task queued");
+        logging::debug!("task queued", id = id, title = title, kind = kind);
         let mut record = Record::new(title, kind, priority, cancellable, parent);
         record.cancelled = stillborn;
         let status = record.status(id, inner.clock.now());
@@ -633,7 +630,7 @@ impl Inner {
                         if let Some(record) = state.records.get_mut(&id) {
                             record.state = TaskState::Running;
                             record.started = Some(now);
-                            tracing::debug!(%id, title = %record.title, "task started");
+                            logging::debug!("task started", id = id, title = record.title);
                             parent = record
                                 .parent
                                 .map(|(group, weight)| (group, weight, record.title.clone()));
@@ -701,7 +698,7 @@ impl Inner {
                     continue;
                 }
                 record.cancelled = true;
-                tracing::debug!(%id, title = %record.title, "task cancelled");
+                logging::debug!("task cancelled", id = id, title = record.title);
                 if record.state == TaskState::Queued {
                     let queue = &mut state.queues[record.kind.pool().index()];
                     if let Some(position) = queue.iter().position(|(queued, _)| *queued == id) {
@@ -775,7 +772,7 @@ impl Inner {
                         let pool = record.kind.pool();
                         state.working[pool.index()] -= 1;
                         state.paused[pool.index()] += 1;
-                        tracing::debug!(%id, "task paused");
+                        logging::debug!("task paused", id = id);
                         state.changed(id, now);
                         // Its thread waits here: another may take more important work meanwhile.
                         self.work[pool.index()].notify_all();
@@ -796,7 +793,7 @@ impl Inner {
                         let pool = record.kind.pool().index();
                         state.paused[pool] -= 1;
                         state.working[pool] += 1;
-                        tracing::debug!(%id, "task resumed");
+                        logging::debug!("task resumed", id = id);
                         state.changed(id, now);
                     }
                     return Ok(());
@@ -863,12 +860,8 @@ impl Inner {
                     TaskState::Queued => {}
                 }
             }
-            match &end {
-                TaskEnd::Failed(message) => {
-                    tracing::warn!(%id, title = %record.title, %message, "task failed");
-                }
-                _ => tracing::debug!(%id, title = %record.title, ?end, "task finished"),
-            }
+            // Whoever waits for it reports a failure.
+            logging::debug!("task ended", id = id, title = record.title, end = end);
             record.parent
         });
         let stored = store();
@@ -938,7 +931,10 @@ impl<T: Task> Job for Run<T> {
             Ok(Ok(value)) => Outcome::Done(Arc::new(value)),
             Ok(Err(TaskError::Cancelled)) => Outcome::Cancelled,
             Ok(Err(TaskError::Failed(message))) => Outcome::Failed(message),
-            Err(payload) => Outcome::Failed(panic_message(payload.as_ref()).into()),
+            Err(payload) => Outcome::Failed(Words::with_origin(
+                panic_message(payload.as_ref()),
+                Panicked,
+            )),
         };
         ctx.finish(outcome);
     }

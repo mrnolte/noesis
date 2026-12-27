@@ -16,6 +16,7 @@ atomic-file.workspace = true
 blake3.workspace = true
 camino.workspace = true
 dirs.workspace = true
+logging.workspace = true
 model.workspace = true
 notify.workspace = true
 oxiri.workspace = true
@@ -23,7 +24,6 @@ rustls.workspace = true
 syntax.workspace = true
 tasks.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]

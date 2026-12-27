@@ -25,4 +25,4 @@ pub use group::TaskGroup;
 pub use handle::{Outcome, TaskHandle};
 pub use manager::{Config, DEFAULT_IDLE, DEFAULT_IO_THREADS, PROGRESS_INTERVAL, TaskManager};
 pub use task::{Pool, Priority, Task, TaskError, TaskId, TaskKind};
-pub use words::Words;
+pub use words::{Panicked, Words};

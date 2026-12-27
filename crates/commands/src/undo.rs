@@ -207,19 +207,19 @@ impl Default for UndoStack {
 
 impl UndoStack {
     /// Records a new step: merges it into the open group or pushes it, and clears the redo stack. `compact` may
-    /// shorten the commands of a merged step.
+    /// shorten the commands of a merged step. Returns whether it went into the open group.
     pub(crate) fn record(
         &mut self,
         entry: Entry,
         coalesce: Option<Coalesce>,
         compact: impl FnOnce(&mut Vec<Command>),
-    ) {
+    ) -> bool {
         let redo = std::mem::take(&mut self.redo);
         self.forget_entries(redo);
         if self.depth == 0 {
             self.open = None;
             self.forget_entries([entry]);
-            return;
+            return false;
         }
         if let Some(input) = &coalesce
             && let Some(group) = &mut self.open
@@ -238,13 +238,14 @@ impl UndoStack {
             top.restore.text = text;
             top.documents.extend(entry.documents);
             group.last = input.at;
-            return;
+            return true;
         }
         self.push(Side::Undo, entry);
         self.open = coalesce.map(|input| Group {
             key: input.key,
             last: input.at,
         });
+        false
     }
 
     /// Whether the top entry of `side` is an external step.
@@ -446,5 +447,14 @@ impl UndoStack {
             Side::Undo => &mut self.undo,
             Side::Redo => &mut self.redo,
         }
+    }
+}
+
+impl logging::LogValue for Side {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Side::Undo => "undo",
+            Side::Redo => "redo",
+        })
     }
 }

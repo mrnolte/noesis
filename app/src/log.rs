@@ -5,18 +5,13 @@
 
 use std::path::Path;
 
+use api::logging::{self, ENV};
 use serde::Deserialize;
 use specta::Type;
 use tauri::WebviewWindow;
 use tracing_appender::rolling::{InitError, RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
-use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::fmt::writer::MakeWriterExt as _;
-use tracing_subscriber::layer::SubscriberExt as _;
-use tracing_subscriber::util::SubscriberInitExt as _;
-
-/// The environment variable that overrides the levels, e.g. `NOESIS_LOG=debug` or `NOESIS_LOG=warn,api=trace`.
-pub const ENV: &str = "NOESIS_LOG";
 
 /// The daily files kept at the start, today's among them: by number, not age, so that after a long pause the log of
 /// the last session is still there.
@@ -24,46 +19,6 @@ pub const KEPT_FILES: usize = 7;
 
 /// The beginning of every log file name (`noesis.2026-11-06.log`).
 pub const FILE_PREFIX: &str = "noesis";
-
-/// The targets of Noesis' own crates (and the errors of the UI), logged from `info` on; others from `warn` on.
-const OWN_TARGETS: &[&str] = &[
-    "app",
-    "ui",
-    "api",
-    "model",
-    "syntax",
-    "commands",
-    "tasks",
-    "resolver",
-    "analysis",
-    "settings",
-    "atomic_file",
-    "file_dialog",
-];
-
-/// The levels without `NOESIS_LOG`: `info` for Noesis, `warn` for the rest.
-pub fn default_directives() -> String {
-    let mut directives = String::from("warn");
-    for target in OWN_TARGETS {
-        directives.push(',');
-        directives.push_str(target);
-        directives.push_str("=info");
-    }
-    directives
-}
-
-/// The filter for the value `env` of `NOESIS_LOG`: the default without it; an invalid value gives the default and
-/// its error, which is logged once the subscriber is there.
-pub fn filter(env: Option<&str>) -> (EnvFilter, Option<String>) {
-    let default = || EnvFilter::new(default_directives());
-    match env.map(str::trim).filter(|value| !value.is_empty()) {
-        None => (default(), None),
-        Some(value) => match EnvFilter::try_new(value) {
-            Ok(filter) => (filter, None),
-            Err(err) => (default(), Some(format!("{ENV}={value}: {err}"))),
-        },
-    }
-}
 
 /// The daily files in `dir`, today's opened; of the others, the [`KEPT_FILES`] newest stay with it. Only here, at the
 /// start: a session over several days keeps its days until the next start.
@@ -129,33 +84,24 @@ pub fn subscriber(
 ) -> Result<impl tracing::Subscriber + Send + Sync + 'static, InitError> {
     let file = appender(dir)?;
     let stderr = std::io::stderr.with_filter(move |_| stderr);
-    let layer = tracing_subscriber::fmt::layer()
-        .with_ansi(false)
-        .with_span_events(FmtSpan::CLOSE)
-        .with_thread_names(true)
-        .with_writer(file.and(stderr));
-    Ok(tracing_subscriber::registry().with(filter).with(layer))
+    Ok(logging::subscriber(filter, file.and(stderr)))
 }
 
 /// Installs the subscriber for the whole process, writing to `dir`, and the panic hook. Without a log folder or if
 /// it cannot be created, the app runs without a log file (debug builds still write to stderr).
 pub fn init(dir: Option<&Path>) {
     let env = std::env::var(ENV).ok();
-    let (filter, invalid) = self::filter(env.as_deref());
+    let (filter, invalid) = logging::filter(env.as_deref());
     let stderr = cfg!(debug_assertions);
     let installed = match dir.map(|dir| subscriber(dir, filter, stderr)) {
-        Some(Ok(subscriber)) => subscriber.try_init().map_err(|e| e.to_string()),
+        Some(Ok(subscriber)) => logging::install(subscriber),
         Some(Err(err)) => Err(err.to_string()),
         None => Err("no log folder".to_owned()),
     };
     if let Err(err) = installed {
         if stderr {
-            let (filter, _) = self::filter(env.as_deref());
-            let _ = tracing_subscriber::fmt()
-                .with_env_filter(filter)
-                .with_span_events(FmtSpan::CLOSE)
-                .with_writer(std::io::stderr)
-                .try_init();
+            let (filter, _) = logging::filter(env.as_deref());
+            let _ = logging::install(logging::subscriber(filter, std::io::stderr));
         }
         tracing::warn!(%err, "no log file");
     } else if let Some(dir) = dir {
@@ -171,12 +117,8 @@ pub fn init(dir: Option<&Path>) {
 fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let payload = info.payload();
-        let message = payload
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_owned())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "(no message)".to_owned());
+        // Not the text as it is: it may quote a value.
+        let message = logging::panic_text(info.payload());
         let location = info
             .location()
             .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
@@ -228,26 +170,6 @@ pub fn log_ui_error(window: WebviewWindow, error: UiError) {
 mod tests {
     use super::*;
 
-    /// Every library crate the app links logs under its own target: the crates of the workspace except the CLI and
-    /// the test helpers, which the app does not link.
-    #[test]
-    fn own_targets_are_the_crates_the_app_links() {
-        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
-        let mut expected: Vec<String> = std::fs::read_dir(crates)
-            .unwrap_or_else(|e| panic!("{e}"))
-            .map(|entry| entry.unwrap_or_else(|e| panic!("{e}")).path())
-            .filter(|dir| dir.join("Cargo.toml").is_file())
-            .filter_map(|dir| dir.file_name().map(|name| name.to_os_string()))
-            .map(|name| name.to_string_lossy().replace('-', "_"))
-            .filter(|name| name != "cli" && name != "testkit")
-            .chain(["app".to_owned(), "ui".to_owned()])
-            .collect();
-        expected.sort();
-        let mut own: Vec<String> = OWN_TARGETS.iter().map(|t| (*t).to_owned()).collect();
-        own.sort();
-        assert_eq!(own, expected);
-    }
-
     /// The text of all log files in `dir`.
     fn logged(dir: &Path) -> String {
         let mut text = String::new();
@@ -280,7 +202,7 @@ mod tests {
     #[test]
     fn log_filter_reads_env() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let (filter, invalid) = filter(Some("app=debug"));
+        let (filter, invalid) = logging::filter(Some("app=debug"));
         assert!(invalid.is_none());
         let subscriber =
             self::subscriber(dir.path(), filter, false).unwrap_or_else(|e| panic!("{e}"));
@@ -294,7 +216,7 @@ mod tests {
 
         // Without the variable: `info` for Noesis, `warn` for others.
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let (filter, _) = self::filter(None);
+        let (filter, _) = logging::filter(None);
         let subscriber =
             self::subscriber(dir.path(), filter, false).unwrap_or_else(|e| panic!("{e}"));
         tracing::subscriber::with_default(subscriber, || {
@@ -310,7 +232,7 @@ mod tests {
         assert!(text.contains("marker foreign warning"), "{text}");
 
         // An invalid value: the default, and the reason.
-        let (_, invalid) = self::filter(Some("api=loud"));
+        let (_, invalid) = logging::filter(Some("api=loud"));
         assert!(invalid.is_some_and(|reason| reason.contains("NOESIS_LOG=api=loud")));
     }
 
@@ -365,7 +287,7 @@ mod tests {
     #[test]
     fn ui_error_reaches_log() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let (filter, _) = filter(None);
+        let (filter, _) = logging::filter(None);
         let subscriber =
             self::subscriber(dir.path(), filter, false).unwrap_or_else(|e| panic!("{e}"));
         tracing::subscriber::with_default(subscriber, || {

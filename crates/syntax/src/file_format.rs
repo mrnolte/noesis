@@ -52,7 +52,7 @@ pub(crate) fn rdf_xml_prefixes(bytes: &[u8]) -> Vec<(String, String)> {
                         .and_then(|raw| unescape(raw, &entities));
                     match value {
                         Ok(namespace) => prefixes.push((name.to_owned(), namespace)),
-                        Err(err) => tracing::debug!(name, %err, "namespace declaration left out"),
+                        Err(_) => logging::debug!("a namespace declaration is left out"),
                     }
                 }
                 return prefixes;

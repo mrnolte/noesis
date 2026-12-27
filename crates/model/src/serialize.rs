@@ -328,10 +328,7 @@ fn mapping(document: &Document, format: Format) -> PrefixMapping {
         };
         // Horned-OWL's readers report the default prefix as the name `""` and its writers take it so.
         if !skip && mapping.add_prefix(name, namespace).is_err() {
-            tracing::debug!(
-                name,
-                "prefix not accepted by Horned-OWL; IRIs stay unabbreviated"
-            );
+            logging::debug!("a prefix is not accepted by Horned-OWL; IRIs stay unabbreviated");
         }
     }
     mapping

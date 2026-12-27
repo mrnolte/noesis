@@ -85,3 +85,9 @@ impl fmt::Display for SyntaxLanguage {
         f.write_str(self.name())
     }
 }
+
+impl logging::LogValue for SyntaxLanguage {
+    fn log(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}

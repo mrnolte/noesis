@@ -7,30 +7,37 @@ use cargo_metadata::{DependencyKind, Metadata, MetadataCommand};
 
 /// Allowed direct dependencies between workspace crates (normal and build dependencies).
 const ALLOWED: &[(&str, &[&str])] = &[
-    ("model", &[]),
+    ("model", &["logging"]),
+    // The way of the core into the log; a base crate.
+    ("logging", &[]),
     // Atomic file replacement; a base crate.
-    ("atomic-file", &[]),
+    ("atomic-file", &["logging"]),
     (
         "syntax",
         &[
+            "logging",
             "model",
             "tree-sitter-owl-fn",
             "tree-sitter-owl-ms",
             "tree-sitter-turtle",
         ],
     ),
-    ("commands", &["atomic-file", "model", "syntax"]),
-    ("tasks", &[]),
-    ("resolver", &["atomic-file", "model", "syntax", "tasks"]),
-    ("analysis", &["model", "tasks"]),
-    ("reasoner", &["model", "tasks"]),
-    ("search", &["analysis"]),
-    ("vcs", &["model"]),
-    ("settings", &["atomic-file"]),
+    ("commands", &["atomic-file", "logging", "model", "syntax"]),
+    ("tasks", &["logging"]),
+    (
+        "resolver",
+        &["atomic-file", "logging", "model", "syntax", "tasks"],
+    ),
+    ("analysis", &["logging", "model", "tasks"]),
+    ("reasoner", &["logging", "model", "tasks"]),
+    ("search", &["analysis", "logging"]),
+    ("vcs", &["logging", "model"]),
+    ("settings", &["atomic-file", "logging"]),
     (
         "plugin-host",
         &[
             "atomic-file",
+            "logging",
             "model",
             "syntax",
             "commands",
@@ -47,6 +54,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "api",
         &[
             "atomic-file",
+            "logging",
             "model",
             "syntax",
             "commands",
@@ -91,6 +99,11 @@ const UNSAFE_APPROVED: &[&str] = &[
     "tree-sitter-turtle",
     "file-dialog",
 ];
+
+/// The only crates that may depend on `tracing` and its helpers directly. The core logs through `logging`, whose types
+/// keep content of the files out of the log; the app and its dialog have their own sentences, the test helpers their
+/// subscribers.
+const TRACING_OWNERS: &[&str] = &["logging", "app", "file-dialog", "testkit"];
 
 /// Test helpers; any crate may use them, but only as a dev-dependency.
 const DEV_ONLY: &str = "testkit";
@@ -217,6 +230,24 @@ fn arch_only_model_depends_on_horned_owl() {
     assert!(
         offenders.is_empty(),
         "only `{HORNED_OWL_OWNER}` may depend on horned-owl and its helper crates: {offenders:?}"
+    );
+}
+
+#[test]
+fn arch_the_core_logs_only_through_logging() {
+    let actual = direct_dependencies(&metadata().expect("cargo metadata runs"));
+    let offenders: Vec<String> = actual
+        .iter()
+        .filter(|(name, _)| !TRACING_OWNERS.contains(&name.as_str()))
+        .flat_map(|(name, deps)| {
+            deps.iter()
+                .filter(|dep| *dep == "log" || dep.starts_with("tracing"))
+                .map(move |dep| format!("{name} -> {dep}"))
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "the core logs through `logging`, which keeps content out of the log: {offenders:?}"
     );
 }
 

@@ -141,7 +141,11 @@ impl Web {
             // The server cannot be asked: the cache serves, with what it holds now. Others may have changed it since
             // the request left.
             let entry = self.cache.lookup(iri).ok_or_else(|| attempt.clone())?;
-            tracing::info!(%iri, ?attempt, "web import from the cache");
+            logging::warn!(
+                "an import comes from the cache",
+                iri = logging::iri(iri),
+                why = attempt
+            );
             Ok(self.as_cached(entry))
         })
     }

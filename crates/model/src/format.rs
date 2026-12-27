@@ -196,6 +196,12 @@ fn from_content(bytes: &[u8]) -> Option<Format> {
     }
 }
 
+impl logging::LogValue for Format {
+    fn log(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

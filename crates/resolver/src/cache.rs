@@ -297,7 +297,13 @@ impl Cache {
     fn target(&self, iri: &str) -> Option<String> {
         self.place(iri)
             .target()
-            .inspect_err(|err| tracing::warn!(%iri, %err, "cannot read the web cache"))
+            .inspect_err(|err| {
+                logging::warn!(
+                    "cannot read the web cache",
+                    iri = logging::iri(iri),
+                    why = err
+                )
+            })
             .ok()
     }
 
@@ -369,7 +375,11 @@ impl Place<'_> {
             _ => Ok(()),
         });
         if let Err(err) = forgotten {
-            tracing::warn!(alias = %self.alias, %err, "cannot remove an old cache alias");
+            logging::warn!(
+                "cannot remove an old cache alias",
+                file = self.alias,
+                why = err
+            );
         }
     }
 
@@ -447,11 +457,19 @@ impl Place<'_> {
                 if let Err(err) =
                     atomic_file::retry(&next, &Policy::CACHE, || fs::remove_file(&next))
                 {
-                    tracing::warn!(%next, %err, "cannot remove cache content never published");
+                    logging::warn!(
+                        "cannot remove cache content never published",
+                        file = next,
+                        why = err
+                    );
                 }
             }
             Err(err) => {
-                tracing::warn!(%next, %err, "cannot tell whether cache content is published")
+                logging::warn!(
+                    "cannot tell whether cache content is published",
+                    file = next,
+                    why = err
+                )
             }
         }
     }
@@ -463,7 +481,11 @@ impl Place<'_> {
         if let Err(err) = atomic_file::retry(content, &Policy::CACHE, || fs::rename(&next, content))
         {
             // Not found: another writer moved it, where there are no locks.
-            tracing::warn!(%content, %err, "cannot put cache content in its place");
+            logging::warn!(
+                "cannot put cache content in its place",
+                file = content,
+                why = err
+            );
             return;
         }
         pause::point("cache.placed");
@@ -475,7 +497,11 @@ impl Place<'_> {
                 && old.path() != content
                 && let Err(err) = fs::remove_file(old.path())
             {
-                tracing::debug!(file = %old.path(), %err, "cannot remove old cache content");
+                logging::debug!(
+                    "cannot remove old cache content",
+                    file = old.path(),
+                    why = err
+                );
             }
         }
         atomic_file::remove_abandoned(&self.folder, ABANDONED);

@@ -296,7 +296,8 @@ impl LanguageCache {
                 Computed::Done((result, changed))
             }
             Err(_) => {
-                tracing::error!(%doc, "the language panicked");
+                // The panic itself is in the log.
+                logging::debug!("the language panicked", doc = doc);
                 self.failed(doc, scope, ticket);
                 Computed::Failed
             }
@@ -404,7 +405,8 @@ impl Task for Computing {
             }
             // Not busy for good: the next request tries again.
             Err(_) => {
-                tracing::error!(doc = %self.doc, "determining the expressivity panicked");
+                // The panic itself is in the log.
+                logging::debug!("determining the expressivity panicked", doc = self.doc);
                 self.cache.failed(self.doc, self.scope, ticket);
             }
         }

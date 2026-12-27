@@ -13,13 +13,13 @@ workspace = true
 
 [dependencies]
 imbl.workspace = true
+logging.workspace = true
 memchr.workspace = true
 model.workspace = true
 oxiri.workspace = true
 quick-xml.workspace = true
 ropey.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 tree-sitter.workspace = true
 tree-sitter-owl-fn.workspace = true
 tree-sitter-owl-ms.workspace = true

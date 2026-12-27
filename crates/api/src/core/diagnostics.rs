@@ -428,7 +428,7 @@ impl Core {
                 let failure = match built {
                     Ok(Ok(())) => None,
                     Ok(Err(err)) => {
-                        tracing::warn!(%err, "the diagnostics were not built");
+                        logging::warn!("the diagnostics were not built", why = err);
                         Some(err.message())
                     }
                     Err(payload) => {
@@ -437,7 +437,8 @@ impl Core {
                             .map(|s| (*s).to_owned())
                             .or_else(|| payload.downcast_ref::<String>().cloned())
                             .unwrap_or_else(|| "unknown".to_owned());
-                        tracing::error!(%why, "building the diagnostics panicked");
+                        // The panic itself is in the log.
+                        logging::debug!("building the diagnostics panicked");
                         Some(msg!("error-check-panicked", why = text(why)))
                     }
                 };
@@ -661,7 +662,7 @@ impl Core {
             .as_ref()
             .is_some_and(|c| c.revision == snapshot.revision() && c.analysis.context() == &context);
         if !fits {
-            let _span = tracing::info_span!("analysis").entered();
+            let _span = logging::span!("analysis").entered();
             let previous = cached.take();
             // What the open tabs show, asked again whenever they changed (a tab opened during the check).
             let wanted = {

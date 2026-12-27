@@ -21,7 +21,7 @@ impl Core {
     /// Applies `tx` on the writer thread; a rejection is an error with the structured reason.
     /// If a document it changes is still being mapped after opening, it waits for that first.
     pub fn execute(&self, tx: TransactionDto) -> Result<AppliedDto, ApiError> {
-        let _span = tracing::info_span!("execute", label = %tx.label).entered();
+        let _span = logging::span!("execute").entered();
         self.inner.tasks.user_input();
         self.apply(tx.into())
     }
@@ -135,7 +135,10 @@ impl Core {
         let paths: Vec<Utf8PathBuf> = again.into_values().collect();
         if let Err(err) = self.reload(&paths, &ReloadOptions::default()) {
             // The step is done; the watcher or the next save finds the files.
-            tracing::warn!(%err, "cannot read the files after a merge was undone or redone");
+            logging::warn!(
+                "cannot read the files after a merge was undone or redone",
+                why = err
+            );
         }
     }
 
@@ -217,8 +220,7 @@ impl Core {
         take: commands::Accept,
     ) -> Result<AppliedDto, ApiError> {
         // Spans for measuring where a command waits.
-        tracing::info_span!("wait_for_mapping")
-            .in_scope(|| self.inner.mapping.wait(&tx.documents()))?;
+        logging::span!("wait_for_mapping").in_scope(|| self.inner.mapping.wait(&tx.documents()))?;
         let targets: Vec<_> = tx
             .commands
             .iter()
@@ -232,7 +234,7 @@ impl Core {
         };
         let all = matches!(take, commands::Accept::All);
         let sent = tx.clone();
-        let result = tracing::info_span!("writer").in_scope(|| {
+        let result = logging::span!("writer").in_scope(|| {
             self.request(|reply| Request::Apply {
                 tx: sent,
                 take,

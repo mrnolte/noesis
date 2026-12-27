@@ -119,7 +119,7 @@ fn read_parts(
             let (mut evaluated, facts) = match evaluated {
                 Some((evaluated, facts)) => (evaluated, Some(facts)),
                 None => (
-                    tracing::info_span!("evaluate")
+                    logging::span!("evaluate")
                         .in_scope(|| turtle::evaluate_for_loading(&tree, &excluded)),
                     None,
                 ),
@@ -128,7 +128,7 @@ fn read_parts(
                 std::mem::take(&mut evaluated.interner),
                 evaluated.loaded.take().unwrap_or_default(),
             )];
-            let loaded = tracing::info_span!("load_triples")
+            let loaded = logging::span!("load_triples")
                 .in_scope(|| load_triples(Format::Turtle, parts, imports, file.clone()));
             match loaded {
                 Ok(parsed) => {
@@ -161,7 +161,7 @@ fn read_parts(
                             break ParsedOntology { file, ..parsed };
                         }
                         excluded.extend(directives);
-                        problems = tracing::info_span!("evaluate")
+                        problems = logging::span!("evaluate")
                             .in_scope(|| turtle::evaluate_for_loading(&tree, &excluded))
                             .problems;
                     }
@@ -169,7 +169,7 @@ fn read_parts(
             }
         }
         SyntaxLanguage::Manchester | SyntaxLanguage::Functional => {
-            let _span = tracing::info_span!("block_reads").entered();
+            let _span = logging::span!("block_reads").entered();
             let broken = broken_regions(&tree, &blocks, &[]);
             let reader = Reader::new(&tree, &blocks);
             let reads = read_blocks(&reader, tree.text(), &blocks, &|i| {
@@ -199,8 +199,8 @@ fn read_parts(
             }
             // Horned-OWL maps the triples of our evaluation to OWL instead of parsing the text again.
             let (parts, evaluated) =
-                tracing::info_span!("evaluate").in_scope(|| rdf_xml::evaluate_for_loading(&tree));
-            let parsed = tracing::info_span!("load_triples")
+                logging::span!("evaluate").in_scope(|| rdf_xml::evaluate_for_loading(&tree));
+            let parsed = logging::span!("load_triples")
                 .in_scope(|| load_triples(Format::RdfXml, parts, imports, file.clone()))?;
             // Horned-OWL does not report the namespaces of RDF/XML; the root element declares them.
             let parsed = ParsedOntology {
@@ -237,7 +237,7 @@ pub fn read_functional_pending(text: &str) -> (ParsedOntology, PendingSource) {
     let text = Text::new(text);
     let blocks = crate::functional::blocks(&text);
     let reads = {
-        let _span = tracing::info_span!("block_reads").entered();
+        let _span = logging::span!("block_reads").entered();
         let reader =
             crate::block_read::Reader::Functional(crate::functional::Reader::new(&text, &blocks));
         read_blocks(&reader, &text, &blocks, &|_| false)
@@ -281,7 +281,7 @@ pub(super) fn read_turtle(
             .filter(|&b| overlapping(broken, &blocks[b].range).is_some())
             .chain(blank.iter().copied())
             .collect();
-        let part = tracing::info_span!("evaluate").in_scope(|| {
+        let part = logging::span!("evaluate").in_scope(|| {
             turtle::evaluate_for_reading(
                 tree,
                 blocks,
@@ -291,7 +291,7 @@ pub(super) fn read_turtle(
                 index,
             )
         });
-        tracing::info_span!("load_triples").in_scope(|| {
+        logging::span!("load_triples").in_scope(|| {
             load_triples(
                 Format::Turtle,
                 vec![part],

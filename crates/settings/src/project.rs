@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use logging::LogValue;
 use thiserror::Error;
 use toml_edit::{DocumentMut, value};
 
@@ -130,6 +131,23 @@ pub(crate) fn read_text(path: &Utf8Path) -> Result<Option<(String, DocumentMut)>
             why: Unfit::Toml(err.to_string()),
         })?;
     Ok(Some((text, doc)))
+}
+
+/// Not what a settings file holds: the file and what kind of fault it has.
+impl LogValue for SettingsError {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (path, why): (_, &'static str) = match self {
+            SettingsError::Io { path, source } => {
+                path.log(f)?;
+                f.write_str(": ")?;
+                return source.log(f);
+            }
+            SettingsError::Syntax { path, .. } => (path, "it does not read or does not fit"),
+            SettingsError::Newer { path, .. } => (path, "written by a newer Noesis"),
+        };
+        path.log(f)?;
+        write!(f, ": {why}")
+    }
 }
 
 #[cfg(test)]

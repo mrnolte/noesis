@@ -13,7 +13,10 @@ pub(crate) fn done<T>(outcome: Outcome<T>) -> Result<Arc<T>, ApiError> {
     match outcome {
         Outcome::Done(value) => Ok(value),
         Outcome::Cancelled => Err(ApiError::Cancelled),
-        Outcome::Failed(message) => Err(ApiError::TaskFailed((&message).into())),
+        Outcome::Failed(words) if words.origin::<tasks::Panicked>().is_some() => {
+            Err(ApiError::Panicked((&words).into()))
+        }
+        Outcome::Failed(words) => Err(ApiError::TaskFailed((&words).into())),
         Outcome::Pending | Outcome::Partial(_) => {
             Err(ApiError::TaskFailed(msg!("error-task-not-ended")))
         }

@@ -301,7 +301,7 @@ fn try_read(document: &str) -> Option<Vec<Arc<Comp>>> {
     match load(document.as_bytes(), &options) {
         Ok(parsed) => Some(parsed.components),
         Err(err) => {
-            tracing::debug!(%err, "Manchester block does not read on its own");
+            logging::debug!("a Manchester block does not read on its own", why = err);
             None
         }
     }

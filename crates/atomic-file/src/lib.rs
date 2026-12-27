@@ -156,7 +156,7 @@ fn write_with<E>(
             check(current.as_deref()).map_err(Error::Refused)?;
         }
         if policy.skip_unchanged && current.as_deref() == Some(bytes) {
-            tracing::debug!(path = %path.display(), "file already holds the bytes; not written");
+            logging::debug!("a file already holds the bytes; not written", file = path);
             return Ok(Written::Unchanged);
         }
     }
@@ -174,7 +174,7 @@ fn write_with<E>(
     if policy.sync_folder {
         flush(dir);
     }
-    tracing::debug!(path = %path.display(), "written");
+    logging::debug!("file written", file = path);
     Ok(Written::Replaced)
 }
 
@@ -233,7 +233,11 @@ pub fn remove_abandoned(dir: impl AsRef<Path>, age: Duration) {
             && old().unwrap_or(false)
             && let Err(err) = fs::remove_file(entry.path())
         {
-            tracing::debug!(path = %entry.path().display(), %err, "cannot remove a temporary file");
+            logging::debug!(
+                "cannot remove a temporary file",
+                file = entry.path(),
+                why = err
+            );
         }
     }
 }
@@ -253,7 +257,11 @@ fn persist(temp: &mut Option<tempfile::NamedTempFile>, target: &Path) -> io::Res
 /// caller take a written file for an unwritten one.
 fn flush(dir: &Path) {
     if let Err(err) = sync_dir(dir) {
-        tracing::warn!(dir = %dir.display(), %err, "cannot flush the folder after writing");
+        logging::warn!(
+            "cannot flush the folder after writing",
+            folder = dir,
+            why = err
+        );
     }
 }
 
@@ -285,7 +293,12 @@ fn retrying<T, E>(
     for attempt in 1..attempts {
         match action() {
             Err(Error::Io(err)) if is_locked(&err) => {
-                tracing::debug!(path = %target.display(), attempt, error = %err, "target locked; retrying");
+                logging::debug!(
+                    "a file is locked; trying again",
+                    file = target,
+                    attempt = attempt,
+                    why = err
+                );
                 std::thread::sleep(pause);
                 pause *= 2;
             }
@@ -412,7 +425,11 @@ pub fn create_new<T>(
         && !cfg!(unix)
         && let Err(err) = file.set_permissions(permissions)
     {
-        tracing::warn!(path = %target.display(), %err, "cannot set the permissions of the new file");
+        logging::warn!(
+            "cannot set the permissions of the new file",
+            file = target,
+            why = err
+        );
     }
     flush(dir);
     Ok(filled)

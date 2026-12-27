@@ -53,7 +53,7 @@ pub fn set_aside(path: &Utf8Path) -> Result<Utf8PathBuf, SettingsError> {
         path: path.to_owned(),
         source,
     })?;
-    tracing::warn!(%backup, "a state file did not read and was set aside");
+    logging::warn!("a state file did not read and was set aside", file = backup);
     Ok(backup)
 }
 

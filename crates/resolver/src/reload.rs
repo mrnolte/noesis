@@ -121,6 +121,12 @@ pub fn reload(
         .map(|path| absolute(path).unwrap_or_else(|_| path.clone()))
         .collect();
     let (reread, keep, held, open) = (previous.reread, previous.keep, previous.held, previous.open);
+    let told: BTreeSet<Utf8PathBuf> = previous
+        .failed
+        .iter()
+        .filter(|path| !reread.contains(*path) && !covers(&changed, path))
+        .cloned()
+        .collect();
     let mut spelling = Spelling::new(&root, Disk);
     let files = || {
         let known = previous.known.iter();
@@ -168,6 +174,8 @@ pub fn reload(
         previous.single_file.is_some(),
         &catalog_files,
     )?;
+
+    loader.told = told;
 
     // A document goes along to the name its file has now, also one whose content is kept: written by its old name, the
     // file would get that back. Not if the project does not take the file by that name, or another document has it already

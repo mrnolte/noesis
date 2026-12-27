@@ -115,7 +115,16 @@ pub enum SaveErrorCode {
 }
 
 impl SaveErrorDto {
-    pub(crate) fn new(doc: DocId, path: &Utf8Path, error: &SaveError) -> SaveErrorDto {
+    /// A document that could not be saved or merged. The error ends in the report, so it is told to the log here, once.
+    pub(crate) fn of(doc: DocId, path: &Utf8Path, error: &ApiError) -> SaveErrorDto {
+        error.told(Some(path));
+        match error {
+            ApiError::Save(error) => SaveErrorDto::new(doc, path, error),
+            error => SaveErrorDto::other(doc, path, error),
+        }
+    }
+
+    fn new(doc: DocId, path: &Utf8Path, error: &SaveError) -> SaveErrorDto {
         let code = match error {
             SaveError::ExternallyChanged { .. } => SaveErrorCode::ExternallyChanged,
             SaveError::ExternallyDeleted { .. } => SaveErrorCode::ExternallyDeleted,
@@ -140,7 +149,7 @@ impl SaveErrorDto {
     }
 
     /// A document that could not be saved for a reason outside [`SaveError`], e.g. its source text failed.
-    pub(crate) fn other(doc: DocId, path: &Utf8Path, error: &ApiError) -> SaveErrorDto {
+    fn other(doc: DocId, path: &Utf8Path, error: &ApiError) -> SaveErrorDto {
         SaveErrorDto {
             doc: doc.into(),
             path: path.to_string(),

@@ -2,7 +2,7 @@
 
 use std::io;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use model::{DocId, Format};
 
 use crate::message::{Arg, Message, msg};
@@ -29,6 +29,8 @@ pub enum ApiError {
     Reload(Message),
     /// A task of the core failed (saving, merging).
     TaskFailed(Message),
+    /// A task of the core panicked; the panic is in the log.
+    Panicked(Message),
     /// No project is open in the core.
     NoProject,
     /// The project was opened as a single file: it has no settings of its own (name, rules, suppressions, targets,
@@ -194,6 +196,7 @@ impl ApiError {
             ),
             ApiError::Reload(message) => msg!("error-reload", why = message(message.clone())),
             ApiError::TaskFailed(message)
+            | ApiError::Panicked(message)
             | ApiError::SourceReadOnly(message)
             | ApiError::Invalid(message) => message.clone(),
             ApiError::NoProject => msg!("error-no-project"),
@@ -317,5 +320,121 @@ impl Refused {
     /// The diagnostics, leaving none.
     pub(crate) fn take_diagnostics(&mut self) -> Vec<crate::diagnostic::Diagnostic> {
         std::mem::take(&mut self.diagnostics)
+    }
+}
+
+/// How the log takes an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Weight {
+    /// Unexpected: `error`.
+    Fault,
+    /// Noesis refuses what the user wanted: `warn`.
+    Refusal,
+    /// A question to the user, a wish of theirs, or an answer to a view that is out of date: `debug`.
+    Course,
+}
+
+impl ApiError {
+    fn weight(&self) -> Weight {
+        use commands::save::SaveError as S;
+        match self {
+            ApiError::Open(resolver::OpenError::Cancelled)
+            | ApiError::Cancelled
+            | ApiError::NoProject
+            | ApiError::AlreadyOpen
+            | ApiError::UnsavedChanges { .. }
+            | ApiError::UnknownDocument(_)
+            | ApiError::UnknownEntity(_)
+            | ApiError::UnknownTask(_)
+            | ApiError::PreviewChanged
+            | ApiError::MissingDeclarations { .. }
+            | ApiError::Save(
+                S::UnknownDocument(_)
+                | S::RewriteNeedsConfirmation { .. }
+                | S::MissingDeclarations(_),
+            ) => Weight::Course,
+            ApiError::Open(_)
+            | ApiError::Tasks(_)
+            | ApiError::Stopped
+            | ApiError::SourceMapping { .. }
+            | ApiError::Reload(_)
+            | ApiError::TaskFailed(_)
+            | ApiError::Settings(settings::SettingsError::Io { .. })
+            | ApiError::Io { .. }
+            | ApiError::Save(S::Io { .. } | S::Serialize(_))
+            | ApiError::RollbackFailed { .. } => Weight::Fault,
+            // The panic itself is the fault, in the log already.
+            ApiError::Panicked(_)
+            | ApiError::NoProjectSettings
+            | ApiError::Settings(_)
+            | ApiError::Rejected(_)
+            | ApiError::NotLoaded(_)
+            | ApiError::SyntaxError { .. }
+            | ApiError::NotWritable { .. }
+            | ApiError::UnsupportedEncoding { .. }
+            | ApiError::ReadOnly(_)
+            | ApiError::Save(_)
+            | ApiError::Field(_)
+            | ApiError::SourceReadOnly(_)
+            | ApiError::OutsideProject(_)
+            | ApiError::NotFound(_)
+            | ApiError::NotUtf8(_)
+            | ApiError::Binary(_)
+            | ApiError::TooLarge { .. }
+            | ApiError::Conflict(_)
+            | ApiError::OutputExists(_)
+            | ApiError::ChangedOnDisk { .. }
+            | ApiError::Invalid(_) => Weight::Refusal,
+        }
+    }
+
+    /// Tells the log this error where it ends: as it leaves the core, or in the report about `file`. Whoever passes it
+    /// on does not.
+    pub(crate) fn told(&self, file: Option<&Utf8Path>) {
+        match (self.weight(), file) {
+            (Weight::Fault, None) => {
+                logging::error!(target: "api::report", "failed", why = self);
+            }
+            (Weight::Refusal, None) => {
+                logging::warn!(target: "api::report", "refused", why = self);
+            }
+            (Weight::Course, None) => {
+                logging::debug!(target: "api::report", "not done", why = self);
+            }
+            (Weight::Fault, Some(file)) => {
+                logging::error!(target: "api::report", "file not written", file = file, why = self);
+            }
+            (Weight::Refusal, Some(file)) => {
+                logging::warn!(target: "api::report", "file refused", file = file, why = self);
+            }
+            (Weight::Course, Some(file)) => {
+                logging::debug!(target: "api::report", "file left as it is", file = file, why = self);
+            }
+        }
+    }
+
+    /// What the system said, if it is the cause: the message words only its usual reasons.
+    fn system(&self) -> Option<&io::Error> {
+        match self {
+            ApiError::Open(resolver::OpenError::Io { source, .. })
+            | ApiError::Tasks(source)
+            | ApiError::Io { source, .. }
+            | ApiError::Settings(settings::SettingsError::Io { source, .. })
+            | ApiError::Save(commands::save::SaveError::Io { source, .. }) => Some(source),
+            ApiError::RollbackFailed { cause, .. } => cause.system(),
+            _ => None,
+        }
+    }
+}
+
+impl logging::LogValue for ApiError {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.message().log(f)?;
+        if let Some(system) = self.system() {
+            f.write_str(" (")?;
+            system.log(f)?;
+            f.write_str(")")?;
+        }
+        Ok(())
     }
 }
