@@ -3,12 +3,11 @@
 
 import { type Component, tick } from "svelte";
 import { expect, test } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import type { Arg, Diagnostic, LanguageDetails, LanguagePage, Location } from "../api/bindings";
 import { entity, row } from "../fixtures";
 import { msg, oneOf } from "../i18n/i18n.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
-import { knownGap } from "../../test/known";
 import { Workspace } from "../shell/workspace.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
@@ -103,8 +102,47 @@ for (const look of LOOKS) {
   }
 }
 
+for (const { name, tool, title, level } of [
+  { name: "problems", tool: ProblemsTool, title: "Problems", level: "2" },
+  { name: "language", tool: LanguageTool, title: "Language", level: "2" },
+]) {
+  test(`the_list_of_a_tool_window_is_one_tree_that_names_its_row: ${name}`, async () => {
+    mockApp(LOOKS[0], core);
+    const ws = new Workspace();
+    ws.project = projectInfo();
+    ws.current = 3;
+    ws.languageUi = { ...ws.languageUi, doc: 3, tab: "name", focus: "I" };
+    await mounted(tool as Component<{ ws: Workspace; layout: ToolLayout }>, { ws, layout: new ToolLayout() }, async () => {
+      const app = document.getElementById("app") as HTMLElement;
+      app.style.cssText = "width: 760px; height: 260px";
+      const items = () => document.querySelectorAll<HTMLElement>(':is(.pr, .it)[role="treeitem"]:not([aria-busy])');
+      await until(() => items().length > 1, "the rows");
+      const trees = document.querySelectorAll<HTMLElement>('[role="tree"]');
+      expect([...trees].map((tree) => tree.getAttribute("aria-label"))).toEqual([title]);
+      const [tree] = trees;
+      const told = () => document.getElementById(tree.getAttribute("aria-activedescendant") ?? "");
+      tree.focus();
+      await userEvent.keyboard("{Home}");
+      await settled();
+      expect(told()?.getAttribute("aria-level")).toBe("1");
+      expect(told()?.matches(".grp")).toBe(true);
+      items()[1].click();
+      await settled();
+      expect(told()).toBe(items()[1]);
+      expect(told()?.getAttribute("aria-level")).toBe(level);
+      expect(told()?.getAttribute("aria-posinset")).toBe("2");
+      expect(told()?.getAttribute("aria-setsize")).toBe(String(items().length));
+      // The rows are no stops of Tab: from one the focus would go back to the tree, and Tab would never leave it.
+      expect(document.activeElement).toBe(tree);
+      await userEvent.keyboard("{Tab}");
+      expect(document.activeElement).not.toBe(tree);
+    });
+    ws.stop();
+  });
+}
+
 test("a_message_breaks_between_its_words_not_in_a_name", async () => {
-  const PROBLEM = problem("d1", "Error", "project.duplicate-ontology-iri", msg("problem-duplicate-ontology-iri", { iris: named("http://example.org/bfo.owl") }), [12]);
+  const PROBLEM = problem("d1", "Error", "project.duplicate-ontology-iri", msg("problem-duplicate-ontology-iri", { file: { type: "File", value: FILE }, iris: named("http://example.org/bfo.owl") }), [12]);
   mockApp(LOOKS[0], (cmd, args) => (cmd === "problem_page" ? { revision: 4, stand: 1, total: 1, items: [PROBLEM] } : core(cmd, args)));
   const ws = new Workspace();
   ws.project = projectInfo();
@@ -118,7 +156,13 @@ test("a_message_breaks_between_its_words_not_in_a_name", async () => {
       await settled();
       if ((name()?.getClientRects().length ?? 0) > 1) broken.push(width);
     }
-    await knownGap("widths that break the name", () => expect(broken, "widths that break the name").toEqual([]));
+    expect(broken, "widths that break the name").toEqual([]);
+    // What does not fit goes on in the next line, not behind an ellipsis.
+    app.style.cssText = "width: 420px; height: 260px";
+    await settled();
+    const message = document.querySelector<HTMLElement>(".pr > .msg")!;
+    expect(message.scrollWidth).toBeLessThanOrEqual(message.clientWidth);
+    expect(message.offsetHeight).toBeGreaterThan(30);
   });
   ws.stop();
 });

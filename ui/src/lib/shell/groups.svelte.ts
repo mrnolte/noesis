@@ -18,7 +18,7 @@ export interface Group {
 export type Side = "left" | "right" | "top" | "bottom";
 
 /** The smallest share of a split side by dragging the divider. */
-const MIN_SHARE = 0.1;
+export const MIN_SHARE = 0.1;
 
 export class EditorGroups {
   root: EditorNode = $state({ type: "group", id: "g1" });

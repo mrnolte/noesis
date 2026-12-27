@@ -5,8 +5,10 @@
   import { onMount } from "svelte";
   import { icons } from "../icons";
   import { followPress, startDrag } from "../drag/drag.svelte";
+  import Splitter from "../drag/Splitter.svelte";
   import { applyToolDrop, toolTarget, type WorkGeometry } from "./drop";
-  import { TOOLS, type Box, type Sizes, type Slot, type ToolId, type ToolLayout } from "./layout.svelte";
+  import { afterFocus } from "./focusleft";
+  import { fitted, isShare, limits, TOOLS, type Box, type Sizes, type Slot, type ToolId, type ToolLayout } from "./layout.svelte";
   import { badgeLetter } from "../kinds";
   import { t, worded } from "../i18n/i18n.svelte";
 
@@ -74,6 +76,12 @@
   const rb = $derived(layout.docked("rb"));
   const bl = $derived(layout.docked("bl"));
   const br = $derived(layout.docked("br"));
+
+  /** The areas as they show: what was set, as far as the editor keeps its room. */
+  const fit = $derived(fitted(layout.sizes, room, { left: !!(lt || lb), right: !!(rt || rb) }));
+  const sizes = $derived(fit.sizes);
+  /** The most `which` can be set to now. */
+  const most = (which: keyof Sizes) => (which === "left" || which === "right" || which === "bottom" ? fit.max[which] : limits(which).max);
   const undocked = $derived(
     (["lt", "lb", "rt", "rb", "bl", "br"] as Slot[]).flatMap((slot) => {
       const id = layout.undocked(slot);
@@ -140,28 +148,14 @@
     dragTool(event, id);
   }
 
-  /** Dragging a divider: `apply` gets the pointer movement in px since the start. */
-  function drag(event: PointerEvent, apply: (dx: number, dy: number) => void) {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const x = event.clientX;
-    const y = event.clientY;
-    followPress(event, (e) => apply(e.clientX - x, e.clientY - y));
-  }
-
-  function size(which: keyof Sizes, event: PointerEvent, axis: "x" | "y", sign: 1 | -1, span = 0) {
-    const from = layout.sizes[which];
-    drag(event, (dx, dy) => {
-      const d = (axis === "x" ? dx : dy) * sign;
-      layout.resize(which, span > 0 ? from + d / span : from + d);
-    });
-  }
-
-  /** The height of a side column or the width of the bottom row, to turn pixels into a share. */
-  function span(element: EventTarget | null, axis: "x" | "y"): number {
-    const parent = (element as HTMLElement | null)?.parentElement;
-    if (!parent) return 1;
-    return axis === "x" ? parent.clientWidth : parent.clientHeight;
+  /** Takes hold of the divider `splitter` that sets `which`: its way in px to the right or down makes it bigger
+   *  (`sign` 1) or smaller. */
+  function size(which: keyof Sizes, sign: 1 | -1, splitter: HTMLElement): (px: number) => void {
+    const from = sizes[which];
+    // A split is a share of the side column or of the bottom row.
+    const parent = splitter.parentElement as HTMLElement;
+    const whole = !isShare(which) ? 1 : Math.max(1, which === "bottomSplit" ? parent.clientWidth : parent.clientHeight);
+    return (px) => layout.resize(which, from + (px * sign) / whole, most(which));
   }
 
   /** Moving a floating tool window by its head, resizing it by its corner. */
@@ -171,7 +165,11 @@
     const stored = layout.floats[id];
     if (!stored) return;
     const box = inReach(stored);
-    drag(event, (dx, dy) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const { clientX, clientY } = event;
+    followPress(event, (e) => {
+      const [dx, dy] = [e.clientX - clientX, e.clientY - clientY];
       layout.setFloat(
         id,
         resize ? { ...box, w: Math.max(220, box.w + dx), h: Math.max(160, box.h + dy) } : inReach({ ...box, x: box.x + dx, y: box.y + dy }),
@@ -206,9 +204,22 @@
   </nav>
 {/snippet}
 
-{#snippet divider(cls: string, label: string, onpointerdown: (e: PointerEvent) => void, ondblclick: () => void)}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="div {cls}" aria-hidden="true" title={label} {onpointerdown} {ondblclick}></div>
+{#snippet divider(which: keyof Sizes, axis: "x" | "y", sign: 1 | -1, name: string, tools: (ToolId | null)[])}
+  {@const min = limits(which).min}
+  {@const max = most(which)}
+  {@const unit = isShare(which) ? 100 : 1}
+  <Splitter
+    {axis}
+    label={isShare(which) ? t("resize-split", { name }) : t("resize-area", { name })}
+    title={t("drag-to-resize")}
+    value={sizes[which] * unit}
+    min={min * unit}
+    max={Number.isFinite(max) ? max * unit : undefined}
+    begin={(splitter) => size(which, sign, splitter)}
+    reset={() => layout.resetSize(which)}
+    divides={tools.filter((id) => id !== null).join(" ")}
+    onfocusout={() => tools.forEach((id) => id && afterFocus(id, () => layout.focusLeft(id)))}
+  />
 {/snippet}
 
 <div class="work" bind:this={work}>
@@ -217,72 +228,42 @@
   <div class="center" bind:this={center} onpointerdown={head}>
     <div class="upper">
       {#if lt || lb}
-        <div class="side" style:width="{layout.sizes.left}px">
-          {#if lt}<div class="slot" style:flex={lb ? layout.sizes.leftSplit : 1}>{@render tool(lt)}</div>{/if}
+        <div class="side" style:width="{sizes.left}px">
+          {#if lt}<div class="slot" style:flex={lb ? sizes.leftSplit : 1}>{@render tool(lt)}</div>{/if}
           {#if lt && lb}
-            {@render divider(
-              "row",
-              t("drag-to-resize"),
-              (e) => size("leftSplit", e, "y", 1, span(e.currentTarget, "y")),
-              () => layout.resetSize("leftSplit"),
-            )}
+            {@render divider("leftSplit", "y", 1, t("tools-left"), [lt, lb])}
           {/if}
-          {#if lb}<div class="slot" style:flex={lt ? 1 - layout.sizes.leftSplit : 1}>{@render tool(lb)}</div>{/if}
+          {#if lb}<div class="slot" style:flex={lt ? 1 - sizes.leftSplit : 1}>{@render tool(lb)}</div>{/if}
         </div>
-        {@render divider(
-          "col",
-          t("drag-to-resize"),
-          (e) => size("left", e, "x", 1),
-          () => layout.resetSize("left"),
-        )}
+        {@render divider("left", "x", 1, t("tools-left"), [lt, lb])}
       {/if}
       <div class="ed">{@render editor()}</div>
       {#if rt || rb}
-        {@render divider(
-          "col",
-          t("drag-to-resize"),
-          (e) => size("right", e, "x", -1),
-          () => layout.resetSize("right"),
-        )}
-        <div class="side" style:width="{layout.sizes.right}px">
-          {#if rt}<div class="slot" style:flex={rb ? layout.sizes.rightSplit : 1}>{@render tool(rt)}</div>{/if}
+        {@render divider("right", "x", -1, t("tools-right"), [rt, rb])}
+        <div class="side" style:width="{sizes.right}px">
+          {#if rt}<div class="slot" style:flex={rb ? sizes.rightSplit : 1}>{@render tool(rt)}</div>{/if}
           {#if rt && rb}
-            {@render divider(
-              "row",
-              t("drag-to-resize"),
-              (e) => size("rightSplit", e, "y", 1, span(e.currentTarget, "y")),
-              () => layout.resetSize("rightSplit"),
-            )}
+            {@render divider("rightSplit", "y", 1, t("tools-right"), [rt, rb])}
           {/if}
-          {#if rb}<div class="slot" style:flex={rt ? 1 - layout.sizes.rightSplit : 1}>{@render tool(rb)}</div>{/if}
+          {#if rb}<div class="slot" style:flex={rt ? 1 - sizes.rightSplit : 1}>{@render tool(rb)}</div>{/if}
         </div>
       {/if}
     </div>
     {#if bl || br}
-      {@render divider(
-        "row",
-        t("drag-to-resize"),
-        (e) => size("bottom", e, "y", -1),
-        () => layout.resetSize("bottom"),
-      )}
-      <div class="lower" style:height="{layout.sizes.bottom}px">
-        {#if bl}<div class="slot" style:flex={br ? layout.sizes.bottomSplit : 1}>{@render tool(bl)}</div>{/if}
+      {@render divider("bottom", "y", -1, t("tools-bottom"), [bl, br])}
+      <div class="lower" style:height="{sizes.bottom}px">
+        {#if bl}<div class="slot" style:flex={br ? sizes.bottomSplit : 1}>{@render tool(bl)}</div>{/if}
         {#if bl && br}
-          {@render divider(
-            "col",
-            t("drag-to-resize"),
-            (e) => size("bottomSplit", e, "x", 1, span(e.currentTarget, "x")),
-            () => layout.resetSize("bottomSplit"),
-          )}
+          {@render divider("bottomSplit", "x", 1, t("tools-bottom"), [bl, br])}
         {/if}
-        {#if br}<div class="slot" style:flex={bl ? 1 - layout.sizes.bottomSplit : 1}>{@render tool(br)}</div>{/if}
+        {#if br}<div class="slot" style:flex={bl ? 1 - sizes.bottomSplit : 1}>{@render tool(br)}</div>{/if}
       </div>
     {/if}
     {#each undocked as { id, slot } (id)}
       <div
         class="overlay {slot}"
-        style:width={slot.startsWith("b") ? null : `${slot.startsWith("l") ? layout.sizes.left : layout.sizes.right}px`}
-        style:height={slot.startsWith("b") ? `${layout.sizes.bottom}px` : null}
+        style:width={slot.startsWith("b") ? null : `${slot.startsWith("l") ? sizes.left : sizes.right}px`}
+        style:height={slot.startsWith("b") ? `${sizes.bottom}px` : null}
       >
         {@render tool(id)}
       </div>
@@ -384,19 +365,6 @@
     flex: none;
     display: flex;
     min-height: 0;
-  }
-  /* The 6 px gaps between the islands are the dividers. */
-  .div {
-    flex: none;
-    background: transparent;
-  }
-  .div.col {
-    width: 6px;
-    cursor: col-resize;
-  }
-  .div.row {
-    height: 6px;
-    cursor: row-resize;
   }
   .overlay {
     position: absolute;

@@ -2,7 +2,7 @@
 // Drops outside the viewport carry screen coordinates for a native window.
 
 import { outside, type DropTarget, type Point, type Rect } from "../drag/drag.svelte";
-import { SLOTS, type Box, type Slot, type ToolId, type ToolLayout } from "./layout.svelte";
+import { fitted, GAP, SLOTS, type Box, type Slot, type ToolId, type ToolLayout } from "./layout.svelte";
 import { t, worded } from "../i18n/i18n.svelte";
 
 /** What a drop does to the tool window; on a stripe it goes right before the button `before` (`null`: at the end of
@@ -26,8 +26,6 @@ export interface WorkGeometry {
 
 /** The share of the work area at each edge that docks; the rest floats. */
 export const EDGE = 0.22;
-/** The gap between islands, which is also the divider. */
-const GAP = 6;
 /** The size of a new floating tool window (as „View Mode ▸ Float“). */
 const FLOAT_SIZE = { w: 340, h: 440 };
 
@@ -48,7 +46,8 @@ function taken(layout: ToolLayout, slot: Slot, id: ToolId): boolean {
 
 /** The area tool window `id` takes when docked in `slot`, in the work area `center`. */
 export function slotRect(slot: Slot, center: Rect, layout: ToolLayout, id: ToolId): Rect {
-  const s = layout.sizes;
+  const beside = (top: Slot, bottom: Slot) => slot === top || slot === bottom || taken(layout, top, id) || taken(layout, bottom, id);
+  const s = fitted(layout.sizes, { width: center.w, height: center.h }, { left: beside("lt", "lb"), right: beside("rt", "rb") }).sizes;
   if (slot === "bl" || slot === "br") {
     const other: Slot = slot === "bl" ? "br" : "bl";
     const y = center.y + center.h - s.bottom;

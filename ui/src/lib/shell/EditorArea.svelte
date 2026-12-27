@@ -8,7 +8,8 @@
   import { onMount, tick } from "svelte";
   import { commands, events, type TabDropAnswer, type TabDropEvent, type ScreenPoint } from "../api/bindings";
   import { call } from "../api/core";
-  import { dragging, followPress, startDrag, type Point } from "../drag/drag.svelte";
+  import { dragging, startDrag, type Point } from "../drag/drag.svelte";
+  import Splitter from "../drag/Splitter.svelte";
   import { find } from "../actions/edit";
   import { actionKey } from "../actions/menus";
   import { reopenClosedTab } from "../actions/tab";
@@ -19,7 +20,7 @@
   import { badgeLetter } from "../kinds";
   import ViewTab from "../view/ViewTab.svelte";
   import FocusBar from "./FocusBar.svelte";
-  import type { EditorNode } from "./groups.svelte";
+  import { MIN_SHARE, type EditorNode } from "./groups.svelte";
   import { EDGE, FOREIGN_WIDTH, motion, TAB_GAP } from "./tabbar";
   import TabBar from "./TabBar.svelte";
   import { tabTarget, type GroupGeometry, type TabDrop } from "./tabdrop";
@@ -332,16 +333,11 @@
     }
   }
 
-  /** Dragging the divider of the split at `path`. */
-  function divide(event: PointerEvent, path: ("a" | "b")[], dir: "row" | "column", share: number) {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const handle = event.currentTarget as HTMLElement;
-    const parent = handle.parentElement;
-    if (!parent) return;
-    const total = dir === "row" ? parent.clientWidth : parent.clientHeight;
-    const start = dir === "row" ? event.clientX : event.clientY;
-    followPress(event, (e) => ws.editors.resize(path, share + ((dir === "row" ? e.clientX : e.clientY) - start) / Math.max(1, total)));
+  /** Takes hold of the divider `splitter` of the split at `path`: its way in px changes the share of the first part. */
+  function divide(splitter: HTMLElement, path: ("a" | "b")[], dir: "row" | "column", share: number): (px: number) => void {
+    const parent = splitter.parentElement as HTMLElement;
+    const total = Math.max(1, dir === "row" ? parent.clientWidth : parent.clientHeight);
+    return (px) => ws.editors.resize(path, share + px / total);
   }
 </script>
 
@@ -349,14 +345,16 @@
   {#if n.type === "split"}
     <div class="split {n.dir}">
       <div class="part" style:flex="{n.share} 1 0">{@render node(n.a, [...path, "a"])}</div>
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="div {n.dir}"
-        aria-hidden="true"
+      <Splitter
+        axis={n.dir === "row" ? "x" : "y"}
+        label={t("resize-area", { name: t("editors") })}
         title={t("drag-to-resize")}
-        onpointerdown={(e) => divide(e, path, n.dir, n.share)}
-        ondblclick={() => ws.editors.resize(path, 0.5)}
-      ></div>
+        value={n.share * 100}
+        min={MIN_SHARE * 100}
+        max={(1 - MIN_SHARE) * 100}
+        begin={(splitter) => divide(splitter, path, n.dir, n.share)}
+        reset={() => ws.editors.resize(path, 0.5)}
+      />
       <div class="part" style:flex="{1 - n.share} 1 0">{@render node(n.b, [...path, "b"])}</div>
     </div>
   {:else}
@@ -457,18 +455,6 @@
   }
   .part {
     flex-direction: column;
-  }
-  /* The 6 px gap between the islands is the divider; only the pointer changes on it. */
-  .div {
-    flex: none;
-  }
-  .div.row {
-    width: 6px;
-    cursor: col-resize;
-  }
-  .div.column {
-    height: 6px;
-    cursor: row-resize;
   }
   .island {
     position: relative;

@@ -441,6 +441,15 @@ export function estimate(item: Item): number {
   }
 }
 
+/** How deep the item stands in the tree of the view, from 1: a section holds its groups, or its rows if it has a single
+ *  group without a title; a group holds its rows, and these the annotations of their axiom. */
+export function levelOf(item: Item): number {
+  if (item.type === "head" || item.type === "section" || item.type === "gap") return 1;
+  if (item.type === "group") return 2;
+  const row = item.group.bare ? 2 : 3;
+  return item.type === "nested" || item.type === "addNested" ? row + item.depth : row;
+}
+
 /** Whether the arrow keys stop at the item. */
 export function focusable(item: Item): boolean {
   return item.type === "entry" || item.type === "nested" || item.type === "section" || item.type === "group";

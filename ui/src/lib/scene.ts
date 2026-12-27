@@ -8,7 +8,7 @@ import "./theme/tokens.css";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { type Component, mount, tick, unmount } from "svelte";
 import { expect } from "vitest";
-import { commands, type Locator, page } from "vitest/browser";
+import { commands, type Locator, page, userEvent } from "vitest/browser";
 import type { EntityNode, LanguageChoice, ProjectInfo, Theme } from "./api/bindings";
 import { machineView, mfgView, shownAt } from "./fixtures";
 import { inaccessible } from "./accessible";
@@ -96,7 +96,7 @@ export function target(): HTMLElement {
   return app;
 }
 
-/** Mounts `component` with `props`, runs `scene`, unmounts; the mocks are cleared after. */
+/** Mounts `component` with `props`, runs `scene`, unmounts; the mocks are cleared and the pointer is moved to the corner after. */
 export async function mounted<P extends Record<string, any>>(component: Component<P>, props: P, scene: () => Promise<void>) {
   const app = target();
   const instance = mount(component, { target: app, props });
@@ -108,6 +108,8 @@ export async function mounted<P extends Record<string, any>>(component: Componen
     clearMocks();
     uiSettings.current = null;
     document.body.innerHTML = "";
+    // The page is shared: a pointer left behind would show what the next scene hides until it is hovered.
+    await userEvent.hover(document.documentElement, { position: { x: 0, y: 0 } });
   }
 }
 

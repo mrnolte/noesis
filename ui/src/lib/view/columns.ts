@@ -1,7 +1,5 @@
-// Column resizing: ViewTab owns the header grips and double-click reset; this module maps
-// pointer movement and stored widths to table/annotation geometry. Workspace keeps the widths per window.
-
-import { followPress } from "../drag/drag.svelte";
+// Column resizing: the header rows have a splitter at the right of each column; this module maps its way and the stored
+// widths to table/annotation geometry. Workspace keeps the widths per window.
 
 /** The key of the property column of annotations in `Workspace.columns`. */
 export const PROPERTY_COLUMN = "annotations:property";
@@ -10,17 +8,10 @@ export const TYPE_COLUMN = "annotations:type";
 /** How much narrower the property column of a nested annotation is per level: its indent. */
 const NEST_STEP = 24;
 
-/** Drags a column border: the column was `from` px wide when the press came; `set` gets its new width, at least
- *  `min`. */
-export function dragColumn(event: PointerEvent, from: number, min: number, set: (width: number) => void) {
-  if (event.button !== 0) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const grip = event.currentTarget as HTMLElement;
-  grip.classList.add("held");
-  const start = event.clientX;
-  const move = (e: PointerEvent) => set(Math.round(Math.max(min, from + e.clientX - start)));
-  followPress(event, move, () => grip.classList.remove("held"));
+/** Takes hold of `splitter` in the header cell of a column: `set` gets the new width of the column, at least `min`. */
+export function resizeColumn(splitter: HTMLElement, min: number, set: (width: number) => void): (px: number) => void {
+  const from = (splitter.parentElement as HTMLElement).offsetWidth;
+  return (px) => set(Math.round(Math.max(min, from + px)));
 }
 
 /** The CSS variables of the annotation columns for the cells of a view: the property column at each nesting level

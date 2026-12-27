@@ -32,9 +32,11 @@
     if (title && project) void getCurrentWebviewWindow().setTitle(`${title} – ${project}`).catch(() => {});
   });
 
-  ws.redirect = (destination) => void call(commands.openFromTool(destination)).catch((err) => ws.report(err));
+  /** The project of this window: its project window may show another one when a click arrives there. */
+  const root = () => ws.project?.root ?? "";
+  ws.redirect = (destination) => void call(commands.openFromTool(root(), destination)).catch((err) => ws.report(err));
   ws.redirectSelect = ({ target, title, kind }) =>
-    void call(commands.selectFromTool(toolTargetOf(target, title, kind))).catch((err) => ws.report(err));
+    void call(commands.selectFromTool(root(), toolTargetOf(target, title, kind))).catch((err) => ws.report(err));
 
   onMount(() => {
     const window = getCurrentWebviewWindow();

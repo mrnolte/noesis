@@ -386,10 +386,10 @@ describe("column widths", () => {
     await mountMfg();
     const head = document.querySelector<HTMLElement>('.tr.th[data-table="prefixes"]');
     const cell = [...(head?.querySelectorAll<HTMLElement>(".td") ?? [])].find((c) => c.textContent?.startsWith("Namespace"));
-    const grip = cell?.querySelector<HTMLElement>(".cgrip");
+    const grip = cell?.querySelector<HTMLElement>('[role="separator"]');
     expect(grip).not.toBeNull();
     // Columns without a title (status, actions) have no grip.
-    expect(head?.querySelectorAll(".cgrip").length).toBe(3);
+    expect(head?.querySelectorAll('[role="separator"]').length).toBe(3);
     Object.defineProperty(cell, "offsetWidth", { value: 300 });
     drag(grip as HTMLElement, 60);
     expect(ws?.columns["prefixes:2"]).toBe(360);
@@ -410,7 +410,7 @@ describe("column widths", () => {
 
   it("column_reset", async () => {
     await mountMfg();
-    const grip = document.querySelector<HTMLElement>('.tr.th[data-table="imports.direct"] .cgrip');
+    const grip = document.querySelector<HTMLElement>('.tr.th[data-table="imports.direct"] [role="separator"]');
     drag(grip as HTMLElement, 40);
     expect(Object.keys(ws?.columns ?? {})).toEqual(["imports.direct:1"]);
     grip?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));

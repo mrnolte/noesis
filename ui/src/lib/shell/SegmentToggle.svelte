@@ -62,8 +62,10 @@
   .slide.still {
     transition: none;
   }
+  /* As wide as a target of the pointer has to be, as they touch. */
   .seg .ib {
     position: relative;
+    width: 24px;
     transition: color 0.18s ease;
   }
   .seg .ib.on {

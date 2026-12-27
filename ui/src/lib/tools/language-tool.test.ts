@@ -197,7 +197,7 @@ describe("keys of the language tree", () => {
   it("left_in_an_entry_selects_its_group", async () => {
     mountTool({ doc: 3 });
     await until(() => qa(".grp").length === 1);
-    const list = q(".tree")!;
+    const list = q('[role="tree"]')!;
     const press = (key: string) => list.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     press("Home");
     await tick();
@@ -217,7 +217,7 @@ describe("keys between the filter and the list of the language window", () => {
   it("arrow_down_and_escape_in_the_filter_go_to_the_list", async () => {
     mountTool({ tab: "EL" });
     await until(() => document.querySelector('[data-tool="language"] .tree') !== null);
-    const list = document.querySelector<HTMLElement>('[data-tool="language"] .tree');
+    const list = document.querySelector<HTMLElement>('[data-tool="language"] [role="tree"]');
     if (!list) throw new Error("no list");
     pressAt(list, { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
     await until(() => document.activeElement?.tagName === "INPUT");
@@ -238,18 +238,18 @@ describe("pages of the language window as the model changes", () => {
     return { promise, resolve };
   }
 
-  const item = (text: string, line = 5) => ({
+  const item = (text: string, line = 5, key = 7) => ({
     message: foreign(text),
     row: null,
-    location: { ...LOCATION, line },
+    location: { ...LOCATION, line, axiom: { doc: 3, key } },
     category: foreign("Axiom Kind"),
   });
 
   /** The EL tab of a document with one violation; `core` says what the core answers now. */
-  function mountLanguage(core: { revision: number; pending?: boolean; page: () => unknown }) {
+  function mountLanguage(core: { revision: number; pending?: boolean; count?: number; page: () => unknown }) {
     mockIPC((cmd, args) => {
       const a = args as Record<string, unknown>;
-      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, pending: core.pending ?? false, groups: [{ key: { type: "Profile", profile: "EL" }, title: foreign("OWL 2 EL"), detail: foreign("Not Met"), met: false, count: 1, total: 1 }] };
+      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, pending: core.pending ?? false, groups: [{ key: { type: "Profile", profile: "EL" }, title: foreign("OWL 2 EL"), detail: foreign("Not Met"), met: false, count: core.count ?? 1, total: core.count ?? 1 }] };
       if (cmd === "language_page") return core.page();
       return null;
     }, { shouldMockEvents: true });
@@ -279,6 +279,23 @@ describe("pages of the language window as the model changes", () => {
     await until(() => shown().includes("new axiom"));
   });
 
+
+  it("the_selection_stays_on_its_entry_as_others_come_and_go", async () => {
+    const core = { revision: 4, count: 3, page: (): unknown => ({ revision: 4, pending: false, total: 3, items: [item("first", 5, 1), item("second", 6, 2), item("third", 7, 3)] }) };
+    const ws = mountLanguage(core);
+    await until(() => shown().length === 3);
+    qa(".it")[1].click();
+    await tick();
+    const chosen = () => q('.it[aria-selected="true"] > .msg')?.textContent;
+    expect(chosen()).toBe("second");
+    // The entry before it goes, and the lines below move up.
+    core.revision = 5;
+    core.count = 2;
+    core.page = () => ({ revision: 5, pending: false, total: 2, items: [item("second", 5, 2), item("third", 6, 3)] });
+    ws.revision++;
+    await until(() => shown().length === 2 && shown()[0] === "second");
+    expect(chosen()).toBe("second");
+  });
 
   it("completion_refreshes_a_pending_page_at_the_same_revision", async () => {
     const core = {
@@ -409,7 +426,7 @@ describe("pages of the language window as the model changes", () => {
     q(".it")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await tick();
     expect(ws.tabs.length).toBe(0);
-    later.resolve({ revision: 5, pending: false, total: 1, items: [item("elsewhere", 9)] });
+    later.resolve({ revision: 5, pending: false, total: 1, items: [item("elsewhere", 9, 8)] });
     await until(() => noticeText(ws) === "Item No Longer Exists");
     expect(ws.tabs.length).toBe(0);
   });

@@ -121,10 +121,13 @@ export const commands = {
 	/**  What the active tab of the project window shows; later changes come as [`ActiveTargetEvent`]. */
 	active: ToolTarget | null,
 } | null>("tool_startup"),
-	/**  A click in this tool window: its project window opens `target` and comes to the front. */
-	openFromTool: (target: ToolOpenEvent) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_tool", { target })),
-	/**  A selection in this tool window: its project window's preview tab shows `target`; the focus stays here. */
-	selectFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("select_from_tool", { target })),
+	/**  A click in this tool window, which shows `project`: its project window opens `target` and comes to the front. */
+	openFromTool: (project: string, target: ToolOpen) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_tool", { project, target })),
+	/**
+	 *  A selection in this tool window, which shows `project`: its project window's preview tab shows `target`; the focus
+	 *  stays here.
+	 */
+	selectFromTool: (project: string, target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("select_from_tool", { project, target })),
 	/**  The ⋮ menu of this tool window: the change goes to the layout of its project window. */
 	changeTool: (change: ToolChange) => typedError<null, ErrorDto>(__TAURI_INVOKE("change_tool", { change })),
 	/**
@@ -4348,7 +4351,7 @@ export type ToolChangeEvent = {
 };
 
 /**  What a detached tool asks the project window to show. */
-export type ToolOpenEvent = 
+export type ToolOpen = 
 /**  Open a tab. */
 { type: "Tab"; 
 /**  The item or file. */
@@ -4359,6 +4362,17 @@ line: number | null } |
 { type: "Problem"; 
 /**  The place and its popup. */
 reveal: Reveal };
+
+/**  To a project window: open `target`, chosen in one of its tool windows. */
+export type ToolOpenEvent = {
+	/**
+	 *  The root of the project the tool window showed: the numbers of the ontologies in `target` are its own. The
+	 *  project window may show another one by now.
+	 */
+	project: string,
+	/**  What to open. */
+	target: ToolOpen,
+};
 
 /**  Where a tool window is and how it shows. */
 export type ToolPart = {
@@ -4371,7 +4385,12 @@ export type ToolPart = {
 };
 
 /**  To a project window: `target` was selected in one of its tool windows; its preview tab shows it. */
-export type ToolSelectEvent = ToolTarget;
+export type ToolSelectEvent = {
+	/**  The root of the project the tool window showed, as in [`ToolOpenEvent`]. */
+	project: string,
+	/**  What was selected. */
+	target: ToolTarget,
+};
 
 /**  How a tool window in its own window starts: which one, of which project window. */
 export type ToolStartup = {

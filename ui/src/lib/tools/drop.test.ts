@@ -17,6 +17,15 @@ function at(x: number, y: number): Point {
 }
 
 describe("dropping tool windows", () => {
+  it("the_preview_is_no_larger_than_the_area_will_be", () => {
+    const layout = new ToolLayout();
+    layout.resize("left", 5000);
+    layout.resize("bottom", 5000);
+    const { w, h } = slotRect("lt", GEO.center, layout, "entities");
+    expect(w).toBeLessThan(GEO.center.w - 100);
+    expect(h).toBeGreaterThan(50);
+  });
+
   it("tool_slot_targets_and_preview_rect", () => {
     const layout = new ToolLayout();
     // Default: Entities left top, Project left bottom. Dragging Project to the right edge, upper half.

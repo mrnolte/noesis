@@ -354,6 +354,7 @@ export interface Messages {
   "drop-tool-window": never;
   "drop-unreadable": never;
   "edit-in-character": "offset";
+  "editors": never;
   "edits-not-composed": never;
   "edits-out-of-order": "range";
   "edits-outside": "range";
@@ -1128,9 +1129,9 @@ export interface Messages {
   "problem-deprecated-replaced": "entity" | "replacement";
   "problem-duplicate-annotation": "count" | "entity";
   "problem-duplicate-namespace": "other" | "prefix";
-  "problem-duplicate-ontology-iri": "iris";
+  "problem-duplicate-ontology-iri": "file" | "iris";
   "problem-duplicate-statement": "line";
-  "problem-duplicate-version-iri": "iris";
+  "problem-duplicate-version-iri": "file" | "iris";
   "problem-equivalent-missing": "entities";
   "problem-import-cycle": "import";
   "problem-import-unresolved": "import";
@@ -1150,7 +1151,7 @@ export interface Messages {
   "problem-missing-domain-and-range": "entity" | "kind";
   "problem-missing-inverse": "entity" | "kind";
   "problem-missing-label": "entity" | "kind";
-  "problem-missing-ontology-iri": never;
+  "problem-missing-ontology-iri": "file";
   "problem-missing-range": "entity" | "kind";
   "problem-misused-annotation": "entity";
   "problem-namespace-hijacking": "entities" | "ontology";
@@ -1264,6 +1265,8 @@ export interface Messages {
   "rename-project-name": never;
   "rename-saved": "file";
   "reorder-format": "format";
+  "resize-area": "name";
+  "resize-split": "name";
   "resolved-catalog": never;
   "resolved-failed": never;
   "resolved-later": never;
@@ -1821,6 +1824,7 @@ export interface Messages {
   "tool-notifications": never;
   "tool-options": "name";
   "tool-project": never;
+  "tools-bottom": never;
   "tools-left": never;
   "tools-right": never;
   "touch-component": "axiom";

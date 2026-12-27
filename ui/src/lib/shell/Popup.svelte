@@ -43,7 +43,7 @@
   let at: { button: HTMLElement; left: number; top: number; keyboard: boolean } | null = $state(null);
   let anchor: HTMLSpanElement | undefined = $state();
   let panel: HTMLDivElement | undefined = $state();
-  let level: HTMLDivElement | undefined = $state();
+  let menu: MenuList | undefined = $state();
 
   interface Trigger {
     "aria-haspopup": "menu" | "dialog";
@@ -69,8 +69,10 @@
     anchor?.querySelector<HTMLButtonElement>("button")?.focus();
   }
 
+  /** What the arrows move through: the entries of the menu, or the buttons of `content`. */
   function buttons(): HTMLButtonElement[] {
-    return [...((panel ?? level)?.querySelectorAll<HTMLButtonElement>("button:not(:disabled):not([aria-disabled='true'])") ?? [])];
+    if (menu) return menu.items();
+    return [...(panel?.querySelectorAll<HTMLButtonElement>("button:not(:disabled):not([aria-disabled='true'])") ?? [])];
   }
 
   function onpanelkey(event: KeyboardEvent) {
@@ -119,8 +121,8 @@
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="back" onmousedown={close}></div>
-    <div class="level" bind:this={level} style:--menu-width={width ? `${width}px` : null}>
-      <MenuList {entries} left={at.left} top={at.top} {label} focusFirst={at.keyboard} onclose={close} />
+    <div class="level" style:--menu-width={width ? `${width}px` : null}>
+      <MenuList bind:this={menu} {entries} left={at.left} top={at.top} {label} focusFirst={at.keyboard} onclose={close} />
     </div>
   {/if}
 {/if}

@@ -104,10 +104,40 @@ export const MIN_SIDE = 160;
 const MIN_BOTTOM = 100;
 const MIN_SPLIT = 0.15;
 
+/** Whether `which` is a share of an area, not a size in px. */
+export const isShare = (which: keyof Sizes) => which.endsWith("Split");
+
 /** The sizes a divider sets `which` to: px for an area, a share for a split. */
-function limits(which: keyof Sizes): { min: number; max: number } {
-  if (which.endsWith("Split")) return { min: MIN_SPLIT, max: 1 - MIN_SPLIT };
+export function limits(which: keyof Sizes): { min: number; max: number } {
+  if (isShare(which)) return { min: MIN_SPLIT, max: 1 - MIN_SPLIT };
   return { min: which === "bottom" ? MIN_BOTTOM : MIN_SIDE, max: Number.POSITIVE_INFINITY };
+}
+
+/** The gap between the areas, which is also the divider. */
+export const GAP = 6;
+/** What the areas leave to the editor in the middle. */
+const MIN_EDITOR = { width: 200, height: 120 };
+
+/** The areas at the left and right and at the bottom, in px. */
+export type Area = "left" | "right" | "bottom";
+
+/** How large the areas show in a work area of the size `room`, and how large each can get there: the editor keeps its
+ *  room, whatever was set in a larger window. `beside` says which sides show tool windows. */
+export function fitted(
+  sizes: Sizes,
+  room: { width: number; height: number } | null,
+  beside: { left: boolean; right: boolean },
+): { sizes: Sizes; max: Record<Area, number> } {
+  if (!room) return { sizes, max: { left: Number.POSITIVE_INFINITY, right: Number.POSITIVE_INFINITY, bottom: Number.POSITIVE_INFINITY } };
+  const wide = (other: number) => Math.max(MIN_SIDE, room.width - MIN_EDITOR.width - GAP - (other > 0 ? other + GAP : 0));
+  const left = Math.min(sizes.left, wide(beside.right ? MIN_SIDE : 0));
+  const right = Math.min(sizes.right, wide(beside.left ? left : 0));
+  const max = {
+    left: wide(beside.right ? right : 0),
+    right: wide(beside.left ? left : 0),
+    bottom: Math.max(MIN_BOTTOM, room.height - MIN_EDITOR.height - GAP),
+  };
+  return { sizes: { ...sizes, left, right, bottom: Math.min(sizes.bottom, max.bottom) }, max };
 }
 
 /** Whether `box` has a place and a size: a floating tool window shows there. */
@@ -303,9 +333,10 @@ export class ToolLayout {
     this.floats = { ...this.floats, [id]: box };
   }
 
-  /** Sets a size by dragging a divider, kept above the minimum. */
-  resize(which: keyof Sizes, value: number) {
-    const { min, max } = limits(which);
+  /** Sets a size by a divider, within its limits and at most `room`, what there is for it (`fitted`). */
+  resize(which: keyof Sizes, value: number, room = Number.POSITIVE_INFINITY) {
+    const { min, max: most } = limits(which);
+    const max = Math.min(most, room);
     this.sizes = { ...this.sizes, [which]: Math.min(max, Math.max(min, value)) };
   }
 

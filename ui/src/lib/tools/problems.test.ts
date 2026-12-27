@@ -123,7 +123,7 @@ describe("problems tool", () => {
     await mountTool(false);
     await until(() => document.querySelector(".tree .viewport") !== null);
     // The tree is positioned to fill the body of the tool window, not left at its content's height.
-    expect(document.querySelector(".tree")).not.toBeNull();
+    expect(document.querySelector('[role="tree"]')).not.toBeNull();
   });
 
   it("same_groups_do_not_redraw_rows", async () => {
@@ -209,7 +209,7 @@ describe("problems tool", () => {
   it("ctrl_f_searches_the_problems", async () => {
     await mountTool(false);
     // Ctrl+F in the window opens the search line; what is typed goes to the core once typing pauses.
-    pressAt(document.querySelector(".tree"), { key: "f", ctrlKey: true, bubbles: true });
+    pressAt(document.querySelector('[role="tree"]'), { key: "f", ctrlKey: true, bubbles: true });
     await until(() => document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]') !== null);
     const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]');
     if (!input) throw new Error("no search line");
@@ -225,7 +225,7 @@ describe("problems tool", () => {
     ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
     ws.problemsUi.foreground = true;
     await until(() => document.querySelectorAll(".pr > .msg").length === 2);
-    pressAt(document.querySelector(".tree"), { key: "f", ctrlKey: true, bubbles: true });
+    pressAt(document.querySelector('[role="tree"]'), { key: "f", ctrlKey: true, bubbles: true });
     await until(() => document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]') !== null);
     const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]');
     if (!input) throw new Error("no search line");
@@ -245,7 +245,7 @@ describe("keys of the tree", () => {
   it("the_keys_go_through_groups_and_problems_as_in_every_tree", async () => {
     await mountTool(false);
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
     press(list, "Home");
     await tick();
     expect(chosen()).toContain("a.ttl");
@@ -268,7 +268,7 @@ describe("keys of the tree", () => {
   it("shift_f10_opens_the_menu_of_the_selected_problem", async () => {
     await mountTool(false);
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
     press(list, "Home");
     press(list, "ArrowDown");
     await tick();
@@ -287,7 +287,7 @@ describe("keys of the tree", () => {
   it("alt_enter_without_a_selected_problem_leaves_the_key", async () => {
     await mountTool(false);
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
     list.focus();
     expect(quickFixes.enabled?.(null)).toEqual(msg("problems-none-selected"));
     expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(false);
@@ -298,7 +298,7 @@ describe("keys of the tree", () => {
   it("alt_enter_shows_the_menu_of_the_selected_problem_with_its_fixes", async () => {
     await mountTool(false);
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
     await selectProblem(list, 1);
     expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(true);
     await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
@@ -313,7 +313,7 @@ describe("keys of the tree", () => {
       return d;
     });
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
     await selectProblem(list, 1);
     pressAt(list, { key: "Enter", altKey: true, shiftKey: true });
     await until(() => document.querySelector(".menu-pop") !== null || calls.includes("preview_quick_fix"));
@@ -324,7 +324,7 @@ describe("keys of the tree", () => {
   it("alt_enter_on_a_problem_without_fixes_says_so_in_its_menu", async () => {
     await mountTool(false);
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
     await selectProblem(list, 2);
     expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(true);
     await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
@@ -336,7 +336,7 @@ describe("keys of the tree", () => {
   it("alt_shift_enter_on_a_problem_without_fixes_says_so", async () => {
     await mountTool(false);
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
     await selectProblem(list, 2);
     expect(pressAt(list, { key: "Enter", altKey: true, shiftKey: true }).defaultPrevented).toBe(true);
     await until(() => noticeText(ws) === "No Quick Fixes");
@@ -346,7 +346,7 @@ describe("keys of the tree", () => {
 describe("keys between the filter and the list", () => {
   it("arrow_down_and_escape_in_the_filter_go_to_the_problems", async () => {
     await mountTool(false);
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree');
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]');
     if (!list) throw new Error("no list");
     pressAt(list, { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
     await until(() => document.activeElement?.tagName === "INPUT");
@@ -423,7 +423,7 @@ describe("pages of the problems as the content changes", () => {
     await tick();
     expect(core.summaries).toBe(before);
     expect(shown()).toEqual(["a problem"]);
-    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] .tree'), { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
+    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]'), { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
     await until(() => document.querySelector('[data-tool="problems"] input') !== null);
     const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
     if (!input) throw new Error("no field");
@@ -442,7 +442,7 @@ describe("pages of the problems as the content changes", () => {
       page: (text) => (text === "new" ? later.promise : { revision: 4, total: 1, items: [problem("d1", "old problem")] }),
     });
     await until(() => shown().includes("old problem"));
-    const tool = document.querySelector<HTMLElement>('[data-tool="problems"] .tree');
+    const tool = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]');
     pressAt(tool, { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
     await until(() => document.querySelector('[data-tool="problems"] input') !== null);
     const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
@@ -481,7 +481,7 @@ describe("pages of the problems as the content changes", () => {
     };
     mountPages(core);
     await until(() => shown().length > 0);
-    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] .tree'), { key: "End" });
+    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]'), { key: "End" });
     await until(() => shown().includes("p199") && shown().includes("p200"));
     all = all.slice(1);
     core.revision = 5;
@@ -504,7 +504,7 @@ describe("pages of the problems as the content changes", () => {
     const page = (offset: number) => ({ revision: 4, total: 205, items: all.slice(offset, offset + 200) });
     mountPages({ revision: 4, text: null, total: 205, page: (_, offset) => (offset === 0 ? page(0) : later.promise.then(() => page(offset))) });
     await until(() => shown().length > 0);
-    const tree = document.querySelector<HTMLElement>('[data-tool="problems"] .tree');
+    const tree = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]');
     pressAt(tree, { key: "End" });
     await until(() => shown().includes("p199"));
     later.resolve();
@@ -541,6 +541,32 @@ describe("pages of the problems as the content changes", () => {
     expect(ws!.tab(ws!.active)?.target).toEqual({ type: "ontology", doc: 3 });
   });
 
+  it("a_fix_asked_for_before_a_new_page_came_shows_at_its_row", async () => {
+    const page = deferred<unknown>();
+    const waiting = deferred<Diagnostic[]>();
+    const all = Array.from({ length: 40 }, (_, i) => problem(`d${i}`, `p${i}`));
+    const two = { ...all[39], fixes: [...all[39].fixes, { ...all[39].fixes[0], title: foreign("Another Fix"), key: "another" }] };
+    let looking = false;
+    const core = { revision: 4, text: null, total: 40, page: (): unknown => ({ revision: 4, total: 40, items: all }), byId: () => ((looking = true), waiting.promise) };
+    mountPages(core);
+    await until(() => shown().length > 0);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
+    pressAt(list, { key: "End" });
+    await until(() => shown().includes("p39"));
+    core.revision = 5;
+    core.page = () => page.promise;
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await new Promise((r) => setTimeout(r, 300));
+    pressAt(list, { key: "Enter", altKey: true, shiftKey: true });
+    await until(() => looking);
+    page.resolve({ revision: 5, total: 40, items: all.map((d) => ({ ...d })) });
+    await new Promise((r) => setTimeout(r, 50));
+    list.scrollTop = 0;
+    waiting.resolve([two]);
+    await until(() => document.querySelector(".menu-pop") !== null);
+    expect(list.scrollTop).toBeGreaterThan(0);
+  });
+
   it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {
     const later = deferred<unknown>();
     // Before the new check the problem had no fix; now it has one.
@@ -556,7 +582,7 @@ describe("pages of the problems as the content changes", () => {
     core.page = () => later.promise;
     await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
     await new Promise((r) => setTimeout(r, 300));
-    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
     pressAt(list, { key: "Home" });
     pressAt(list, { key: "ArrowDown" });
     await tick();

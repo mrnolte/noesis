@@ -12,11 +12,12 @@
   import { TREE_KEY_ACTIONS, type TreeContext } from "../actions/tree";
   import { onMount, untrack, type Snippet } from "svelte";
   import { icons } from "../icons";
+  import { holdFocus } from "../list/focus";
+  import { placesOf, rowId, treeItem } from "../list/treeitem";
   import { overlayScroll } from "../scroll/overlay";
   import { motion } from "../shell/tabbar";
   import { TREE_ROW } from "../view/skeleton";
   import Skeleton from "../view/Skeleton.svelte";
-  import { holdFocus } from "./focus";
   import type { TreeModel, TreeRow } from "./tree.svelte";
   import { treeKey } from "./treekeys";
   import { t } from "../i18n/i18n.svelte";
@@ -74,7 +75,17 @@
   const rows = $derived(model.rows);
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN));
   const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + (height || 600)) / ROW) + OVERSCAN));
-  const visible = $derived(rows.slice(start, end).map((row, i) => ({ row, index: start + i })));
+  const places = $derived(placesOf(rows));
+  const uid = $props.id();
+  /** The place of the row the keys are at, -1 for none. */
+  const chosen = $derived(model.selected === null ? -1 : rows.findIndex((r) => r.key === model.selected));
+  // In the order of the tree. The chosen row stays, however far it is scrolled away: the tree names it to screen readers.
+  const visible = $derived.by(() => {
+    const shown = rows.slice(start, end).map((row, i) => ({ row, index: start + i }));
+    if (chosen < 0 || (chosen >= start && chosen < end)) return shown;
+    const kept = { row: rows[chosen], index: chosen };
+    return chosen < start ? [kept, ...shown] : [...shown, kept];
+  });
 
   // Measure the viewport initially and whenever it resizes; without ResizeObserver keep the initial measurement.
   onMount(() => {
@@ -96,7 +107,7 @@
 
   // Skeletons in view: their pages load.
   $effect(() => {
-    if (visible.some((v) => v.row.node === null)) void model.fill(start, end);
+    if (rows.slice(start, end).some((row) => row.node === null)) void model.fill(start, end);
   });
 
   function select(index: number) {
@@ -137,6 +148,7 @@
       else if (intent.type === "collapse") model.collapse(target.key);
       else if (intent.type === "activate" && target.node) onactivate(target);
       else if (intent.type === "menu") {
+        scrollIntoView(intent.index);
         const element = viewport?.querySelector<HTMLElement>(".trow.sel") ?? null;
         if (target.node && element) onmenu?.(target, null, element);
       }
@@ -168,6 +180,8 @@
   use:holdFocus
   role="tree"
   aria-label={label}
+  aria-multiselectable="true"
+  aria-activedescendant={chosen < 0 ? undefined : rowId(uid, rows[chosen].key)}
   data-tree={label}
   tabindex="0"
   bind:this={viewport}
@@ -185,11 +199,12 @@
         class:multi={model.selection.many && model.selection.has(row.key)}
         class:cur={row.node !== null && current(row.node)}
         class:drop={row.node !== null && target(row.node)}
-        data-key={row.key}
-        role="treeitem"
-        aria-level={row.depth + 1}
-        aria-expanded={row.expandable ? row.open : undefined}
-        aria-selected={model.selection.has(row.key) || row.key === model.selected}
+        {...treeItem(uid, row.key, {
+          level: row.depth + 1,
+          place: places.get(row.key),
+          selected: model.selection.has(row.key) || row.key === model.selected,
+          open: row.expandable ? row.open : undefined,
+        })}
         oncontextmenu={(e) => contextmenu(row, e)}
         style:top="{index * ROW}px"
         style:padding-left="{4 + row.depth * 14}px"

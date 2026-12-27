@@ -310,6 +310,7 @@
     align-items: center;
     gap: 6px;
     width: 100%;
+    min-height: 24px;
     padding: 2px 6px;
     border: 0;
     border-radius: var(--radius-control);

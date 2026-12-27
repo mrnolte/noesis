@@ -4,8 +4,14 @@ use analysis::{Finding, FindingKind, ids};
 
 use super::{Telling, entities, main_doc, reason};
 use crate::diagnostic::InputKind;
-use crate::diagnostic::fixes::{Action, Fix, Then};
-use crate::message::{Message, msg};
+use crate::diagnostic::fixes::{Action, Fix, FixContext, Then};
+use crate::message::{Arg, Message, msg};
+
+/// The file `finding` is about. These problems stand together in the list, not under their files.
+fn its_file(finding: &Finding, cx: &FixContext<'_>) -> Option<Arg> {
+    let document = cx.snapshot.document(main_doc(finding)?)?;
+    Some(Arg::file(document.path().to_owned()))
+}
 
 /// The fixes of two project files with one IRI: another one for this file, or a look at the other.
 fn shared_iri(
@@ -41,13 +47,14 @@ fn shared_iri(
 pub(super) const TELLINGS: &[Telling] = &[
     Telling {
         rule: ids::PROJECT_DUPLICATE_ONTOLOGY_IRI,
-        words: |finding, _| {
+        words: |finding, cx| {
             let FindingKind::Entities { iris, .. } = &finding.kind else {
                 return None;
             };
             Some((
                 msg!(
                     "problem-duplicate-ontology-iri",
+                    file = same(its_file(finding, cx)?),
                     iris = list(entities(iris))
                 ),
                 Some(msg!("detail-duplicate-iri")),
@@ -65,12 +72,16 @@ pub(super) const TELLINGS: &[Telling] = &[
     },
     Telling {
         rule: ids::PROJECT_DUPLICATE_VERSION_IRI,
-        words: |finding, _| {
+        words: |finding, cx| {
             let FindingKind::Entities { iris, .. } = &finding.kind else {
                 return None;
             };
             Some((
-                msg!("problem-duplicate-version-iri", iris = list(entities(iris))),
+                msg!(
+                    "problem-duplicate-version-iri",
+                    file = same(its_file(finding, cx)?),
+                    iris = list(entities(iris))
+                ),
                 Some(msg!("detail-duplicate-iri")),
             ))
         },
@@ -86,7 +97,15 @@ pub(super) const TELLINGS: &[Telling] = &[
     },
     Telling {
         rule: ids::PROJECT_MISSING_ONTOLOGY_IRI,
-        words: |finding, _| Some((msg!("problem-missing-ontology-iri"), reason(finding))),
+        words: |finding, cx| {
+            Some((
+                msg!(
+                    "problem-missing-ontology-iri",
+                    file = same(its_file(finding, cx)?)
+                ),
+                reason(finding),
+            ))
+        },
         fixes: |finding, cx, out| {
             let Some(doc) = main_doc(finding) else {
                 return;

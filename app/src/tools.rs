@@ -106,9 +106,9 @@ pub struct Reveal {
 }
 
 /// What a detached tool asks the project window to show.
-#[derive(Clone, Debug, Serialize, Deserialize, Type, Event)]
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(tag = "type")]
-pub enum ToolOpenEvent {
+pub enum ToolOpen {
     /// Open a tab.
     Tab {
         /// The item or file.
@@ -123,10 +123,24 @@ pub enum ToolOpenEvent {
     },
 }
 
+/// To a project window: open `target`, chosen in one of its tool windows.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct ToolOpenEvent {
+    /// The root of the project the tool window showed: the numbers of the ontologies in `target` are its own. The
+    /// project window may show another one by now.
+    pub project: String,
+    /// What to open.
+    pub target: ToolOpen,
+}
+
 /// To a project window: `target` was selected in one of its tool windows; its preview tab shows it.
 #[derive(Clone, Debug, Serialize, Type, Event)]
-#[serde(transparent)]
-pub struct ToolSelectEvent(pub ToolTarget);
+pub struct ToolSelectEvent {
+    /// The root of the project the tool window showed, as in [`ToolOpenEvent`].
+    pub project: String,
+    /// What was selected.
+    pub target: ToolTarget,
+}
 
 /// To a project window: change the layout of tool window `id` (from its own window).
 #[derive(Clone, Debug, Serialize, Type, Event)]
@@ -258,38 +272,41 @@ pub fn tool_startup(window: WebviewWindow, windows: State<'_, Windows>) -> Optio
     })
 }
 
-/// A click in this tool window: its project window opens `target` and comes to the front.
+/// A click in this tool window, which shows `project`: its project window opens `target` and comes to the front.
 #[tauri::command]
 #[specta::specta]
 pub fn open_from_tool(
     app: AppHandle,
     window: WebviewWindow,
     windows: State<'_, Windows>,
-    target: ToolOpenEvent,
+    project: String,
+    target: ToolOpen,
 ) -> Result<(), ErrorDto> {
     let tool = windows
         .tool(window.label())
         .ok_or_else(|| internal(format!("{} is no tool window", window.label())))?;
-    target
+    ToolOpenEvent { project, target }
         .emit_to(&app, tool.owner.as_str())
         .map_err(|err| internal(err.to_string()))?;
     focus(&app, &tool.owner);
     Ok(())
 }
 
-/// A selection in this tool window: its project window's preview tab shows `target`; the focus stays here.
+/// A selection in this tool window, which shows `project`: its project window's preview tab shows `target`; the focus
+/// stays here.
 #[tauri::command]
 #[specta::specta]
 pub fn select_from_tool(
     app: AppHandle,
     window: WebviewWindow,
     windows: State<'_, Windows>,
+    project: String,
     target: ToolTarget,
 ) -> Result<(), ErrorDto> {
     let tool = windows
         .tool(window.label())
         .ok_or_else(|| internal(format!("{} is no tool window", window.label())))?;
-    ToolSelectEvent(target)
+    ToolSelectEvent { project, target }
         .emit_to(&app, tool.owner.as_str())
         .map_err(|err| internal(err.to_string()))
 }

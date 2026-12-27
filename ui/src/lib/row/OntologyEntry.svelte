@@ -289,10 +289,12 @@
   </div>
 {:else if entry?.type === "metrics"}
   <div class="mets">
-    <div class="kv" role="table" aria-label={t("section-metrics")}>
-      {#each entry.metrics as metric (metric.name.id)}
-        <span class="k">{worded(metric.name)}</span><span class="v">{metric.value}</span>
-      {/each}
+    <div class="kv">
+      <div class="cts" role="table" aria-label={t("section-metrics")}>
+        {#each entry.metrics as metric (metric.name.id)}
+          <div class="cts" role="row"><span class="k" role="rowheader">{worded(metric.name)}</span><span class="v" role="cell">{metric.value}</span></div>
+        {/each}
+      </div>
       <LanguageFigures />
     </div>
   </div>
@@ -586,6 +588,10 @@
   }
   .mets {
     padding: 2px var(--scroll-guard) 6px var(--row-indent, 0);
+  }
+  /* Tables and rows for screen readers; the grid around them places the cells. */
+  .cts {
+    display: contents;
   }
   .kv {
     width: 380px;
