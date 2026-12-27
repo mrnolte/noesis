@@ -37,7 +37,7 @@ impl Document {
     ) -> Document {
         let (store, duplicates) = ComponentStore::from_components(parsed.components);
         if !duplicates.is_empty() {
-            // The loader returns a set; a duplicate would be dropped anyway.
+            // The loader gives each component once; a duplicate would be dropped anyway.
             tracing::warn!(doc = %id, path = %path, count = duplicates.len(), "duplicate components while loading");
         }
         Document {

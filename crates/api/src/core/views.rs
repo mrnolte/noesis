@@ -652,13 +652,7 @@ impl Core {
                 continue;
             };
             let store = document.store();
-            // Not in key order: the readers of the RDF formats give the components in another order each time.
-            let mut found: Vec<_> = store
-                .by_iri(&entity)
-                .filter_map(|key| store.get(key))
-                .collect();
-            found.sort();
-            for comp in found {
+            for comp in store.by_iri(&entity).filter_map(|key| store.get(key)) {
                 let slot = model::frame::place(comp, &entity, document.prefixes()).slot;
                 if slot == model::frame::Slot::Declaration
                     && let Some((kind, _)) = model::store::declared(&comp.component)
