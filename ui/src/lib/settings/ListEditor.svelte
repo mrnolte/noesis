@@ -58,18 +58,20 @@
   const id = $props.id();
   const entriesOf = (rows: Row[]) => rows.map((of) => clean(of.entry)).filter((entry) => entry !== null);
 
+  /** The rows shown last, and a key none has had. */
+  let before: Row[] = [];
+  let unused = 0;
   /** The rows as they were changed last. They count while they still say what the list holds. */
   let touched = $state.raw<Row[]>([]);
   const rows = $derived.by(() => {
-    if (JSON.stringify(entriesOf(touched)) === JSON.stringify(value)) return touched;
+    if (JSON.stringify(entriesOf(touched)) === JSON.stringify(value)) return (before = touched);
     // Changed elsewhere, each entry that is still there keeps its row, so that no button turns to another entry while it
     // has the focus.
-    const left = touched.map((of) => ({ key: of.key, says: JSON.stringify(clean(of.entry)) }));
-    const next = Math.max(-1, ...touched.map((of) => of.key)) + 1;
-    return value.map((entry, at) => {
+    const left = before.map((of) => ({ key: of.key, says: JSON.stringify(clean(of.entry)) }));
+    return (before = value.map((entry) => {
       const same = left.findIndex(({ says }) => says === JSON.stringify(entry));
-      return { key: same < 0 ? next + at : left.splice(same, 1)[0].key, entry };
-    });
+      return { key: same < 0 ? unused++ : left.splice(same, 1)[0].key, entry };
+    }));
   });
   /** The place in `value` of each row, for those that are entries. */
   const places = $derived.by(() => {
@@ -85,27 +87,29 @@
   }
 
   const CONTROLS = ":is(input, select, button):not(:disabled)";
-  /** The first control of the row at the place `at`, else the button that adds one. */
-  function focusRow(at: number) {
-    const target = list?.querySelectorAll("li")[at]?.querySelector<HTMLElement>(CONTROLS);
+  const fieldsAt = (at: number) => [...(list?.querySelectorAll("li")[at]?.querySelectorAll<HTMLElement>(`.entry ${CONTROLS}`) ?? [])];
+  /** The control `field` of the entry at the place `at`, else its first one, else the button that adds one. */
+  function focusRow(at: number, field = 0) {
+    const fields = fieldsAt(at);
+    const target = fields[field] ?? fields[0] ?? list?.querySelectorAll("li")[at]?.querySelector<HTMLElement>(CONTROLS);
     (target ?? list?.parentElement?.querySelector<HTMLElement>(".add"))?.focus();
   }
 
-  // The entry with the focus went elsewhere: the first control of the row now at its place takes it, never a button that
-  // changes the list.
+  // The entry with the focus went elsewhere: the same control of the row now at its place takes it, for a button the
+  // first one, never a button that changes the list.
   $effect.pre(() => {
     if (rows === touched) return;
     const active = document.activeElement;
     const at = [...(list?.querySelectorAll("li") ?? [])].findIndex((of) => of.contains(active));
     if (at < 0) return;
+    const field = fieldsAt(at).findIndex((of) => of === active);
     void tick().then(() => {
-      if (document.activeElement === null || document.activeElement === document.body) focusRow(Math.min(at, rows.length - 1));
+      if (document.activeElement === null || document.activeElement === document.body) focusRow(Math.min(at, rows.length - 1), Math.max(0, field));
     });
   });
 
   async function add() {
-    const key = Math.max(-1, ...rows.map((of) => of.key)) + 1;
-    put([...rows, { key, entry: blank() }]);
+    put([...rows, { key: unused++, entry: blank() }]);
     said = "";
     await tick();
     focusRow(rows.length - 1);
