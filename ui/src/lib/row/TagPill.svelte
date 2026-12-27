@@ -49,13 +49,15 @@
     border-color: var(--border-field-hover);
     color: var(--text);
   }
-  .tag:disabled {
-    cursor: default;
-  }
   .tag.none {
     background: transparent;
     border: 1px dashed var(--border-tree);
     color: var(--text-faint);
+  }
+  /* No frame of a button: it only tells the type. */
+  .tag:disabled {
+    cursor: default;
+    border-color: transparent;
   }
   .tag.on {
     border-color: var(--focus);
