@@ -100,15 +100,17 @@
           <span class="ic">{@html k.icon}</span>{k.ids.length}
         </button>
         {#if open === k.severity && shown.length > 0}
+          <!-- For the pointer: Tab passes the entries, as the list goes with the focus. The arrows beside it lead a
+               keyboard to each problem. -->
           <div class="pop">
             {#each shown as d (d.id)}
-              <button type="button" class="item" onclick={() => onjump(d.id)}>
+              <button type="button" class="item" tabindex="-1" onclick={() => onjump(d.id)}>
                 <span class="msg"><Message text={d.message} /></span>
                 <span class="where">{d.locations[0]?.line ?? ""}</span>
               </button>
             {/each}
             {#if k.ids.length > LIMIT}
-              <button type="button" class="more" onclick={onmore}>{t("popup-more", { count: k.ids.length - LIMIT })}</button>
+              <button type="button" class="more" tabindex="-1" onclick={onmore}>{t("popup-more", { count: k.ids.length - LIMIT })}</button>
             {/if}
           </div>
         {/if}

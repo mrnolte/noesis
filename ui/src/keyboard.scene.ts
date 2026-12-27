@@ -23,8 +23,8 @@ const press = async (keys: string) => {
   await settled();
 };
 
-async function inProjectWindow(run: () => Promise<void>) {
-  mockApp(LOOKS[0], coreMock);
+async function inProjectWindow(run: () => Promise<void>, answer = coreMock) {
+  mockApp(LOOKS[0], answer);
   await mounted(App, {}, async () => {
     await until(() => document.querySelectorAll('[role="tree"][aria-label="Entities"] [role="treeitem"]').length > 1, "the entity tree");
     await until(() => document.querySelectorAll('[role="tree"][aria-label="Project"] [role="treeitem"]').length > 1, "the file tree");
@@ -683,5 +683,25 @@ test("the_message_of_a_refused_prefix_is_not_covered", async () => {
     const { left, top, width, height } = hint.getBoundingClientRect();
     const above = document.elementFromPoint(left + width / 2, top + height / 2);
     expect(hint.contains(above), "on top of the line").toBe(true);
+  });
+});
+
+test("tab_goes_on_from_a_count_of_problems_while_its_list_shows", async () => {
+  await inProjectWindow(async () => {
+    const pills = [...document.querySelectorAll<HTMLElement>(".editor .pp .pill")];
+    expect(pills.length).toBeGreaterThan(0);
+    pills.at(-1)!.focus();
+    await until(() => document.querySelector(".pop .item") !== null, "the list of problems");
+    await press("{Tab}");
+    expect(focused().getAttribute("aria-label")).toBe("Previous Problem");
+    expect(document.querySelector(".pop")).toBeNull();
+    await press("{Shift>}{Tab}{/Shift}");
+    expect(focused()).toBe(pills.at(-1));
+  }, (cmd, args) => {
+    if (cmd === "view_problems") {
+      const { id, rule, severity } = PROBLEM;
+      return { revision: 4, partial: false, problems: [{ id, rule, severity, counted: true, anchor: { type: "Entity", iri: `${MFG}Machine`, doc: 1 } }] };
+    }
+    return cmd === "diagnostics_by_id" ? [PROBLEM] : coreMock(cmd, args);
   });
 });
