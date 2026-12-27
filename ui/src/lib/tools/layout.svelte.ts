@@ -113,6 +113,12 @@ export function limits(which: keyof Sizes): { min: number; max: number } {
   return { min: which === "bottom" ? MIN_BOTTOM : MIN_SIDE, max: Number.POSITIVE_INFINITY };
 }
 
+/** Whether `value`, read from a file, is a size `which` can have. */
+function inLimits(which: keyof Sizes, value: unknown): value is number {
+  const { min, max } = limits(which);
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
 /** The gap between the areas, which is also the divider. */
 export const GAP = 6;
 /** What the areas leave to the editor in the middle. */
@@ -437,12 +443,12 @@ export class ToolLayout {
     const sizes = { ...DEFAULT_SIZES };
     for (const key of Object.keys(DEFAULT_SIZES) as (keyof Sizes)[]) {
       const value = kept.sizes?.[key];
-      const { min, max } = limits(key);
-      if (typeof value === "number" && Number.isFinite(value) && value >= min && value <= max) sizes[key] = value;
+      if (inLimits(key, value)) sizes[key] = value;
     }
     this.sizes = sizes;
     const { side, size, room } = kept.held ?? {};
-    this.held = (side === "left" || side === "right") && Number.isFinite(size) && Number.isFinite(room) ? { side, size: Number(size), room: Number(room) } : null;
+    const whole = (side === "left" || side === "right") && inLimits(side, size) && typeof room === "number" && Number.isFinite(room) && room > 0;
+    this.held = whole ? { side, size, room } : null;
     const floats: Partial<Record<ToolId, Box>> = {};
     const windowAt: Partial<Record<ToolId, { x: number; y: number }>> = {};
     for (const id of this.ids()) {

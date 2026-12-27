@@ -190,6 +190,11 @@ describe("tool window layout", () => {
     expect(again.held).toBeNull();
     again.restore({ ...layout.snapshot(), held: { side: "left", size: Number.NaN, room: 1000 } });
     expect(again.held).toBeNull();
+    // Of a damaged file: a side would get no width, or less than none.
+    for (const held of [{ size: 0, room: 1000 }, { size: -240, room: 1000 }, { size: 20, room: 1000 }, { size: 240, room: 0 }, { size: 240, room: -1000 }]) {
+      again.restore({ ...layout.snapshot(), held: { side: "left", ...held } });
+      expect(again.held, JSON.stringify(held)).toBeNull();
+    }
     expect(again.sizes).toEqual(layout.sizes);
     expect(again.floats).toEqual(layout.floats);
   });
