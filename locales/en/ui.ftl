@@ -4,6 +4,7 @@
 
 view-loading-another = Another View Is Loading
 annotation-property-missing = Type an annotation property
+annotation-half-new = New Annotation “{ $property }” Not Added: No Value
 source-of-entity-read-only = The source of an entity is read-only in this version; edit it in the structured editor
 
 ## The Problems window
@@ -84,6 +85,8 @@ why-no-rows = Select Rows of Editable Axioms
 action-edit = Edit
 action-add-annotation = Add Annotation
 action-change-value-type = Change Value Type…
+action-change-property = Change Property…
+action-change-name = Change Name…
 action-copy = Copy
 action-copy-value = Copy Value
 action-copy-to-current = Copy to Current Ontology
@@ -449,6 +452,7 @@ copy-path-tip =
     { $path }
     Ctrl+Click to Open
 row-new = New
+import-new = New Import
 row-property = Property
 row-annotation-value = Annotation Value
 row-value = Value
@@ -486,6 +490,7 @@ import-iri-cached =
     { $iri }
     Cached { $when }
 prefix-new = New Prefix
+prefix-half-new = New Prefix “{ $name }” Not Added: No Namespace
 prefix-name = Prefix Name
 prefix-name-hint = name
 prefix-namespace = Prefix Namespace

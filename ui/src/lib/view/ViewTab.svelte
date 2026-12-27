@@ -24,7 +24,7 @@
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { coreActions, setTab } from "./context";
   import { FieldEdit } from "./fieldedits.svelte";
-  import { estimate, levelOf, reachable, type Item } from "./flatten";
+  import { estimate, levelOf, reachable, treePlaces, type Item } from "./flatten";
   import { badgeLetter } from "../kinds";
   import { pending, TYPE_MIN, type Arranged } from "./model";
   import { FOCUS } from "../shell/workspace.svelte";
@@ -290,6 +290,7 @@
     };
   }
 
+  const places = $derived(treePlaces(items));
   const tableRanges = $derived(tableRangesOf(items));
   /** In „Scroll Whole View“ the list is as wide as its widest table. */
   const listWidth = $derived(ws.wideTables === "Whole" ? widest(tableRanges.map((r) => r.id), ws.columns) : 0);
@@ -589,6 +590,8 @@
           role={it.type === "gap" ? "none" : "treeitem"}
           aria-keyshortcuts={enterEdits(it, editableDoc) ? "Enter" : undefined}
           aria-level={it.type === "gap" ? undefined : levelOf(it)}
+          aria-posinset={places.get(it.key)?.at}
+          aria-setsize={places.get(it.key)?.of}
           aria-selected={reachable(it) ? selection.has(it.key) || (!keys.marked && current.focus === it.key) : undefined}
         >
           {#if it.type === "head" && view}

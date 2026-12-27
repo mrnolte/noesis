@@ -161,7 +161,7 @@ describe("context menus", () => {
     const acts: MenuAction[] = [];
     const act = (a: MenuAction) => acts.push(a);
     const of = (target: MenuTarget) => labels(viewMenu(target, act));
-    expect(of({ type: "row", key: "r", info, order: null, noun: "axiom" })).toEqual(["Edit", "Add Annotation", "Change Value Type…", "—", "Copy", "Copy Value", "—", "Delete"]);
+    expect(of({ type: "row", key: "r", info, order: null, noun: "axiom" })).toEqual(["Edit", "Change Property…", "Add Annotation", "Change Value Type…", "—", "Copy", "Copy Value", "—", "Delete"]);
     expect(
       of({ type: "row", key: "r", info: { ...info, value: null, canEdit: false, canAnnotate: false, canDelete: false, canCopyTo: true }, order: null, noun: "axiom" }),
     ).toEqual(["(Edit: Read-Only)", "—", "Copy", "Copy to Current Ontology"]);
@@ -179,6 +179,7 @@ describe("context menus", () => {
     expect(of({ type: "indirect", key: "x", iri: "http://e/c", doc: 7, importDoc: 3 })).toEqual(["Open Ontology", "Show Import Paths", "—", "Copy IRI"]);
     expect(of({ type: "prefix", key: "p", name: "bfo", namespace: "http://e/bfo/", editable: true, builtIn: false, order: null })).toEqual([
       "Edit",
+      "Change Name…",
       "—",
       "Copy Name",
       "Copy Namespace",
@@ -187,6 +188,7 @@ describe("context menus", () => {
     ]);
     expect(of({ type: "prefix", key: "p", name: "xsd", namespace: "http://www.w3.org/2001/XMLSchema#", editable: true, builtIn: true, order: null })).toEqual([
       "(Edit: Built-In: Predefined by the Format)",
+      "(Change Name…: Built-In: Predefined by the Format)",
       "—",
       "Copy Name",
       "Copy Namespace",

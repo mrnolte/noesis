@@ -170,7 +170,7 @@ export class FieldEdit {
   /** The latest revision the user saw what is edited at. */
   private seen: number;
   private readonly since: number;
-  private readonly place: string;
+  private place: string;
 
   constructor(
     private readonly edits: FieldEdits,
@@ -227,6 +227,13 @@ export class FieldEdit {
       });
       // The prefix is there now: what is typed on is for it.
       if (this.of.type === "Prefix" && this.of.name === null && value.type === "Prefix") this.of = { ...this.of, name: value.name };
+      // So is the axiom: what is typed on changes it, instead of making a second one.
+      const { of } = this;
+      if ((of.type === "AddToEntity" || of.type === "AddToOntology") && answer.created.length === 1) {
+        this.of = { type: "Row", id: answer.created[0], annotation: null, subject: of.type === "AddToEntity" ? of.iri : null };
+        this.place = placeOf(this.of);
+        this.seen = Math.max(this.seen, answer.revision);
+      }
       // The field stays as typed until the view shows the new row: no gap between the two.
       if (this.here && (answer.effect || answer.revision > before)) await this.view.settled(before);
       return null;

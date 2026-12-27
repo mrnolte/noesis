@@ -32,6 +32,9 @@ export const FILL = 200;
 /** How long the view waits at most for a pressed button of the pointer: a row being dragged keeps it down for long. */
 const PRESS_MS = 500;
 
+/** How long a view with other annotations of an axiom waits at most for the answer to an own change of it. */
+const ANSWER_MS = 2000;
+
 /** The annotations of `list` and those in them, by their marks, in their order. */
 const marksOf = (list: NestedAnnotation[]): string => list.map((one) => `${one.mark}(${marksOf(one.annotations)})`).join();
 
@@ -293,7 +296,10 @@ export class ViewState {
       const now = this.view?.rows.get(axiom);
       return now !== undefined && marksOf(now.annotations) !== marksOf(row.annotations);
     });
-    if (changed.length > 0) await fieldEdits.answered(changed.map((row) => axiomKey(row.id)));
+    if (changed.length > 0) {
+      const late = new Promise((resolve) => setTimeout(resolve, ANSWER_MS));
+      await Promise.race([fieldEdits.answered(changed.map((row) => axiomKey(row.id))), late]);
+    }
     this.known(list, revision);
     if (this.pressing !== null) await this.pressing;
   }

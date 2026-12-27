@@ -71,6 +71,8 @@ export interface FieldText {
   part?: boolean;
   /** The row holds such a part already, which goes with this field. */
   begun?: boolean;
+  /** The field went with a text that is only a part, which nothing else holds. */
+  dropped?(text: string): void;
   /** Commits `text`; `moved` says whether the field holds another text by now, which an owner must not close. */
   commit(text: string, moved: () => boolean): Promise<FieldError | null>;
 }

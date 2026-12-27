@@ -82,10 +82,20 @@
   let choice: { type: ValueTypeDto | null } | null = null;
   /** Changes of the value type: an answer acts only while no newer one came and the editing was not cancelled. */
   const typeEdits = new Requests();
+  /** What was typed for a new annotation went out, or was given up. */
+  let settled = false;
+  let destroyed = false;
   onDestroy(() => {
     choice = null;
     typeEdits.end();
+    destroyed = true;
+    // After its fields, whose text can go out now.
+    if (addKind === "Annotation" && newProperty !== "") queueMicrotask(() => settled || dropped(newProperty));
   });
+  /** The row of a new annotation went before it had a value: what was typed is told, as nothing else shows it. */
+  function dropped(property: string) {
+    ctx.ws.notify({ kind: "warning", text: msg("annotation-half-new", { property }) });
+  }
   // It waits for the value field alone.
   $effect(() => {
     if (!editingKey("value")) pending = null;
@@ -134,6 +144,7 @@
       doc: to.doc,
       begun: annotating && property !== null && property !== "",
       commit: async (text, moved) => {
+        settled = true;
         const error = await to.send(annotating ? { type: "Annotation", property, value: text, value_type: mine.type } : { type: "Text", text });
         if (error !== null) return error;
         if (addKind === null) mine.type = null;
@@ -152,6 +163,7 @@
     return {
       doc: to.doc,
       part: true,
+      dropped,
       commit: async (text) => {
         if (text.trim() === "") return { message: msg("annotation-property-missing"), range: null, part: "Property" };
         newProperty = text;
@@ -177,10 +189,27 @@
     }
     const ticket = typeEdits.next();
     const error = await ctx.edit(target(), { type: "Annotation", property: null, value: null, value_type: next });
+    if (error === null || (!ticket.current && !destroyed)) return;
     // The value does not suit the type: the value opens with the error, Enter takes both.
-    if (ticket.current && error !== null && error.part === "Text") {
+    if (error.part === "Text" && !destroyed) {
       pending = { type: next, error };
       setEditing("value", true);
+    } else {
+      ctx.refused(t("value-type"), next.type === "Plain" ? t("value-type-without") : labelOf(next), error);
+    }
+  }
+
+  /** What the tag shows for the value type `type`. */
+  function labelOf(type: ValueTypeDto): string {
+    switch (type.type) {
+      case "Language":
+        return `@${type.tag}`;
+      case "Iri":
+        return t("iri");
+      case "Datatype":
+        return type.iri.split(/[#/]/).pop() ?? "";
+      default:
+        return "";
     }
   }
 
@@ -194,6 +223,7 @@
   }
 
   function closeAdd() {
+    settled = true;
     if (props.mode === "add") ctx.adding(props.group.id, false);
     if (props.mode === "addNested") ctx.addNested(key.slice(3), false);
   }
@@ -208,8 +238,9 @@
   }
 
   /** Called by the list for Enter and Delete and by the context menu. */
-  export function act(what: "edit" | "delete" | "annotate" | "valueType" | "copyTo") {
+  export function act(what: "edit" | "name" | "delete" | "annotate" | "valueType" | "copyTo") {
     if (what === "edit" && (field || addKind)) setEditing("value", true);
+    if (what === "name" && cell && valueEditable) setEditing("property", true);
     if (what === "delete" && editable && (props.mode === "row" || props.mode === "nested")) remove();
     if (what === "annotate" && canAnnotate) ctx.addNested(key, true);
     if (what === "valueType" && valueEditable) typeTag?.openPopup();
@@ -307,15 +338,7 @@
           <ValueTypeTag
             bind:this={typeTag}
             value={shownType ?? cell?.value.value_type ?? newType}
-            label={shownType === null
-              ? (cell?.value.type_label ?? "")
-              : shownType.type === "Language"
-                ? `@${shownType.tag}`
-                : shownType.type === "Iri"
-                  ? t("iri")
-                  : shownType.type === "Datatype"
-                    ? (shownType.iri.split(/[#/]/).pop() ?? "")
-                    : ""}
+            label={shownType === null ? (cell?.value.type_label ?? "") : labelOf(shownType)}
             editable={valueEditable}
             load={typesFor}
             onchange={changeType}
@@ -356,7 +379,7 @@
           text={field?.text ?? (row ? row.tokens.map((t) => t.text).join("") : "")}
           editable={valueEditable}
           mono
-          label={props.mode === "add" ? t("row-new-of", { title: props.group.title }) : t("row-expression")}
+          label={addKind === "Iri" ? t("import-new") : props.mode === "add" ? t("row-new-of", { title: props.group.title }) : t("row-expression")}
           placeholder={addKind === "Iri" ? t("ontology-iri") : t("row-manchester")}
           fresh={addKind !== null}
           outside={ctx.editing.outside(key)}

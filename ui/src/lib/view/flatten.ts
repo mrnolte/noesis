@@ -3,6 +3,7 @@
 
 import type { Message, NestedAnnotation, Row } from "../api/bindings";
 import { msg, sameMessage } from "../i18n/i18n.svelte";
+import { placesOf, type Place } from "../list/treeitem";
 import { axiomKey, rowsOf, typeColumn, type Arranged, type Entry, type VGroup } from "./model";
 import { isTable } from "./tables.svelte";
 
@@ -448,6 +449,20 @@ export function levelOf(item: Item): number {
   if (item.type === "group") return 2;
   const row = item.group.bare ? 2 : 3;
   return item.type === "nested" || item.type === "addNested" ? row + item.depth : row;
+}
+
+/** The place of each item among those under the same one, by its key. */
+export function treePlaces(items: readonly Item[]): Map<string, Place> {
+  /** The items above the one looked at, by their level. */
+  const above: string[] = [];
+  return placesOf(
+    items.filter((item) => item.type !== "gap").map((item) => {
+      const level = levelOf(item);
+      above.length = Math.min(above.length, level);
+      above[level] = item.key;
+      return { key: item.key, parent: above.slice(0, level).findLast((key) => key !== undefined) ?? null };
+    }),
+  );
 }
 
 /** Whether the arrow keys stop at the item. */

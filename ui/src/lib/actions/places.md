@@ -77,6 +77,7 @@
 | Copy IRI | `tab.copyIri` | – | Tab Actions, Focus Mode Actions | yes |
 | Copy Path | `file.copyPath` | – | Tab Actions, Focus Mode Actions, File, Path | yes |
 | Edit | `row.edit` | Enter | Row, Import, Prefix, IRI | yes |
+| Change Name… | `row.editName` | – | Row, Prefix | yes |
 | Add Annotation | `row.annotate` | – | Row | yes |
 | Change Value Type… | `row.valueType` | – | Row | yes |
 | Copy | `row.copy` | Ctrl+C | Row, IRI, Selected Rows, Selected Prefixes | yes |

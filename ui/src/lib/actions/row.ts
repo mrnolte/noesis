@@ -90,6 +90,21 @@ export const edit = onTargets(["row", "import", "prefix", "iri"], {
   },
 });
 
+/** The other field of an annotation or a prefix; Enter edits the value or the namespace. */
+export const editName = onTargets(["row", "prefix"], {
+  id: "row.editName",
+  name: msg("action-change-name"),
+  group: msg("menu-editor"),
+  title: (t) => (t.type === "row" ? msg("action-change-property") : msg("action-change-name")),
+  shown: (t) => t.type === "prefix" || t.info.value !== null,
+  enabled: (t) => {
+    if (t.type === "row") return t.info.canEdit ? true : READ_ONLY;
+    if (t.builtIn) return msg("why-built-in");
+    return t.editable ? true : READ_ONLY;
+  },
+  run: (t, c) => c.act({ type: "edit", key: t.key, part: "name" }),
+});
+
 export const annotate = onTargets(["row"], {
   id: "row.annotate",
   name: msg("action-add-annotation"),
@@ -369,10 +384,10 @@ function menu(...items: LayoutItem<ViewMenuContext>[]): MenuLayout<ViewMenuConte
 
 /** The context menu of each kind of target. */
 export const VIEW_MENUS: { [K in Kind]: MenuLayout<ViewMenuContext> } = {
-  row: menu(edit, annotate, valueType, "-", copy, copyValue, copyToCurrent, editActions.moveAxioms, "-", moveUp, moveDown, "-", remove),
+  row: menu(edit, editName, annotate, valueType, "-", copy, copyValue, copyToCurrent, editActions.moveAxioms, "-", moveUp, moveDown, "-", remove),
   import: menu(openOntology, openCatalog, openInBrowser, refresh, "-", edit, copyIri, "-", moveUp, moveDown, "-", remove),
   indirect: menu(openOntology, importPaths, "-", copyIri),
-  prefix: menu(edit, "-", copyName, copyNamespace, "-", moveUp, moveDown, "-", remove),
+  prefix: menu(edit, editName, "-", copyName, copyNamespace, "-", moveUp, moveDown, "-", remove),
   iri: menu(copy, edit, pinIri, "-", openInBrowser, "-", trees.newBelow),
   path: menu(tab.selectInProject, files.reveal, "-", tab.copyPath, tab.copyRelativePath),
   catalog: menu(openCatalog, tab.selectInProject, files.reveal),
