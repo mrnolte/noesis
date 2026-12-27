@@ -1023,6 +1023,7 @@ save-input-discard = { $action ->
    *[Close] Close and Discard
     }
 drop-unreadable = Unreadable
+drop-unreadable-why = Unreadable: { $why }
 drop-file-why = { $file } ({ $why })
 problems-hide = Hide { $name }
 problems-count = { $severity ->

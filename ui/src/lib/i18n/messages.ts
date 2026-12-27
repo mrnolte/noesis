@@ -354,6 +354,7 @@ export interface Messages {
   "drop-there": never;
   "drop-tool-window": never;
   "drop-unreadable": never;
+  "drop-unreadable-why": "why";
   "edit-in-character": "offset";
   "editors": never;
   "edits-not-composed": never;

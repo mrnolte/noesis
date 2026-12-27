@@ -1055,6 +1055,7 @@ save-input-discard = { $action ->
    *[Close] Schließen und verwerfen
     }
 drop-unreadable = Nicht lesbar
+drop-unreadable-why = nicht lesbar: { $why }
 drop-file-why = { $file } ({ $why })
 problems-hide = { $name } ausblenden
 problems-count = { $severity ->
