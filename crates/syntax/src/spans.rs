@@ -179,8 +179,7 @@ pub(crate) fn map_spans_excluding(
                 // Loading evaluated every node element but those with a repeated ID, which are the syntax errors
                 // the index leaves out.
                 Some(FromLoading::RdfXml(evaluated)) if excluded.is_empty() => {
-                    tracing::info_span!("index_build")
-                        .in_scope(|| RdfIndex::from_evaluated(*evaluated))
+                    logging::span!("index_build").in_scope(|| RdfIndex::from_evaluated(*evaluated))
                 }
                 _ => RdfIndex::excluding(tree, excluded),
             };
@@ -201,7 +200,7 @@ pub(crate) fn map_spans_excluding(
     if tree.language() == SyntaxLanguage::RdfXml {
         // The rubrics after dropping the index, to limit peak memory; the proposal keys came from it.
         let all: Vec<usize> = (0..blocks.len()).collect();
-        xml_facts = tracing::info_span!("xml_facts")
+        xml_facts = logging::span!("xml_facts")
             .in_scope(|| xml_block_facts_with(tree, &all, keys.as_ref()));
     }
     let missing = spans.iter().filter(|s| s.is_empty()).count();
@@ -212,14 +211,23 @@ pub(crate) fn map_spans_excluding(
                 .any(|span| span.quality == SpanQuality::Approximate)
         })
         .count();
-    if missing > 0 || approximate > 0 {
+    if missing > 0 {
         // The text and Horned-OWL's reading of it disagree, or the mapping misses a construct.
-        tracing::warn!(
-            language = %tree.language(),
+        logging::warn!(
+            "the places of components in the text were not found",
+            language = tree.language(),
             components = components.len(),
-            missing,
-            approximate,
-            "span mapping incomplete"
+            missing = missing
+        );
+    }
+    if approximate > 0 {
+        // Horned-OWL reads a construct in another form (`owl:unionOf` of a named class, a data cardinality without
+        // a data range): its place is the whole block. Nothing is lost, so no warning.
+        logging::debug!(
+            "components have only the place of their block",
+            language = tree.language(),
+            components = components.len(),
+            approximate = approximate
         );
     }
     SpanMap {
@@ -282,7 +290,7 @@ fn map_rdf(
     blocks: &[Block],
     components: &[Arc<Comp>],
 ) -> (Mapped, (u64, BTreeMap<usize, Vec<ResidualTriple>>)) {
-    let _map = tracing::info_span!("map_rdf").entered();
+    let _map = logging::span!("map_rdf").entered();
     let ontology = rdf::ontology_iri(components);
     let ontology = ontology.as_ref();
     // Each lookup writes the component with Horned-OWL; parallelize this work for large documents.
@@ -391,7 +399,7 @@ impl RdfIndex {
         excluded: &[usize],
         visit: &turtle::NodeVisit<'_, R>,
     ) -> (RdfIndex, Vec<(usize, R)>) {
-        let _eval = tracing::info_span!("turtle_index_eval").entered();
+        let _eval = logging::span!("turtle_index_eval").entered();
         let mut excluded = excluded.to_vec();
         excluded.extend(blocks_with_errors(tree, &tree.blocks()));
         let (evaluated, visited) = turtle::evaluate_excluding_visiting(tree, &excluded, visit);
@@ -429,7 +437,7 @@ impl RdfIndex {
             SyntaxLanguage::RdfXml => rdf_xml::evaluate(tree, &excluded, None),
             _ => turtle::evaluate_excluding(tree, &excluded),
         };
-        tracing::info_span!("index_build").in_scope(|| RdfIndex::from_evaluated(evaluated))
+        logging::span!("index_build").in_scope(|| RdfIndex::from_evaluated(evaluated))
     }
 
     /// The index with each blank node for which `individual` holds as the anonymous individual of the document it
@@ -623,14 +631,6 @@ impl RdfIndex {
             reached = reachable(&hits, &self.located, &self.by_blank);
             (triple_spans(&reached, &self.located, quality), location)
         };
-        if comp_spans.is_empty() {
-            tracing::debug!(?comp, "no span");
-        } else if comp_spans
-            .iter()
-            .any(|s| s.quality == SpanQuality::Approximate)
-        {
-            tracing::debug!(?comp, "approximate span");
-        }
         (comp_spans, location, reached)
     }
 
@@ -655,13 +655,7 @@ impl RdfIndex {
 }
 
 fn own_triples(comp: &Arc<Comp>, ontology: Option<&Iri>) -> Vec<rdf::Triple> {
-    match rdf::triples(comp, ontology) {
-        Ok(own) => own,
-        Err(err) => {
-            tracing::debug!(%err, ?comp, "no RDF triples");
-            Vec::new()
-        }
-    }
+    rdf::triples(comp, ontology).unwrap_or_default()
 }
 
 /// The triples of the text that match the root triples of a component.

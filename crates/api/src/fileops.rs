@@ -324,7 +324,11 @@ fn write_node(path: &Utf8Path, node: &Node, over: Option<&Node>) -> Result<(), A
             if done.is_err()
                 && let Err(err) = fs::remove_dir_all(&built)
             {
-                tracing::warn!(%err, %built, "cannot remove a folder built for a step");
+                logging::warn!(
+                    "cannot remove a folder built for a step",
+                    folder = built,
+                    why = err
+                );
             }
             done
         }
@@ -407,9 +411,13 @@ fn remove_parents(created: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
         .rev()
         .filter(|dir| {
             fs::remove_dir(dir)
-                .inspect_err(
-                    |err| tracing::warn!(%err, %dir, "cannot remove a folder made for a step"),
-                )
+                .inspect_err(|err| {
+                    logging::warn!(
+                        "cannot remove a folder made for a step",
+                        folder = dir,
+                        why = err
+                    )
+                })
                 .is_err()
         })
         .cloned()
@@ -442,12 +450,21 @@ fn remove(path: &Utf8Path, kept: Option<&Node>) -> Result<(), ApiError> {
     };
     let whole = match kept {
         Some(Node::Folder(entries)) => write_missing(&aside, entries)
-            .inspect_err(|err| tracing::warn!(%err, %path, "cannot complete a folder again"))
+            .inspect_err(|err| {
+                logging::warn!("cannot complete a folder again", folder = path, why = err)
+            })
             .is_ok(),
         _ => false,
     };
     let back = fs::rename(&aside, path)
-        .inspect_err(|err| tracing::warn!(%err, %path, %aside, "cannot rename a folder back"))
+        .inspect_err(|err| {
+            logging::warn!(
+                "cannot rename a folder back",
+                folder = path,
+                aside = aside,
+                why = err
+            )
+        })
         .is_ok();
     let cause = io_error(path)(cause);
     if whole && back {
@@ -552,7 +569,7 @@ impl FileStep {
                         match back_out {
                             Ok(_) => left.extend(remove_parents(&made[back].parents)),
                             Err(again) => {
-                                tracing::warn!(%again, path = %change.path, "cannot put back");
+                                logging::warn!("cannot put back", file = change.path, why = again);
                                 left.push(change.path.clone());
                                 // A folder set aside may be left at a name only the error knows.
                                 if let ApiError::RollbackFailed { left: aside, .. } = again {
@@ -733,7 +750,12 @@ fn take(
                     why = text(err.to_string())
                 )));
             }
-            Err(TrashError::Refused(err)) => tracing::warn!(%path, %err, "the trash refused"),
+            Err(TrashError::Refused(_)) => {
+                logging::warn!(
+                    "the trash refused a file; it is deleted for good",
+                    file = path
+                )
+            }
             // In the trash under an unknown name: nothing may come back over this path in its stead.
             Err(TrashError::Untracked(err)) => {
                 return Err(ApiError::Invalid(msg!(

@@ -14,6 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use logging::LogValue;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::path::{is_listed, is_project_path};
@@ -290,7 +291,10 @@ impl Watcher {
                 let event = match event {
                     Ok(event) => event,
                     Err(err) => {
-                        tracing::warn!(%err, "file watching");
+                        logging::warn!(
+                            "the system does not tell of changed files",
+                            why = Watching(&err)
+                        );
                         return;
                     }
                 };
@@ -355,7 +359,11 @@ impl Watcher {
         }
         for folder in self.folders.keys().filter(|f| !folders.contains_key(*f)) {
             if let Err(err) = self.watcher.unwatch(folder.as_std_path()) {
-                tracing::debug!(%folder, %err, "unwatch");
+                logging::debug!(
+                    "cannot stop watching a folder",
+                    folder = folder,
+                    why = Watching(&err)
+                );
             }
         }
         for folder in folders.keys().filter(|f| !self.folders.contains_key(*f)) {
@@ -363,7 +371,11 @@ impl Watcher {
                 .watcher
                 .watch(folder.as_std_path(), RecursiveMode::NonRecursive)
             {
-                tracing::warn!(%folder, %err, "cannot watch the folder of an import");
+                logging::warn!(
+                    "cannot watch the folder of an import",
+                    folder = folder,
+                    why = Watching(&err)
+                );
             }
         }
         self.folders = folders;
@@ -394,7 +406,7 @@ fn bundle(receiver: &mpsc::Receiver<Changed>, mut on_change: impl FnMut(Changes)
             Err(RecvTimeoutError::Disconnected) => return,
         }
         if let Some(bundle) = debouncer.take(Instant::now()) {
-            tracing::debug!(count = bundle.len(), "files changed");
+            logging::debug!("files changed on disk", count = bundle.len());
             let mut changes = Changes::default();
             for Changed {
                 path,
@@ -414,6 +426,35 @@ fn bundle(receiver: &mpsc::Receiver<Changed>, mut on_change: impl FnMut(Changes)
                 }
             }
             on_change(changes);
+        }
+    }
+}
+
+/// An error of the file watching for the log.
+struct Watching<'a>(&'a notify::Error);
+
+impl LogValue for Watching<'_> {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0.kind {
+            notify::ErrorKind::Io(err) => err.log(f),
+            notify::ErrorKind::PathNotFound => f.write_str("the folder is not there"),
+            notify::ErrorKind::WatchNotFound => f.write_str("it was not watched"),
+            notify::ErrorKind::MaxFilesWatch => f.write_str("the system watches no more files"),
+            notify::ErrorKind::InvalidConfig(_) => f.write_str("the system takes no such watching"),
+            notify::ErrorKind::Generic(_) => f.write_str(logging::HIDDEN),
+        }
+    }
+}
+
+impl LogValue for WatchError {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WatchError::Notify { path, source } => {
+                path.log(f)?;
+                f.write_str(": ")?;
+                Watching(source).log(f)
+            }
+            WatchError::Thread(err) => err.log(f),
         }
     }
 }

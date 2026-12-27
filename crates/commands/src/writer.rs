@@ -58,6 +58,8 @@ pub struct Writer {
     pending: BTreeSet<DocId>,
     /// The import closure of a document, whose declarations count for writing it.
     imports: ImportClosure,
+    /// Whether the step applied last went into the undo step before it.
+    joined: bool,
 }
 
 /// The documents whose declarations count for writing `doc` in `snapshot`: `doc` and those it imports, directly or
@@ -84,6 +86,7 @@ impl Writer {
             saved_texts: BTreeMap::new(),
             pending: BTreeSet::new(),
             imports: Arc::new(|_, doc| vec![doc]),
+            joined: false,
         }
     }
 
@@ -105,6 +108,7 @@ impl Writer {
             saved_texts: self.saved_texts.clone(),
             pending: self.pending.clone(),
             imports: Arc::clone(&self.imports),
+            joined: false,
         }
     }
 
@@ -202,7 +206,7 @@ impl Writer {
         if !Arc::ptr_eq(current, version)
             && !(current.same_content(version) && current.file().hash == version.file().hash)
         {
-            tracing::warn!(%doc, "the source text was mapped on another version");
+            logging::debug!("the source text was mapped on another version", doc = doc);
             return None;
         }
         if current
@@ -214,7 +218,11 @@ impl Writer {
         self.pending.remove(&doc);
         self.sources.insert(doc, Arc::new(text));
         let snapshot = self.ws.change().commit();
-        tracing::debug!(%doc, revision = %snapshot.revision(), "source text attached");
+        logging::debug!(
+            "source text attached",
+            doc = doc,
+            revision = snapshot.revision()
+        );
         // No transaction can depend on a text that was not there: the history records no change, so a command
         // planned while the text was pending does not conflict with it.
         self.publish(snapshot, ChangeSet::default());
@@ -246,7 +254,11 @@ impl Writer {
             self.drop_document(*doc);
         }
         self.forget_undo(&removed);
-        tracing::debug!(?removed, revision = %snapshot.revision(), "documents removed");
+        logging::debug!(
+            "documents removed",
+            docs = removed,
+            revision = snapshot.revision()
+        );
         let changed = ChangeSet {
             documents_removed: removed,
             current_ontology,
@@ -444,13 +456,13 @@ impl Writer {
             .into_iter()
             .filter(|doc| snapshot.document(*doc).is_some())
             .collect();
-        tracing::debug!(
-            reloaded = ?docs,
-            added = ?changed.documents_added,
-            removed = ?changed.documents_removed,
-            moved = ?changed.moved,
-            revision = %snapshot.revision(),
-            "external change"
+        logging::debug!(
+            "external change",
+            reloaded = docs,
+            added = changed.documents_added,
+            removed = changed.documents_removed,
+            moved = changed.moved,
+            revision = snapshot.revision()
         );
         self.publish(snapshot, changed.clone());
         Ok(ExternalApplied {
@@ -490,8 +502,8 @@ impl Writer {
             parsed.prefixes = Some(source.prefixes());
         }
         let mut change = self.ws.change();
-        let doc = tracing::info_span!("store_add")
-            .in_scope(|| change.add_document(path, editable, parsed));
+        let doc =
+            logging::span!("store_add").in_scope(|| change.add_document(path, editable, parsed));
         let snapshot = change.commit();
         if let Some(document) = snapshot.document(doc) {
             self.set_saved(doc, Arc::clone(document));
@@ -500,7 +512,7 @@ impl Writer {
             (source, components, snapshot.document(doc))
         {
             let store = document.store();
-            let text = tracing::info_span!("source_attach")
+            let text = logging::span!("source_attach")
                 .in_scope(|| source.into_source_text(&components, |comp| store.find(comp)));
             // The text read is the file, unless the caller says otherwise.
             if document
@@ -622,7 +634,10 @@ impl Writer {
             .get(&doc)
             .is_some_and(|saved| saved.since > job.revision)
         {
-            tracing::debug!(%doc, "the file was read again since it was written; the save is not recorded");
+            logging::debug!(
+                "the file was read again since it was written; the save is not recorded",
+                doc = doc
+            );
             return SaveRecord::Superseded;
         }
         let dirty = match (self.sources.get(doc), &job.text) {
@@ -647,7 +662,12 @@ impl Writer {
         self.set_saved(doc, Arc::clone(&job.version));
         // The file is what was saved now, also once a merge undone before is redone.
         self.undo.forget_redone_bases(doc);
-        tracing::debug!(%doc, revision = %snapshot.revision(), dirty, "saved");
+        logging::debug!(
+            "save recorded",
+            doc = doc,
+            revision = snapshot.revision(),
+            unsaved = dirty
+        );
         let changed = ChangeSet {
             saved: BTreeSet::from([doc]),
             ..ChangeSet::default()
@@ -744,7 +764,12 @@ impl Writer {
         };
         self.change_base(doc, base, &mut applied);
         let conflicts = plan.conflicts;
-        tracing::debug!(%doc, conflicts, revision = %applied.revision, "merged the file");
+        logging::debug!(
+            "merge applied",
+            doc = doc,
+            conflicts = conflicts,
+            revision = applied.revision
+        );
         Ok(merge::Merged {
             applied,
             conflicts,
@@ -802,6 +827,11 @@ impl Writer {
         Some(BaseStep { doc, base })
     }
 
+    /// Whether the transaction or input applied last went into the undo step before it, as typing does.
+    pub fn joined_step(&self) -> bool {
+        self.joined
+    }
+
     /// The documents the steps to redo change.
     pub fn redo_documents(&self) -> BTreeSet<DocId> {
         self.undo.redo_documents()
@@ -812,7 +842,7 @@ impl Writer {
     /// change a document it changed go too; steps of other documents stay.
     pub fn forget_undo(&mut self, docs: &BTreeSet<DocId>) -> usize {
         let removed = self.undo.forget(docs);
-        tracing::debug!(?docs, removed, "forgot undo steps");
+        logging::debug!("undo steps forgotten", docs = docs, removed = removed);
         removed
     }
 
@@ -823,13 +853,18 @@ impl Writer {
         hint: Option<InputHint>,
         accept: &Accept,
     ) -> Result<Applied, Rejection> {
+        self.joined = false;
         let result = self.try_apply(tx, None, hint, accept);
         match result {
             Ok((applied, restore)) => {
-                tracing::debug!(revision = %applied.revision, label = %applied.inverse.label, "applied");
+                logging::debug!(
+                    "step applied",
+                    step = applied.inverse.label,
+                    revision = applied.revision
+                );
                 if applied.changed.changes_documents() {
                     let sources = &self.sources;
-                    self.undo.record(
+                    self.joined = self.undo.record(
                         Entry::new(applied.inverse.clone(), restore),
                         coalesce,
                         |commands| compact_text_edits(commands, sources),
@@ -838,7 +873,7 @@ impl Writer {
                 Ok(applied)
             }
             Err(rejection) => {
-                tracing::debug!(%rejection, "rejected");
+                logging::debug!("step refused", why = rejection);
                 Err(rejection)
             }
         }
@@ -848,7 +883,7 @@ impl Writer {
     /// belong to the next one.
     pub fn new_history(&mut self) {
         self.undo.clear();
-        tracing::debug!("new undo history");
+        logging::debug!("new undo history");
     }
 
     /// Records an external step: work outside the model, e.g. on files, that its caller did and can undo.
@@ -900,7 +935,12 @@ impl Writer {
             };
             match self.try_apply(tx, Some(&entry.restore), None, &Accept::Nothing) {
                 Err(rejection) => {
-                    tracing::debug!(?side, %rejection, label = %entry.inverse.label, "rejected");
+                    logging::debug!(
+                        "undo or redo refused",
+                        side = side,
+                        step = entry.inverse.label,
+                        why = rejection
+                    );
                     self.undo.push(side, entry);
                     return Err(rejection);
                 }
@@ -912,10 +952,19 @@ impl Writer {
                         .and_then(|step| self.step_base(step, &mut applied))
                         .map(Box::new);
                     if applied.changed.is_empty() {
-                        tracing::debug!(?side, label = %entry.inverse.label, "without effect, dropped");
+                        logging::debug!(
+                            "a step without effect is dropped",
+                            side = side,
+                            step = entry.inverse.label
+                        );
                         continue;
                     }
-                    tracing::debug!(?side, revision = %applied.revision, label = %applied.inverse.label, "applied");
+                    logging::debug!(
+                        "undo or redo applied",
+                        side = side,
+                        step = applied.inverse.label,
+                        revision = applied.revision
+                    );
                     self.undo
                         .push(side.other(), Entry::new(applied.inverse.clone(), restore));
                     return Ok(Some(applied));
@@ -1531,8 +1580,8 @@ fn write_sources(
             .map(|edits| syntax::replay_document(source, before, after, &doc_change, &edits))
         {
             Some(Err(err)) if replay.exact => return Err((doc, err)),
-            Some(Err(err)) => {
-                tracing::debug!(%doc, %err, "replaying the text step failed; writing anew");
+            Some(Err(_)) => {
+                logging::debug!("replaying the text step failed; writing anew", doc = doc);
                 None
             }
             Some(Ok(written)) => Some(written),

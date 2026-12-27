@@ -53,3 +53,9 @@ pub struct AxiomId {
     /// The key in that document's store.
     pub key: AxiomKey,
 }
+
+impl logging::LogValue for DocId {
+    fn log(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}

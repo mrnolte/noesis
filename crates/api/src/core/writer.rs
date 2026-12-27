@@ -1,5 +1,7 @@
 //! The writer thread: it alone changes the model.
 
+use commands::Side;
+
 use super::*;
 
 /// What hands a mapped source text to the writer thread and waits for its answer. The sender is taken only while
@@ -35,6 +37,33 @@ fn free_dropped(writer: &mut Writer, project: &RwLock<Option<Arc<ProjectState>>>
         && let Some(session) = open_session(project)
     {
         session.forget_file_steps(&dropped);
+    }
+}
+
+/// The files of the documents `set` changed between the snapshots `before` and `after`.
+fn files<'a>(
+    set: &ChangeSet,
+    before: &'a model::Snapshot,
+    after: &'a model::Snapshot,
+) -> Vec<&'a Utf8Path> {
+    set.documents()
+        .union(&set.moved)
+        .filter_map(|doc| after.document(*doc).or_else(|| before.document(*doc)))
+        .map(|document| document.path())
+        .collect()
+}
+
+/// Tells the log that the step `applied` was undone or redone, taken from `side`.
+fn told_step(side: Side, applied: &Applied, before: &model::Snapshot, after: &model::Snapshot) {
+    let files = || files(&applied.changed, before, after);
+    let (step, revision) = (&applied.inverse.label, applied.revision);
+    match side {
+        Side::Undo => {
+            logging::info!("undone", step = step, files = files(), revision = revision);
+        }
+        Side::Redo => {
+            logging::info!("redone", step = step, files = files(), revision = revision);
+        }
     }
 }
 
@@ -120,7 +149,7 @@ pub(super) fn run_writer(
                     };
                     match writer.apply(tx) {
                         Ok(applied) => set.current_ontology = applied.changed.current_ontology,
-                        Err(err) => tracing::warn!(%err, "cannot set the current ontology"),
+                        Err(err) => logging::warn!("cannot set the current ontology", why = err),
                     }
                 }
                 changed(&writer, before, label, &set, None, Follow::Rebuild);
@@ -165,6 +194,14 @@ pub(super) fn run_writer(
             Request::Apply { tx, take, reply } => {
                 let result = writer.apply_reading_back(tx, &take);
                 if let Ok(applied) = &result {
+                    if !applied.changed.is_empty() {
+                        logging::info!(
+                            "changed",
+                            step = applied.inverse.label,
+                            files = files(&applied.changed, before.0, &writer.snapshot()),
+                            revision = applied.revision
+                        );
+                    }
                     changed(
                         &writer,
                         before,
@@ -185,6 +222,15 @@ pub(super) fn run_writer(
             } => {
                 let result = writer.apply_planned(*planned, coalesce);
                 if let Ok(applied) = &result {
+                    // Typing is one step until it pauses, and tells one sentence.
+                    if !applied.changed.is_empty() && !writer.joined_step() {
+                        logging::info!(
+                            "changed",
+                            step = applied.inverse.label,
+                            files = files(&applied.changed, before.0, &writer.snapshot()),
+                            revision = applied.revision
+                        );
+                    }
                     changed(
                         &writer,
                         before,
@@ -200,6 +246,7 @@ pub(super) fn run_writer(
             Request::Undo { reply } => {
                 let result = writer.undo();
                 if let Ok(Some(applied)) = &result {
+                    told_step(Side::Undo, applied, before.0, &writer.snapshot());
                     changed(
                         &writer,
                         before,
@@ -214,6 +261,7 @@ pub(super) fn run_writer(
             Request::Redo { reply } => {
                 let result = writer.redo();
                 if let Ok(Some(applied)) = &result {
+                    told_step(Side::Redo, applied, before.0, &writer.snapshot());
                     changed(
                         &writer,
                         before,
@@ -235,6 +283,7 @@ pub(super) fn run_writer(
                 // The history is the open project's: a step of a project closed meanwhile does not belong in it.
                 let open = open_session(project).is_some_and(|open| Arc::ptr_eq(&open, &session));
                 if open {
+                    logging::info!("files changed", step = label);
                     writer.record_external(label.into(), token, undoable);
                     free_dropped(&mut writer, project);
                 }
@@ -251,6 +300,12 @@ pub(super) fn run_writer(
                 reply,
             } => {
                 writer.finish_external(side, token, &label, done);
+                if done {
+                    match side {
+                        Side::Undo => logging::info!("undone", step = label),
+                        Side::Redo => logging::info!("redone", step = label),
+                    }
+                }
                 free_dropped(&mut writer, project);
                 let _ = reply.send(());
             }
@@ -265,6 +320,13 @@ pub(super) fn run_writer(
                 let change = build(&writer.snapshot(), writer.redo_documents());
                 let result = writer.apply_external(change);
                 if let Ok(applied) = &result {
+                    if !applied.changed.is_empty() {
+                        logging::info!(
+                            "files read again",
+                            files = files(&applied.changed, before.0, &writer.snapshot()),
+                            revision = writer.revision()
+                        );
+                    }
                     changed(
                         &writer,
                         before,
@@ -324,6 +386,12 @@ pub(super) fn run_writer(
                 let result = writer.apply_merge(&plan);
                 if let Ok(merged) = &result {
                     let set = &merged.applied.changed;
+                    logging::info!(
+                        "merged",
+                        files = files(set, before.0, &writer.snapshot()),
+                        conflicts = merged.conflicts,
+                        revision = merged.applied.revision
+                    );
                     changed(
                         &writer,
                         before,

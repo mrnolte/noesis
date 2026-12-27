@@ -55,6 +55,9 @@ pub mod workspace {
     };
 }
 
+/// The log of the programs: which lines it takes, how they look, and the sentences of their own.
+pub use logging;
+
 pub use app_settings::{
     ExternalDrop, LanguageChoice, Theme, UiSettingChange, UiSettingsDto, WideTables,
     unsaved_on_close,

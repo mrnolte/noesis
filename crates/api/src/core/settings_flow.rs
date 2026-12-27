@@ -187,7 +187,10 @@ impl Core {
             };
             match self.reload(roots, &options) {
                 Ok(_) | Err(ApiError::NoProject | ApiError::Cancelled | ApiError::Stopped) => {}
-                Err(err) => tracing::warn!(%err, "reloading after a change of the settings failed"),
+                Err(err) => logging::warn!(
+                    "files are not read again after a change of the settings",
+                    why = err
+                ),
             }
         }
         if changed.contains(&options::EDITOR_UNDO_DEPTH.key()) {
@@ -375,7 +378,7 @@ impl Core {
             .any(|(layer, _)| *layer == Layer::ProjectLocal)
             && let Err(err) = crate::settings_dto::ignore_local_settings(root)
         {
-            tracing::warn!(%err, "cannot keep the local settings out of Git");
+            logging::warn!("cannot keep the local settings out of Git", why = err);
         }
         Ok(applied)
     }

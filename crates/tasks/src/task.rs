@@ -142,3 +142,23 @@ pub enum TaskError {
     #[error("task failed: {0}")]
     Failed(Words),
 }
+
+impl logging::LogValue for TaskKind {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            TaskKind::Load => "load",
+            TaskKind::Reload => "reload",
+            TaskKind::Save => "save",
+            TaskKind::Index => "index",
+            TaskKind::Reasoning => "reasoning",
+            TaskKind::Refactoring => "refactoring",
+            TaskKind::Network => "network",
+        })
+    }
+}
+
+impl logging::LogValue for TaskId {
+    fn log(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}

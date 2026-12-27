@@ -117,11 +117,11 @@ impl Core {
                 Some(base) => {
                     targets.push((*doc, path, base, state.session.disk_versions().known(*doc)));
                 }
-                None => failed.push(SaveErrorDto::other(
-                    *doc,
-                    &path,
-                    &ApiError::Reload(msg!("error-merge-no-base", file = file(path.clone()))),
-                )),
+                None => {
+                    let err =
+                        ApiError::Reload(msg!("error-merge-no-base", file = file(path.clone())));
+                    failed.push(SaveErrorDto::of(*doc, &path, &err));
+                }
             }
         }
         let paths: BTreeSet<Utf8PathBuf> =
@@ -189,7 +189,7 @@ impl Core {
             })
             .collect();
         let mut failed_with = |doc: DocId, path: &Utf8Path, err: &ApiError| {
-            failed.push(SaveErrorDto::other(doc, path, err));
+            failed.push(SaveErrorDto::of(doc, path, err));
         };
         // Each file is compared on a task, all before any is merged.
         let mut compared = Vec::with_capacity(targets.len());
@@ -372,7 +372,7 @@ impl Core {
                 .name("auto-save-now".to_owned())
                 .spawn(move || core.save_by_itself(&session));
             if let Err(err) = spawned {
-                tracing::warn!(%err, "cannot start auto-save");
+                logging::warn!("cannot start auto-save", why = err);
             }
         }
     }
@@ -481,11 +481,11 @@ impl Core {
         if docs.is_empty() {
             return;
         }
-        tracing::debug!(?docs, "auto-save");
+        logging::debug!("auto-save", docs = docs);
         let mut report = match self.save_documents(&state, &docs) {
             Ok(report) => report,
             Err(err) => {
-                tracing::debug!(%err, "auto-save failed");
+                logging::warn!("auto-save failed", why = err);
                 return;
             }
         };
@@ -554,7 +554,7 @@ impl Core {
             match self.inner.mapping.wait(&BTreeSet::from([*doc])) {
                 Ok(()) => ready.push((*doc, path)),
                 Err(err @ (ApiError::NoProject | ApiError::Stopped)) => return Err(err),
-                Err(err) => report.failed.push(SaveErrorDto::other(*doc, &path, &err)),
+                Err(err) => report.failed.push(SaveErrorDto::of(*doc, &path, &err)),
             }
         }
         if !ready.is_empty() {
@@ -597,14 +597,13 @@ impl Core {
                         }
                     }
                     Ok(false) => {}
-                    Err(ApiError::Save(err)) => {
-                        let failed = SaveErrorDto::new(doc, &path, &err);
-                        report.failed.push(failed);
-                        if err.disk().is_some() && !self.knows_disk(&state.session, doc) {
+                    Err(err) => {
+                        report.failed.push(SaveErrorDto::of(doc, &path, &err));
+                        let found = matches!(&err, ApiError::Save(err) if err.disk().is_some());
+                        if found && !self.knows_disk(&state.session, doc) {
                             changed_since.push(path);
                         }
                     }
-                    Err(err) => report.failed.push(SaveErrorDto::other(doc, &path, &err)),
                 }
             }
             self.read_changed_since(state, &changed_since);
@@ -640,13 +639,14 @@ impl Core {
             return;
         }
         if let Err(err) = self.reload(paths, &ReloadOptions::default()) {
-            tracing::warn!(%err, "cannot reload files changed while saving");
+            logging::warn!("cannot read again files changed while saving", why = err);
         }
     }
 
     /// Saves `doc` on a task: prepare, write, record; `false` if it had no unsaved
     /// changes.
     fn save_one(&self, session: &Arc<Session>, doc: DocId) -> Result<bool, ApiError> {
+        let start = Instant::now();
         let state = self.project_of(session)?;
         // Before the snapshot, until the save is recorded: nothing unloads the document meanwhile.
         let _saving = session.saving(doc);
@@ -677,6 +677,7 @@ impl Core {
             return Ok(false);
         };
         let path = job.path.clone();
+        let revision = job.revision;
         let hash = ContentHash::of(&job.bytes);
         self.inner.own_writes.insert(&path, hash);
         tasks::pause::point("save.prepared");
@@ -699,7 +700,14 @@ impl Core {
         {
             self.save_found(&state.session, doc, found, known);
         }
-        result.map(|()| true)
+        result?;
+        logging::info!(
+            "saved",
+            file = path,
+            revision = revision,
+            took = start.elapsed()
+        );
+        Ok(true)
     }
 
     /// The session of the open project; without one a fresh session, so that what is kept goes with it.

@@ -77,7 +77,7 @@ impl Core {
         iri: &str,
         ids: &[AxiomIdDto],
     ) -> Result<EntityPatch, ApiError> {
-        let _span = tracing::info_span!("patch", iri).entered();
+        let _span = logging::span!("patch", iri = logging::iri(iri)).entered();
         let state = self.project()?;
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         let mut patch = entity_patch(&state, &snapshot, &sources, iri, ids, &state.session.places)?;
@@ -93,7 +93,7 @@ impl Core {
         doc: DocId,
         ids: &[AxiomIdDto],
     ) -> Result<OntologyPatch, ApiError> {
-        let _span = tracing::info_span!("patch", doc = doc.raw()).entered();
+        let _span = logging::span!("patch", doc = doc).entered();
         let state = self.project()?;
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         let derived = Self::derived(&state, &snapshot, &sources, doc)?;

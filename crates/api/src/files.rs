@@ -499,7 +499,7 @@ pub(crate) fn list(
                 err.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
             ) => {}
-        Err(err) => tracing::warn!(%dir, %err, "cannot list the folder"),
+        Err(err) => logging::warn!("cannot list a folder", folder = dir, why = err),
     }
     entries.sort_by(|a, b| {
         let key = |e: &FileEntry| (e.kind != FileEntryKind::Folder, e.name.to_lowercase());
@@ -1040,7 +1040,7 @@ impl AddPlan {
 
     /// Reports `path` of the source `index` as not copied.
     fn skip(&mut self, index: usize, path: &Utf8Path, reason: SkipReason, detail: Option<Message>) {
-        tracing::debug!(%path, ?reason, "not copied");
+        logging::debug!("not copied", file = path, why = reason);
         self.added[index].skipped.push(SkippedEntry {
             path: path.to_string(),
             reason,
@@ -1193,6 +1193,18 @@ pub(crate) fn copy_new(from: &Utf8Path, to: &Utf8Path) -> io::Result<u64> {
 /// The address of `path` in the project tree of `root`, which the UI sends back: its [`FileKey`](settings::FileKey).
 pub(crate) fn relative(root: &Utf8Path, path: &Utf8Path) -> String {
     settings::FileKey::of(root, path).to_string()
+}
+
+impl logging::LogValue for SkipReason {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SkipReason::FolderLink => "a link to a folder",
+            SkipReason::Unreadable => "it cannot be read",
+            SkipReason::TargetExists => "its target exists",
+            SkipReason::TargetChanged => "its target changed",
+            SkipReason::LinkedTarget => "its target is behind a link",
+        })
+    }
 }
 
 #[cfg(test)]

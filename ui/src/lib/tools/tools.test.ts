@@ -11,6 +11,7 @@ import ToolWindow from "./ToolWindow.svelte";
 import { uiSettings } from "../settings.svelte";
 import { cleanUp, emitCore, mountTest, noticeText, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
 import { foreign, msg } from "../i18n/i18n.svelte";
+import ToolsInArea from "../../test/ToolsInArea.svelte";
 
 let component: ReturnType<typeof mount> | null = null;
 
@@ -157,6 +158,28 @@ describe("tool windows", () => {
     const section = document.querySelector('[data-tool="entities"]') as HTMLElement;
     section.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", shiftKey: true, bubbles: true }));
     expect(layout.tools.entities.visible).toBe(false);
+  });
+
+  it("a_tool_window_that_goes_as_the_focus_leaves_it_ends_without_an_error", () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      const layout = new ToolLayout();
+      layout.setMode("entities", "unpinned");
+      mountTest(ToolsInArea, { target: document.body, props: { layout } });
+      flushSync();
+      const tool = document.querySelector<HTMLElement>('[data-tool="entities"]')!;
+      const left = vi.spyOn(layout, "focusLeft");
+      tool.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      layout.hide("entities");
+      flushSync();
+      expect(document.querySelector('[data-tool="entities"]')).toBeNull();
+      vi.runAllTimers();
+      expect(left.mock.calls).toEqual([["entities"]]);
+      expect(layout.tools.entities.visible).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stripe_button_hides_a_shown_tool_window", async () => {

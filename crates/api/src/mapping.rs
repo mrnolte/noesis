@@ -182,7 +182,7 @@ impl Mapping {
     /// Sets what starts the mappings put off; the first call counts.
     pub(crate) fn set_start(&self, start: Start) {
         if self.start.set(start).is_err() {
-            tracing::warn!("the mapping already has its start");
+            logging::warn!("the mapping already has its start");
         }
     }
 
@@ -578,7 +578,7 @@ impl Task for MapSource {
         mapping.until_released(doc, generation);
         ctx.indeterminate();
         let mapped = panic::catch_unwind(AssertUnwindSafe(|| {
-            let _span = tracing::info_span!("map_source").entered();
+            let _span = logging::span!("map_source").entered();
             let store = version.store();
             source.into_source_text(&components, |c| store.find(c), &|| {
                 mapping.is_stopped(doc, generation)
@@ -587,9 +587,13 @@ impl Task for MapSource {
         drop(components);
         // Closed or superseded documents must not publish this mapping.
         if mapping.is_dropped(doc, generation) {
-            tracing::debug!(%doc, "mapping ended after the document was removed or read again");
+            logging::debug!(
+                "mapping ended after the document was removed or read again",
+                doc = doc
+            );
             return Ok(());
         }
+        let file = version.path().to_owned();
         let failure = match mapped {
             Ok(Some(text)) => {
                 if deliver(doc, generation, version, text) || mapping.is_dropped(doc, generation) {
@@ -601,7 +605,15 @@ impl Task for MapSource {
             Ok(None) => msg!("error-source-unparsed"),
             Err(_) => msg!("error-mapping-panicked"),
         };
-        tracing::warn!(%doc, %failure, "no source text");
+        if mapping.is_stopped(doc, generation) {
+            logging::debug!("no source text", file = file, why = failure);
+        } else {
+            logging::warn!(
+                "no source text; the file cannot be changed",
+                file = file,
+                why = failure
+            );
+        }
         mapping.failed(doc, generation, failure.clone());
         Err(TaskError::Failed(failure.into()))
     }

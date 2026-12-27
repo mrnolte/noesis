@@ -18,6 +18,7 @@ impl Core {
         target: &Utf8Path,
         options: &OpenOptions,
     ) -> Result<ProjectInfo, ApiError> {
+        let start = Instant::now();
         let attempt = {
             let mut opening = self.lock_opening();
             if opening.current.is_some() {
@@ -40,6 +41,15 @@ impl Core {
         let mut opening = self.lock_opening();
         if opening.is_current(attempt) {
             opening.current = None;
+        }
+        if let Ok(info) = &result {
+            logging::info!(
+                "project opened",
+                folder = info.root,
+                documents = info.documents.len(),
+                revision = Revision::from(info.revision),
+                took = start.elapsed()
+            );
         }
         result
     }
@@ -105,6 +115,11 @@ impl Core {
             new_history: true,
             reply,
         });
+        logging::info!(
+            "project closed",
+            folder = state.root,
+            revision = revision.as_ref().ok()
+        );
         // Without the project, the user's settings alone count, whether or not the writer still answers.
         self.refresh_settings(false);
         Ok(revision?.into())
@@ -293,7 +308,7 @@ impl Core {
             let paths: Vec<Utf8PathBuf> = changes.paths.into_iter().collect();
             match core.reload(&paths, &ReloadOptions::default()) {
                 Ok(_) | Err(ApiError::NoProject | ApiError::Cancelled | ApiError::Stopped) => {}
-                Err(err) => tracing::warn!(%err, "reloading changed files failed"),
+                Err(err) => logging::warn!("changed files are not read again", why = err),
             }
         });
         match watcher {
@@ -311,7 +326,7 @@ impl Core {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner) = Some(watcher);
             }
-            Err(err) => tracing::warn!(%err, "cannot watch the project's files"),
+            Err(err) => logging::warn!("the files of the project are not watched", why = err),
         }
     }
 

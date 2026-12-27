@@ -96,7 +96,10 @@ impl External {
         let mut theirs = (*base.version).clone();
         if diff.apply(theirs.store_mut()).is_err() {
             // The diff was computed on this store, so it fits; a version without it only costs a dirty flag.
-            tracing::warn!(doc = %theirs.id(), "cannot rebuild the file's version for the merge base");
+            logging::warn!(
+                "cannot rebuild the file's version for the merge base",
+                doc = theirs.id()
+            );
         }
         if let Some(prefixes) = &parsed.prefixes {
             *theirs.prefixes_mut() = prefixes.iter().cloned().collect();

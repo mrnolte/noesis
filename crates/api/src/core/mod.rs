@@ -247,6 +247,8 @@ pub(crate) struct Session {
     /// The suppressions in effect, as last read ([`Core::refresh_suppressions`]): what the check hides, and what a
     /// changed file is compared with.
     suppressions: RwLock<Arc<Vec<settings::Suppression>>>,
+    /// Whether the file of the suppressions did not read last time: the log told so.
+    suppressions_unread: AtomicBool,
     /// Documents with unsaved changes whose files changed on disk and were not reloaded, with what the files held
     /// when the change was seen. Read and changed through [`Session::disk_versions`].
     externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
@@ -359,8 +361,14 @@ impl Session {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         let now = root.map_or_else(Vec::new, |root| {
-            settings::read_suppressions(root).unwrap_or_else(|err| {
-                tracing::warn!(%err, "cannot read the suppressions");
+            let read = settings::read_suppressions(root);
+            let told = self
+                .suppressions_unread
+                .swap(read.is_err(), Ordering::Relaxed);
+            read.unwrap_or_else(|err| {
+                if !told {
+                    logging::warn!("cannot read the suppressions", why = err);
+                }
                 Vec::new()
             })
         });
@@ -824,7 +832,8 @@ impl Drop for Inner {
         if let Some(writer) = writer
             && writer.join().is_err()
         {
-            tracing::error!("the writer thread panicked");
+            // The panic itself is in the log.
+            logging::debug!("the writer thread panicked");
         }
     }
 }

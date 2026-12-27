@@ -1,6 +1,6 @@
 //! What the core says to the user: messages with an id and arguments instead of sentences. The windows word them when
-//! they show them, so a change of the language needs no new answer of the core; the CLI and the logs word them in
-//! English. The words are in `locales/<language>/core.ftl`.
+//! they show them, so a change of the language needs no new answer of the core; the CLI words them in English, and so
+//! does the log, without what may be content. The words are in `locales/<language>/core.ftl`.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use camino::{Utf8Path, Utf8PathBuf};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use logging::{HIDDEN, LogValue};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use specta::Type;
 
@@ -64,18 +65,18 @@ fn bundle(language: Language) -> FluentBundle<FluentResource> {
     bundle.set_use_isolating(false);
     let resource =
         FluentResource::try_new(language.source().to_owned()).unwrap_or_else(|(rest, errors)| {
-            tracing::error!(
+            logging::error!(
+                "a message resource does not parse",
                 language = language.tag(),
-                ?errors,
-                "a message resource does not parse"
+                errors = errors.len()
             );
             rest
         });
     if let Err(errors) = bundle.add_resource(resource) {
-        tracing::error!(
+        logging::error!(
+            "a message resource names a message twice",
             language = language.tag(),
-            ?errors,
-            "a message resource names a message twice"
+            errors = errors.len()
         );
     }
     bundle
@@ -292,7 +293,7 @@ fn place_number<M>(value: &FluentValue<'_>, _: &M) -> Option<String> {
 enum Digits {
     /// In groups of three, as the language separates them: what the windows show.
     Grouped,
-    /// As they are, for logs and the CLI.
+    /// As they are, for the CLI and the log.
     Plain,
 }
 
@@ -338,7 +339,7 @@ impl Message {
         out
     }
 
-    /// The English words for logs and the CLI, where numbers stay as they are.
+    /// The English words for the CLI, where numbers stay as they are.
     pub fn english_segments(&self) -> Vec<Segment> {
         let mut out = Vec::new();
         self.write(Language::English, Digits::Plain, &mut out);
@@ -356,7 +357,7 @@ impl Message {
                 bundle.get_message(&self.id).and_then(|m| m.value())?,
             ))
         }) else {
-            tracing::warn!(id = %self.id, "a message has no words");
+            logging::warn!("a message has no words", id = MessageId(&self.id));
             push_text(out, &self.id);
             return;
         };
@@ -373,7 +374,11 @@ impl Message {
         let mut errors = Vec::new();
         let words = bundle.format_pattern(pattern, Some(&args), &mut errors);
         if !errors.is_empty() {
-            tracing::warn!(id = %self.id, ?errors, "a message lacks an argument");
+            logging::warn!(
+                "a message lacks an argument",
+                id = MessageId(&self.id),
+                errors = errors.len()
+            );
         }
         let mut rest = &*words;
         while let Some((before, after)) = rest.split_once(OPEN) {
@@ -396,7 +401,7 @@ impl Message {
         plain(&self.segments(language), file)
     }
 
-    /// The English words as plain text, with whole paths: for logs and errors.
+    /// The English words as plain text, with whole paths. They may quote content: the log takes the message itself.
     pub fn english(&self) -> String {
         plain(&self.english_segments(), |path| path.to_string())
     }
@@ -467,6 +472,61 @@ impl Arg {
                 }
             }
         }
+    }
+}
+
+/// The id of a message for the log: words of the code, joined by `-`; anything else is no id.
+struct MessageId<'a>(&'a str);
+
+impl LogValue for MessageId<'_> {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let id = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        f.write_str(if self.0.chars().all(id) {
+            self.0
+        } else {
+            HIDDEN
+        })
+    }
+}
+
+impl Arg {
+    /// This argument as the log may name it: files, entities and counts; what may be content is [`HIDDEN`].
+    fn for_the_log(&self) -> Arg {
+        let iri = |iri: &str| SharedStr::from(logging::Shown(&logging::iri(iri)).to_string());
+        match self {
+            Arg::Text(_) | Arg::Code(_) => Arg::text(HIDDEN),
+            Arg::Number(number) => Arg::Number(*number),
+            // A word of the code; a language tag comes as a case too, and may be any text with a `-`.
+            Arg::Case(case) if case.chars().all(|c| c.is_ascii_alphanumeric()) => self.clone(),
+            Arg::Case(_) => Arg::case(HIDDEN),
+            Arg::Entity(entity) => Arg::Entity(iri(entity)),
+            Arg::Ontology(ontology) => Arg::Ontology(iri(ontology)),
+            Arg::File(path) => Arg::file(logging::Shown(path).to_string()),
+            Arg::List(items) => Arg::List(items.iter().map(Arg::for_the_log).collect()),
+            Arg::Message(message) => Arg::message(message.for_the_log()),
+        }
+    }
+}
+
+impl Message {
+    fn for_the_log(&self) -> Message {
+        Message {
+            id: self.id.clone(),
+            args: Args(
+                self.args
+                    .0
+                    .iter()
+                    .map(|(name, arg)| (name.clone(), arg.for_the_log()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// The English words, with [`HIDDEN`] for each argument that may be content.
+impl LogValue for Message {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "\"{}\"", self.for_the_log().english())
     }
 }
 

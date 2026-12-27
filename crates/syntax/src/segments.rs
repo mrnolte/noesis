@@ -461,7 +461,7 @@ impl Segment {
         if let Some(tree) = held.as_ref() {
             return Ok(tree.clone());
         }
-        let _reparse = tracing::debug_span!("segment_reparse").entered();
+        let _reparse = logging::span!("segment_reparse").entered();
         let tree = parse_tree(
             self.slot.cache.syntax,
             text,
@@ -484,7 +484,7 @@ impl Segment {
                 self.start_row,
                 None,
             )
-            .inspect_err(|err| tracing::error!(%err, "a segment does not parse again"))
+            .inspect_err(|err| logging::error!("a segment does not parse again", why = err))
             .ok()
         })
     }
@@ -621,7 +621,7 @@ impl Batch {
             .job
             .take()
             .and_then(|job| {
-                let _wait = tracing::debug_span!("segment_wait").entered();
+                let _wait = logging::span!("segment_wait").entered();
                 job.join().ok()
             })
             .filter(|parsed| parsed.len() == ranges.len())
@@ -657,7 +657,7 @@ fn parse_with(
     let syntax = cache.syntax;
     // The ranges of the next batch from `start`, as if every segment ended cleanly.
     let ahead_from = |start: usize| -> Vec<Range<usize>> {
-        let _cut = tracing::debug_span!("segment_cut").entered();
+        let _cut = logging::span!("segment_cut").entered();
         cut_ahead(
             cache,
             text,
@@ -723,7 +723,7 @@ fn parse_with(
         if syntax.has_trees() {
             visit(&out[first..], &trees);
             drop(trees);
-            let _admit = tracing::debug_span!("segment_admit").entered();
+            let _admit = logging::span!("segment_admit").entered();
             let mut dropped = Vec::new();
             for segment in &out[first..first + taken] {
                 cache.admit_dropping(&segment.slot, syntax.estimate(&segment.range), &mut dropped);
@@ -1365,7 +1365,7 @@ fn parse_tree(
     row: usize,
     old: Option<&Tree>,
 ) -> Result<Tree, ParseError> {
-    let _parse = tracing::debug_span!("segment_parse").entered();
+    let _parse = logging::span!("segment_parse").entered();
     let language = syntax.language();
     let Some(grammar) = language.grammar() else {
         return Err(ParseError::NoTree { language });

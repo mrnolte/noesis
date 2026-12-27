@@ -265,7 +265,7 @@ impl<'t> LoadingEvaluation<'t> {
     /// error of its segment touches is left out (its node facts are taken): segments start at line starts, so no
     /// error of another segment touches it.
     pub(crate) fn visit(&mut self, segments: &[Segment], trees: &[Tree]) {
-        let _eval = tracing::debug_span!("turtle_load_eval").entered();
+        let _eval = logging::span!("turtle_load_eval").entered();
         let first = self.block;
         self.block += segments.iter().map(|s| s.blocks.len()).sum::<usize>();
         let text = self.text;

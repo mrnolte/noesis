@@ -29,7 +29,7 @@ fn log_file_has_core_spans() {
         .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
     let cache = Utf8PathBuf::from_path_buf(cache.path().join("cache"))
         .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
-    let (filter, _) = app::log::filter(None);
+    let (filter, _) = api::logging::filter(Some("debug"));
     let subscriber =
         app::log::subscriber(logs.path(), filter, false).unwrap_or_else(|e| panic!("{e}"));
     tracing::subscriber::with_default(subscriber, || {
@@ -66,7 +66,8 @@ fn log_file_has_core_spans() {
         assert!(applied.effect);
     });
     let text = logged(logs.path());
-    assert!(text.contains("execute{label=marker prefix}"), "{text}");
+    assert!(text.contains("execute"), "{text}");
+    assert!(!text.contains("marker"), "{text}");
     assert!(text.contains(":writer:"), "{text}");
     assert!(text.contains("time.busy="), "{text}");
 }

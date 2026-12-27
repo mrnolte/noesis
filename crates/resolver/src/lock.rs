@@ -42,7 +42,7 @@ impl Lock {
                     continue;
                 }
                 Err(TryLockError::Error(err)) if knows_no_locks(&err) => {
-                    tracing::debug!(%path, %err, "the file system knows no locks");
+                    logging::debug!("the file system knows no locks", file = path, why = err);
                     return Ok(Lock { file: None });
                 }
                 Err(TryLockError::Error(err)) => return Err(err),

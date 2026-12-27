@@ -92,3 +92,16 @@ pub enum TaskEvent {
         end: TaskEnd,
     },
 }
+
+impl logging::LogValue for TaskEnd {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TaskEnd::Done => f.write_str("done"),
+            TaskEnd::Cancelled => f.write_str("cancelled"),
+            TaskEnd::Failed(why) => {
+                f.write_str("failed: ")?;
+                why.log(f)
+            }
+        }
+    }
+}

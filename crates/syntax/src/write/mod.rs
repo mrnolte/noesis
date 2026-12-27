@@ -662,14 +662,14 @@ pub(crate) fn write_document_with(
             let edits = match reorder::move_edits(base, after, item, &place) {
                 Ok(edits) if !edits.is_empty() => edits,
                 Ok(_) => continue,
-                Err(err) => {
-                    tracing::debug!(%err, ?item, "a new item stays where it was written");
+                Err(_) => {
+                    logging::debug!("a new item stays where it was written");
                     continue;
                 }
             };
             let same = Phase::unchanged(after);
             let Ok((next, edit, pieces)) = finish(base, edits, &same) else {
-                tracing::debug!(?item, "moving a new item does not check; it stays");
+                logging::debug!("moving a new item does not check; it stays");
                 continue;
             };
             current = Some(match current {

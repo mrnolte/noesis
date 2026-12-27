@@ -280,7 +280,11 @@ fn read_piece(
                     ControlFlow::Continue(())
                 }
                 None => {
-                    tracing::warn!(start, end, "an element lies in no single block");
+                    logging::warn!(
+                        "an element lies in no single block",
+                        start = start,
+                        end = end
+                    );
                     stray = Some(start);
                     ControlFlow::Break(())
                 }

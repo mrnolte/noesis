@@ -289,7 +289,12 @@ pub fn write(job: &SaveJob, options: &SaveOptions) -> Result<FileState, SaveErro
         })?;
     }
     let file = write_bytes(&job.path, &job.bytes, &Replaces::OneOf(versions))?;
-    tracing::debug!(path = %job.path, bytes = job.bytes.len(), rewrite = job.rewrite, "saved");
+    logging::debug!(
+        "document written",
+        file = job.path,
+        bytes = job.bytes.len(),
+        rewrite = job.rewrite
+    );
     Ok(file)
 }
 

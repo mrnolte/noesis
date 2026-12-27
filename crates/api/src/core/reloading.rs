@@ -153,7 +153,7 @@ impl Core {
             return;
         };
         if let Err(err) = self.unload(self.leaving(&state)) {
-            tracing::warn!(%err, "cannot unload the files the settings leave out");
+            logging::warn!("cannot unload the files the settings leave out", why = err);
         }
     }
 
@@ -228,7 +228,7 @@ impl Core {
                 Ok(next) => next,
                 Err(err) => {
                     // What the passes before did stands.
-                    tracing::warn!(%err, "cannot read again what changed while reloading");
+                    logging::warn!("cannot read again what changed while reloading", why = err);
                     break;
                 }
             };
@@ -356,7 +356,11 @@ impl Core {
                     seen.insert(info.id, found);
                 }
                 Err(err) => {
-                    tracing::warn!(path = %info.path, %err, "cannot read a changed file; kept");
+                    logging::warn!(
+                        "cannot read a changed file; its document stays",
+                        file = info.path,
+                        why = err
+                    );
                     kept.insert(info.id);
                 }
             }
@@ -445,7 +449,7 @@ impl Core {
                 match self.request(|reply| Request::External { build, reply })? {
                     Ok(applied) => break Ok((plan, applied)),
                     Err(ExternalRejection::Stale(doc)) if tries <= STALE_TRIES => {
-                        tracing::debug!(%doc, tries, "changed while reloading; again");
+                        logging::debug!("changed while reloading; again", doc = doc, tries = tries);
                         tries += 1;
                     }
                     Err(rejection) => {
@@ -504,7 +508,11 @@ impl Core {
                     seen.insert(*doc, found);
                 }
                 Err(err) => {
-                    tracing::warn!(path = %document.path(), %err, "cannot read a changed file")
+                    logging::warn!(
+                        "cannot read a changed file",
+                        file = document.path(),
+                        why = err
+                    )
                 }
             }
         }
@@ -776,7 +784,7 @@ impl Core {
                 (event, Some(step))
             }
             Err(err) => {
-                tracing::warn!(%err, "the settings cannot follow moved files");
+                logging::warn!("the settings cannot follow moved files", why = err);
                 let event = crate::event::EntriesFollowed {
                     id,
                     token: None,

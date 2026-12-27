@@ -13,7 +13,10 @@ pub mod compare;
 pub mod data_view_bench;
 pub mod http;
 pub mod large_project;
+mod log_text;
 pub mod stages;
+
+pub use log_text::LogText;
 
 use std::fmt;
 use std::path::{Path, PathBuf};

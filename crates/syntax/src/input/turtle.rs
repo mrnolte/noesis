@@ -85,7 +85,7 @@ pub(super) fn reparse_turtle_group(
             an.turtle_index().ok(),
         )
         .map_err(|err| {
-            tracing::warn!(%err, "Horned-OWL rejects the readable text");
+            logging::debug!("Horned-OWL rejects the readable text", why = err);
             ReparseError::Unreadable(err.to_string())
         })?;
         if !more.is_empty() {
@@ -800,7 +800,7 @@ pub(super) fn reparse_turtle(
         Some(index),
     )
     .map_err(|err| {
-        tracing::warn!(%err, "Horned-OWL rejects the readable text");
+        logging::debug!("Horned-OWL rejects the readable text", why = err);
         ReparseError::Unreadable(err.to_string())
     })?;
     if !more.is_empty() {

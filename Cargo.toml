@@ -22,6 +22,8 @@ analysis = { path = "crates/analysis" }
 settings = { path = "crates/settings" }
 # Atomic file replacement with an explicit policy; a base crate without internal dependencies.
 atomic-file = { path = "crates/atomic-file" }
+# The way of the core into the log; a base crate, the only one of the core that depends on `tracing`.
+logging = { path = "crates/logging" }
 api = { path = "crates/api" }
 # The native open dialog, the only crate outside the grammars allowed to use `unsafe` (FFI); only `app` uses it.
 file-dialog = { path = "crates/file-dialog" }

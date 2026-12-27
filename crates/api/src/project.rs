@@ -672,7 +672,8 @@ impl Project {
                     match computed {
                         Ok(violations) => Computed::Done(violations),
                         Err(_) => {
-                            tracing::error!(%doc, "the language panicked");
+                            // The panic itself is in the log.
+                            logging::debug!("the language panicked", doc = doc);
                             Computed::Failed
                         }
                     }

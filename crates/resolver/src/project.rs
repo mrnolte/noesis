@@ -15,8 +15,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use logging::LogValue;
 use model::{Editable, Format, LoadError, LoadOptions, ParsedOntology, ReadOnlyReason, detect};
 use syntax::{Header, LoadingTree, PendingSource, ReadError, SyntaxLanguage};
 use tasks::{Outcome, Task, TaskCtx, TaskError, TaskGroup, TaskKind, Words};
@@ -276,6 +278,8 @@ pub(crate) struct Unit {
     /// What the cache held when its origin was determined, read instead of the file: the file may hold another
     /// version by then, or be gone.
     pub(crate) bytes: Option<Bytes>,
+    /// The time its tasks took to read it, for the log.
+    took: Duration,
 }
 
 impl Unit {
@@ -342,6 +346,8 @@ pub(crate) struct Loader {
     pub(crate) catalogs: Catalogs,
     /// The cache folder ([`cache_folder`]).
     pub(crate) cache: Utf8PathBuf,
+    /// The files that did not load before and are as they were: the log told so then.
+    pub(crate) told: BTreeSet<Utf8PathBuf>,
 }
 
 impl Loader {
@@ -357,6 +363,7 @@ impl Loader {
             edges: Vec::new(),
             fetched: HashMap::new(),
             catalogs: Catalogs::default(),
+            told: BTreeSet::new(),
         }
     }
 
@@ -404,6 +411,7 @@ impl Loader {
             for (iri, result) in wanted.into_iter().zip(results) {
                 let result = result
                     .unwrap_or_else(|message| Err(Attempt::Network { message }))
+                    .inspect_err(|why| not_loaded(&iri, None, std::slice::from_ref(why)))
                     .map(|(entry, source)| {
                         let (unit, new) = self.unit(entry.content, Origin::Web(source.clone()));
                         let u = &mut self.units[unit];
@@ -446,6 +454,9 @@ impl Loader {
                 Target::Web { fetch, .. } if !self.fetched.contains_key(fetch) => {
                     web_wanted.insert(fetch.clone());
                 }
+                Target::Unresolved(attempts) => {
+                    not_loaded(&iri, Some(&self.units[unit].path), attempts);
+                }
                 _ => {}
             }
             self.edges.push(Edge {
@@ -471,6 +482,7 @@ impl Loader {
             failure: None,
             reread: false,
             bytes: None,
+            took: Duration::ZERO,
         });
         (unit, true)
     }
@@ -494,23 +506,51 @@ impl Loader {
                     None => fs::metadata(&path).map_or(1, |m| m.len()),
                 };
                 (title, size.max(1), move |_: &dyn Fn() -> bool| {
-                    scan(&path, given.as_deref(), before)
+                    timed(|| scan(&path, given.as_deref(), before))
                 })
             })
             .collect();
         for (&unit, state) in pending.iter().zip(run_all(group, jobs)) {
-            let state = state.unwrap_or_else(|message| State::Failed {
-                why: LoadFailure::Task(message),
-                line: None,
-                column: None,
-            });
-            self.settle(unit, state);
+            self.settle(unit, state, group);
         }
     }
 
-    /// Gives `unit` its new `state`; one loaded before that fails to read again keeps what it loaded.
-    fn settle(&mut self, unit: usize, state: State) {
+    /// Gives `unit` its new state, as its task in `group` read it; one loaded before that fails to read again keeps
+    /// what it loaded.
+    fn settle(&mut self, unit: usize, read: Result<(State, Duration), String>, group: &TaskGroup) {
+        let (state, took) = read.unwrap_or_else(|message| {
+            let failed = State::Failed {
+                why: LoadFailure::Task(message),
+                line: None,
+                column: None,
+            };
+            (failed, Duration::ZERO)
+        });
         let u = &mut self.units[unit];
+        u.took += took;
+        match &state {
+            State::Parsed(parsed, _) => logging::info!(
+                "file loaded",
+                file = u.path,
+                format = parsed.format,
+                components = parsed.components.len(),
+                took = u.took
+            ),
+            // A task that was cancelled says nothing about its file.
+            State::Failed { why, line, .. } if !group.is_cancelled() => {
+                if self.told.contains(&u.path) {
+                    logging::debug!(
+                        "file still not loaded",
+                        file = u.path,
+                        line = line,
+                        why = why
+                    );
+                } else {
+                    logging::warn!("file not loaded", file = u.path, line = line, why = why);
+                }
+            }
+            _ => {}
+        }
         u.state = match (state, &u.before) {
             (failed @ State::Failed { .. }, Some(before)) => {
                 u.failure = Some(failed);
@@ -727,7 +767,7 @@ impl Loader {
             // Cannot be empty: the part read last of a chain imports no other part still to read. Reading all is
             // the safe answer should it be.
             let ready = if ready.is_empty() {
-                tracing::warn!("no RDF document is ready to read; reading all");
+                logging::warn!("no RDF document is ready to read; reading all");
                 trees
             } else {
                 ready
@@ -748,16 +788,11 @@ impl Loader {
                     .unwrap_or(u64::MAX)
                     .max(1);
                 jobs.push((title, size, move |_: &dyn Fn() -> bool| {
-                    read(*parsed, format, &imports)
+                    timed(|| read(*parsed, format, &imports))
                 }));
             }
             for (&unit, state) in ready.iter().zip(run_all(group, jobs)) {
-                let state = state.unwrap_or_else(|message| State::Failed {
-                    why: LoadFailure::Task(message),
-                    line: None,
-                    column: None,
-                });
-                self.settle(unit, state);
+                self.settle(unit, state, group);
             }
         }
     }
@@ -1040,6 +1075,7 @@ fn scan(path: &Utf8Path, given: Option<&[u8]>, before: Option<Arc<ParsedOntology
     let bytes = match given.map_or_else(|| fs::read(path).map(Cow::Owned), |b| Ok(b.into())) {
         Ok(bytes) => bytes,
         Err(err) => {
+            logging::debug!("the system does not read a file", file = path, why = err);
             return State::Failed {
                 why: LoadFailure::Unreadable(err.to_string()),
                 line: None,
@@ -1064,7 +1100,7 @@ fn scan(path: &Utf8Path, given: Option<&[u8]>, before: Option<Arc<ParsedOntology
             State::Parsed(Arc::new(ParsedOntology { format, ..parsed }), Some(source))
         }
         (Some(language), Ok(text)) => {
-            match tracing::info_span!("syntax_parse")
+            match logging::span!("syntax_parse")
                 .in_scope(|| syntax::parse_for_loading(language, text))
             {
                 Ok(loading) if format.is_rdf() => {
@@ -1085,7 +1121,7 @@ fn scan(path: &Utf8Path, given: Option<&[u8]>, before: Option<Arc<ParsedOntology
                 extension,
                 imports: &[],
             };
-            match tracing::info_span!("horned_read").in_scope(|| syntax::load(&bytes, &options)) {
+            match logging::span!("horned_read").in_scope(|| syntax::load(&bytes, &options)) {
                 Ok(parsed) => State::Parsed(Arc::new(parsed), None),
                 Err(err) => failed(&bytes, err),
             }
@@ -1160,6 +1196,13 @@ impl Doing {
     }
 }
 
+/// What `read` gives, and the time it took.
+fn timed(read: impl FnOnce() -> State) -> (State, Duration) {
+    let start = Instant::now();
+    let state = read();
+    (state, start.elapsed())
+}
+
 /// A closure run as a loading task; it is told how to see whether the task was cancelled.
 struct Job<F> {
     title: Words,
@@ -1211,4 +1254,33 @@ where
             Outcome::Pending | Outcome::Partial(_) => Err("the task did not end".to_owned()),
         })
         .collect()
+}
+
+impl LogValue for Doing {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            // The name of a file, or an address.
+            Doing::Load(name) => {
+                f.write_str("Load ")?;
+                Utf8Path::new(name).log(f)
+            }
+            Doing::Fetch(address) => {
+                f.write_str("Fetch ")?;
+                logging::iri(address).log(f)
+            }
+        }
+    }
+}
+
+/// Tells the log that the import `iri` of `file` is not loaded. Offline, nothing else is to be expected.
+fn not_loaded(iri: &str, file: Option<&Utf8Path>, why: &[Attempt]) {
+    let iri = logging::iri(iri);
+    if why
+        .iter()
+        .any(|attempt| matches!(attempt, Attempt::Offline))
+    {
+        logging::info!("an import is not loaded", iri = iri, file = file, why = why);
+    } else {
+        logging::warn!("an import is not loaded", iri = iri, file = file, why = why);
+    }
 }

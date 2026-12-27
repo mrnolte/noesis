@@ -137,7 +137,7 @@ impl Change<'_> {
     /// Publishes the working copy as a new revision, even if nothing changed.
     pub fn commit(self) -> Snapshot {
         let snapshot = Snapshot::new(self.ws.revision().next(), self.docs, self.current);
-        tracing::debug!(revision = %snapshot.revision(), "workspace committed");
+        logging::trace!("workspace committed", revision = snapshot.revision());
         self.ws.snapshot = snapshot.clone();
         self.ws.next_doc = self.next_doc;
         snapshot

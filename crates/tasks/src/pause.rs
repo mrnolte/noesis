@@ -51,7 +51,7 @@ pub fn point(name: &'static str) {
     else {
         return;
     };
-    tracing::debug!(name, "held at a pause point");
+    logging::debug!("held at a pause point");
     CHANGED.notify_all();
     while entries
         .iter()

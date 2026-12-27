@@ -220,7 +220,7 @@
     begin={(splitter) => size(which, sign, splitter)}
     reset={() => layout.resetSize(which, { room, beside })}
     divides={tools.filter((id) => id !== null).join(" ")}
-    onfocusout={() => tools.forEach((id) => id && afterFocus(id, () => layout.focusLeft(id)))}
+    onfocusout={() => tools.forEach((id) => id && afterFocus(id, layout))}
   />
 {/snippet}
 

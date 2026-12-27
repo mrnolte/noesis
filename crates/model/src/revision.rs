@@ -29,3 +29,9 @@ impl fmt::Display for Revision {
         write!(f, "rev#{}", self.0)
     }
 }
+
+impl logging::LogValue for Revision {
+    fn log(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}

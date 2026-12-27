@@ -58,15 +58,15 @@ pub fn reparse(
                     break;
                 }
                 GroupRead::Rejected(more) => {
-                    tracing::debug!(?more, "Horned-OWL rejects blocks of the text");
+                    logging::debug!("Horned-OWL rejects blocks of the text", at = more);
                     rejected.extend(more);
                     rejected.sort_by_key(|r| r.start);
                     rejected.dedup();
                 }
                 GroupRead::Reread(ranges) => {
-                    tracing::debug!(
-                        ?ranges,
-                        "rejected statements use changed entities: read again"
+                    logging::debug!(
+                        "rejected statements use changed entities: read again",
+                        at = ranges
                     );
                     rejected.retain(|r| !ranges.contains(r));
                     retried.extend(ranges);
@@ -95,7 +95,7 @@ pub fn reparse(
                 TurtleRead::Diff(diff) => break (an, diff, None),
                 // Blanking the rejected blocks changes which components are stale: analyze again.
                 TurtleRead::Rejected(more) => {
-                    tracing::debug!(?more, "Horned-OWL rejects blocks of the text");
+                    logging::debug!("Horned-OWL rejects blocks of the text", at = more);
                     rejected.extend(more);
                     rejected.sort_by_key(|r| r.start);
                 }

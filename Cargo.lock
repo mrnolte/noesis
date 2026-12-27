@@ -145,6 +145,7 @@ dependencies = [
  "fluent-bundle",
  "imbl",
  "insta",
+ "logging",
  "memory-stats",
  "mimalloc",
  "model",
@@ -164,7 +165,6 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "toml_edit 0.25.18+spec-1.1.0",
- "tracing",
  "trash",
 ]
 
@@ -228,8 +228,8 @@ dependencies = [
 name = "atomic-file"
 version = "0.1.0"
 dependencies = [
+ "logging",
  "tempfile",
- "tracing",
 ]
 
 [[package]]
@@ -699,6 +699,7 @@ dependencies = [
  "criterion",
  "horned-owl",
  "insta",
+ "logging",
  "mimalloc",
  "model",
  "proptest",
@@ -707,7 +708,6 @@ dependencies = [
  "tempfile",
  "testkit",
  "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]
@@ -2538,6 +2538,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "logging"
+version = "0.1.0"
+dependencies = [
+ "camino",
+ "testkit",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2641,6 +2651,7 @@ dependencies = [
  "horned-profile",
  "imbl",
  "insta",
+ "logging",
  "mimalloc",
  "oxilangtag",
  "oxiri",
@@ -2649,7 +2660,6 @@ dependencies = [
  "proptest",
  "testkit",
  "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]
@@ -3621,6 +3631,7 @@ dependencies = [
  "criterion",
  "dirs 6.0.0",
  "insta",
+ "logging",
  "mimalloc",
  "model",
  "notify",
@@ -3631,7 +3642,6 @@ dependencies = [
  "tempfile",
  "testkit",
  "thiserror 2.0.21",
- "tracing",
  "ureq",
 ]
 
@@ -4103,11 +4113,11 @@ dependencies = [
  "camino",
  "dirs 6.0.0",
  "insta",
+ "logging",
  "proptest",
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit 0.25.18+spec-1.1.0",
- "tracing",
 ]
 
 [[package]]
@@ -4429,6 +4439,7 @@ dependencies = [
  "criterion",
  "imbl",
  "insta",
+ "logging",
  "memchr",
  "mimalloc",
  "model",
@@ -4443,7 +4454,6 @@ dependencies = [
  "serde_json",
  "testkit",
  "thiserror 2.0.21",
- "tracing",
  "tree-sitter",
  "tree-sitter-owl-fn",
  "tree-sitter-owl-ms",
@@ -4524,8 +4534,8 @@ checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 name = "tasks"
 version = "0.1.0"
 dependencies = [
+ "logging",
  "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]

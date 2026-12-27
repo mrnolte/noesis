@@ -76,11 +76,11 @@ impl AnalysisCache {
         let changes = cached.analysis.update(before, after, &delta);
         cached.revision = after.revision();
         cached.snapshot = after.clone();
-        tracing::debug!(
-            ms = start.elapsed().as_secs_f64() * 1000.0,
+        logging::debug!(
+            "diagnostics followed",
             added = changes.added.len(),
             removed = changes.removed.len(),
-            "diagnostics followed"
+            took = start.elapsed()
         );
         Some(changes)
     }
@@ -176,10 +176,10 @@ impl Task for Checking {
         if project.is_closed() {
             return Err(TaskError::Cancelled);
         }
-        tracing::info!(
-            ms = start.elapsed().as_secs_f64() * 1000.0,
+        logging::debug!(
+            "diagnostics built",
             findings = analysis.findings().count(),
-            "diagnostics built"
+            took = start.elapsed()
         );
         if let Some(collect) = collect {
             ctx.step(msg!("task-collect-problems"));
