@@ -1,7 +1,7 @@
 // The context popup of a reference: a deprecated entity of an import with its annotations, axioms with names of every
 // kind, and two problems at the reference; in both themes and languages.
 
-import { test } from "vitest";
+import { onTestFinished, test } from "vitest";
 import { page } from "vitest/browser";
 import type { Diagnostic, DocRef, EntityKindDto, ReferenceView, TokenDto } from "../api/bindings";
 import { shownAt } from "../fixtures";
@@ -83,6 +83,11 @@ for (const look of LOOKS) {
       return coreMock(cmd, args);
     });
     const ws = new Workspace();
+    // The next language uses the same revision, even when this comparison fails.
+    onTestFinished(() => {
+      clearAnswers();
+      ws.stop();
+    });
     ws.project = projectInfo();
     ws.current = 3;
     const hover = new Hover(() => undefined);
@@ -95,7 +100,5 @@ for (const look of LOOKS) {
       await settled();
       await shoot(page.elementLocator(document.querySelector("[data-popup]") as HTMLElement), `context-popup-${look.name}`);
     });
-    clearAnswers();
-    ws.stop();
   });
 }
