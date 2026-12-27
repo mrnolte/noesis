@@ -428,9 +428,21 @@ export class Saving {
   /** Before the app decides what closing would lose: what was typed just before goes to the core first, then the
    *  window tells the app which files it holds unsaved now, typed input the core did not take among them. */
   async settleRequested(attempt: number) {
+    // What the window shows is asked for only now and then: what changed since goes now, unless that takes long. First,
+    // as the user can type on meanwhile.
+    const kept = this.ws.keepState?.();
+    if (kept) await Promise.race([kept, new Promise((resolve) => setTimeout(resolve, KEEP_MS))]);
     await this.session.settle();
     // The list the page last sent goes first, so that the answer is the newest one the app has.
     await this.ws.textsChanged().catch(() => {});
+    await this.answerSettled(attempt);
+  }
+
+  /** Tells the app which files the window holds unsaved and holds the page still from then on. Not `async`: nothing can be
+   *  waited for between the two, so what is typed is in the list or cannot be typed. */
+  private answerSettled(attempt: number): Promise<unknown> {
+    // Without an answer the attempt times out and nothing closes.
+    if ([...this.session.inputs].some((input) => input.hasPending())) return Promise.resolve();
     const marks = new Map<string, object[]>();
     if (this.session.alive) {
       for (const path of this.session.texts.unsaved()) {
@@ -441,13 +453,8 @@ export class Saving {
         marks.set(path, [...(marks.get(path) ?? []), ...edits]);
       }
     }
-    // What the window shows is asked for only now and then: what changed since goes now, unless that takes long.
-    const kept = this.ws.keepState?.();
-    if (kept) await Promise.race([kept, new Promise((resolve) => setTimeout(resolve, KEEP_MS))]);
-    // Without an answer the attempt times out and nothing closes.
     const edits = [...marks.values()].map((group) => group.map(versionOf));
-    if ([...this.session.inputs].some((input) => input.hasPending())) return;
-    await holdPage(() => commands.answerSettle(attempt, [...marks.keys()], edits)).catch(() => {});
+    return holdPage(() => commands.answerSettle(attempt, [...marks.keys()], edits)).catch(() => {});
   }
 
   /** The window lost the focus: what was typed just before goes to the core first, then the core saves if auto-save

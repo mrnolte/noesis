@@ -4,7 +4,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { ChangeSet } from "@codemirror/state";
-import type { InputResult, ProjectInfo, SaveErrorDto, SaveReport } from "../api/bindings";
+import { commands, type InputResult, type ProjectInfo, type SaveErrorDto, type SaveReport, type WindowPart } from "../api/bindings";
 import App from "../../App.svelte";
 import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
@@ -412,6 +412,27 @@ describe("saving", () => {
     await w.saving.settleRequested(7);
     expect(calls.indexOf("input_text")).toBeLessThan(calls.indexOf("answer_settle"));
     expect(files).toEqual(["/p/a.ttl"]);
+  });
+
+  it("text_typed_while_the_state_of_a_closing_window_is_kept_is_named_unsaved", async () => {
+    let files: string[] | null = null;
+    let kept: (() => void) | null = null;
+    mockIPC((cmd, args) => {
+      if (cmd === "set_workspace_part") return new Promise<null>((resolve) => (kept = () => resolve(null)));
+      if (cmd === "read_file") return { path: "n.md", text: "one", hash: "h" };
+      if (cmd === "answer_settle") files = (args as { files: string[] }).files;
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    await w.texts.open("n.md");
+    w.keepState = () => Promise.resolve(commands.setWorkspacePart({} as WindowPart)).then(() => {});
+    const settled = w.saving.settleRequested(5);
+    await until(() => kept !== null);
+    w.texts.edit("n.md", "typed meanwhile");
+    kept!();
+    await settled;
+    expect(files).toEqual(["n.md"]);
   });
 
   it("a_settle_request_after_the_session_ended_answers_with_nothing_unsaved", async () => {
