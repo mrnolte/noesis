@@ -8,6 +8,9 @@ import type { ProjectSession, SourceInput } from "./session.svelte";
 import type { Workspace } from "./workspace.svelte";
 import { msg } from "../i18n/i18n.svelte";
 
+/** How long closing waits at most for the state of the window to be kept, in ms. */
+const KEEP_MS = 1000;
+
 /** A question or notice about saving; one shows at a time, the rest wait. */
 type SaveDialog =
   /** Files of documents with unsaved changes changed on disk (or, `deleted`, are gone), each in the version on disk
@@ -438,6 +441,9 @@ export class Saving {
         marks.set(path, [...(marks.get(path) ?? []), ...edits]);
       }
     }
+    // What the window shows is asked for only now and then: what changed since goes now, unless that takes long.
+    const kept = this.ws.keepState?.();
+    if (kept) await Promise.race([kept, new Promise((resolve) => setTimeout(resolve, KEEP_MS))]);
     // Without an answer the attempt times out and nothing closes.
     const edits = [...marks.values()].map((group) => group.map(versionOf));
     if ([...this.session.inputs].some((input) => input.hasPending())) return;

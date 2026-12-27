@@ -204,7 +204,7 @@ function inSlot(state: ToolState): boolean {
 export class ToolLayout {
   tools: Record<ToolId, ToolState> = $state(defaultTools());
   sizes: Sizes = $state({ ...DEFAULT_SIZES });
-  /** The side that stays as it shows, of this session only. */
+  /** The side that stays as it shows. */
   held: Held | null = $state(null);
   floats: Partial<Record<ToolId, Box>> = $state({});
   /** Where a tool window dragged out of the project window gets its own window, on the screen. */
@@ -393,6 +393,7 @@ export class ToolLayout {
     windowAt: Record<string, { x: number; y: number }>;
     restoring: ToolId[] | null;
     order: ToolId[];
+    held: Held | null;
   } {
     return {
       tools: { ...this.tools },
@@ -401,6 +402,7 @@ export class ToolLayout {
       windowAt: { ...this.windowAt },
       restoring: this.restoring ? [...this.restoring] : null,
       order: [...this.order],
+      held: this.held && { ...this.held },
     };
   }
 
@@ -413,6 +415,7 @@ export class ToolLayout {
     windowAt?: Record<string, { x?: number; y?: number }>;
     restoring?: string[] | null;
     order?: string[];
+    held?: { side?: string; size?: number | null; room?: number | null } | null;
   }) {
     const tools = defaultTools();
     for (const id of this.ids()) {
@@ -438,7 +441,8 @@ export class ToolLayout {
       if (typeof value === "number" && Number.isFinite(value) && value >= min && value <= max) sizes[key] = value;
     }
     this.sizes = sizes;
-    this.held = null;
+    const { side, size, room } = kept.held ?? {};
+    this.held = (side === "left" || side === "right") && Number.isFinite(size) && Number.isFinite(room) ? { side, size: Number(size), room: Number(room) } : null;
     const floats: Partial<Record<ToolId, Box>> = {};
     const windowAt: Partial<Record<ToolId, { x: number; y: number }>> = {};
     for (const id of this.ids()) {

@@ -7,7 +7,6 @@ import { EditorGroups } from "./groups.svelte";
 import { AxiomKeys, Persister, restoreLook, restoreTabs, windowPart } from "./persist.svelte";
 import { FOCUS, Workspace } from "./workspace.svelte";
 import { foreign } from "../i18n/i18n.svelte";
-import { knownGap } from "../../test/known";
 
 afterEach(() => {
   clearMocks();
@@ -70,6 +69,7 @@ function window(): { ws: Workspace; layout: ToolLayout } {
   ws.trees = { entities: { open: ["kind:Class"], selected: "kind:Class", selection: [] } };
   const layout = new ToolLayout();
   layout.moveTo("project", "br");
+  layout.held = { side: "left", size: 250, room: 900 };
   return { ws, layout };
 }
 
@@ -116,6 +116,7 @@ describe("UI state", () => {
     expect([tab.scrollTop, tab.focus]).toEqual([120, "r:3:86"]);
     expect(back.ws.editors.snapshot()).toEqual(ws.editors.snapshot());
     expect(back.layout.tools.project.slot).toBe("br");
+    expect(back.layout.held).toEqual({ side: "left", size: 250, room: 900 });
     expect(back.ws.tabScroll).toEqual(ws.tabScroll);
     expect(back.ws.trees).toEqual(ws.trees);
   });
@@ -218,7 +219,7 @@ describe("persistence after failures and changes", () => {
       return null;
     });
     const part = { tabs: [] } as unknown as WindowPart;
-    const persister = new Persister(async () => part);
+    const persister = new Persister(new Workspace(), async () => part);
     await persister.flush();
     await persister.flush();
     expect(sends).toBe(2);
@@ -226,16 +227,32 @@ describe("persistence after failures and changes", () => {
 
   it("what_changed_right_before_a_window_closes_is_kept", async () => {
     mockWindows("main");
-    const kept: unknown[] = [];
+    const calls: string[] = [];
+    let focus = 0;
     mockIPC((cmd, args) => {
-      if (cmd === "set_workspace_part") kept.push((args as { part: unknown }).part);
+      if (cmd === "set_workspace_part") calls.push(`kept ${(args as { part: { focus: number } }).part.focus}`);
+      if (cmd === "answer_settle") calls.push("answered");
       return null;
     });
-    const persister = new Persister(async () => ({ tabs: [] }) as unknown as WindowPart);
+    const ws = new Workspace();
+    const persister = new Persister(ws, async () => ({ focus }) as unknown as WindowPart);
     persister.start(60_000);
+    // A tick of the clock is under way with the state of before.
+    const running = persister.flush();
+    focus = 1;
+    await ws.saving.settleRequested(1);
+    await running;
+    expect(calls).toEqual(["kept 0", "kept 1", "answered"]);
+    // One that does not come through keeps no window open.
+    mockIPC((cmd) => {
+      if (cmd === "set_workspace_part") return new Promise(() => {});
+      if (cmd === "answer_settle") calls.push("answered anyway");
+      return null;
+    });
+    focus = 2;
+    await ws.saving.settleRequested(2);
+    expect(calls.at(-1)).toBe("answered anyway");
     persister.stop();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await knownGap("states kept", () => expect(kept.length, "states kept").toBe(1));
   });
 
   it("stable_keys_are_asked_again_after_the_model_changed", async () => {

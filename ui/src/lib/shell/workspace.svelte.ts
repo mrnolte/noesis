@@ -427,6 +427,8 @@ export class Workspace {
   }
   /** The saved UI state of this window, set by the window; `null` keeps nothing. */
   saved: SavedState | null = null;
+  /** Sends what the window shows to the app, to keep; `null` while nothing keeps it. */
+  keepState: (() => Promise<void>) | null = null;
   /** The tabs of the saved state while the project opens: their titles show at once. */
   restoring: { title: string; kind: string; active?: boolean }[] = $state([]);
   /** The kept state was saved in the focus mode: the first picture has no tab bar. */
