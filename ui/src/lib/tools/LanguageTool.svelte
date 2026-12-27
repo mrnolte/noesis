@@ -186,13 +186,26 @@
   const profileGroup = $derived(shownTab === NAME ? null : (details?.groups.find((g) => tabOf(g.key) === shownTab) ?? null));
 
   const pendingKey = (group: string, index: number) => `p:${group}:${index}`;
+  /** The page whose entry goes by a name alone, where several pages have the name: the one that had it first, until it
+   *  has it no more. Pages come in any order, and the entry selected keeps its key as another page comes. */
+  const holders = new Map<string, number>();
   const rows = $derived.by((): Row[] => {
     const out: Row[] = [];
     const items = (group: LanguageGroup, id: string) => {
-      const known = new Set<string>();
+      const named = new Map<string, number[]>();
+      for (let page = 0; page * PAGE < group.count; page++) {
+        const loaded = pages.get(`${id}:${page}`);
+        if (loaded?.query !== shownQuery) continue;
+        for (const name of loaded.names) named.set(name, [...(named.get(name) ?? []), page]);
+      }
+      for (const [name, there] of named) {
+        const own = `i:${id}:${name}`;
+        if (!there.includes(holders.get(own) ?? -1)) holders.set(own, there[0]);
+      }
       for (let index = 0; index < group.count; index++) {
-        const page = pages.get(`${id}:${Math.floor(index / PAGE)}`);
-        const answers = page !== undefined && page.query === shownQuery ? page : undefined;
+        const page = Math.floor(index / PAGE);
+        const loaded = pages.get(`${id}:${page}`);
+        const answers = loaded?.query === shownQuery ? loaded : undefined;
         const item = answers?.items[index % PAGE];
         const name = answers?.names[index % PAGE] ?? "";
         const stale = answers !== undefined && details !== null && answers.revision < details.revision;
@@ -203,8 +216,7 @@
         // Named after the entry, not its place: the selection stays on it as others come and go. The same name can be
         // in two pages, as each names its own.
         const own = `i:${id}:${name}`;
-        const key = known.has(own) ? `${own}@${Math.floor(index / PAGE)}` : own;
-        known.add(key);
+        const key = holders.get(own) === page ? own : `${own}@${page}`;
         out.push({ type: "item", key, group, index, item, stale, name });
       }
     };
