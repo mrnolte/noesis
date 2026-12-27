@@ -70,6 +70,49 @@ function opened(): Workspace {
 }
 
 describe("workspace", () => {
+  it.each([
+    ["reopening_a_tab", (w: Workspace) => w.reopenClosed()],
+    ["the_preview", (w: Workspace) => w.openPreview()],
+    ["open_to_the_right", (w: Workspace) => w.openToTheRight({ type: "entity", iri: "http://example.org/B" })],
+    ["a_split", (w: Workspace) => w.duplicateSplit(w.active!, "right")],
+    ["another_group", (w: Workspace) => w.focusGroup(w.editors.groups.find((g) => g.id !== w.editors.focused)!.id)],
+  ])("a_slow_jump_does_not_win_over_where_the_user_went_since: %s", (name, go) => {
+    mockIPC(() => null);
+    const w = (ws = opened());
+    if (name === "reopening_a_tab") w.closeTab(w.active!);
+    if (name === "another_group") w.duplicateSplit(w.active!, "right");
+    const jump = w.session.places.next();
+    w.pendingLine = { tab: w.active!, path: "a.md", line: 3 };
+    go(w);
+    expect(jump.current).toBe(false);
+    expect(w.pendingLine).toBeNull();
+  });
+
+  it("a_click_in_the_group_with_the_focus_keeps_the_jump_there", () => {
+    const w = (ws = opened());
+    const jump = w.session.places.next();
+    w.focusGroup(w.editors.focused);
+    expect(jump.current).toBe(true);
+  });
+
+  it("the_text_of_a_file_no_tab_shows_goes_again", async () => {
+    mockIPC((cmd) => (cmd === "read_file" ? { path: "a.md", text: "notes", hash: "h" } : null));
+    const w = (ws = opened());
+    // Without a preview tab, a click in the tree selects only.
+    await w.selectFile("a.md");
+    expect(w.selection?.target).toEqual({ type: "file", path: "a.md" });
+    expect(w.texts.paths()).toEqual([]);
+    // In its own window the Project tool window leaves showing the file to the project window.
+    w.redirectSelect = () => {};
+    await w.selectFile("a.md");
+    expect(w.texts.paths()).toEqual([]);
+    w.redirectSelect = null;
+    w.openPreview();
+    await w.texts.open("a.md");
+    await w.selectFile("a.md");
+    expect(w.texts.paths()).toEqual(["a.md"]);
+  });
+
   it("one_listener_that_fails_keeps_no_other_from_hearing", async () => {
     mockIPC(() => null, { shouldMockEvents: true });
     mockWindows("main");
