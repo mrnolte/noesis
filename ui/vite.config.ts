@@ -110,6 +110,19 @@ export default defineConfig(({ mode }) => ({
           hookTimeout: 420_000,
         },
       },
+      // What runs at night and by its recipe only (`just ui-nightly`): seldom broken, and minutes long. The scenes apart
+      // from the flows: only scenes become references.
+      ...(["scenes", "flows"] as const).map((kind) => ({
+        test: {
+          name: `nightly-${kind}`,
+          setupFiles: ["e2e/support/failures.ts"],
+          include: [`e2e/nightly/${kind}/**/*.test.ts`],
+          environment: "node" as const,
+          fileParallelism: false,
+          testTimeout: kind === "scenes" ? 240_000 : 300_000,
+          hookTimeout: 420_000,
+        },
+      })),
     ],
   },
 }));

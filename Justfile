@@ -146,6 +146,12 @@ ui-flows *args: ui-build build webdriver
 ui-scenes *args: ui-build build webdriver
     {{own_desktop}} pnpm -C ui exec vitest run --project scenes {{args}}
 
+# The scenes and flows that run at night only (`ui/e2e/nightly/`, `ui-tests.yml`): scales of 100 % and 150 %, the smallest
+# window, work without a pointer, what a screen reader says, files from outside. Not part of `check`, `ui-flows` or
+# `ui-scenes`. Arguments go to Vitest, e.g. `just ui-nightly small-window`.
+ui-nightly *args: ui-build build webdriver
+    {{own_desktop}} pnpm -C ui exec vitest run --project nightly-scenes --project nightly-flows {{args}}
+
 # Accept the current images as the references (after looking at the artifacts `ui-scenes-<system>` of the last run):
 # the workflow `ui-tests.yml` runs with `accept` on this branch and keeps them as the artifacts
 # `ui-references-linux` and `ui-references-windows` (needs `gh`). The references of CI are the ones that count;
@@ -155,9 +161,9 @@ ui-accept:
     {{bash}} ci/ui-accept.sh
 
 # The UI tests on Linux in WSL, on a virtual display of their own: nothing shows on the desktop and nothing done there
-# reaches them. `kind`: components, scenes, flows or all; further arguments go to Vitest. Compares with the Linux
-# references CI accepted last (needs `gh`, not for flows) and fails for a scene without one; the pictures of this run go
-# to `target/ui-scenes/linux/`. Windows only (WSL with Ubuntu;
+# reaches them. `kind`: components, scenes, flows, nightly (the flows of `ui-nightly`, no part of all) or all; further
+# arguments go to Vitest. Compares with the Linux references CI accepted last (needs `gh`, not for flows and nightly) and
+# fails for a scene without one; the pictures of this run go to `target/ui-scenes/linux/`. Windows only (WSL with Ubuntu;
 # the first run installs the packages CI installs).
 [windows]
 ui-wsl kind="all" *args:

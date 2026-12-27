@@ -23,8 +23,8 @@ const press = async (keys: string) => {
   await settled();
 };
 
-async function inProjectWindow(run: () => Promise<void>) {
-  mockApp(LOOKS[0], coreMock);
+async function inProjectWindow(run: () => Promise<void>, answer = coreMock) {
+  mockApp(LOOKS[0], answer);
   await mounted(App, {}, async () => {
     await until(() => document.querySelectorAll('[role="tree"][aria-label="Entities"] [role="treeitem"]').length > 1, "the entity tree");
     await until(() => document.querySelectorAll('[role="tree"][aria-label="Project"] [role="treeitem"]').length > 1, "the file tree");
@@ -685,3 +685,29 @@ test("the_message_of_a_refused_prefix_is_not_covered", async () => {
     expect(hint.contains(above), "on top of the line").toBe(true);
   });
 });
+
+// Two problems, and as many as make the list scroll: the browser stops at a scrolling area without stops of its own.
+for (const count of [2, 50]) {
+  test(`tab_goes_on_from_a_count_of_problems_while_its_list_shows: ${count}`, async () => {
+    const all: Diagnostic[] = Array.from({ length: count }, (_, i) => ({ ...PROBLEM, id: `d${i}` }));
+    await inProjectWindow(async () => {
+      const pills = [...document.querySelectorAll<HTMLElement>(".editor .pp .pill")];
+      expect(pills.length).toBeGreaterThan(0);
+      pills.at(-1)!.focus();
+      await until(() => document.querySelectorAll(".pop .item").length === count, "the list of problems");
+      const list = document.querySelector(".pop")!;
+      expect(list.scrollHeight > list.clientHeight, "the list scrolls").toBe(count === 50);
+      await press("{Tab}");
+      expect(focused().getAttribute("aria-label")).toBe("Previous Problem");
+      expect(document.querySelector(".pop")).toBeNull();
+      await press("{Shift>}{Tab}{/Shift}");
+      expect(focused()).toBe(pills.at(-1));
+    }, (cmd, args) => {
+      if (cmd === "view_problems") {
+        const problems = all.map(({ id, rule, severity }) => ({ id, rule, severity, counted: true, anchor: { type: "Entity", iri: `${MFG}Machine`, doc: 1 } }));
+        return { revision: 4, partial: false, problems };
+      }
+      return cmd === "diagnostics_by_id" ? all.filter((d) => (args.ids as string[]).includes(d.id)) : coreMock(cmd, args);
+    });
+  });
+}

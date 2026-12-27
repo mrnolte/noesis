@@ -519,6 +519,33 @@ mod tests {
     }
 
     #[test]
+    fn an_entity_without_declaration_has_the_same_place_each_time_its_file_opens() {
+        let classes: String = ('A'..='H')
+            .map(|c| format!(":{c} a owl:Class ; rdfs:subClassOf :Gone .\n"))
+            .collect();
+        let text = format!(
+            "@prefix : <http://e/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+             @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n{classes}"
+        );
+        let place = || {
+            let (writer, doc) = loaded(&text);
+            let snapshot = writer.snapshot();
+            let sources = writer.sources();
+            let locator = Locator {
+                snapshot: &snapshot,
+                sources: &sources,
+            };
+            let iri = model::iri("http://e/Gone");
+            locator.locate(&Target::Entity { doc, iri }).range
+        };
+        let first = place();
+        assert_eq!(first.clone().map(|range| &text[range]), Some(":Gone"));
+        for _ in 0..8 {
+            assert_eq!(place(), first);
+        }
+    }
+
+    #[test]
     fn locations_in_one_document_share_its_path() {
         let (writer, doc) =
             loaded("@prefix : <http://e/> .\n:A a <http://www.w3.org/2002/07/owl#Class> .\n");

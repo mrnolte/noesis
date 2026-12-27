@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import VirtualList from "./VirtualList.svelte";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
@@ -61,8 +62,10 @@ describe("virtual list", () => {
     expect(await fold).toBeNull();
   });
 
-  /** A list in its measured viewport; `measured` gives the rows in the DOM the height `height`. */
+  /** A list in its measured viewport; `measured` gives the rows in the DOM the height `height`. Its time goes on only
+   *  when the test says so: the list holds what it scrolled to for a while. */
   function measuredList() {
+    vi.useFakeTimers({ toFake: ["performance", "requestAnimationFrame", "cancelAnimationFrame"] });
     const watching: ResizeObserverCallback[] = [];
     const nodes: Element[] = [];
     vi.stubGlobal("ResizeObserver", class {
@@ -87,6 +90,8 @@ describe("virtual list", () => {
       resized(entries);
       await new Promise((resolve) => setTimeout(resolve));
       flushSync();
+      // Rows a measurement brings into the DOM are observed from the next frame on.
+      vi.advanceTimersToNextFrame();
     };
     return { component, element, measured };
   }
@@ -122,6 +127,20 @@ describe("virtual list", () => {
     await measured(31);
     expect(component.offset(1001) - element.scrollTop).toBeGreaterThan(200);
     expect(Math.abs(element.scrollTop - at)).toBeLessThan(1200);
+  });
+
+  it("after_a_while_the_row_scrolled_to_is_no_longer_held_in_sight", async () => {
+    const { component, element, measured } = measuredList();
+    component.scrollToIndex(1000);
+    flushSync();
+    vi.advanceTimersByTime(400);
+    await measured(30);
+    expect(component.offset(1001) - element.scrollTop, "held").toBe(200);
+    // The time counts from the scrolling, not from the last measurement.
+    vi.advanceTimersByTime(200);
+    await measured(40);
+    expect(component.offset(1001) - component.offset(1000), "measured").toBe(40);
+    expect(component.offset(1001) - element.scrollTop).toBeGreaterThan(200);
   });
 
   it("rows_folding_shut_above_the_view_stay_out_of_the_dom", async () => {

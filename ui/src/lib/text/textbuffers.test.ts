@@ -108,6 +108,7 @@ describe("text tab", () => {
     });
     let code = "NotUtf8";
     const texts = new TextBuffers(host);
+    const now = vi.spyOn(performance, "now").mockReturnValue(5000);
     // The clicks of a double click.
     for (let click = 0; click < 3; click++) expect(await texts.open("docs/latin.md")).toBe(false);
     expect(told.map((notice) => worded((notice as { text: Message }).text))).toEqual(["Cannot Open latin.md: Not UTF-8 Text"]);
@@ -117,10 +118,8 @@ describe("text tab", () => {
     code = "Binary";
     await texts.open("docs/other.md");
     expect(told).toHaveLength(3);
-    const now = vi.spyOn(performance, "now");
-    const start = performance.now();
     for (const later of [600, 1200]) {
-      now.mockReturnValue(start + later);
+      now.mockReturnValue(5000 + later);
       await texts.open("docs/other.md");
     }
     now.mockRestore();

@@ -320,11 +320,13 @@ test("the reports of a failed data view run are uploaded", () => {
 
 test("the UI tests fail for a scene without a reference and name the scenes not compared", () => {
   const steps = readFileSync(join(workflows, "ui-tests.yml"), "utf8").split(/^ {6}- /m);
-  for (const project of ["components", "scenes"]) {
+  for (const project of ["components", "scenes", "nightly-scenes"]) {
     const step = steps.find((s) => s.includes(`vitest run --project ${project}`));
     assert.match(step, /^ {10}UI_REFERENCES: required$/m, project);
     assert.doesNotMatch(step, /--bail/, project);
   }
+  const at = (text) => steps.findIndex((s) => s.includes(text));
+  assert.ok(at("node ci/missing-scenes.mjs") > at("vitest run --project nightly-scenes"), "after all scenes");
   const last = steps.find((s) => s.includes("node ci/missing-scenes.mjs"));
   assert.match(last, /if: \$\{\{ !cancelled\(\) && steps\.scenes\.outcome != 'skipped' \}\}/);
 });
@@ -338,10 +340,48 @@ test("the accepted references are kept when all scenes ran through, whatever the
   assert.deepEqual(condition, [
     "!cancelled()",
     "steps.components.outcome == 'success'",
+    "steps.nightly-scenes.outcome == 'success'",
     "steps.references.outputs.accept == '1'",
     "steps.scenes.outcome == 'success'",
   ]);
-  for (const id of ["components", "references", "scenes"]) assert.ok(steps.some((s) => s.includes(`\n        id: ${id}\n`)), id);
+  for (const id of ["components", "nightly-scenes", "references", "scenes"]) assert.ok(steps.some((s) => s.includes(`\n        id: ${id}\n`)), id);
+});
+
+// The values a scheduled run gives: there `inputs` is empty.
+test("the UI tests run at night on master, on both systems, apart from the runs started by hand", () => {
+  const text = readFileSync(join(workflows, "ui-tests.yml"), "utf8");
+  const crons = (name) => [...readFileSync(join(workflows, name), "utf8").matchAll(/^ {4}- cron: "(.*)"$/gm)].map((m) => m[1]);
+  assert.equal(crons("ui-tests.yml").length, 1);
+  assert.notDeepEqual(crons("ui-tests.yml"), crons("nightly.yml"));
+  assert.match(text, /^ {4}if: \$\{\{ github\.event_name != 'schedule' \|\| github\.ref == 'refs\/heads\/master' \}\}$/m);
+  assert.match(text, /^ {2}group: .*\$\{\{ github\.event_name \}\}/m);
+  assert.match(text, /system: \$\{\{ fromJSON\(.* \|\| '\["linux","windows"\]'\) \}\}/);
+  for (const project of ["components", "scenes", "nightly-scenes", "flows", "nightly-flows"]) {
+    assert.match(text, new RegExp(`vitest run --project ${project}( --bail 3)?"$`, "m"), project);
+  }
+});
+
+/** What the step that loads the references decides, as `event`, with the input `accept`, where no run ever accepted. */
+function acceptsFirst(event, accept) {
+  const script = stepScript(readFileSync(join(workflows, "ui-tests.yml"), "utf8"), "Load the accepted references");
+  const dir = mkdtempSync(join(tmpdir(), "noesis-accept-"));
+  try {
+    // `gh` finds no artifact; `jq` then counts none and names no run.
+    const stubs = `gh() { echo '[]'; }\njq() { if [ "$1" = length ]; then echo 0; fi; }\n`;
+    const env = { ...process.env, ACCEPT: accept, EVENT: event, NAME: "none", DIR: "none", GITHUB_REPOSITORY: "a/b", GITHUB_OUTPUT: "output" };
+    const run = spawnSync(bash(), ["-eo", "pipefail", "-c", stubs + script.replaceAll("${{ matrix.system }}", "linux")], { cwd: dir, encoding: "utf8", env });
+    assert.equal(run.status, 0, run.stderr);
+    return readFileSync(join(dir, "output"), "utf8").trim();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a nightly run of the UI tests never accepts its pictures", () => {
+  assert.equal(acceptsFirst("schedule", ""), "accept=");
+  assert.equal(acceptsFirst("schedule", "1"), "accept=");
+  assert.equal(acceptsFirst("workflow_dispatch", ""), "accept=1");
+  assert.equal(acceptsFirst("workflow_dispatch", "1"), "accept=1");
 });
 
 test("workflows build ahead through the Justfile", () => {

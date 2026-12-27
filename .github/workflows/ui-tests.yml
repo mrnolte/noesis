@@ -6,14 +6,19 @@
 # a new accepting run. The pictures of every run are the artifact `ui-scenes-<system>` (the user looks at them before
 # accepting; `just ui-accept` starts an accepting run, which works once this file is on the default branch: GitHub
 # finds a workflow to dispatch there). As long as no run has ever accepted for a system (no artifact of the name, not
-# even an expired one), its first run accepts by itself and says so.
-# Started by hand only (a run takes long and uses Actions minutes, Windows minutes count twice; not on every push):
-# `gh workflow run ui-tests.yml --ref <branch>`, or `just ui-accept` with `accept`. Each kind of test has a hard time
-# limit, and the flows stop after their first failures, so that a broken run ends early. The scenes all run: several
-# that differ are what a changed look gives, and each accepted one of the app is compared or named as not compared.
+# even an expired one), its first run started by hand accepts by itself and says so. A nightly run never accepts.
+# Every night on master, on both systems, and by hand (a run takes long and uses Actions minutes, Windows minutes count
+# twice; not on every push): `gh workflow run ui-tests.yml --ref <branch>`, or `just ui-accept` with `accept`. A run has
+# all scenes and flows, also those of `ui/e2e/nightly/`, which `just ui-scenes` and `just ui-flows` leave out: an
+# accepting run keeps the pictures the nightly ones compare with. Each kind of test has a hard time limit, and the flows
+# stop after their first failures, so that a broken run ends early. The scenes all run: several that differ are what a
+# changed look gives, and each accepted one of the app is compared or named as not compared.
 name: UI Tests
 
+# In a scheduled run `inputs` is empty: both systems, no window manager, nothing accepted.
 on:
+  schedule:
+    - cron: "47 3 * * *"
   workflow_dispatch:
     inputs:
       accept:
@@ -35,8 +40,9 @@ permissions:
   # To find and load the newest artifact `ui-references-<system>` of an earlier run.
   actions: read
 
+# A nightly run and one started by hand on master do not end each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -54,6 +60,7 @@ env:
 jobs:
   ui-tests:
     name: UI tests (${{ matrix.system }})
+    if: ${{ github.event_name != 'schedule' || github.ref == 'refs/heads/master' }}
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +75,7 @@ jobs:
       # The runner runs the tests elevated, and WebView2 then takes its arguments from the machine policy only; the
       # tests may write it there (`ui/e2e/support/webview.ts`): the runner is a machine of its own.
       NOESIS_WEBVIEW2_POLICY: ${{ matrix.system == 'windows' && '1' || '' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -153,15 +160,18 @@ jobs:
           driver="$(bash ci/webdriver.sh)"
           echo "driver: $driver"
           "$driver" --version
-      # Accepting: by the input, or as the first run ever (no artifact of the name, not even an expired one).
+      # Accepting: by the input, or as the first run ever (no artifact of the name, not even an expired one); at night
+      # neither, as nobody has looked at the pictures.
       - name: Load the accepted references
         id: references
         env:
           GH_TOKEN: ${{ github.token }}
           ACCEPT: ${{ inputs.accept && '1' || '' }}
+          EVENT: ${{ github.event_name }}
           NAME: ui-references-${{ matrix.system }}
           DIR: ui/e2e/references/${{ matrix.system }}
         run: |
+          if [ "$EVENT" = schedule ]; then ACCEPT=; fi
           all=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$NAME" -f per_page=100 --jq '.artifacts')
           run=$(echo "$all" | jq -r '[.[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')
           if [ -n "$ACCEPT" ]; then
@@ -169,6 +179,8 @@ jobs:
           elif [ -n "$run" ]; then
             gh run download "$run" --name "$NAME" --dir "$DIR"
             echo "references of run $run: $(find "$DIR" -name '*.png' | wc -l) images"
+          elif [ "$EVENT" = schedule ]; then
+            echo "::warning::no accepted references (artifact $NAME); run this workflow with accept"
           elif [ "$(echo "$all" | jq length)" = 0 ]; then
             echo "::warning::no run has accepted references yet; this first run accepts its own (look at the artifact ui-scenes-${{ matrix.system }})"
             ACCEPT=1
@@ -197,6 +209,16 @@ jobs:
           NOESIS_DRIVER_LOG: ${{ matrix.system == 'windows' && format('{0}/target/ui-scenes/windows/msedgedriver.log', github.workspace) || '' }}
         timeout-minutes: 12
         run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project scenes"
+      - name: Scenes of the app at other scales
+        id: nightly-scenes
+        if: ${{ !cancelled() && steps.scenes.outcome != 'skipped' }}
+        env:
+          UI_REFERENCES: required
+          UI_ACCEPT: ${{ steps.references.outputs.accept }}
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          WINDOW_MANAGER: ${{ inputs.window_manager && 'openbox' || '' }}
+        timeout-minutes: 6
+        run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project nightly-scenes"
       - name: Scenes not compared
         if: ${{ !cancelled() && steps.scenes.outcome != 'skipped' }}
         run: node ci/missing-scenes.mjs ui/e2e/references/${{ matrix.system }}/app target/ui-scenes/${{ matrix.system }}/app
@@ -207,6 +229,13 @@ jobs:
           WINDOW_MANAGER: ${{ inputs.window_manager && 'openbox' || '' }}
         timeout-minutes: 15
         run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project flows --bail 3"
+      - name: Nightly flows
+        if: ${{ !cancelled() && steps.scenes.outcome != 'skipped' }}
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          WINDOW_MANAGER: ${{ inputs.window_manager && 'openbox' || '' }}
+        timeout-minutes: 12
+        run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project nightly-flows --bail 3"
       # What `msedgedriver` did when a start failed (it goes with the pictures too).
       - name: Log of the WebDriver
         if: ${{ failure() && runner.os == 'Windows' }}
@@ -218,10 +247,10 @@ jobs:
           name: ui-scenes-${{ matrix.system }}
           path: target/ui-scenes/${{ matrix.system }}/
           if-no-files-found: ignore
-      # Only a whole set of both kinds of scenes, whatever the flows did: they compare no picture.
+      # Only a whole set of all kinds of scenes, whatever the flows did: they compare no picture.
       - name: Accepted references
         uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.references.outputs.accept == '1' && steps.components.outcome == 'success' && steps.scenes.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.references.outputs.accept == '1' && steps.components.outcome == 'success' && steps.scenes.outcome == 'success' && steps.nightly-scenes.outcome == 'success' }}
         with:
           name: ui-references-${{ matrix.system }}
           path: ui/e2e/references/${{ matrix.system }}/

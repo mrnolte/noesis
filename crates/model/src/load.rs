@@ -3,7 +3,7 @@
 //! Loading is synchronous; resolver and API run it as a task. There is no network access: the resolver passes
 //! already loaded imports through [`LoadOptions::imports`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Cursor, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -15,10 +15,9 @@ use horned_owl::io::rdf::reader::{
     BNode, ConcreteRDFOntology, IncompleteParse, OntologyParser, PosTriple, Term,
 };
 use horned_owl::model::{
-    ArcAnnotatedComponent, ArcStr, Build, ComponentKind, Kinded, Literal, MutableOntology,
+    ArcAnnotatedComponent, ArcStr, Build, ComponentKind, Kinded, Literal, MutableOntology, Ontology,
 };
 use horned_owl::ontology::declaration_mapped::DeclarationMappedIndex;
-use horned_owl::ontology::set::SetOntology;
 use oxrdfio::RdfFormat;
 
 use crate::file::FileState;
@@ -44,13 +43,56 @@ pub struct LoadOptions<'a> {
     pub imports: &'a [&'a ParsedOntology],
 }
 
+/// What a reader of Horned-OWL gives, each component once and in the order of the text.
+#[derive(Default)]
+struct InTextOrder {
+    list: Vec<Arc<Comp>>,
+    seen: HashSet<Arc<Comp>>,
+}
+
+impl IntoIterator for InTextOrder {
+    type Item = Comp;
+    type IntoIter = std::iter::Map<std::vec::IntoIter<Arc<Comp>>, fn(Arc<Comp>) -> Comp>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.into_iter().map(Arc::unwrap_or_clone)
+    }
+}
+
+impl Ontology<ArcStr> for InTextOrder {
+    type ComponentIter<'c> =
+        std::iter::Map<std::slice::Iter<'c, Arc<Comp>>, fn(&'c Arc<Comp>) -> &'c Comp>;
+
+    fn iter(&self) -> Self::ComponentIter<'_> {
+        self.list.iter().map(|comp| &**comp)
+    }
+}
+
+impl MutableOntology<ArcStr> for InTextOrder {
+    fn insert<C: Into<Comp>>(&mut self, comp: C) -> bool {
+        let comp = Arc::new(comp.into());
+        let new = self.seen.insert(Arc::clone(&comp));
+        if new {
+            self.list.push(comp);
+        }
+        new
+    }
+
+    fn take(&mut self, comp: &Comp) -> Option<Comp> {
+        self.seen.take(comp)?;
+        let at = self.list.iter().position(|c| **c == *comp)?;
+        Some(Arc::unwrap_or_clone(self.list.remove(at)))
+    }
+}
+
 /// The result of reading one document.
 #[derive(Clone, Debug)]
 pub struct ParsedOntology {
     /// The format that was read.
     pub format: Format,
-    /// All components (axioms, declarations, the ontology id, imports, ontology annotations), in no particular
-    /// order and without duplicates.
+    /// All components (axioms, declarations, the ontology id, imports, ontology annotations), without duplicates and
+    /// in the same order each time: that of the text, for RDF formats that of the components themselves, as their
+    /// triples lie anywhere in it. The keys of a document follow this order.
     pub components: Vec<Arc<Comp>>,
     /// Prefix declarations as `(name, iri)` in document order; the default prefix has the name `""`. `None`
     /// for RDF formats, whose reader does not report them; they come from the syntax tree instead
@@ -419,7 +461,7 @@ fn read(
     let build = Build::new_arc();
     let config = ParserConfiguration::new(&build);
     let mut input = Cursor::new(body);
-    let (ontology, prefixes): (SetOntology<ArcStr>, _) = match format {
+    let (ontology, prefixes): (InTextOrder, _) = match format {
         Format::Turtle => return read_rdf(RdfFormat::Turtle, &mut input, imports, file),
         Format::NTriples => return read_rdf(RdfFormat::NTriples, &mut input, imports, file),
         Format::RdfXml => return read_rdf(RdfFormat::RdfXml, &mut input, imports, file),
@@ -440,7 +482,7 @@ fn read(
     }
     Ok(ParsedOntology {
         format,
-        components: ontology.into_iter().map(Arc::new).collect(),
+        components: ontology.list,
         prefixes: Some(mappings),
         unmapped: Unmapped::default(),
         file,
@@ -527,6 +569,9 @@ fn finish_rdf(
     let index: &DeclarationMappedIndex<ArcStr, ArcAnnotatedComponent> = context.as_ref();
     parser.finish_parse(&[index])?;
     let (ontology, incomplete) = parser.parse()?;
+    let mut components: Vec<Arc<Comp>> = ontology.into_iter().map(Arc::new).collect();
+    // Equal ones do not occur, so an unstable sort gives one order.
+    components.sort_unstable();
     Ok(ParsedOntology {
         format: match rdf_format {
             RdfFormat::RdfXml => Format::RdfXml,
@@ -534,7 +579,7 @@ fn finish_rdf(
             _ => Format::Turtle,
         },
         unmapped: Unmapped::from_incomplete(&incomplete),
-        components: ontology.into_iter().map(Arc::new).collect(),
+        components,
         prefixes: None,
         file,
     })

@@ -1817,6 +1817,89 @@ ClassAssertion(:A :B)
     }
 }
 
+/// The labels in the source of the class `:B` of a file `name` with `text`, in their order there.
+fn labels_in_entity_source(name: &str, text: &str) -> Vec<String> {
+    let dir = folder();
+    let path = dir.path.join(name);
+    fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    let source = open(&path)
+        .core
+        .view_entity_source(&format!("{MAIN}B"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .text;
+    source
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `item` for each of the labels `h` to `a`, joined by `between`.
+fn labels_backwards(between: &str, item: impl Fn(char) -> String) -> String {
+    let items: Vec<String> = ('a'..='h').rev().map(item).collect();
+    items.join(between)
+}
+
+#[test]
+fn the_source_of_an_entity_has_the_same_order_each_time_its_file_opens() {
+    let turtle = format!(
+        "@prefix : <{MAIN}> .\n\
+         @prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+         @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+         <http://example.org/main> a owl:Ontology .\n\
+         :B a owl:Class ; {} .\n",
+        labels_backwards(" ; ", |c| format!("rdfs:label \"{c}\""))
+    );
+    let rdf_xml = format!(
+        "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+         xmlns:rdfs=\"http://www.w3.org/2000/01/rdf-schema#\" xmlns:owl=\"http://www.w3.org/2002/07/owl#\">\n\
+         <owl:Ontology rdf:about=\"http://example.org/main\"/>\n\
+         <owl:Class rdf:about=\"{MAIN}B\">{}</owl:Class>\n</rdf:RDF>\n",
+        labels_backwards("", |c| format!("<rdfs:label>{c}</rdfs:label>"))
+    );
+    for (name, text) in [("main.ttl", turtle), ("main.rdf", rdf_xml)] {
+        let first = labels_in_entity_source(name, &text);
+        assert_eq!(first.len(), 8, "{name}: {first:?}");
+        for _ in 0..4 {
+            assert_eq!(labels_in_entity_source(name, &text), first, "{name}");
+        }
+    }
+}
+
+#[test]
+fn the_source_of_an_entity_follows_a_file_whose_reader_keeps_its_order() {
+    let functional = format!(
+        "Prefix(:=<{MAIN}>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\n\
+         Ontology(<http://example.org/main>\nDeclaration(Class(:B))\n{}\n)\n",
+        labels_backwards("\n", |c| format!(
+            "AnnotationAssertion(rdfs:label :B \"{c}\")"
+        ))
+    );
+    let manchester = format!(
+        "Prefix: : <{MAIN}>\nPrefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n\
+         Ontology: <http://example.org/main>\n\nClass: :B\n    Annotations: {}\n",
+        labels_backwards(", ", |c| format!("rdfs:label \"{c}\""))
+    );
+    let owl_xml = format!(
+        "<?xml version=\"1.0\"?>\n<Ontology xmlns=\"http://www.w3.org/2002/07/owl#\" \
+         ontologyIRI=\"http://example.org/main\">\n\
+         <Declaration><Class IRI=\"{MAIN}B\"/></Declaration>\n{}\n</Ontology>\n",
+        labels_backwards("\n", |c| format!(
+            "<AnnotationAssertion><AnnotationProperty IRI=\"http://www.w3.org/2000/01/rdf-schema#label\"/>\
+             <IRI>{MAIN}B</IRI><Literal>{c}</Literal></AnnotationAssertion>"
+        ))
+    );
+    let expected: Vec<String> = ('a'..='h').rev().map(String::from).collect();
+    for (name, text) in [
+        ("main.ofn", functional),
+        ("main.omn", manchester),
+        ("main.owx", owl_xml),
+    ] {
+        assert_eq!(labels_in_entity_source(name, &text), expected, "{name}");
+    }
+}
+
 #[test]
 fn entity_source_lines_carry_origin() {
     let open = project();

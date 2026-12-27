@@ -4,13 +4,13 @@
 # loaded and nothing else: with nothing accepted yet or an expired artifact there is none, and the scenes fail for the
 # references they miss instead of being compared with older ones.
 #
-# Usage: ci/linux-references.sh [components|scenes|flows|all]   (flows compare nothing, so nothing is loaded)
+# Usage: ci/linux-references.sh [components|scenes|flows|nightly|all]   (flows compare nothing, so nothing is loaded)
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$root/target/ui-references-linux"
 rm -rf "$dir"
-[ "${1:-all}" != flows ] || exit 0
+case "${1:-all}" in flows | nightly) exit 0 ;; esac
 run="$(gh api -X GET "repos/{owner}/{repo}/actions/artifacts" -f name=ui-references-linux -f per_page=100 \
   --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')"
 if [ -z "$run" ]; then
