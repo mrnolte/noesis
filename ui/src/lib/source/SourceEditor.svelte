@@ -39,6 +39,7 @@
   import { msg, t, worded } from "../i18n/i18n.svelte";
   import { LiveWords } from "../i18n/live.svelte";
   import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
+  import { leaveNumbers } from "../shell/keys";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
 
@@ -777,7 +778,7 @@
     <p class="error" role="alert">{worded(error)}</p>
   {/if}
   <div class="body">
-    <div class="host lang-{language ?? 'none'}" class:uncolored={!colored} bind:this={host}></div>
+    <div class="host lang-{language ?? 'none'}" class:uncolored={!colored} role="presentation" bind:this={host} onkeydowncapture={leaveNumbers}></div>
     {#if !error && (!mounted || !colored)}<div class="wait"><Skeleton shape="text" /></div>{/if}
   </div>
 </div>

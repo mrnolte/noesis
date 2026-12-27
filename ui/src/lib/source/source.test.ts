@@ -7,7 +7,7 @@ import type { ModelChanged, SourceView } from "../api/bindings";
 import { foreign, msg } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, until } from "../../test/helpers";
 import { shownAt } from "../fixtures";
 
 let ws: Workspace | null = null;
@@ -310,6 +310,30 @@ describe("source editor", () => {
 
     await emitCore("ProvisionalColors", { doc: 3 });
     await until(() => asked > before);
+  });
+
+  it("a_character_typed_by_its_number_moves_no_line", async () => {
+    mockIPC((cmd) => (cmd === "open_source" ? { editor: 1, view: source(false) } : null), { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => ws?.sources.size === 1);
+    const view = ws.sources.get(tab.id);
+    if (!view) throw new Error("no editor");
+    const lines = view.state.doc.toString();
+    for (const [key, code] of [["ArrowDown", "Numpad2"], ["ArrowUp", "Numpad8"], ["ArrowLeft", "Numpad4"]]) {
+      expect(pressAt(view.contentDOM, { key, code, altKey: true }).defaultPrevented, code).toBe(false);
+    }
+    expect(view.state.doc.toString()).toBe(lines);
+    // The arrow keys themselves move the line.
+    expect(pressAt(view.contentDOM, { key: "ArrowDown", code: "ArrowDown", altKey: true }).defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).not.toBe(lines);
   });
 
   it("f2_and_shift_f2_go_to_the_problems_of_the_text", async () => {

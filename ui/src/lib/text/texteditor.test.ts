@@ -4,7 +4,7 @@ import { redo, undo } from "@codemirror/commands";
 import { afterEach, describe, expect, it } from "vitest";
 import TextEditor from "./TextEditor.svelte";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, pressAt, until } from "../../test/helpers";
 import { reactive } from "../../test/state.svelte";
 
 afterEach(() => cleanUp());
@@ -88,6 +88,19 @@ describe("text editor", () => {
     };
     return { texts, open };
   }
+
+  it("a_character_typed_by_its_number_moves_no_line", async () => {
+    const { open } = await opened("a\nb\nc");
+    const view = await open();
+    const lines = view.state.doc.toString();
+    for (const [key, code] of [["ArrowDown", "Numpad2"], ["ArrowUp", "Numpad8"], ["ArrowLeft", "Numpad4"]]) {
+      expect(pressAt(view.contentDOM, { key, code, altKey: true }).defaultPrevented, code).toBe(false);
+    }
+    expect(view.state.doc.toString()).toBe(lines);
+    // The arrow keys themselves move the line.
+    expect(pressAt(view.contentDOM, { key: "ArrowDown", code: "ArrowDown", altKey: true }).defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).not.toBe(lines);
+  });
 
   it("undo_and_redo_keep_each_line_break_of_the_file", async () => {
     const original = "a\r\nb\nc\rd\r\n😀";

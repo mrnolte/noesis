@@ -14,6 +14,12 @@ export function byNumber(event: Pick<KeyboardEvent, "altKey" | "code">): boolean
   return event.altKey && /^Numpad[0-9]$/.test(event.code);
 }
 
+/** For the capture phase around a text editor with keys of its own: a digit that types a character by its number passes
+ *  the editor by, so that the browser types it. */
+export function leaveNumbers(event: KeyboardEvent) {
+  if (byNumber(event)) event.stopPropagation();
+}
+
 /** Whether `event` is of the Tab key, with whatever modifiers: WebKitGTK gives it no name (`Unidentified`) with Shift,
  *  only its place. */
 export function tabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
