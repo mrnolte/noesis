@@ -129,7 +129,7 @@
     quickFixes: {
       enabled: () => (problemIds(markedAtCaret()).length > 0 ? true : NO_PROBLEMS_HERE),
       show: () => showFixesAt(markedAtCaret(), (element, ids) => popups.pin(element, ids, null)),
-      applyFirst: () => void applyFirstFixAt(ws, markedAtCaret(), (element, ids) => popups.pin(element, ids, null)),
+      applyFirst: () => void applyFirstFixAt(ws, markedAtCaret, (element, ids) => popups.pin(element, ids, null)),
     },
   };
   onDestroy(() => leavePlace(place));
@@ -231,7 +231,12 @@
       drawSelection(),
       highlightActiveLine(),
       decorationField,
-      EditorView.domEventHandlers({ contextmenu: (event) => onContextMenu(event) }),
+      EditorView.domEventHandlers({
+        contextmenu: (event) => onContextMenu(event),
+        // The user scrolls on: no popup once the place comes into sight again.
+        wheel: () => void (due = null),
+        pointerdown: () => void (due = null),
+      }),
       folds(),
       brokenTooltips(),
       untaken(),

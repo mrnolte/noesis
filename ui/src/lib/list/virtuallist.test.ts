@@ -61,6 +61,46 @@ describe("virtual list", () => {
     expect(await fold).toBeNull();
   });
 
+  it("the_row_scrolled_to_stays_in_sight_as_rows_turn_out_higher", async () => {
+    const watching: ResizeObserverCallback[] = [];
+    const nodes: Element[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        watching.push(callback);
+      }
+      observe(node: Element) {
+        nodes.push(node);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    const component = list();
+    const element = component.element()!;
+    const [measure, ...others] = watching;
+    for (const resized of others) resized([], {} as ResizeObserver);
+    flushSync();
+    component.scrollToIndex(1000);
+    flushSync();
+    expect(element.scrollTop).toBe(9810);
+    // Each row wraps into three lines.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(30);
+    const entries = () => nodes.filter((node) => node.isConnected && node.matches(".item")).map((target) => ({ target }) as ResizeObserverEntry);
+    measure(entries(), {} as ResizeObserver);
+    await new Promise((resolve) => setTimeout(resolve));
+    const bottom = component.offset(1001);
+    expect(bottom - element.scrollTop).toBe(200);
+    // Scrolled on by hand, a later measurement brings nothing back.
+    element.scrollTop -= 500;
+    element.dispatchEvent(new Event("scroll"));
+    flushSync();
+    const at = element.scrollTop;
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(31);
+    measure(entries(), {} as ResizeObserver);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(component.offset(1001) - element.scrollTop).toBeGreaterThan(200);
+    expect(Math.abs(element.scrollTop - at)).toBeLessThan(1200);
+  });
+
   it("rows_folding_shut_above_the_view_stay_out_of_the_dom", async () => {
     const time = clock();
     const component = list();
