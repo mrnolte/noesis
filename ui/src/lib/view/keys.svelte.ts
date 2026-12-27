@@ -112,19 +112,19 @@ export class ViewKeys {
     (event.currentTarget as HTMLElement).focus();
   };
 
-  /** The rows of editable axioms „Move Axioms“ takes: the selection, else the focused row. */
+  /** The rows of editable axioms „Move Axioms“ takes: the focused row, with the selection if it is part of that. */
   readonly movableIds = (): AxiomIdDto[] => {
     if (!this.s.live) return [];
-    const chosen = this.s.selection.size > 0 ? this.selectedRows() : [];
     const focused = this.s.items.find((it) => it.key === this.s.current.focus);
-    const rowsToMove = chosen.length > 0 ? chosen : selectable(focused) ? [focused.entry.row] : [];
-    return rowsToMove.filter((row) => row.provenance.editable).map((row) => row.id);
+    if (!selectable(focused)) return [];
+    const taken = this.s.selection.spans(focused.key) ? this.selectedRows() : [focused.entry.row];
+    return taken.filter((row) => row.provenance.editable).map((row) => row.id);
   };
 
   /** The ids a move of `row` takes: the editable rows of the selection if `row` is one of several, else `row`. */
   readonly moveIdsOf = (row: Row): AxiomIdDto[] => {
     const key = this.s.items.find((it) => selectable(it) && it.entry.row === row)?.key;
-    if (key !== undefined && this.s.selection.many && this.s.selection.has(key)) return this.selectedRows().filter((r) => r.provenance.editable).map((r) => r.id);
+    if (key !== undefined && this.s.selection.spans(key)) return this.selectedRows().filter((r) => r.provenance.editable).map((r) => r.id);
     return [row.id];
   };
 

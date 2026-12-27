@@ -188,6 +188,28 @@ for (const [name, inWindow] of [["project_window", inProjectWindow], ["editor_wi
     });
   });
 
+  test(`a_row_whose_text_enter_edits_says_so: ${name}`, async () => {
+    await inWindow(async () => {
+      const keys = [...document.querySelectorAll<HTMLElement>('.editor .cell[role="treeitem"][data-focus]')].map((row) => row.dataset.focus!);
+      const wrong: string[] = [];
+      let edited = 0;
+      for (const key of keys) {
+        const row = () => document.querySelector<HTMLElement>(`.editor [data-focus="${CSS.escape(key)}"]`);
+        // Folded away by the one before.
+        if (!row()) continue;
+        row()!.focus();
+        const says = row()!.getAttribute("aria-keyshortcuts") === "Enter";
+        await press("{Enter}");
+        const edits = row()?.querySelector("[contenteditable]") != null;
+        if (edits) edited++;
+        if (says !== edits) wrong.push(`${key}: ${says ? "says" : "does not say"} so`);
+        await press(edits ? "{Escape}" : "{Enter}");
+      }
+      expect(edited).toBeGreaterThan(1);
+      expect(wrong).toEqual([]);
+    });
+  });
+
   test(`a_row_of_a_view_is_one_stop_of_tab: ${name}`, async () => {
     await inWindow(async () => {
       const rows = [...document.querySelectorAll<HTMLElement>(".editor .cell[data-focus]")];

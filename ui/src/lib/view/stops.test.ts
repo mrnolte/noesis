@@ -50,6 +50,18 @@ it("the_catalog_and_the_path_of_an_ontology_are_reached_and_opened", () => {
   expect(document.activeElement).toBe(row);
 });
 
+it("from_what_a_click_left_the_focus_on_the_arrows_go_on_as_from_the_row", () => {
+  const { row, press } = line();
+  const inner = row.firstElementChild as HTMLElement;
+  inner.tabIndex = -1;
+  inner.focus();
+  press("ArrowRight");
+  expect((document.activeElement as HTMLElement).dataset.menu).toBe("catalog");
+  inner.focus();
+  press("ArrowLeft");
+  expect(document.activeElement).toBe(row);
+});
+
 it("buttons_that_come_later_are_no_stops_unless_a_text_of_their_row_is_edited", async () => {
   const { row } = line();
   const stop = oneStopPerRow(document.body);

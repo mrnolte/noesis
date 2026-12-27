@@ -438,6 +438,13 @@ describe("entity tab", () => {
     press(5);
     press(440, { shiftKey: true });
     expect(keys.movableIds()).toEqual(rows.slice(5, 441).map((r) => r.id));
+    // The focus went on to a row outside the selection, as Tab leads: that row alone.
+    state.current.focus = at(3).key;
+    expect(keys.movableIds()).toEqual([rows[3].id]);
+    state.selection.only(at(5).key);
+    expect(keys.movableIds()).toEqual([rows[3].id]);
+    press(5);
+    press(440, { shiftKey: true });
     expect(keys.selectionTarget()).toMatchObject({ type: "selection", count: 436, editable: 436 });
     // Copied with their texts, which come a page at a time.
     const copied = stubClipboard();

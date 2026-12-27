@@ -47,7 +47,9 @@ export function partKey(event: KeyboardEvent, openMenu: (part: HTMLElement) => v
   if (!row) return false;
   event.preventDefault();
   const stops = [row, ...parts(row)];
-  const next = stops[stops.indexOf(at) + (event.key === "ArrowRight" ? 1 : -1)];
+  // A click leaves the focus on what lies in the row and is no part of it: as at the row.
+  const here = Math.max(0, stops.indexOf(at));
+  const next = stops[event.key === "ArrowRight" ? here + 1 : Math.max(0, here - 1)];
   if (next === row) row.focus();
   else if (next) goTo(next);
   return true;

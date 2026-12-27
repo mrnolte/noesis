@@ -47,7 +47,7 @@
   import { ViewKeys } from "./keys.svelte";
   import { oneStopPerRow } from "./stops";
   import { RowMoves } from "./rowmove.svelte";
-  import { EMPTY_TARGET, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
+  import { EMPTY_TARGET, enterEdits, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
   import type { VGroup } from "./model";
   import { msg, t, worded } from "../i18n/i18n.svelte";
 
@@ -328,6 +328,9 @@
     return from ? { doc: from.doc.id, name: from.doc.name, title: from.title, tag: ws.tagClass(from.doc.id) } : null;
   }
 
+  /** Whether the ontology this view shows can change. */
+  const editableDoc = $derived(target.type === "ontology" && (ws.documents.get(target.doc)?.editable ?? false));
+
   // Context menus.
   let menu: OpenMenu | null = $state(null);
 
@@ -574,7 +577,7 @@
           class:first={i === 0}
           class:before-sec={items[i + 1]?.type === "section" || items[i + 1]?.type === "group" || items[i + 1]?.type === "gap"}
           class:focused={current.focus === it.key}
-          class:selected={selection.many && selection.has(it.key)}
+          class:selected={selection.spans(it.key)}
           onclickcapture={(e) => onpress(e, it)}
           data-owner={owner(it) ?? undefined}
           data-key={it.key}
@@ -583,6 +586,7 @@
           data-focus={reachable(it) ? it.key : undefined}
           tabindex={reachable(it) ? 0 : undefined}
           role={it.type === "gap" ? "none" : "treeitem"}
+          aria-keyshortcuts={enterEdits(it, editableDoc) ? "Enter" : undefined}
           aria-level={it.type === "gap" ? undefined : levelOf(it)}
           aria-selected={reachable(it) ? current.focus === it.key || selection.has(it.key) : undefined}
         >

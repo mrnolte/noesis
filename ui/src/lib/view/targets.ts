@@ -21,7 +21,7 @@ export interface MenuView {
   /** The menu information of the row in the DOM with the item key `key`. */
   rowInfo(key: string): RowInfo | undefined;
   orderFor(item: Item): Order | null;
-  selection: { many: boolean; has(key: string): boolean; only(key: string): void };
+  selection: { spans(key: string): boolean; has(key: string): boolean; only(key: string): void };
   /** What the menu offers for the selection of several. */
   selectionTarget(): MenuTarget;
 }
@@ -75,7 +75,7 @@ export function menuTargets(element: Element, v: MenuView): MenuTarget[] {
     if (ref) out.push(ref);
   }
   // A row of a selection of several: the menu acts on all of them; another row is selected alone.
-  if ((selectable(item) || prefixSelectable(item)) && v.selection.many && v.selection.has(item.key)) {
+  if ((selectable(item) || prefixSelectable(item)) && v.selection.spans(item.key)) {
     out.push(v.selectionTarget());
     return out;
   }
@@ -92,10 +92,21 @@ export function keyTargets(element: Element, v: MenuView): MenuTarget[] {
   const item = cell ? v.items.find((it) => it.key === cell.dataset.key) : undefined;
   if (!item) return [];
   const out: MenuTarget[] = [];
-  if ((selectable(item) || prefixSelectable(item)) && v.selection.many && v.selection.has(item.key)) out.push(v.selectionTarget());
+  if ((selectable(item) || prefixSelectable(item)) && v.selection.spans(item.key)) out.push(v.selectionTarget());
   const own = itemTarget(item, element, v);
   if (own) out.push(own);
   return out;
+}
+
+/** Whether Enter begins to edit a text of `item`; `editable`: the ontology of the view can change. */
+export function enterEdits(item: Item, editable: boolean): boolean {
+  if (item.type === "nested") return item.annotation.fields.length > 0;
+  if (item.type !== "entry") return false;
+  const { entry } = item;
+  if (entry.type === "row") return item.group.id !== "usages" && entry.row.fields.length > 0;
+  if (entry.type === "import") return editable && entry.imp.row.fields.length > 0;
+  if (entry.type === "prefix") return editable && !entry.prefix.built_in;
+  return entry.type === "ids" && editable;
 }
 
 /** The reference `element` shows: an entity by `data-ref`, a document by `data-doc`. */

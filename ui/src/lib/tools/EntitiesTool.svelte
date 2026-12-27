@@ -188,7 +188,7 @@
   function drag(event: PointerEvent, row: TreeRow<Item>) {
     const shown = opened(row);
     if (!shown) return;
-    const rowsDragged = model.selection.many && model.selection.has(row.key) ? model.selectedRows() : [row];
+    const rowsDragged = model.selection.spans(row.key) ? model.selectedRows() : [row];
     const dragged = rowsDragged.flatMap((r) => draggedOf(r) ?? []);
     const more = othersOf(row);
     const label = more.length > 0 ? `${shown.title} +${more.length}` : (shown.title ?? "");
