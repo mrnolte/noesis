@@ -23,7 +23,8 @@ import {
 } from "../api/bindings";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { call, type Caught, CoreError, messageOf, newer } from "../api/core";
+import { logError, sendLog } from "./errors";
+import { call, type Caught, CoreError, Refused, messageOf, newer } from "../api/core";
 import { EventStream } from "../api/stream";
 import { copyFolding, folding, withIdentity, type Folding } from "../view/flatten";
 import type { AxiomIdDto, EntityKindDto, Message, TabTransfer, WideTables } from "../api/bindings";
@@ -31,7 +32,7 @@ import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { type Given, msg, sameMessage, t, worded } from "../i18n/i18n.svelte";
+import { type Given, msg, noticeId, sameMessage, t, worded } from "../i18n/i18n.svelte";
 import { runFix } from "../problems/quickfix";
 import type { Pending, Reveal } from "../problems/navigate";
 import type { ToolId } from "../tools/layout.svelte";
@@ -72,6 +73,8 @@ export type OpenOutcome =
 
 /** A message in the status bar; `action` runs on a click. */
 interface Notice {
+  /** The core or the native window already told the log. */
+  reported?: boolean;
   kind: "info" | "warning";
   text: Message;
   /** Its quick fix („Show Details“ unless `label` says otherwise). */
@@ -848,6 +851,7 @@ export class Workspace {
 
   /** Shows `notice` as a popup. */
   notify(notice: Notice) {
+    if (notice.kind === "warning" && !notice.reported) sendLog({ type: "Warning", id: noticeId(notice.text) });
     this.notifications.add(notice.kind, notice.text, notice.action ? [{ label: notice.label ?? msg("notify-details"), run: notice.action }] : []);
   }
 
@@ -878,6 +882,8 @@ export class Workspace {
     const diagnostics = err instanceof CoreError ? (err.error.diagnostics ?? []) : [];
     const first = diagnostics[0];
     const message = first ? first.message : messageOf(err);
+    if (err instanceof Refused && !(err instanceof CoreError)) sendLog({ type: "Refused", id: noticeId(message) });
+    else logError(err, "Action");
     const shown = this.rejectedWith(diagnostics, message);
     const path = err instanceof CoreError ? (err.error.path ?? null) : null;
     if (path !== null) void this.fileFixes(shown, path);

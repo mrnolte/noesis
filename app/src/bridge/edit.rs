@@ -8,7 +8,7 @@ pub async fn execute(
     windows: State<'_, Windows>,
     tx: TransactionDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| core.execute(tx)).await
+    blocking("execute", &windows, &window, move |core| core.execute(tx)).await
 }
 
 /// Applies the change that waited for missing declarations under `token`, with them; `remember` adds them without
@@ -21,7 +21,7 @@ pub async fn add_declarations(
     token: u64,
     remember: bool,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("add_declarations", &windows, &window, move |core| {
         core.add_declarations(token, remember)
     })
     .await
@@ -35,7 +35,10 @@ pub async fn accept_read_back(
     windows: State<'_, Windows>,
     token: u64,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| core.accept_read_back(token)).await
+    blocking("accept_read_back", &windows, &window, move |core| {
+        core.accept_read_back(token)
+    })
+    .await
 }
 
 /// Drops the change that waited for missing declarations under `token`.
@@ -46,7 +49,7 @@ pub async fn discard_declarations(
     windows: State<'_, Windows>,
     token: u64,
 ) -> Result<(), ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("discard_declarations", &windows, &window, move |core| {
         core.discard_declarations(token);
         Ok(())
     })
@@ -60,7 +63,7 @@ pub async fn undo(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, Core::undo).await
+    blocking("undo", &windows, &window, Core::undo).await
 }
 
 /// Redoes the latest undone step.
@@ -70,7 +73,7 @@ pub async fn redo(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, Core::redo).await
+    blocking("redo", &windows, &window, Core::redo).await
 }
 
 /// The labels and sizes of the undo and redo stacks.
@@ -80,7 +83,7 @@ pub async fn undo_state(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<UndoStateDto, ErrorDto> {
-    blocking(&windows, &window, Core::undo_state).await
+    blocking("undo_state", &windows, &window, Core::undo_state).await
 }
 
 /// Edits one field of a view.
@@ -91,7 +94,10 @@ pub async fn edit_field(
     windows: State<'_, Windows>,
     edit: FieldEditDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| core.edit_field(edit)).await
+    blocking("edit_field", &windows, &window, move |core| {
+        core.edit_field(edit)
+    })
+    .await
 }
 
 /// Copies read-only rows into the current ontology.
@@ -103,7 +109,7 @@ pub async fn copy_to_current(
     ids: Vec<AxiomIdDto>,
     expected: RevisionDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("copy_to_current", &windows, &window, move |core| {
         core.copy_to_current(&ids, expected)
     })
     .await
@@ -117,7 +123,7 @@ pub async fn preview_new_entity(
     windows: State<'_, Windows>,
     request: NewEntityDto,
 ) -> Result<NewEntityPreview, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("preview_new_entity", &windows, &window, move |core| {
         core.preview_new_entity(&request)
     })
     .await
@@ -134,7 +140,7 @@ pub async fn new_entity(
     expected: RevisionDto,
     key: String,
 ) -> Result<NewEntityApplied, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("new_entity", &windows, &window, move |core| {
         core.new_entity(&request, expected, &key)
     })
     .await
@@ -149,7 +155,7 @@ pub async fn preview_move(
     ids: Vec<AxiomIdDto>,
     to: DocIdDto,
 ) -> Result<MovePreview, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("preview_move", &windows, &window, move |core| {
         core.preview_move(&ids, to.into())
     })
     .await
@@ -166,7 +172,7 @@ pub async fn move_axioms(
     add_imports: bool,
     expected: RevisionDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("move_axioms", &windows, &window, move |core| {
         core.move_axioms(&ids, to.into(), add_imports, expected)
     })
     .await
@@ -180,7 +186,7 @@ pub async fn preview_delete_entities(
     windows: State<'_, Windows>,
     iris: Vec<String>,
 ) -> Result<DeletePreview, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("preview_delete_entities", &windows, &window, move |core| {
         core.preview_delete_entities(&iris)
     })
     .await
@@ -195,7 +201,7 @@ pub async fn delete_entities(
     iris: Vec<String>,
     expected: RevisionDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("delete_entities", &windows, &window, move |core| {
         core.delete_entities(&iris, expected)
     })
     .await
@@ -209,7 +215,7 @@ pub async fn make_local_copy(
     windows: State<'_, Windows>,
     doc: DocIdDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("make_local_copy", &windows, &window, move |core| {
         core.make_local_copy(doc.into())
     })
     .await
@@ -225,7 +231,7 @@ pub async fn declare_entity(
     doc: DocIdDto,
     expected: RevisionDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("declare_entity", &windows, &window, move |core| {
         core.declare_entity(&iri, doc.into(), expected)
     })
     .await
@@ -242,7 +248,7 @@ pub async fn reparent(
     copy: bool,
     expected: RevisionDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("reparent", &windows, &window, move |core| {
         core.reparent(&moves, to.as_deref(), copy, expected)
     })
     .await
@@ -259,7 +265,7 @@ pub async fn move_in_text(
     before: Option<TextItemDto>,
     expected: RevisionDto,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("move_in_text", &windows, &window, move |core| {
         core.move_in_text(doc.into(), &item, before.as_ref(), expected)
     })
     .await

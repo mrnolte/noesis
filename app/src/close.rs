@@ -462,9 +462,12 @@ impl Closing {
         {
             Some(running) => {
                 if let Phase::Settling(labels) = &running.phase {
-                    tracing::warn!(
-                        ?labels,
-                        "windows did not settle their input in time; nothing closes"
+                    api::logging::warn!(
+                        "windows did not settle their input in time; nothing closes",
+                        windows = labels
+                            .iter()
+                            .map(|label| crate::windows::WindowLabel(label))
+                            .collect::<Vec<_>>()
                     );
                 }
                 running.cancelled()
@@ -781,7 +784,11 @@ fn follow(app: &AppHandle, next: Next) {
                 }
                 // Failed delivery to a live page must time out like a missing answer.
                 if let Err(err) = (SettleRequestedEvent { attempt }).emit_to(app, label.as_str()) {
-                    tracing::warn!(%err, label, "cannot have the window settle its input");
+                    api::logging::warn!(
+                        "cannot have the window settle its input",
+                        why = crate::bridge::native_reason(&err),
+                        window = crate::windows::WindowLabel(&label)
+                    );
                 }
             }
             let timer = app.clone();
@@ -793,7 +800,7 @@ fn follow(app: &AppHandle, next: Next) {
                     follow(&timer, next);
                 });
             if let Err(err) = waited {
-                tracing::warn!(%err, "cannot time the settling; it ends now");
+                api::logging::warn!("cannot time the settling; it ends now", why = err);
                 let next = app.state::<Closing>().expired(attempt);
                 follow(app, next);
             }
@@ -814,7 +821,11 @@ fn follow(app: &AppHandle, next: Next) {
             };
             if let Err(err) = event.emit_to(app, step.label.as_str()) {
                 // Not asked, not closed: the window keeps its changes.
-                tracing::warn!(%err, label = step.label, "cannot ask before closing; it stays open");
+                api::logging::warn!(
+                    "cannot ask before closing; it stays open",
+                    why = crate::bridge::native_reason(&err),
+                    window = crate::windows::WindowLabel(&step.label)
+                );
                 let next = app
                     .state::<Closing>()
                     .answer(&step.label, attempt, CloseAnswer::Cancel);
@@ -861,7 +872,11 @@ fn destroy(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label)
         && let Err(err) = window.destroy()
     {
-        tracing::warn!(%err, label, "cannot close the window");
+        api::logging::warn!(
+            "cannot close the window",
+            why = crate::bridge::native_reason(&err),
+            window = crate::windows::WindowLabel(label)
+        );
     }
 }
 
@@ -894,7 +909,7 @@ pub async fn request_close(app: AppHandle, window: WebviewWindow) -> Result<bool
     start(&app, Purpose::Project(label), Some(reply));
     tauri::async_runtime::spawn_blocking(move || outcome.recv().unwrap_or(false))
         .await
-        .map_err(|err| internal(err.to_string()))
+        .map_err(crate::bridge::native_for("request_close"))
 }
 
 /// This window settled its input for the attempt `attempt`; `files` are the files it holds unsaved now, also typed

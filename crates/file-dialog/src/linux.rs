@@ -52,7 +52,7 @@ pub fn choose(
     if let Some(folder) = &request.folder
         && !dialog.set_current_folder(folder)
     {
-        tracing::debug!(folder = %folder.display(), "the chooser starts in its own folder");
+        logging::debug!("the chooser starts in its own folder", folder = folder);
     }
     let response = dialog.run();
     let chosen = match response {

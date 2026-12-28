@@ -9,28 +9,17 @@ use api::logging::{self, ENV};
 use serde::Deserialize;
 use specta::Type;
 use tauri::WebviewWindow;
-use tracing_appender::rolling::{InitError, RollingFileAppender, Rotation};
+mod daily;
+use daily::Daily;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::writer::MakeWriterExt as _;
 
-/// The daily files kept at the start, today's among them: by number, not age, so that after a long pause the log of
+/// The daily files kept, today's among them: by number, not age, so that after a long pause the log of
 /// the last session is still there.
 pub const KEPT_FILES: usize = 7;
 
 /// The beginning of every log file name (`noesis.2026-11-06.log`).
 pub const FILE_PREFIX: &str = "noesis";
-
-/// The daily files in `dir`, today's opened; of the others, the [`KEPT_FILES`] newest stay with it. Only here, at the
-/// start: a session over several days keeps its days until the next start.
-pub fn appender(dir: &Path) -> Result<RollingFileAppender, InitError> {
-    let appender = RollingFileAppender::builder()
-        .rotation(Rotation::DAILY)
-        .filename_prefix(FILE_PREFIX)
-        .filename_suffix("log")
-        .build(dir)?;
-    prune(dir);
-    Ok(appender)
-}
 
 /// The names of the daily files in `dir` (`noesis.<date>.log`), newest first: they sort by day.
 fn daily(dir: &Path) -> Vec<String> {
@@ -81,8 +70,8 @@ pub fn subscriber(
     dir: &Path,
     filter: EnvFilter,
     stderr: bool,
-) -> Result<impl tracing::Subscriber + Send + Sync + 'static, InitError> {
-    let file = appender(dir)?;
+) -> Result<impl tracing::Subscriber + Send + Sync + 'static, std::io::Error> {
+    let file = Daily::open(dir)?;
     let stderr = std::io::stderr.with_filter(move |_| stderr);
     Ok(logging::subscriber(filter, file.and(stderr)))
 }
@@ -98,19 +87,28 @@ pub fn init(dir: Option<&Path>) {
         Some(Err(err)) => Err(err.to_string()),
         None => Err("no log folder".to_owned()),
     };
-    if let Err(err) = installed {
+    if installed.is_err() {
         if stderr {
             let (filter, _) = logging::filter(env.as_deref());
             let _ = logging::install(logging::subscriber(filter, std::io::stderr));
         }
-        tracing::warn!(%err, "no log file");
+        logging::warn!("no log file");
     } else if let Some(dir) = dir {
-        tracing::info!(dir = %dir.display(), version = env!("CARGO_PKG_VERSION"), "log started");
+        started(dir);
     }
-    if let Some(invalid) = invalid {
-        tracing::warn!("invalid {invalid}; using the default levels");
+    if invalid.is_some() {
+        logging::warn!("invalid NOESIS_LOG; using the default levels");
     }
     install_panic_hook();
+}
+
+fn started(dir: &Path) {
+    logging::info!(
+        "log started",
+        dir = dir,
+        version = env!("CARGO_PKG_VERSION"),
+        commit = env!("NOESIS_COMMIT")
+    );
 }
 
 /// Logs every panic with its place and backtrace, then runs the previous hook (which prints to stderr).
@@ -136,30 +134,113 @@ fn install_panic_hook() {
     }));
 }
 
-/// An error the UI did not handle (`window.onerror`, `unhandledrejection`).
+/// The part of a page that reported a fault.
+#[derive(Clone, Copy, Debug, Deserialize, Type)]
+#[allow(missing_docs)]
+pub enum UiSource {
+    Window,
+    Rejection,
+    Settings,
+    AppInfo,
+    ToolWindow,
+    Action,
+}
+
+/// A closed set of error classes. JavaScript error names themselves are arbitrary text.
+#[derive(Clone, Copy, Debug, Deserialize, Type)]
+#[allow(missing_docs)]
+pub enum UiFault {
+    Error,
+    TypeError,
+    ReferenceError,
+    SyntaxError,
+    RangeError,
+    Timeout,
+    Unknown,
+}
+
+/// What the page can report without giving the log an exception, user input or a stack.
 #[derive(Clone, Debug, Deserialize, Type)]
-pub struct UiError {
-    /// The message of the error.
-    pub message: String,
-    /// Where it happened: the script with line and column, or `unhandledrejection`.
-    pub source: Option<String>,
-    /// The stack of the error, if it had one.
-    pub stack: Option<String>,
+#[serde(tag = "type", deny_unknown_fields)]
+#[allow(missing_docs)]
+pub enum UiError {
+    Fault {
+        source: UiSource,
+        kind: UiFault,
+        line: u32,
+        column: u32,
+    },
+    Gap {
+        expected: u32,
+        received: u32,
+    },
+    Warning {
+        id: String,
+    },
+    Refused {
+        id: String,
+    },
 }
 
-/// Logs the error `error` of the UI of window `window`.
+/// Only keys actually defined in the shared catalog may appear in the log.
+fn notice_id(id: &str) -> &'static str {
+    static IDS: std::sync::LazyLock<std::collections::HashSet<&'static str>> =
+        std::sync::LazyLock::new(|| {
+            include_str!("../../locales/en/ui.ftl")
+                .lines()
+                .chain(include_str!("../../locales/en/core.ftl").lines())
+                .filter_map(|line| line.split_once(" =").map(|(key, _)| key))
+                .filter(|key| {
+                    !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                .collect()
+        });
+    IDS.get(id).copied().unwrap_or("unknown")
+}
+
+struct Position(u32, u32);
+impl logging::LogValue for Position {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.0, self.1)
+    }
+}
+
+impl logging::LogValue for UiFault {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl logging::LogValue for UiSource {
+    fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+/// Records a page's own faults. The bridge already reports failures from the core.
 pub fn ui_error(window: &str, error: &UiError) {
-    tracing::error!(
-        target: "ui",
-        window,
-        source = error.source.as_deref().unwrap_or(""),
-        stack = error.stack.as_deref().unwrap_or(""),
-        "{}",
-        error.message
-    );
+    let window = crate::windows::WindowLabel(window);
+    match error {
+        UiError::Fault {
+            source,
+            kind,
+            line,
+            column,
+        } => {
+            logging::error!(target: "ui", "page failed", window = window, source = source, kind = kind, position = Position(*line,*column))
+        }
+        UiError::Gap { expected, received } => {
+            logging::warn!(target: "ui", "core events missed", window = window, expected = expected, received = received)
+        }
+        UiError::Warning { id } => {
+            logging::warn!(target: "ui", "page warning", window = window, reason = notice_id(id))
+        }
+        UiError::Refused { id } => {
+            logging::warn!(target: "ui", "action refused", window = window, reason = notice_id(id))
+        }
+    }
 }
 
-/// Writes an error the UI did not handle to the log.
+/// Records an event from this page.
 #[tauri::command]
 #[specta::specta]
 pub fn log_ui_error(window: WebviewWindow, error: UiError) {
@@ -262,19 +343,19 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         }
         std::fs::write(dir.path().join("other.txt"), "").unwrap_or_else(|e| panic!("{e}"));
-        drop(appender(dir.path()).unwrap_or_else(|e| panic!("{e}")));
+        drop(Daily::open(dir.path()).unwrap_or_else(|e| panic!("{e}")));
         let first = names(dir.path());
         assert_eq!(
             first.len(),
             8,
             "six old, today's and another file: {first:?}"
         );
-        drop(appender(dir.path()).unwrap_or_else(|e| panic!("{e}")));
+        drop(Daily::open(dir.path()).unwrap_or_else(|e| panic!("{e}")));
         assert_eq!(names(dir.path()), first);
         // One more day: the oldest goes, the other file stays.
         std::fs::write(dir.path().join("noesis.2000-01-07.log"), "old")
             .unwrap_or_else(|e| panic!("{e}"));
-        drop(appender(dir.path()).unwrap_or_else(|e| panic!("{e}")));
+        drop(Daily::open(dir.path()).unwrap_or_else(|e| panic!("{e}")));
         let after = names(dir.path());
         assert_eq!(after.len(), 8, "{after:?}");
         assert!(
@@ -285,6 +366,56 @@ mod tests {
     }
 
     #[test]
+    fn a_full_day_keeps_room_for_warnings_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        for _ in 0..2 {
+            let sub = subscriber(dir.path(), logging::own_at(logging::Level::INFO), false).unwrap();
+            let path = newest(dir.path()).unwrap();
+            if path.metadata().unwrap().len() == 0 {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_len(19 * 1024 * 1024)
+                    .unwrap();
+            }
+            tracing::subscriber::with_default(sub, || {
+                tracing::info!("ordinary entry");
+                tracing::warn!("important entry");
+            });
+        }
+        let text = logged(dir.path());
+        assert!(!text.contains("ordinary entry"));
+        assert_eq!(text.matches("warnings and errors only").count(), 1);
+        assert_eq!(text.matches("important entry").count(), 2);
+    }
+
+    #[test]
+    fn only_known_message_keys_reach_the_log() {
+        let text = crate::log_of(|| {
+            started(Path::new("log"));
+            ui_error(
+                "main",
+                &UiError::Refused {
+                    id: "marker-secret".into(),
+                },
+            );
+            ui_error(
+                "main",
+                &UiError::Warning {
+                    id: "notify-still-opening".into(),
+                },
+            );
+        });
+        assert!(
+            text.contains("log started") && text.contains("version=") && text.contains("commit=")
+        );
+        assert!(text.contains("reason=notify-still-opening"), "{text}");
+        assert!(!text.contains("marker"));
+        assert!(serde_json::from_str::<UiError>(r#"{"type":"Fault","source":"Window","kind":"Error","line":2,"column":3,"stack":"marker"}"#).is_err());
+    }
+
+    #[test]
     fn ui_error_reaches_log() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let (filter, _) = logging::filter(None);
@@ -292,18 +423,20 @@ mod tests {
             self::subscriber(dir.path(), filter, false).unwrap_or_else(|e| panic!("{e}"));
         tracing::subscriber::with_default(subscriber, || {
             ui_error(
-                "editor-3",
-                &UiError {
-                    message: "marker x is undefined".to_owned(),
-                    source: Some("EditorPage.svelte:12:5".to_owned()),
-                    stack: Some("at view (EditorPage.svelte:12:5)".to_owned()),
+                "editor-main-3",
+                &UiError::Fault {
+                    source: UiSource::Window,
+                    kind: UiFault::TypeError,
+                    line: 12,
+                    column: 5,
                 },
             );
         });
         let text = logged(dir.path());
-        assert!(text.contains("marker x is undefined"), "{text}");
-        assert!(text.contains("EditorPage.svelte:12:5"), "{text}");
-        assert!(text.contains("editor-3"), "{text}");
+        assert!(text.contains("TypeError"));
+        assert!(!text.contains("marker"), "{text}");
+        assert!(text.contains("12:5"), "{text}");
+        assert!(text.contains("editor-main-3"), "{text}");
         assert!(text.contains("ERROR"), "{text}");
     }
 }

@@ -56,11 +56,17 @@ impl Shell {
             let app = app.clone();
             let watched = settings.clone();
             settings.on_change(move || {
-                told.tell(|| watched.ui(), |ui| {
-                    if let Err(err) = UiSettingsChangedEvent(ui).emit(&app) {
-                        tracing::warn!(%err, "cannot tell the windows about the user's settings");
-                    }
-                });
+                told.tell(
+                    || watched.ui(),
+                    |ui| {
+                        if let Err(err) = UiSettingsChangedEvent(ui).emit(&app) {
+                            api::logging::warn!(
+                                "cannot tell the windows about the user's settings",
+                                why = crate::bridge::native_reason(&err)
+                            );
+                        }
+                    },
+                );
             })
         };
         Shell {
@@ -268,7 +274,7 @@ async fn build_window_of(
     newwindow::make(builder)
         .await
         .map(drop)
-        .map_err(|err| internal(err.to_string()))
+        .map_err(crate::bridge::native_for("build_window_of"))
 }
 
 /// Makes the start window: small, without decorations, centered, not in the task bar. Hidden until its page has
@@ -291,7 +297,10 @@ fn show_splash(app: &AppHandle) {
     if let Some(splash) = app.get_webview_window(SPLASH)
         && let Err(err) = splash.show()
     {
-        tracing::debug!(%err, "the start window is gone");
+        api::logging::debug!(
+            "the start window is gone",
+            why = crate::bridge::native_reason(&err)
+        );
     }
 }
 
@@ -304,7 +313,7 @@ pub fn splash_ready(app: AppHandle) {
 
 /// Shows the welcome window, making it if there is none yet (it then shows when its page is ready). From here on the
 /// app goes on for it; an error leaves it as it was, without one.
-async fn show_welcome(app: &AppHandle, error: Option<api::Message>) -> tauri::Result<()> {
+async fn show_welcome(app: &AppHandle, error: Option<api::Message>) -> Result<(), ErrorDto> {
     let shell = app.state::<Shell>();
     match shell.welcome.show(error) {
         Showing::Coming => Ok(()),
@@ -315,11 +324,17 @@ async fn show_welcome(app: &AppHandle, error: Option<api::Message>) -> tauri::Re
                     .and_then(|()| window.unminimize())
                     .and_then(|()| window.set_focus());
                 if let Err(err) = shown {
-                    tracing::warn!(%err, "cannot show the welcome window");
+                    api::logging::warn!(
+                        "cannot show the welcome window",
+                        why = crate::bridge::native_reason(&err)
+                    );
                 }
             }
             if let Err(err) = WelcomeShownEvent.emit_to(app, WELCOME) {
-                tracing::warn!(%err, "cannot tell the welcome window");
+                api::logging::warn!(
+                    "cannot tell the welcome window",
+                    why = crate::bridge::native_reason(&err)
+                );
             }
             Ok(())
         }
@@ -329,14 +344,13 @@ async fn show_welcome(app: &AppHandle, error: Option<api::Message>) -> tauri::Re
                 .min_inner_size(640.0, 420.0)
                 .center();
             if let Err(err) = newwindow::make(window).await {
-                tracing::error!(%err, "cannot open the welcome window");
                 shell.welcome.gone();
                 // The project window it was to replace may have closed meanwhile. While the start window waits, that one
                 // shows the error.
                 if !shell.splash.may_show() {
                     exit_if_done(app);
                 }
-                return Err(err);
+                return Err(crate::bridge::native_for("show_welcome")(err));
             }
             watch_welcome(app.clone());
             Ok(())
@@ -355,15 +369,18 @@ fn watch_welcome(app: AppHandle) {
             if !shell.welcome.late() || shell.splash.may_show() {
                 return;
             }
-            tracing::error!("the welcome window was not ready after {TIMEOUT:?}");
+            api::logging::error!("the welcome window was not ready", after = TIMEOUT);
             if let Some(window) = app.get_webview_window(WELCOME)
                 && let Err(err) = window.show()
             {
-                tracing::warn!(%err, "cannot show the welcome window");
+                api::logging::warn!(
+                    "cannot show the welcome window",
+                    why = crate::bridge::native_reason(&err)
+                );
             }
         });
     if let Err(err) = watched {
-        tracing::warn!(%err, "cannot watch the welcome window");
+        api::logging::warn!("cannot watch the welcome window", why = err);
     }
 }
 
@@ -385,7 +402,10 @@ fn hide_window(app: &AppHandle) {
     if let Some(welcome) = app.get_webview_window(WELCOME)
         && let Err(err) = welcome.hide()
     {
-        tracing::warn!(%err, "cannot hide the welcome window");
+        api::logging::warn!(
+            "cannot hide the welcome window",
+            why = crate::bridge::native_reason(&err)
+        );
     }
 }
 
@@ -394,7 +414,10 @@ pub(crate) fn step(app: &AppHandle, step: api::Message) {
     let shell = app.state::<Shell>();
     *shell.step.lock().unwrap_or_else(PoisonError::into_inner) = step;
     if let Err(err) = splash_event(&shell).emit_to(app, SPLASH) {
-        tracing::debug!(%err, "the start window is gone");
+        api::logging::debug!(
+            "the start window is gone",
+            why = crate::bridge::native_reason(&err)
+        );
     }
 }
 
@@ -409,18 +432,18 @@ pub(crate) fn watch_start(app: AppHandle) {
                 return;
             }
             let event = splash_event(&shell);
-            tracing::error!(
-                step = event.step.key(),
-                "no window was ready after {TIMEOUT:?}"
-            );
+            api::logging::error!("no window was ready", after = TIMEOUT, step = event.step);
             if let Err(err) = event.emit_to(&app, SPLASH) {
-                tracing::warn!(%err, "cannot tell the start window");
+                api::logging::warn!(
+                    "cannot tell the start window",
+                    why = crate::bridge::native_reason(&err)
+                );
             }
             // Its page may never have drawn: the error shows all the same.
             show_splash(&app);
         });
     if let Err(err) = watched {
-        tracing::warn!(%err, "cannot watch the start");
+        api::logging::warn!("cannot watch the start", why = err);
     }
 }
 
@@ -454,7 +477,10 @@ pub(crate) fn start(app: &AppHandle, with: StartWith) -> std::io::Result<()> {
     let app = app.clone();
     newwindow::on_own_thread("start", async move {
         if let Err(err) = make_splash(&app).await {
-            tracing::warn!(%err, "cannot open the start window");
+            api::logging::warn!(
+                "cannot open the start window",
+                why = crate::bridge::native_reason(&err)
+            );
         }
         let opened = match with {
             StartWith::Projects(Some(path)) => open_main(&app, path).await,
@@ -464,10 +490,7 @@ pub(crate) fn start(app: &AppHandle, with: StartWith) -> std::io::Result<()> {
         let error = match opened {
             Ok(true) => return,
             Ok(false) => None,
-            Err(err) => {
-                tracing::error!(message = %err.message, "cannot open a project window");
-                Some(*err.message)
-            }
+            Err(err) => Some(*err.message),
         };
         // Logged; the start window shows that nothing opened.
         let _ = show_welcome(&app, error).await;
@@ -496,7 +519,10 @@ async fn reopen(app: &AppHandle) -> Result<bool, ErrorDto> {
         };
         let project = Some(project.into_string());
         if let Err(other) = windows.insert(&label, core, project, WindowOrigin::CommandLine) {
-            tracing::warn!(other, "a project was open twice");
+            api::logging::warn!(
+                "a project was open twice",
+                window = crate::windows::WindowLabel(&other)
+            );
             continue;
         }
         labels.push(label);
@@ -541,7 +567,11 @@ pub fn ready(
     }
     let shown = window.show().and_then(|()| window.set_focus());
     if let Err(err) = shown {
-        tracing::warn!(%err, label = window.label(), "cannot show the window");
+        api::logging::warn!(
+            "cannot show the window",
+            window = crate::windows::WindowLabel(window.label()),
+            why = crate::bridge::native_reason(&err)
+        );
     }
     if window.label() != WELCOME {
         replace_welcome(&app, window.label());
@@ -550,7 +580,10 @@ pub fn ready(
         && let Some(splash) = app.get_webview_window(SPLASH)
         && let Err(err) = splash.destroy()
     {
-        tracing::warn!(%err, "cannot close the start window");
+        api::logging::warn!(
+            "cannot close the start window",
+            why = crate::bridge::native_reason(&err)
+        );
     }
 }
 
@@ -622,7 +655,7 @@ pub async fn reveal_in_explorer(path: String) -> Result<(), ErrorDto> {
     // Asking for the path may wait for a drive.
     tauri::async_runtime::spawn_blocking(move || reveal(&path))
         .await
-        .map_err(|err| internal(err.to_string()))?
+        .map_err(crate::bridge::native_for("reveal_in_explorer"))?
 }
 
 fn reveal(path: &str) -> Result<(), ErrorDto> {
@@ -775,7 +808,10 @@ fn log_place(folder: Option<PathBuf>) -> Result<PathBuf, api::Message> {
 pub async fn recent_projects(app: AppHandle) -> Vec<RecentProject> {
     let listed = tauri::async_runtime::spawn_blocking(move || recent_now(&app)).await;
     listed.unwrap_or_else(|err| {
-        tracing::warn!(%err, "cannot list the recent projects");
+        api::logging::warn!(
+            "cannot list the recent projects",
+            why = crate::bridge::native_reason(&err)
+        );
         Vec::new()
     })
 }
@@ -801,7 +837,10 @@ pub async fn same_places(place: String, paths: Vec<String>) -> Vec<bool> {
     })
     .await;
     compared.unwrap_or_else(|err| {
-        tracing::warn!(%err, "cannot compare the places");
+        api::logging::warn!(
+            "cannot compare the places",
+            why = crate::bridge::native_reason(&err)
+        );
         Vec::new()
     })
 }
@@ -817,7 +856,7 @@ pub(crate) fn remember(app: &AppHandle, path: &Utf8Path) {
             recent_changed(&app);
         });
     if let Err(err) = spawned {
-        tracing::warn!(%err, "cannot keep the project among the recent ones");
+        api::logging::warn!("cannot keep the project among the recent ones", why = err);
     }
 }
 
@@ -830,7 +869,10 @@ pub(crate) fn recent_changed(app: &AppHandle) {
 /// Sends every window the recent projects as they are known.
 fn tell_recent(app: &AppHandle) {
     if let Err(err) = RecentChangedEvent(app.state::<Shell>().user.list()).emit(app) {
-        tracing::warn!(%err, "cannot tell the windows about the recent projects");
+        api::logging::warn!(
+            "cannot tell the windows about the recent projects",
+            why = crate::bridge::native_reason(&err)
+        );
     }
 }
 
@@ -980,8 +1022,8 @@ async fn show_dialog(
     let owner = window.hwnd().ok().map(|hwnd| hwnd.0 as isize);
     tauri::async_runtime::spawn_blocking(move || file_dialog::choose(owner, &request))
         .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(|e| internal(e.to_string()))
+        .map_err(crate::bridge::native_for("show_dialog"))?
+        .map_err(crate::bridge::dialog_error)
 }
 
 /// macOS and Linux: on the main thread, which the dialog blocks in a nested loop of its own; this command waits
@@ -1006,15 +1048,15 @@ async fn show_dialog(
             file_dialog::choose(&request)
         };
         if send.send(chosen).is_err() {
-            tracing::warn!("nobody waits for the open dialog");
+            api::logging::warn!("nobody waits for the open dialog");
         }
     })
-    .map_err(|e| internal(e.to_string()))?;
+    .map_err(crate::bridge::native_for("show_dialog"))?;
     tauri::async_runtime::spawn_blocking(move || receive.recv())
         .await
+        .map_err(crate::bridge::native_for("show_dialog"))?
         .map_err(|e| internal(e.to_string()))?
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(|e| internal(e.to_string()))
+        .map_err(crate::bridge::dialog_error)
 }
 
 /// Opens `path` from the welcome window in a new project window; the welcome window hides
@@ -1055,11 +1097,11 @@ pub async fn close_project_window(
         WelcomeAfter::Never => others == 0,
     };
     if show {
-        show_welcome(&app, error)
-            .await
-            .map_err(|err| internal(err.to_string()))?;
+        show_welcome(&app, error).await?;
     }
-    window.destroy().map_err(|err| internal(err.to_string()))
+    window
+        .destroy()
+        .map_err(crate::bridge::native_for("close_project_window"))
 }
 
 /// „Exit“: closes every project window once every one agreed (each asks about its unsaved changes); the app ends

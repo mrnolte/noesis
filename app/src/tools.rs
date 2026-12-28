@@ -187,7 +187,7 @@ pub async fn open_tool_window(
     };
     let started = match build(&app, &label, window.label(), &id, &title, at).await {
         Ok(()) => answer_until(expires, reply).await,
-        Err(err) => Err(internal(err.to_string())),
+        Err(err) => Err(crate::bridge::native_for("open_tool_window")(err)),
     };
     let result = match started {
         Ok(Some(ToolStart::Ready)) => return Ok(()),
@@ -238,7 +238,11 @@ fn destroy(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label)
         && let Err(err) = window.destroy()
     {
-        tracing::warn!(%err, label, "cannot close the tool window");
+        api::logging::warn!(
+            "cannot close the tool window",
+            why = crate::bridge::native_reason(&err),
+            window = crate::windows::WindowLabel(label)
+        );
     }
 }
 
@@ -255,7 +259,8 @@ pub async fn close_tool_window(
     if let Some(label) = windows.close_tool(window.label(), &id)
         && let Some(tool) = app.get_webview_window(&label)
     {
-        tool.destroy().map_err(|err| internal(err.to_string()))?;
+        tool.destroy()
+            .map_err(crate::bridge::native_for("close_tool_window"))?;
     }
     Ok(())
 }
@@ -287,7 +292,7 @@ pub fn open_from_tool(
         .ok_or_else(|| internal(format!("{} is no tool window", window.label())))?;
     ToolOpenEvent { project, target }
         .emit_to(&app, tool.owner.as_str())
-        .map_err(|err| internal(err.to_string()))?;
+        .map_err(crate::bridge::native_for("open_from_tool"))?;
     focus(&app, &tool.owner);
     Ok(())
 }
@@ -308,7 +313,7 @@ pub fn select_from_tool(
         .ok_or_else(|| internal(format!("{} is no tool window", window.label())))?;
     ToolSelectEvent { project, target }
         .emit_to(&app, tool.owner.as_str())
-        .map_err(|err| internal(err.to_string()))
+        .map_err(crate::bridge::native_for("select_from_tool"))
 }
 
 /// The ⋮ menu of this tool window: the change goes to the layout of its project window.
@@ -328,7 +333,7 @@ pub fn change_tool(
         change,
     }
     .emit_to(&app, tool.owner.as_str())
-    .map_err(|err| internal(err.to_string()))
+    .map_err(crate::bridge::native_for("change_tool"))
 }
 
 /// The active tab of this project window shows `target`: its tool windows in own windows mark it, also those that
@@ -348,7 +353,7 @@ pub fn set_active_target(
             target: target.clone(),
         }
         .emit_to(&app, label.as_str())
-        .map_err(|err| internal(err.to_string()))?;
+        .map_err(crate::bridge::native_for("set_active_target"))?;
     }
     Ok(())
 }
@@ -366,7 +371,10 @@ pub(crate) fn closed(app: &AppHandle, label: &str) {
             change: ToolChange::Dock,
         };
         if let Err(err) = docked.emit_to(app, tool.owner.as_str()) {
-            tracing::debug!(%err, "the project window of the tool window is gone");
+            api::logging::debug!(
+                "the project window of the tool window is gone",
+                why = crate::bridge::native_reason(&err)
+            );
         }
         return;
     }

@@ -8,7 +8,10 @@ pub async fn view_entity(
     windows: State<'_, Windows>,
     iri: String,
 ) -> Result<EntityView, ErrorDto> {
-    blocking(&windows, &window, move |core| core.view_entity(&iri)).await
+    blocking("view_entity", &windows, &window, move |core| {
+        core.view_entity(&iri)
+    })
+    .await
 }
 
 /// The expressivity and OWL 2 profiles of the ontology document `doc` and its import closure.
@@ -19,7 +22,7 @@ pub async fn ontology_language(
     windows: State<'_, Windows>,
     doc: DocIdDto,
 ) -> Result<api::language::LanguageDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("ontology_language", &windows, &window, move |core| {
         core.ontology_language(doc.into())
     })
     .await
@@ -37,7 +40,7 @@ pub async fn set_language_targets(
     expected: Vec<String>,
     targets: Vec<String>,
 ) -> Result<api::language::TargetsSet, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("set_language_targets", &windows, &window, move |core| {
         core.set_language_targets(doc.into(), side, &expected, &targets)
     })
     .await
@@ -53,7 +56,7 @@ pub async fn language_details(
     side: api::language::TargetSide,
     filter: api::language_details::LanguageFilter,
 ) -> Result<api::language_details::LanguageDetails, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("language_details", &windows, &window, move |core| {
         core.language_details(doc.into(), side, &filter)
     })
     .await
@@ -73,7 +76,7 @@ pub async fn language_page(
     offset: usize,
     limit: usize,
 ) -> Result<api::language_details::LanguagePage, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("language_page", &windows, &window, move |core| {
         core.language_page(doc.into(), side, &key, &filter, offset, limit)
     })
     .await
@@ -94,7 +97,7 @@ pub async fn view_ontology(
     windows: State<'_, Windows>,
     doc: DocIdDto,
 ) -> Result<OntologyView, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("view_ontology", &windows, &window, move |core| {
         core.view_ontology(doc.into())
     })
     .await
@@ -109,7 +112,7 @@ pub async fn view_entity_patch(
     iri: String,
     ids: Vec<AxiomIdDto>,
 ) -> Result<EntityPatch, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("view_entity_patch", &windows, &window, move |core| {
         core.view_entity_patch(&iri, &ids)
     })
     .await
@@ -124,7 +127,7 @@ pub async fn view_ontology_patch(
     doc: DocIdDto,
     ids: Vec<AxiomIdDto>,
 ) -> Result<OntologyPatch, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("view_ontology_patch", &windows, &window, move |core| {
         core.view_ontology_patch(doc.into(), &ids)
     })
     .await
@@ -139,7 +142,10 @@ pub async fn view_rows(
     view: api::view::ViewRef,
     ids: Vec<AxiomIdDto>,
 ) -> Result<api::view::RowsView, ErrorDto> {
-    blocking(&windows, &window, move |core| core.view_rows(&view, &ids)).await
+    blocking("view_rows", &windows, &window, move |core| {
+        core.view_rows(&view, &ids)
+    })
+    .await
 }
 
 /// The context popup of an entity or IRI.
@@ -151,7 +157,7 @@ pub async fn view_reference(
     iri: String,
     from: Option<DocIdDto>,
 ) -> Result<ReferenceView, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("view_reference", &windows, &window, move |core| {
         core.view_reference(&iri, from)
     })
     .await
@@ -165,7 +171,10 @@ pub async fn follow_link(
     windows: State<'_, Windows>,
     href: String,
 ) -> Result<LinkTarget, ErrorDto> {
-    blocking(&windows, &window, move |core| core.follow_link(&href)).await
+    blocking("follow_link", &windows, &window, move |core| {
+        core.follow_link(&href)
+    })
+    .await
 }
 
 /// The context popup of the namespace of a prefix.
@@ -177,7 +186,7 @@ pub async fn view_namespace(
     doc: DocIdDto,
     namespace: String,
 ) -> Result<NamespaceView, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("view_namespace", &windows, &window, move |core| {
         core.view_namespace(doc.into(), &namespace)
     })
     .await
@@ -192,7 +201,7 @@ pub async fn view_import_paths(
     doc: DocIdDto,
     iri: String,
 ) -> Result<ImportPathsView, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("view_import_paths", &windows, &window, move |core| {
         core.view_import_paths(doc.into(), &iri)
     })
     .await
@@ -206,7 +215,7 @@ pub async fn view_document(
     windows: State<'_, Windows>,
     doc: DocIdDto,
 ) -> Result<DocumentView, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("view_document", &windows, &window, move |core| {
         core.view_document(doc.into())
     })
     .await
@@ -220,7 +229,10 @@ pub async fn value_types(
     windows: State<'_, Windows>,
     doc: DocIdDto,
 ) -> Result<ValueTypes, ErrorDto> {
-    blocking(&windows, &window, move |core| core.value_types(doc.into())).await
+    blocking("value_types", &windows, &window, move |core| {
+        core.value_types(doc.into())
+    })
+    .await
 }
 
 /// The number of entities of each kind.
@@ -231,7 +243,10 @@ pub async fn entity_kinds(
     windows: State<'_, Windows>,
     scope: EntityScope,
 ) -> Result<EntityKinds, ErrorDto> {
-    blocking(&windows, &window, move |core| core.entity_kinds_in(&scope)).await
+    blocking("entity_kinds", &windows, &window, move |core| {
+        core.entity_kinds_in(&scope)
+    })
+    .await
 }
 
 /// `limit` children of `parent` in the tree of `kind` from `offset` on; without a parent the top of the kind.
@@ -246,7 +261,7 @@ pub async fn entity_children(
     offset: u32,
     limit: u32,
 ) -> Result<EntityPage, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("entity_children", &windows, &window, move |core| {
         core.entity_children_in(&scope, kind, parent.as_deref(), offset, limit)
     })
     .await
@@ -263,7 +278,7 @@ pub async fn entity_filter(
     limit: u32,
     kind: Option<EntityKindDto>,
 ) -> Result<EntityMatches, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("entity_filter", &windows, &window, move |core| {
         core.entity_filter_in(&scope, &text, limit, kind)
     })
     .await
@@ -279,7 +294,7 @@ pub async fn entity_path(
     scope: EntityScope,
     iri: String,
 ) -> Result<Option<EntityPath>, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("entity_path", &windows, &window, move |core| {
         core.entity_path_in(&scope, &iri)
     })
     .await
@@ -293,7 +308,10 @@ pub async fn axiom_keys(
     windows: State<'_, Windows>,
     ids: Vec<AxiomIdDto>,
 ) -> Result<Vec<Option<String>>, ErrorDto> {
-    blocking(&windows, &window, move |core| core.axiom_keys(&ids)).await
+    blocking("axiom_keys", &windows, &window, move |core| {
+        core.axiom_keys(&ids)
+    })
+    .await
 }
 
 /// The axioms the saved `keys` name now; `None` for a key that names nothing any more.
@@ -304,5 +322,8 @@ pub async fn find_axioms(
     windows: State<'_, Windows>,
     keys: Vec<String>,
 ) -> Result<Vec<Option<AxiomIdDto>>, ErrorDto> {
-    blocking(&windows, &window, move |core| core.find_axioms(&keys)).await
+    blocking("find_axioms", &windows, &window, move |core| {
+        core.find_axioms(&keys)
+    })
+    .await
 }

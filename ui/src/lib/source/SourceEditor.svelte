@@ -22,7 +22,8 @@
   import { defaultKeymap } from "@codemirror/commands";
   import { codeFolding, foldGutter, foldKeymap } from "@codemirror/language";
   import { commands, type Diagnostic, type EntitySourceView, type InputResult, type Message, type ModelChanged } from "../api/bindings";
-  import { call, messageOf } from "../api/core";
+  import { logError, sendLog } from "../shell/errors";
+  import { call, CoreError, messageOf } from "../api/core";
   import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -382,8 +383,14 @@
           // A text that came meanwhile waited for this answer.
           if (!busy && stale) void refresh(doc);
         },
-        refused: (result, ranges) => notTaken(made, reasonOf(result), result.diagnostics, ranges),
-        failed: (err, ranges) => notTaken(made, messageOf(err), [], ranges),
+        refused: (result, ranges) => {
+          if (session.alive) sendLog({ type: "Refused", id: "source-not-taken-why" });
+          notTaken(made, reasonOf(result), result.diagnostics, ranges);
+        },
+        failed: (err, ranges) => {
+          if (session.alive && !(err instanceof CoreError)) logError(err, "Action");
+          notTaken(made, messageOf(err), [], ranges);
+        },
         joined: (positions) => {
           if (made !== queue || !view) return;
           view.dispatch({ changes: made.joinChange(positions, view.state.doc.length), annotations: fromCore.of(true) });
@@ -401,6 +408,7 @@
         reset: (message) => {
           if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
           if (!session.alive) return;
+          sendLog({ type: "Refused", id: "source-not-taken-why" });
           ws.rejectedWith([], msg("source-not-taken-why", { why: message }));
           ws.textsChanged();
         },

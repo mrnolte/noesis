@@ -17,6 +17,31 @@ afterEach(async () => {
   clearMocks();
 });
 
+it("local_notices_hide_arguments_and_do_not_repeat_core_errors", async () => {
+  const { CoreError, Refused } = await import("../api/core");
+  const { uiSettings } = await import("../settings.svelte");
+  const { uiSettingsOf } = await import("../../test/helpers");
+  const logged: unknown[] = [];
+  mockWindows("main");
+  mockIPC((cmd, args) => { if (cmd === "log_ui_error") logged.push(args); });
+  ws = new Workspace();
+  const previous = uiSettings.current;
+  try {
+    for (const language of ["English", "German"] as const) {
+      uiSettings.current = uiSettingsOf({ language });
+      const text = msg("notify-still-opening", { name: "secret" });
+      ws.notify({ kind: "warning", text });
+      ws.report(new Refused(text));
+      ws.report(new CoreError({ message: text, diagnostics: [] } as unknown as import("../api/bindings").ErrorDto));
+    }
+    await until(() => logged.length >= 4);
+    expect(logged).toEqual(["Warning", "Refused", "Warning", "Refused"].map((type) =>
+      ({ error: { type, id: "notify-still-opening" } })));
+  } finally {
+    uiSettings.current = previous;
+  }
+});
+
 function project(revision: number, root: string, docs: number[]): ProjectInfo {
   return {
     revision,

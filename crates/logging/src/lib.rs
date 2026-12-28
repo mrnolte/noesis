@@ -41,10 +41,32 @@ pub use setup::{ENV, OWN_TARGETS, default_directives, filter, install, own_at, s
 pub use tracing::Level;
 pub use value::{HIDDEN, Iri, LogValue, Origin, Shown, iri};
 
+std::thread_local! {
+    static COMMAND: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Names the command on events from this thread while `work` runs, even when the filter skips its timing span.
+/// Enter on the worker itself, never across an await or while submitting work to another thread.
+pub fn with_command<T>(name: &'static str, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<&'static str>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            COMMAND.set(self.0);
+        }
+    }
+    let _previous = Restore(COMMAND.replace(Some(name)));
+    work()
+}
+
 /// For the macros.
 #[doc(hidden)]
 pub mod __private {
     pub use tracing;
+
+    /// Omitted by tracing when the thread is not handling a command.
+    pub fn command() -> Option<&'static str> {
+        super::COMMAND.get()
+    }
 
     /// The sentence of an event, a literal of the code.
     pub const fn sentence(text: &'static str) -> &'static str {
@@ -62,6 +84,7 @@ macro_rules! __event {
             $crate::__private::tracing::Level::$level,
             message = $crate::__private::sentence($sentence)
             $(, $name = $crate::__private::tracing::field::display($crate::Shown(&$value)))*
+            , command = $crate::__private::command()
         )
     };
     ($level:ident, $sentence:literal $(, $name:ident = $value:expr)* $(,)?) => {
@@ -69,6 +92,7 @@ macro_rules! __event {
             $crate::__private::tracing::Level::$level,
             message = $crate::__private::sentence($sentence)
             $(, $name = $crate::__private::tracing::field::display($crate::Shown(&$value)))*
+            , command = $crate::__private::command()
         )
     };
 }

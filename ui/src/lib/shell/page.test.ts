@@ -45,7 +45,7 @@ describe("starting a page", () => {
     await until(() => app() > 0);
     expect(uiSettings.current).toBeNull();
     await until(() => logged.length > 0);
-    expect(logged).toEqual([{ error: { message: "gone", source: "settings", stack: expect.any(String) } }]);
+    expect(logged).toEqual([{ error: expect.objectContaining({ type: "Fault", source: "Settings", kind: "Error" }) }]);
   });
 
   it("a_page_mounts_also_when_the_settings_do_not_come", async () => {
@@ -56,7 +56,7 @@ describe("starting a page", () => {
       expect(app()).toBe(0);
       await vi.advanceTimersByTimeAsync(1);
       expect(app()).toBeGreaterThan(0);
-      expect(logged).toEqual([{ error: { message: "no settings after 5000 ms", source: "settings", stack: expect.any(String) } }]);
+      expect(logged).toEqual([{ error: expect.objectContaining({ type: "Fault", source: "Settings", kind: "Timeout" }) }]);
     } finally {
       vi.useRealTimers();
     }

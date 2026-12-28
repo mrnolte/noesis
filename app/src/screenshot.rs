@@ -26,6 +26,6 @@ pub fn screenshot_project(startup: State<'_, Startup>) -> Option<String> {
 pub fn screenshot_step(name: String) {
     let mut out = std::io::stdout().lock();
     if let Err(err) = writeln!(out, "{MARK} {name}").and_then(|()| out.flush()) {
-        tracing::warn!(%err, "cannot announce the screenshot");
+        api::logging::warn!("cannot announce the screenshot", why = err);
     }
 }

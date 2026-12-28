@@ -105,11 +105,15 @@ struct UserFile {
 pub fn move_preferences(kept: &UserState, settings: &api::UserSettings) {
     let (theme, drop) = kept.preferences();
     // Taken over, or the settings have their own: only then does the state forget it.
-    let moved = |key: &str, set: &dyn Fn() -> Result<(), api::ApiError>| {
+    let moved = |key: &'static str, set: &dyn Fn() -> Result<(), api::ApiError>| {
         settings.is_set(key)
             || set()
                 .inspect_err(|err| {
-                    tracing::warn!(%err, key, "cannot take a preference over into the user settings");
+                    api::logging::warn!(
+                        "cannot take a preference over into the user settings",
+                        why = err,
+                        key = key
+                    );
                 })
                 .is_ok()
     };
@@ -226,26 +230,34 @@ impl UserState {
     }
 
     /// Writes the file changed by `change`; not over one that cannot be read now or be set aside, as what it holds
-    /// would be lost.
-    fn change(&self, change: impl FnOnce(&mut UserFile)) {
+    /// would be lost. Returns whether the new state reached the file.
+    fn change(&self, change: impl FnOnce(&mut UserFile)) -> bool {
         let Some(file) = &self.file else {
-            return;
+            return false;
         };
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let written = match load(file) {
+        let loaded = match load(file) {
             Ok(state) => Ok(state),
             Err(Unread::Broken) => set_aside(file).map(|_| UserFile::default()),
             Err(Unread::Failed(err)) => Err(err),
+        };
+        let mut state = match loaded {
+            Ok(state) => state,
+            Err(err) => {
+                api::logging::error!("cannot load the session to update it", why = err);
+                return false;
+            }
+        };
+        change(&mut state);
+        let Ok(text) = serde_json::to_string_pretty(&state) else {
+            api::logging::error!("cannot serialize the session", file = file);
+            return false;
+        };
+        if let Err(err) = write_workspace(file, &text) {
+            api::logging::error!("cannot save the session", why = err);
+            return false;
         }
-        .map_err(|err| err.to_string())
-        .and_then(|mut state| {
-            change(&mut state);
-            let text = serde_json::to_string_pretty(&state).map_err(|err| err.to_string())?;
-            write_workspace(file, &text).map_err(|err| err.to_string())
-        });
-        if let Err(err) = written {
-            tracing::warn!(%err, %file, "cannot keep the recent projects");
-        }
+        true
     }
 
     fn looked(&self) -> MutexGuard<'_, Looked> {
@@ -306,7 +318,11 @@ impl UserState {
                 Ok(_) => {
                     looked.running.insert(path.clone(), None);
                 }
-                Err(err) => tracing::warn!(%err, path, "cannot look a recent project up"),
+                Err(err) => api::logging::warn!(
+                    "cannot look a recent project up",
+                    why = err,
+                    path = Utf8Path::new(path)
+                ),
             }
         }
         let until = Instant::now() + wait;
@@ -466,7 +482,14 @@ impl UserState {
     /// The projects open when the app ended last, in the order of their windows; gone ones left out. May wait for a
     /// drive, at most [`REOPEN_WAIT`].
     pub fn open_at_exit(self: &Arc<Self>) -> Vec<Utf8PathBuf> {
-        self.open_at_exit_within(REOPEN_WAIT)
+        let started = Instant::now();
+        let projects = self.open_at_exit_within(REOPEN_WAIT);
+        api::logging::info!(
+            "session restored",
+            projects = projects.len(),
+            took = started.elapsed()
+        );
+        projects
     }
 
     fn open_at_exit_within(self: &Arc<Self>, wait: Duration) -> Vec<Utf8PathBuf> {
@@ -478,7 +501,10 @@ impl UserState {
             .filter(|path| {
                 let found = looked.found.get(path);
                 if found.is_none() {
-                    tracing::warn!(path, "a project to open again does not answer");
+                    api::logging::warn!(
+                        "a project to open again does not answer",
+                        path = Utf8Path::new(path)
+                    );
                 }
                 found.is_some_and(|found| !found.missing)
             })
@@ -506,8 +532,17 @@ impl UserState {
     }
 
     fn keep_open(&self, projects: &[Utf8PathBuf]) {
-        let projects: Vec<String> = projects.iter().map(ToString::to_string).collect();
-        self.change(|state| state.open_at_exit = projects);
+        let started = Instant::now();
+        let saved = self.change(|state| {
+            state.open_at_exit = projects.iter().map(ToString::to_string).collect();
+        });
+        if saved {
+            api::logging::info!(
+                "session saved",
+                projects = projects.len(),
+                took = started.elapsed()
+            );
+        }
     }
 }
 
@@ -517,6 +552,18 @@ mod tests {
 
     fn recent_in(dir: &tempfile::TempDir) -> Arc<UserState> {
         Arc::new(UserState::new(Some(dir.path().join("state"))))
+    }
+
+    #[test]
+    fn session_restores_and_keeps_the_number_of_projects_in_the_log() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let text = crate::log_of(|| {
+            let state = recent_in(&dir);
+            state.set_open_at_exit(|| Some(vec![]));
+            assert!(recent_in(&dir).open_at_exit().is_empty());
+        });
+        assert!(text.contains("session saved projects=0"), "{text}");
+        assert!(text.contains("session restored projects=0"), "{text}");
     }
 
     /// Holds every look-up of a path with `offline` in it until the returned sender is dropped.

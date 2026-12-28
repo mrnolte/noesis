@@ -10,7 +10,7 @@ pub async fn open_source(
     editor: Option<EditorId>,
 ) -> Result<OpenedSource, ErrorDto> {
     let owner = window.label().to_owned();
-    blocking(&windows, &window, move |core| {
+    blocking("open_source", &windows, &window, move |core| {
         core.open_source(doc.into(), &owner, editor)
     })
     .await
@@ -25,7 +25,7 @@ pub async fn close_source(
     editor: EditorId,
 ) -> Result<(), ErrorDto> {
     let owner = window.label().to_owned();
-    blocking(&windows, &window, move |core| {
+    blocking("close_source", &windows, &window, move |core| {
         core.close_source(editor, &owner);
         Ok(())
     })
@@ -42,7 +42,7 @@ pub async fn source_decorations(
     from: usize,
     to: usize,
 ) -> Result<SourceDecorations, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("source_decorations", &windows, &window, move |core| {
         core.source_decorations(doc.into(), from, to)
     })
     .await
@@ -56,7 +56,7 @@ pub async fn source_problem_marks(
     windows: State<'_, Windows>,
     doc: DocIdDto,
 ) -> Result<Vec<api::StripeMark>, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("source_problem_marks", &windows, &window, move |core| {
         core.source_problem_marks(doc.into())
     })
     .await
@@ -72,7 +72,7 @@ pub async fn source_place(
     id: String,
     related: Option<usize>,
 ) -> Result<api::SourcePlace, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("source_place", &windows, &window, move |core| {
         core.source_place(doc.into(), &id, related)
     })
     .await
@@ -88,7 +88,7 @@ pub async fn source_next_problem(
     offset: usize,
     forward: bool,
 ) -> Result<Option<api::ProblemMark>, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("source_next_problem", &windows, &window, move |core| {
         core.source_next_problem(doc.into(), offset, forward)
     })
     .await
@@ -103,7 +103,7 @@ pub async fn input_text(
     input: InputDto,
 ) -> Result<InputResult, ErrorDto> {
     let owner = window.label().to_owned();
-    blocking(&windows, &window, move |core| {
+    blocking("input_text", &windows, &window, move |core| {
         core.input_text(input, &owner)
     })
     .await
@@ -117,5 +117,8 @@ pub async fn view_entity_source(
     windows: State<'_, Windows>,
     iri: String,
 ) -> Result<EntitySourceView, ErrorDto> {
-    blocking(&windows, &window, move |core| core.view_entity_source(&iri)).await
+    blocking("view_entity_source", &windows, &window, move |core| {
+        core.view_entity_source(&iri)
+    })
+    .await
 }

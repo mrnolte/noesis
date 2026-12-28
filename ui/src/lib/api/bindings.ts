@@ -91,7 +91,7 @@ export const commands = {
 	 *  when the last one is gone.
 	 */
 	exit: () => __TAURI_INVOKE<void>("exit"),
-	/**  Writes an error the UI did not handle to the log. */
+	/**  Records an event from this page. */
 	logUiError: (error: UiError) => __TAURI_INVOKE<void>("log_ui_error", { error }),
 	/**
 	 *  Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
@@ -4481,15 +4481,11 @@ export type TreePart = {
 	places?: { [key in string]: number },
 };
 
-/**  An error the UI did not handle (`window.onerror`, `unhandledrejection`). */
-export type UiError = {
-	/**  The message of the error. */
-	message: string,
-	/**  Where it happened: the script with line and column, or `unhandledrejection`. */
-	source: string | null,
-	/**  The stack of the error, if it had one. */
-	stack: string | null,
-};
+/**  What the page can report without giving the log an exception, user input or a stack. */
+export type UiError = { type: "Fault"; source: UiSource; kind: UiFault; line: number; column: number } | { type: "Gap"; expected: number; received: number } | { type: "Warning"; id: string } | { type: "Refused"; id: string };
+
+/**  A closed set of error classes. JavaScript error names themselves are arbitrary text. */
+export type UiFault = "Error" | "TypeError" | "ReferenceError" | "SyntaxError" | "RangeError" | "Timeout" | "Unknown";
 
 /**
  *  A change a window makes to what the windows follow, written to the option it belongs to; the option's key and
@@ -4548,6 +4544,9 @@ export type UiSettingsDto = {
 	/**  Whether the entity trees mark where an entity is declared. */
 	markDeclared: boolean,
 };
+
+/**  The part of a page that reported a fault. */
+export type UiSource = "Window" | "Rejection" | "Settings" | "AppInfo" | "ToolWindow" | "Action";
 
 /**  What the undo menu shows ([`UndoState`]). */
 export type UndoStateDto = {

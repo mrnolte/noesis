@@ -8,7 +8,10 @@ pub async fn problem_group_of(
     windows: State<'_, Windows>,
     path: String,
 ) -> Result<Option<api::ProblemGroupKey>, ErrorDto> {
-    blocking(&windows, &window, move |core| core.problem_group_of(&path)).await
+    blocking("problem_group_of", &windows, &window, move |core| {
+        core.problem_group_of(&path)
+    })
+    .await
 }
 
 /// The groups of the Problems window.
@@ -19,7 +22,10 @@ pub async fn problem_summary(
     windows: State<'_, Windows>,
     filter: api::ProblemFilter,
 ) -> Result<api::ProblemSummary, ErrorDto> {
-    blocking(&windows, &window, move |core| core.problem_summary(&filter)).await
+    blocking("problem_summary", &windows, &window, move |core| {
+        core.problem_summary(&filter)
+    })
+    .await
 }
 
 /// One page of a group of the Problems window.
@@ -33,7 +39,7 @@ pub async fn problem_page(
     offset: usize,
     limit: usize,
 ) -> Result<api::ProblemPage, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("problem_page", &windows, &window, move |core| {
         core.problem_page(&key, &filter, offset, limit)
     })
     .await
@@ -46,7 +52,7 @@ pub async fn check(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<Diagnostics, ErrorDto> {
-    blocking(&windows, &window, Core::check).await
+    blocking("check", &windows, &window, Core::check).await
 }
 
 /// Tries the check of the project again after it failed.
@@ -56,7 +62,7 @@ pub async fn retry_check(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<(), ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("retry_check", &windows, &window, move |core| {
         core.retry_check();
         Ok(())
     })
@@ -71,7 +77,7 @@ pub async fn set_open_views(
     windows: State<'_, Windows>,
     views: Vec<api::view::ViewRef>,
 ) -> Result<(), ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("set_open_views", &windows, &window, move |core| {
         core.set_open_views(views);
         Ok(())
     })
@@ -86,7 +92,10 @@ pub async fn diagnostics_by_id(
     windows: State<'_, Windows>,
     ids: Vec<String>,
 ) -> Result<Vec<Diagnostic>, ErrorDto> {
-    blocking(&windows, &window, move |core| core.diagnostics_by_id(&ids)).await
+    blocking("diagnostics_by_id", &windows, &window, move |core| {
+        core.diagnostics_by_id(&ids)
+    })
+    .await
 }
 
 /// The problems that have a place in a view, in its order.
@@ -97,7 +106,10 @@ pub async fn view_problems(
     windows: State<'_, Windows>,
     view: api::view::ViewRef,
 ) -> Result<api::ViewProblems, ErrorDto> {
-    blocking(&windows, &window, move |core| core.view_problems(&view)).await
+    blocking("view_problems", &windows, &window, move |core| {
+        core.view_problems(&view)
+    })
+    .await
 }
 
 /// The group of the Problems window of a tab in the foreground: the problems its view counts, under the filter.
@@ -109,7 +121,7 @@ pub async fn view_problem_group(
     view: api::view::ViewRef,
     filter: api::ProblemFilter,
 ) -> Result<api::ViewProblemGroup, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("view_problem_group", &windows, &window, move |core| {
         core.view_problem_group(&view, &filter)
     })
     .await
@@ -124,7 +136,7 @@ pub async fn suppress_diagnostic(
     id: String,
     scope: api::SuppressScope,
 ) -> Result<api::dto::AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("suppress_diagnostic", &windows, &window, move |core| {
         core.suppress_diagnostic(&id, scope)
     })
     .await
@@ -137,7 +149,10 @@ pub async fn suppressions(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<Vec<api::SuppressionDto>, ErrorDto> {
-    blocking(&windows, &window, move |core| core.suppressions()).await
+    blocking("suppressions", &windows, &window, move |core| {
+        core.suppressions()
+    })
+    .await
 }
 
 /// Every rule of the diagnostics by its group.
@@ -157,7 +172,7 @@ pub async fn set_diagnostic_rule(
     enabled: bool,
     severity: Option<api::Severity>,
 ) -> Result<api::dto::AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("set_diagnostic_rule", &windows, &window, move |core| {
         core.set_diagnostic_rule(&rule, enabled, severity)
     })
     .await
@@ -173,7 +188,7 @@ pub async fn preview_quick_fix(
     fix: String,
     input: Option<String>,
 ) -> Result<api::QuickFixPreview, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("preview_quick_fix", &windows, &window, move |core| {
         core.preview_quick_fix(&id, &fix, input.as_deref())
     })
     .await
@@ -191,7 +206,7 @@ pub async fn apply_quick_fix(
     input: Option<String>,
     preview: String,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("apply_quick_fix", &windows, &window, move |core| {
         core.apply_quick_fix(&id, &fix, input.as_deref(), &preview)
     })
     .await

@@ -242,6 +242,7 @@ export class Saving {
     const files = other.map((e) => this.ws.fileName(e.doc)).join(", ");
     this.ws.notify({
       kind: "warning",
+      reported: true,
       text: msg("save-auto-failed", { files }),
       action: () => this.show({ type: "failed", errors: other }),
     });

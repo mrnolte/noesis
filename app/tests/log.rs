@@ -1,5 +1,4 @@
-//! The log file of the app: after opening acme-mfg and one transaction, the spans of the
-//! core are in the file. The subscriber is set for this thread only (`with_default`), not for the process.
+//! The app installs its subscriber for the whole process, including the writer thread.
 
 use std::fs;
 use std::path::Path;
@@ -32,7 +31,8 @@ fn log_file_has_core_spans() {
     let (filter, _) = api::logging::filter(Some("debug"));
     let subscriber =
         app::log::subscriber(logs.path(), filter, false).unwrap_or_else(|e| panic!("{e}"));
-    tracing::subscriber::with_default(subscriber, || {
+    api::logging::install(subscriber).unwrap();
+    {
         let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
         let info = core
             .open_project(
@@ -64,8 +64,13 @@ fn log_file_has_core_spans() {
             })
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(applied.effect);
-    });
+        core.undo().unwrap();
+        core.close_project(&api::CloseOptions::default()).unwrap();
+    }
     let text = logged(logs.path());
+    for step in [": changed ", ": undone ", "project closed"] {
+        assert_eq!(text.matches(step).count(), 1, "{text}");
+    }
     assert!(text.contains("execute"), "{text}");
     assert!(!text.contains("marker"), "{text}");
     assert!(text.contains(":writer:"), "{text}");
