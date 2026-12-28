@@ -212,7 +212,9 @@ fn show(owner: Option<isize>, request: &Request) -> Result<Option<PathBuf>, Erro
             let folder = HSTRING::from(folder.as_os_str());
             match SHCreateItemFromParsingName::<_, _, IShellItem>(&folder, None) {
                 Ok(item) => dialog.SetFolder(&item).map_err(native)?,
-                Err(err) => tracing::debug!(%err, "the dialog starts in its own folder"),
+                Err(err) => {
+                    logging::debug!("the dialog starts in its own folder", code = err.code().0)
+                }
             }
         }
         if request.folders {
@@ -230,7 +232,7 @@ fn show(owner: Option<isize>, request: &Request) -> Result<Option<PathBuf>, Erro
     let shown = unsafe { dialog.Show(owner.map(|hwnd| HWND(hwnd as *mut _))) };
     // SAFETY: the cookie came from `Advise` on the same dialog.
     if let Err(err) = unsafe { dialog.Unadvise(cookie) } {
-        tracing::debug!(%err, "cannot detach the dialog events");
+        logging::debug!("cannot detach the dialog events", code = err.code().0);
     }
     let chosen = events.chosen.lock().ok().and_then(|mut c| c.take());
     if chosen.is_some() {

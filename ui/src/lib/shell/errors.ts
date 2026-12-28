@@ -1,54 +1,55 @@
-// Each window entry installs error reporting to the native app log.
+// A page sends categories and positions only. Error messages, arbitrary objects and stacks may contain file text.
 
-import { commands, type UiError } from "../api/bindings";
+import { commands, type UiError, type UiFault, type UiSource } from "../api/bindings";
+import { CoreError } from "../api/core";
 
-/** Sends one error to the log; by default the bridge command `log_ui_error`. */
+/** Sends one event to the native log. */
 export type Report = (error: UiError) => Promise<void>;
 
-/**
- * The text of anything thrown or rejected: `Error` with message and stack, else its JSON or string form. Never throws,
- * also not for an object that has neither (cyclic, without prototype).
- */
-export function describe(reason: unknown): { message: string; stack: string | null } {
-  if (reason instanceof Error) {
-    return { message: reason.message || reason.name, stack: reason.stack ?? null };
-  }
-  if (typeof reason === "string") return { message: reason, stack: null };
-  for (const text of [() => JSON.stringify(reason), () => String(reason)]) {
-    try {
-      const message = text();
-      if (message !== undefined) return { message, stack: null };
-    } catch {
-      // The next form.
-    }
-  }
-  return { message: Object.prototype.toString.call(reason), stack: null };
+function coordinate(n: number): number {
+  return Number.isInteger(n) && n >= 0 && n <= 0xffffffff ? n : 0;
 }
 
-/** Sends `error` through `report`; a report that throws or rejects is dropped, so that it raises no further error. */
-function send(report: Report, error: UiError): void {
+/** Nothing from a thrown value is a trusted name, not even Error.name or a stack's first line. */
+export function describe(reason: unknown): { kind: UiFault; line: number; column: number } {
+  const unknown = { kind: "Unknown", line: 0, column: 0 } as const;
+  try {
+    if (reason instanceof DOMException && reason.name === "TimeoutError") return { ...unknown, kind: "Timeout" };
+    if (!(reason instanceof Error)) return unknown;
+    const kind = reason instanceof TypeError ? "TypeError" : reason instanceof ReferenceError ? "ReferenceError"
+      : reason instanceof SyntaxError ? "SyntaxError" : reason instanceof RangeError ? "RangeError"
+      : "Error";
+    const stack = reason.stack;
+    const at = typeof stack === "string" && /(?:^|\n)(?:\s*at |[^\n]*@)[^\n]*?:(\d+):(\d+)\)?\r?$/m.exec(stack);
+    return { kind, line: at ? coordinate(Number(at[1])) : 0, column: at ? coordinate(Number(at[2])) : 0 };
+  } catch {
+    // A proxy or a getter can throw while the page is already reporting an error.
+    return unknown;
+  }
+}
+
+/** A broken bridge must not cause another unhandled rejection. */
+export function sendLog(error: UiError, report: Report = commands.logUiError): void {
   try {
     report(error).catch(() => {});
   } catch {
-    // Dropped as well.
+    // A bridge can also throw before returning a promise.
   }
 }
 
-/** Sends `reason` to the log as from `source`; a failing report is dropped, so that it raises no further error. */
-export function logError(reason: unknown, source: string, report: Report = commands.logUiError): void {
-  const { message, stack } = describe(reason);
-  send(report, { message, source, stack });
+/** Errors returned through the API already have an entry at their boundary. */
+export function logError(reason: unknown, source: UiSource, report: Report = commands.logUiError, event?: ErrorEvent): void {
+  try {
+    if (reason instanceof CoreError) return;
+  } catch {
+    // A thrown proxy may refuse a prototype lookup.
+  }
+  const { kind, line, column } = describe(reason);
+  sendLog({ type: "Fault", source, kind, line: coordinate(event?.lineno || line), column: coordinate(event?.colno || column) }, report);
 }
 
-/**
- * Reports `error` events (`window.onerror`) and `unhandledrejection` of `target` through `report`. A failing report
- * is dropped: it must not raise a further error that would be reported again.
- */
+/** Installs the handlers for the lifetime of a page. */
 export function reportErrors(target: Window = window, report: Report = commands.logUiError): void {
-  target.addEventListener("error", (event: ErrorEvent) => {
-    const { message, stack } = describe(event.error ?? event.message);
-    const source = event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : null;
-    send(report, { message: event.message || message, source, stack });
-  });
-  target.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => logError(event.reason, "unhandledrejection", report));
+  target.addEventListener("error", (event: ErrorEvent) => logError(event.error, "Window", report, event));
+  target.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => logError(event.reason, "Rejection", report));
 }

@@ -18,6 +18,7 @@ import { app } from "./platform.svelte";
 import { ALL_ACTIONS, APP_ACTIONS, appActions, mainMenu, windowContext, shortcutList } from "./registry";
 import { type MenuTarget } from "../view/menus";
 import { VIEW_KEY_ACTIONS, VIEW_MENUS, targetEntries, viewMenuContext } from "./row";
+import MenuList from "../shell/MenuList.svelte";
 import ShortcutsDialog from "./ShortcutsDialog.svelte";
 import { FOCUS_MENU, TAB_MENU, barContext } from "./tab";
 import { foreign } from "../i18n/i18n.svelte";
@@ -797,7 +798,14 @@ describe("settings, help and tools", () => {
   it("the_log_opens_in_the_file_manager", async () => {
     const calls: [string, unknown][] = [];
     const { ws, own } = setup(calls);
-    item(menu(ws, own, "Help"), "Show Log in Explorer").run();
+    const entries = menu(ws, own, "Help");
+    mountTest(MenuList, { target: document.body, props: { entries, label: "Help", left: 0, top: 0, onclose: () => {} } });
+    flushSync();
+    document.querySelector<HTMLButtonElement>("button.mi")!.focus();
+    for (let n = 0; n < 2; n++) pressAt(document.activeElement as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toContain("Show Log in Explorer");
+    // Native activation of the focused button by Enter.
+    (document.activeElement as HTMLButtonElement).click();
     await vi.waitFor(() => expect(calls.map(([cmd]) => cmd)).toContain("reveal_log"));
   });
 

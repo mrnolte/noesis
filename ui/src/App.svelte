@@ -6,7 +6,7 @@
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount } from "svelte";
   import { commands, events, type Message, type RecentProject, type Theme, type ViewRef } from "./lib/api/bindings";
-  import { call, messageOf } from "./lib/api/core";
+  import { call, CoreError, messageOf } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
   import Dialog from "./lib/shell/Dialog.svelte";
   import EditorArea from "./lib/shell/EditorArea.svelte";
@@ -44,7 +44,7 @@
     open: (id) => call(openToolWindow(id)),
     close: (id) => commands.closeToolWindow(id),
     failed: (id, error) =>
-      ws.notify({ kind: "warning", text: msg("notify-stays-in-window", { name: toolTitle(id), why: messageOf(error) }) }),
+      ws.notify({ kind: "warning", reported: error instanceof CoreError, text: msg("notify-stays-in-window", { name: toolTitle(id), why: messageOf(error) }) }),
   });
   const opening = new Opening(ws);
   /** Files from the Explorer; „Open as Project“ asks „This Window / New Window“. */
@@ -215,7 +215,7 @@
     });
     // „Cannot Save the Window Layout“ and the like, from the app.
     const workspaceNotice = events.workspaceNoticeEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
-      ws.notify({ kind: "warning", text: payload });
+      ws.notify({ kind: "warning", reported: true, text: payload });
     });
     persister.start();
     void loadRecent();

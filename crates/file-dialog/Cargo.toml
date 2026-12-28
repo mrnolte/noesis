@@ -19,8 +19,8 @@ unwrap_used = "deny"
 expect_used = "deny"
 
 [dependencies]
+logging.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [

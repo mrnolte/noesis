@@ -32,7 +32,14 @@ pub(crate) fn titled<'a>(app: &'a AppHandle, label: &str, page: &str) -> NewWind
 
 /// Makes the window. Asynchronous so that nothing on the main thread can wait for it.
 pub(crate) async fn make(window: NewWindow<'_>) -> tauri::Result<WebviewWindow> {
-    window.build()
+    let started = std::time::Instant::now();
+    let window = window.build()?;
+    api::logging::info!(
+        "window opened",
+        window = crate::windows::WindowLabel(window.label()),
+        took = started.elapsed()
+    );
+    Ok(window)
 }
 
 /// Does `work`, which makes windows, on a thread `name` of its own.

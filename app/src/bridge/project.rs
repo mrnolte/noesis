@@ -64,7 +64,7 @@ pub async fn open_project(
     let mut result = if opening.given_up() {
         Err(ErrorDto::from(ApiError::Cancelled))
     } else {
-        blocking(&windows, &window, move |core| {
+        blocking("open_project", &windows, &window, move |core| {
             core.open_project(
                 &path,
                 &OpenOptions {
@@ -90,14 +90,12 @@ pub async fn open_project(
             crate::editors::close_all(&app, &editors);
         } else {
             // Closed just as the core was done. The core may have closed it already.
-            let closed = blocking(&windows, &window, |core| {
+            let closed = blocking("open_project", &windows, &window, |core| {
                 core.close_project(&CloseOptions {
                     discard_unsaved: true,
                 })
             });
-            if let Err(err) = closed.await {
-                tracing::debug!(message = %err.message, "the project was closed before");
-            }
+            let _ = closed.await;
             result = Err(ErrorDto::from(ApiError::Cancelled));
             workspaces.forget(&label);
             crate::editors::close_all(&app, &editors);
@@ -162,7 +160,7 @@ pub async fn close_project(
     // Its UI state is written as it is now, while the core still knows the project; it is forgotten only once the
     // core closed it.
     crate::workspace::leave(&app, &label);
-    let closed = blocking(&windows, &window, move |core| {
+    let closed = blocking("close_project", &windows, &window, move |core| {
         core.close_project(&CloseOptions { discard_unsaved })
     })
     .await;
@@ -201,7 +199,10 @@ pub async fn save(
     request: SaveRequest,
 ) -> Result<SaveReport, ErrorDto> {
     let docs: Vec<api::DocId> = docs.into_iter().map(Into::into).collect();
-    blocking(&windows, &window, move |core| core.save(&docs, &request)).await
+    blocking("save", &windows, &window, move |core| {
+        core.save(&docs, &request)
+    })
+    .await
 }
 
 /// Saves every document with unsaved changes („Save All“).
@@ -212,7 +213,10 @@ pub async fn save_all(
     windows: State<'_, Windows>,
     request: SaveRequest,
 ) -> Result<SaveReport, ErrorDto> {
-    blocking(&windows, &window, move |core| core.save_all(&request)).await
+    blocking("save_all", &windows, &window, move |core| {
+        core.save_all(&request)
+    })
+    .await
 }
 
 /// „Keep Mine“ for documents whose files changed on disk: the next save overwrites the files in the versions seen.
@@ -223,7 +227,10 @@ pub async fn keep_mine(
     windows: State<'_, Windows>,
     seen: Vec<api::DiskChange>,
 ) -> Result<(), ErrorDto> {
-    blocking(&windows, &window, move |core| core.keep_mine(&seen)).await
+    blocking("keep_mine", &windows, &window, move |core| {
+        core.keep_mine(&seen)
+    })
+    .await
 }
 
 /// „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts. `agreed`: the text
@@ -237,7 +244,7 @@ pub async fn merge_external(
     agreed: Vec<api::MergeLoss>,
 ) -> Result<MergeReport, ErrorDto> {
     let docs: Vec<api::DocId> = docs.into_iter().map(Into::into).collect();
-    blocking(&windows, &window, move |core| {
+    blocking("merge_external", &windows, &window, move |core| {
         core.merge_external(&docs, &agreed)
     })
     .await
@@ -252,7 +259,7 @@ pub async fn refresh_import(
     windows: State<'_, Windows>,
     address: String,
 ) -> Result<RevisionDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("refresh_import", &windows, &window, move |core| {
         core.refresh_import(&address).map(|report| report.revision)
     })
     .await
@@ -269,7 +276,7 @@ pub async fn reload_documents(
     discard_unsaved: bool,
 ) -> Result<RevisionDto, ErrorDto> {
     let docs: Vec<api::DocId> = docs.into_iter().map(Into::into).collect();
-    blocking(&windows, &window, move |core| {
+    blocking("reload_documents", &windows, &window, move |core| {
         let options = ReloadOptions { discard_unsaved };
         core.reload_documents(&docs, &options)
             .map(|report| report.revision)
@@ -284,7 +291,7 @@ pub async fn focus_lost(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<(), ErrorDto> {
-    blocking(&windows, &window, |core| {
+    blocking("focus_lost", &windows, &window, |core| {
         core.focus_lost();
         Ok(())
     })
@@ -298,7 +305,7 @@ pub async fn unsaved_documents(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<Vec<DocIdDto>, ErrorDto> {
-    blocking(&windows, &window, |core| {
+    blocking("unsaved_documents", &windows, &window, |core| {
         Ok(core
             .unsaved_documents()
             .into_iter()
@@ -316,7 +323,7 @@ pub async fn shows_project(
     windows: State<'_, Windows>,
     path: String,
 ) -> Result<bool, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("shows_project", &windows, &window, move |core| {
         Ok(core.shows_project(camino::Utf8Path::new(&path)))
     })
     .await
@@ -330,7 +337,10 @@ pub async fn undo_followed(
     windows: State<'_, Windows>,
     token: u64,
 ) -> Result<(), ErrorDto> {
-    blocking(&windows, &window, move |core| core.undo_followed(token)).await
+    blocking("undo_followed", &windows, &window, move |core| {
+        core.undo_followed(token)
+    })
+    .await
 }
 
 /// The open project as it is now: documents come and go when files change on disk.
@@ -340,7 +350,7 @@ pub async fn project_info(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<ProjectInfo, ErrorDto> {
-    blocking(&windows, &window, Core::project_info).await
+    blocking("project_info", &windows, &window, Core::project_info).await
 }
 
 /// Names the project of this window: `name` goes to its `.noesis/settings.toml`; `None`
@@ -352,7 +362,7 @@ pub async fn rename_project(
     windows: State<'_, Windows>,
     name: Option<String>,
 ) -> Result<String, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("rename_project", &windows, &window, move |core| {
         core.rename_project(name.as_deref())
     })
     .await
@@ -387,7 +397,10 @@ pub async fn settings_state(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<api::SettingsStateDto, ErrorDto> {
-    blocking(&windows, &window, |core| Ok(core.settings_state())).await
+    blocking("settings_state", &windows, &window, |core| {
+        Ok(core.settings_state())
+    })
+    .await
 }
 
 /// Changes options of the user's and the project's settings and removes the entries `unsuppress` of the project's
@@ -402,7 +415,7 @@ pub async fn change_settings(
     changes: Vec<api::SettingChangeDto>,
     unsuppress: Vec<api::SuppressionDto>,
 ) -> Result<AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("change_settings", &windows, &window, move |core| {
         let project = project.as_deref().map(camino::Utf8Path::new);
         core.change_settings(project, changes, &unsuppress)
     })

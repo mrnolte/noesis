@@ -88,11 +88,13 @@ const taken = (input: InputDto): InputResult => ({
 async function editor(input: (input: InputDto) => unknown, area = false, readFile?: () => unknown) {
   const sent: InputDto[] = [];
   const unsaved: string[][] = [];
+  const logged: unknown[] = [];
   const windowCommands: string[] = [];
   mockWindows("main");
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
+      if (cmd === "log_ui_error") logged.push(a.error);
       if (cmd === "open_editor_window" || cmd === "drop_tab") windowCommands.push(cmd);
       if (cmd === "set_unsaved_text") unsaved.push(a.files as string[]);
       if (cmd === "open_source") return openSource ? openSource() : { editor: editorId, view: source(3) };
@@ -126,19 +128,20 @@ async function editor(input: (input: InputDto) => unknown, area = false, readFil
     : mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
   await until(() => w.sources.size === 1);
   const view = w.sources.get(tab.id) as EditorView;
-  return { w, tab, view, sent, mounted, unsaved, windowCommands };
+  return { w, tab, view, sent, mounted, unsaved, windowCommands, logged };
 }
 
 describe("source input the core does not take", () => {
   it("refused_input_stays_marked_says_why_and_the_message_selects_it", async () => {
     let refuse = true;
-    const { w, view, sent, unsaved } = await editor((input) => (refuse ? refused(input, "Unknown class") : taken(input)));
+    const { w, view, sent, unsaved, logged } = await editor((input) => (refuse ? refused(input, "Unknown class") : taken(input)));
     view.dispatch({ changes: { from: 8, insert: " X" } });
     await until(() => sent.length === 1);
     await until(() => w.error !== "");
     // The text stays as typed, the range is marked, and the message says why.
     expect(view.state.doc.toString()).toBe("Class: A X\n");
     expect(w.error).toBe("Input Not Taken: Unknown class");
+    expect(logged).toEqual([{ type: "Refused", id: "source-not-taken-why" }]);
     expect(untakenRanges(view.state)).toEqual([{ from: 8, to: 10 }]);
     expect(document.querySelector(".cm-not-taken")?.textContent).toBe(" X");
     // Open input, not saved: closing asks.

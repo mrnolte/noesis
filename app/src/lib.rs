@@ -121,6 +121,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
                 let app = window.app_handle();
                 let windows = app.state::<Windows>();
                 let label = window.label();
+                api::logging::info!("window closed", window = crate::windows::WindowLabel(label));
                 // A project window writes its UI state while its editor and tool windows are still there; an editor
                 // window closed by the user is not opened again.
                 if windows.core(label).is_some() && windows.owner(label) == label {
@@ -196,7 +197,11 @@ pub(crate) fn end_window(handle: &tauri::AppHandle, label: &str) {
         .name(format!("end-{label}"))
         .spawn(move || drop(core));
     if let Err(err) = ended {
-        tracing::warn!(%err, label, "cannot end the core on a thread of its own");
+        api::logging::warn!(
+            "cannot end the core on a thread of its own",
+            why = err,
+            window = crate::windows::WindowLabel(label)
+        );
     }
 }
 
@@ -249,10 +254,30 @@ pub(crate) fn forward_events(
 /// Sends `event` to the window `label` as the next event of its stream.
 fn send(handle: &tauri::AppHandle, label: &str, event: CoreEventKind) {
     let seq = handle.state::<Streams>().next(label);
-    tracing::debug!(label, seq, kind = event.name(), "core event");
+    api::logging::debug!(
+        "core event",
+        window = crate::windows::WindowLabel(label),
+        seq = seq,
+        kind = event.name()
+    );
     if let Err(err) = (CoreEvent { seq, event }).emit_to(handle, label) {
-        tracing::warn!(%err, label, seq, "cannot send an event to the window");
+        api::logging::warn!(
+            "cannot send an event to the window",
+            why = crate::bridge::native_reason(&err),
+            window = crate::windows::WindowLabel(label),
+            seq = seq
+        );
     }
+}
+
+#[cfg(test)]
+pub(crate) fn log_of(work: impl FnOnce()) -> String {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let (filter, _) = api::logging::filter(None);
+    let subscriber = log::subscriber(dir.path(), filter, false).unwrap_or_else(|e| panic!("{e}"));
+    tracing::subscriber::with_default(subscriber, work);
+    let file = log::newest(dir.path()).unwrap_or_else(|| panic!("no log file"));
+    std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[cfg(test)]

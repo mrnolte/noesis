@@ -201,7 +201,7 @@
     ...actions,
     open,
     edit: (target, value) => open(target).send(value),
-    refused: (field, text, error) => ws.notify({ kind: "warning", text: msg("field-refused", { field, text, why: error.message }) }),
+    refused: (field, text, error) => ws.notify({ kind: "warning", reported: true, text: msg("field-refused", { field, text, why: error.message }) }),
     valueTypes: (doc) => ws.session.valueTypes.get(doc, s.revision()),
     reload: () => void s.load(),
     toggle: folds.toggleRow,

@@ -5,6 +5,7 @@
 
 import { getCurrentWebviewWindow, type WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events, type CoreEvent, type CoreEventKind, type StreamState } from "./bindings";
+import { sendLog } from "../shell/errors";
 import { call } from "./core";
 
 /** Events the state of the core does not bring back: one the window received is applied even when a state that
@@ -61,8 +62,7 @@ export class EventStream {
     }
     if (this.last !== null && event.seq <= this.last) return;
     if (this.last !== null && event.seq !== this.last + 1) {
-      const message = `core events missed: expected ${this.last + 1}, got ${event.seq}`;
-      void commands.logUiError({ message, source: "core-event", stack: null }).catch(() => {});
+      sendLog({ type: "Gap", expected: this.last + 1, received: event.seq });
       this.waiting = [event];
       void this.sync(true);
       return;

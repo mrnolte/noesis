@@ -24,11 +24,11 @@ export function startPage(component: Component): void {
   // The page follows the settings as long as it lives.
   let late: ReturnType<typeof setTimeout> | undefined;
   const waited = new Promise<never>((_, reject) => {
-    late = setTimeout(() => reject(new Error(`no settings after ${SETTINGS_WAIT_MS} ms`)), SETTINGS_WAIT_MS);
+    late = setTimeout(() => reject(new DOMException("", "TimeoutError")), SETTINGS_WAIT_MS);
   });
-  const info = loadAppInfo().catch((err) => logError(err, "app info"));
+  const info = loadAppInfo().catch((err) => logError(err, "AppInfo"));
   void Promise.race([Promise.all([followUiSettings().first, info]), waited])
-    .catch((err) => logError(err, "settings"))
+    .catch((err) => logError(err, "Settings"))
     .finally(() => {
       clearTimeout(late);
       mount(component, { target });

@@ -71,7 +71,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("cli", &["api"]),
     ("app", &["api", "file-dialog"]),
     // The native open dialog with approved FFI.
-    ("file-dialog", &[]),
+    ("file-dialog", &["logging"]),
     ("testkit", &[]),
     // Vendored tree-sitter grammars (`grammars/`).
     ("tree-sitter-owl-fn", &[]),
@@ -101,9 +101,8 @@ const UNSAFE_APPROVED: &[&str] = &[
 ];
 
 /// The only crates that may depend on `tracing` and its helpers directly. The core logs through `logging`, whose types
-/// keep content of the files out of the log; the app and its dialog have their own sentences, the test helpers their
-/// subscribers.
-const TRACING_OWNERS: &[&str] = &["logging", "app", "file-dialog", "testkit"];
+/// keep content of the files out of the log. The app and test helpers set up their subscribers.
+const TRACING_OWNERS: &[&str] = &["logging", "app", "testkit"];
 
 /// Test helpers; any crate may use them, but only as a dev-dependency.
 const DEV_ONLY: &str = "testkit";

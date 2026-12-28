@@ -280,13 +280,68 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The native operation may quote an argument or file content. Only name its failure.
+pub(crate) fn native_reason(error: &tauri::Error) -> &'static str {
+    match error {
+        tauri::Error::Runtime(_) => "runtime",
+        tauri::Error::Json(_) => "JSON",
+        tauri::Error::Io(_) => "I/O",
+        tauri::Error::JoinError(_) => "task ended",
+        tauri::Error::WindowNotFound => "window gone",
+        tauri::Error::WebviewNotFound => "webview gone",
+        tauri::Error::WindowLabelAlreadyExists(_) => "window exists",
+        tauri::Error::WebviewLabelAlreadyExists(_) => "webview exists",
+        _ => "native operation failed",
+    }
+}
+
 /// An error inside the app, in the words of the system or of the code: nothing a user can act on.
+#[track_caller]
 pub(crate) fn internal(message: String) -> ErrorDto {
-    refused(api::foreign(message))
+    failed("internal", message)
+}
+
+/// A native failure may include the value it was asked to handle. Keep that in the response.
+fn native(error: tauri::Error) -> ErrorDto {
+    if matches!(&error, tauri::Error::JoinError(join) if join.is_panic()) {
+        // The panic hook already reported the worker's failure.
+        return reported(api::foreign(error.to_string()));
+    }
+    api::logging::error!("native operation failed", why = native_reason(&error));
+    reported(api::foreign(error.to_string()))
+}
+
+pub(crate) fn native_for(command: &'static str) -> impl FnOnce(tauri::Error) -> ErrorDto {
+    move |error| api::logging::with_command(command, || native(error))
+}
+
+pub(crate) fn dialog_error(error: file_dialog::Error) -> ErrorDto {
+    let why = match &error {
+        file_dialog::Error::Native(_) => "native file dialog",
+        file_dialog::Error::NotMainThread => "file dialog off main thread",
+    };
+    failed(why, error.to_string())
+}
+
+#[track_caller]
+fn failed(why: &'static str, message: String) -> ErrorDto {
+    let at = std::panic::Location::caller();
+    api::logging::error!(
+        "bridge failed",
+        why = why,
+        source = Path::new(at.file()),
+        line = at.line()
+    );
+    reported(api::foreign(message))
 }
 
 /// What the app itself, not the core, tells the user instead of doing it.
 pub(crate) fn refused(message: api::Message) -> ErrorDto {
+    api::logging::warn!("bridge refused", why = message);
+    reported(message)
+}
+
+fn reported(message: api::Message) -> ErrorDto {
     let message = Box::new(message);
     ErrorDto {
         diagnostics: Vec::new(),
@@ -301,18 +356,37 @@ pub(crate) fn refused(message: api::Message) -> ErrorDto {
     }
 }
 
+/// Scope both the work and the conversion that reports its failure to the worker thread.
+fn run_command<T>(
+    name: &'static str,
+    label: &str,
+    work: impl FnOnce() -> Result<T, ApiError>,
+) -> Result<T, ErrorDto> {
+    let _span = api::logging::span!(
+        "bridge",
+        name = name,
+        window = crate::windows::WindowLabel(label)
+    )
+    .entered();
+    api::logging::with_command(name, || work().map_err(ErrorDto::from))
+}
+
 /// Runs `work` on a blocking thread with the core of `window`.
 async fn blocking<T: Send + 'static>(
+    name: &'static str,
     windows: &State<'_, Windows>,
     window: &WebviewWindow,
     work: impl FnOnce(&Core) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ErrorDto> {
-    let core = windows
-        .core(window.label())
-        .ok_or_else(|| internal(format!("the window {} has no core", window.label())))?;
-    match tauri::async_runtime::spawn_blocking(move || work(&core).map_err(ErrorDto::from)).await {
+    let label = window.label().to_owned();
+    let core = windows.core(&label).ok_or_else(|| {
+        api::logging::with_command(name, || internal(format!("the window {label} has no core")))
+    })?;
+    match tauri::async_runtime::spawn_blocking(move || run_command(name, &label, || work(&core)))
+        .await
+    {
         Ok(result) => result,
-        Err(err) => Err(internal(err.to_string())),
+        Err(err) => Err(api::logging::with_command(name, || native(err))),
     }
 }
 
@@ -343,7 +417,7 @@ pub(crate) async fn answer_until<T: Send + 'static>(
             .ok()
     })
     .await
-    .map_err(|err| internal(err.to_string()))
+    .map_err(native_for("answer_until"))
 }
 
 /// Brings the window `label` to the front.
@@ -357,7 +431,11 @@ pub(crate) fn focus(app: &AppHandle, label: &str) {
             .and_then(|()| window.show())
             .and_then(|()| window.set_focus());
         if let Err(err) = shown {
-            tracing::warn!(%err, label, "cannot bring the window to the front");
+            api::logging::warn!(
+                "cannot bring the window to the front",
+                why = crate::bridge::native_reason(&err),
+                window = crate::windows::WindowLabel(label)
+            );
         }
     }
 }
@@ -411,6 +489,46 @@ pub fn finish_data_view_bench(
 /// Titles the project window `window` after its project's display name.
 pub(crate) fn name_window(window: &WebviewWindow, name: &str) {
     if let Err(err) = window.set_title(&format!("{name} – Noesis")) {
-        tracing::debug!(%err, "cannot name the window");
+        api::logging::debug!(
+            "cannot name the window",
+            why = crate::bridge::native_reason(&err)
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_blocking_command_is_on_its_error_only() {
+        let text = crate::log_of(|| {
+            let _ = run_command("save", "main", || Err::<(), _>(ApiError::Stopped));
+            let _ = ErrorDto::from(ApiError::Stopped);
+        });
+        let mut errors = text.lines().filter(|line| line.contains("ERROR"));
+        assert!(
+            errors
+                .next()
+                .is_some_and(|line| line.contains("command=\"save\"")),
+            "{text}"
+        );
+        assert!(
+            errors.next().is_some_and(|line| !line.contains("command=")),
+            "{text}"
+        );
+        assert!(errors.next().is_none(), "{text}");
+    }
+
+    #[test]
+    fn bridge_errors_and_refusals_are_reported_once_without_foreign_text() {
+        let text = crate::log_of(|| {
+            let _ = dialog_error(file_dialog::Error::Native("marked dialog error".into()));
+            let _ = refused(api::foreign("marked input"));
+        });
+        assert_eq!(text.matches("ERROR").count(), 1, "{text}");
+        assert_eq!(text.matches("WARN").count(), 1, "{text}");
+        assert!(text.contains("native file dialog"), "{text}");
+        assert!(!text.contains("marked"), "{text}");
     }
 }

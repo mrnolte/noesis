@@ -71,8 +71,7 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
   {
     why: "errors for the log",
     texts: {
-      "lib/api/stream.ts": ["core events missed: expected {}, got {}"],
-      "lib/shell/page.ts": ["missing #app element", "no settings after {} ms"],
+      "lib/shell/page.ts": ["missing #app element"],
       "lib/tools/LanguageTool.svelte": ["language page"],
       "tool/ToolPage.svelte": ["no tool window {}"],
     },

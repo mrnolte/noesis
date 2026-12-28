@@ -151,7 +151,9 @@ pub async fn open_editor_window(
             .ok_or_else(|| refused(api::msg!("app-no-destination")))?;
         let editor = build(&app, &owner, &label, None, at).await?;
         wait_for_drop(&pending, reply).await?;
-        editor.show().map_err(|err| internal(err.to_string()))?;
+        editor
+            .show()
+            .map_err(crate::bridge::native_for("open_editor_window"))?;
         focus(&app, &label);
         Ok(())
     }
@@ -200,7 +202,7 @@ async fn build(
     builder = crate::workspace::place(app, builder, geometry, MIN_SIZE);
     newwindow::make(builder)
         .await
-        .map_err(|err| internal(err.to_string()))
+        .map_err(crate::bridge::native_for("build"))
 }
 
 /// Which editor window this is and the tabs it starts with; `None` in any other window.
@@ -268,7 +270,7 @@ pub fn drag_over(
     }
     TabDragEvent(over)
         .emit_to(&app, label.as_str())
-        .map_err(|err| internal(err.to_string()))
+        .map_err(crate::bridge::native_for("drag_over"))
 }
 
 fn draft_path(tab: &TabTransfer) -> Option<String> {
@@ -299,7 +301,7 @@ pub async fn set_shown_documents(
     windows.set_shown(&label, docs.into_iter().map(Into::into).collect());
     tauri::async_runtime::spawn_blocking(move || tell_shown(&app, &label))
         .await
-        .map_err(|err| internal(err.to_string()))
+        .map_err(crate::bridge::native_for("set_shown_documents"))
 }
 
 /// Whether another window of this window's project shows the document `doc` in a tab.
@@ -326,7 +328,10 @@ fn tell_shown(app: &AppHandle, label: &str) {
     match core.show_documents(|| windows.shown(&owner)) {
         // Closed meanwhile: the next project hears of its own tabs.
         Ok(()) | Err(ApiError::NoProject) => {}
-        Err(err) => tracing::warn!(%err, "cannot let go of documents nothing shows any more"),
+        Err(err) => api::logging::warn!(
+            "cannot let go of documents nothing shows any more",
+            why = err
+        ),
     }
 }
 
@@ -352,7 +357,7 @@ pub async fn drop_tab(
         at,
     }
     .emit_to(&app, label.as_str())
-    .map_err(|err| internal(err.to_string()))?;
+    .map_err(crate::bridge::native_for("drop_tab"))?;
     wait_for_drop(&pending, reply).await?;
     focus(&app, &label);
     Ok(())
@@ -410,7 +415,11 @@ pub(crate) fn close_all(app: &AppHandle, labels: &[String]) {
         if let Some(window) = app.get_webview_window(editor)
             && let Err(err) = window.destroy()
         {
-            tracing::warn!(%err, label = editor, "cannot close the editor window");
+            api::logging::warn!(
+                "cannot close the editor window",
+                why = crate::bridge::native_reason(&err),
+                window = crate::windows::WindowLabel(editor)
+            );
         }
     }
 }

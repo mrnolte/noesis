@@ -60,7 +60,7 @@
       await commands.ready();
     })().catch((err) => {
       // Nobody sees this window yet: without it, the project window docks the tool again and says so.
-      logError(err, "tool window");
+      logError(err, "ToolWindow");
       void window.close().catch(() => {});
     });
     return () => {

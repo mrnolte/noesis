@@ -15,7 +15,7 @@ pub async fn preview_new_file(
     windows: State<'_, Windows>,
     request: NewFileDto,
 ) -> Result<NewFilePreview, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("preview_new_file", &windows, &window, move |core| {
         core.preview_new_file(&request)
     })
     .await
@@ -30,7 +30,10 @@ pub async fn new_file(
     request: NewFileDto,
     key: String,
 ) -> Result<NewFileApplied, ErrorDto> {
-    blocking(&windows, &window, move |core| core.new_file(&request, &key)).await
+    blocking("new_file", &windows, &window, move |core| {
+        core.new_file(&request, &key)
+    })
+    .await
 }
 
 /// What deleting files would mean.
@@ -41,7 +44,7 @@ pub async fn preview_delete_files(
     windows: State<'_, Windows>,
     paths: Vec<String>,
 ) -> Result<DeleteFilesPreview, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("preview_delete_files", &windows, &window, move |core| {
         core.preview_delete_files(&paths)
     })
     .await
@@ -56,7 +59,7 @@ pub async fn delete_files(
     paths: Vec<String>,
     key: String,
 ) -> Result<api::Message, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("delete_files", &windows, &window, move |core| {
         core.delete_files(&paths, &key)
     })
     .await
@@ -70,7 +73,10 @@ pub async fn file_target(
     windows: State<'_, Windows>,
     path: String,
 ) -> Result<api::files::FileTarget, ErrorDto> {
-    blocking(&windows, &window, move |core| core.file_target(&path)).await
+    blocking("file_target", &windows, &window, move |core| {
+        core.file_target(&path)
+    })
+    .await
 }
 
 /// For each of `paths` whether it lies in one of `roots` or is one.
@@ -82,7 +88,7 @@ pub async fn paths_below(
     paths: Vec<String>,
     roots: Vec<String>,
 ) -> Result<Vec<bool>, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("paths_below", &windows, &window, move |core| {
         core.paths_below(&paths, &roots)
     })
     .await
@@ -97,7 +103,7 @@ pub async fn entries_with_file(
     key: String,
     entries: Vec<String>,
 ) -> Result<Vec<bool>, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("entries_with_file", &windows, &window, move |core| {
         core.entries_with_file(&key, &entries)
     })
     .await
@@ -111,7 +117,10 @@ pub async fn project_files(
     windows: State<'_, Windows>,
     folder: String,
 ) -> Result<FileList, ErrorDto> {
-    blocking(&windows, &window, move |core| core.project_files(&folder)).await
+    blocking("project_files", &windows, &window, move |core| {
+        core.project_files(&folder)
+    })
+    .await
 }
 
 /// Where the file `path` (relative to the project folder, or absolute) is in the file tree; `None` outside it.
@@ -122,7 +131,10 @@ pub async fn project_file_path(
     windows: State<'_, Windows>,
     path: String,
 ) -> Result<Option<FilePath>, ErrorDto> {
-    blocking(&windows, &window, move |core| core.project_file_path(&path)).await
+    blocking("project_file_path", &windows, &window, move |core| {
+        core.project_file_path(&path)
+    })
+    .await
 }
 
 /// The files of the project whose names contain `text`.
@@ -134,7 +146,7 @@ pub async fn project_files_filter(
     text: String,
     limit: u32,
 ) -> Result<FileMatches, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("project_files_filter", &windows, &window, move |core| {
         core.project_files_filter(&text, limit)
     })
     .await
@@ -147,7 +159,10 @@ pub async fn project_external(
     window: WebviewWindow,
     windows: State<'_, Windows>,
 ) -> Result<ExternalFiles, ErrorDto> {
-    blocking(&windows, &window, move |core| core.project_external()).await
+    blocking("project_external", &windows, &window, move |core| {
+        core.project_external()
+    })
+    .await
 }
 
 /// What the paths dropped on the window are.
@@ -158,7 +173,10 @@ pub async fn inspect_paths(
     windows: State<'_, Windows>,
     paths: Vec<String>,
 ) -> Result<InspectedPaths, ErrorDto> {
-    blocking(&windows, &window, move |core| core.inspect_paths(&paths)).await
+    blocking("inspect_paths", &windows, &window, move |core| {
+        core.inspect_paths(&paths)
+    })
+    .await
 }
 
 /// The text of a file for the text tab: relative to the project folder or absolute.
@@ -169,7 +187,10 @@ pub async fn read_file(
     windows: State<'_, Windows>,
     path: String,
 ) -> Result<FileText, ErrorDto> {
-    blocking(&windows, &window, move |core| core.read_file(&path)).await
+    blocking("read_file", &windows, &window, move |core| {
+        core.read_file(&path)
+    })
+    .await
 }
 
 /// Writes the text tab's text to its file, only if the file is in the version `expected`.
@@ -182,7 +203,7 @@ pub async fn write_file(
     text: String,
     expected: api::FileVersionDto,
 ) -> Result<String, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("write_file", &windows, &window, move |core| {
         core.write_file(&path, &text, &expected)
     })
     .await
@@ -197,7 +218,7 @@ pub async fn add_conflicts(
     sources: Vec<String>,
     folder: String,
 ) -> Result<Vec<api::files::AddConflict>, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("add_conflicts", &windows, &window, move |core| {
         core.add_conflicts(&sources, &folder)
     })
     .await
@@ -212,7 +233,7 @@ pub async fn add_files(
     sources: Vec<AddSource>,
     folder: String,
 ) -> Result<Vec<AddedFile>, ErrorDto> {
-    blocking(&windows, &window, move |core| {
+    blocking("add_files", &windows, &window, move |core| {
         core.add_files(&sources, &folder)
     })
     .await

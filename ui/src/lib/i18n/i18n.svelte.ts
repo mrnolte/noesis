@@ -34,6 +34,11 @@ const bundles: Record<Language, FluentBundle> = {
   de: bundleOf("de", [deCore, deUi]),
 };
 
+/** A catalog key alone names a notice without exposing its arguments. */
+export function noticeId(message: Message): string {
+  return bundles.en.hasMessage(message.id) ? message.id : "unknown";
+}
+
 /** The language `choice` means on a system that prefers `system` (language tags, the first most): its first language
  *  the app speaks, else English. */
 export function languageOf(choice: LanguageChoice, system: readonly string[]): Language {

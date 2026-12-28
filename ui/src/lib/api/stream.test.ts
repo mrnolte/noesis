@@ -145,7 +145,7 @@ describe("event stream", () => {
       [3, true],
     ]);
     expect(heard).toEqual([renamed("A"), renamed("D")]);
-    expect(logged.map((e) => e.message)).toEqual(["core events missed: expected 2, got 3"]);
+    expect(logged).toEqual([{ type: "Gap", expected: 2, received: 3 }]);
     stream.stop();
   });
 

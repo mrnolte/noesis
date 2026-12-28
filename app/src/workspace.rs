@@ -655,7 +655,7 @@ impl Workspaces {
                 None
             }
             Err(err) => {
-                tracing::warn!(%err, "cannot read the window layout");
+                api::logging::warn!("cannot read the window layout", why = err);
                 return Prepared {
                     held: None,
                     broken: false,
@@ -683,7 +683,7 @@ impl Workspaces {
             && let Some(held) = &prepared.held
             && let Err(err) = api::workspace::set_aside(&held.file)
         {
-            tracing::warn!(%err, "cannot set the window layout aside");
+            api::logging::warn!("cannot set the window layout aside", why = err);
             prepared.held = None;
             prepared.notice = Some(not_saved());
         }
@@ -863,7 +863,7 @@ impl Workspaces {
         match api::workspace::write_workspace(&file, &text) {
             Ok(()) => Ok(()),
             Err(err) => {
-                tracing::warn!(%err, "cannot save the window layout");
+                api::logging::warn!("cannot save the window layout", why = err);
                 let mut held = self.lock();
                 match held.get_mut(owner) {
                     Some(held) if !held.warned => {
@@ -911,7 +911,7 @@ pub(crate) fn save_soon(app: &AppHandle, owner: &str) {
             save_now(&app, &owner);
         });
     if let Err(err) = spawned {
-        tracing::warn!(%err, "cannot schedule saving the window layout");
+        api::logging::warn!("cannot schedule saving the window layout", why = err);
     }
 }
 
@@ -940,7 +940,10 @@ pub(crate) fn stay(app: &AppHandle, owner: &str) {
 /// Shows `message` in the status bar of the project window `owner`.
 pub(crate) fn notice(app: &AppHandle, owner: &str, message: api::Message) {
     if let Err(err) = WorkspaceNoticeEvent(message).emit_to(app, owner) {
-        tracing::debug!(%err, "the project window is gone");
+        api::logging::debug!(
+            "the project window is gone",
+            why = crate::bridge::native_reason(&err)
+        );
     }
 }
 
@@ -1110,7 +1113,10 @@ pub async fn workspace_state(
     })
     .await
     .unwrap_or_else(|err| {
-        tracing::warn!(%err, "cannot read the window layout");
+        api::logging::warn!(
+            "cannot read the window layout",
+            why = crate::bridge::native_reason(&err)
+        );
         None
     })
 }
@@ -1145,13 +1151,8 @@ pub async fn restore_windows(
     while let Some((label, geometry)) = workspaces.next_editor(owner, |saved| {
         windows.add_editor(owner, Vec::new(), Some(saved.part.clone()))
     }) {
-        if let Err(err) = crate::editors::reopen(&app, owner, &label, geometry).await {
-            tracing::warn!(
-                message = %err.message,
-                label,
-                "cannot open the editor window again"
-            );
-        }
+        // The bridge has reported a failed opening. Try the remaining windows.
+        let _ = crate::editors::reopen(&app, owner, &label, geometry).await;
     }
     Ok(())
 }
