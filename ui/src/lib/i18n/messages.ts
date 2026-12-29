@@ -262,7 +262,6 @@ export interface Messages {
   "check-target-unclear": "name";
   "check-too-large": never;
   "column-axiom": never;
-  "column-edit-in": never;
   "column-imported-via": never;
   "column-referenced": never;
   "column-resolved": never;
@@ -1107,7 +1106,6 @@ export interface Messages {
   "popup-ontology": "format";
   "popup-resource": never;
   "popup-usages": never;
-  "popup-visible": never;
   "popup-will-be-created": never;
   "popup-will-be-created-in": "name";
   "prefix-half-new": "name";
@@ -1121,6 +1119,7 @@ export interface Messages {
   "problem-axioms-beyond-target-closure": "count" | "name" | "target";
   "problem-beyond-target": "name" | "target" | "what";
   "problem-beyond-target-closure": "name" | "target" | "what";
+  "problem-catalog-iri-case": "declared" | "file" | "iri";
   "problem-catalog-iri-mismatch": "declared" | "file" | "iri";
   "problem-catalog-mapped-twice": "iri";
   "problem-catalog-repeated": "iri" | "line";
@@ -1284,13 +1283,14 @@ export interface Messages {
   "resolved-web": never;
   "resolved-web-cached": "when";
   "row-annotation-value": never;
+  "row-choose-owner": never;
   "row-error-line": "line";
   "row-expression": never;
+  "row-go-to-owner": "name";
   "row-imported": never;
   "row-manchester": never;
   "row-new": never;
   "row-new-of": "title";
-  "row-no-view": never;
   "row-outside": "name";
   "row-pill-tip": "name";
   "row-property": never;

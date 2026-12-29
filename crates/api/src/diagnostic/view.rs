@@ -25,6 +25,8 @@ pub struct ViewProblem {
     pub severity: Severity,
     /// What is meant in the view.
     pub anchor: Anchor,
+    /// For a value type, the path from the axiom to the annotation. Empty for the axiom itself.
+    pub value_type_path: Option<Vec<u32>>,
     /// Counted in the pills and visited by F2: false for information and in the usages of an entity.
     pub counted: bool,
 }
@@ -38,6 +40,34 @@ pub struct ViewProblems {
     pub partial: bool,
     /// The problems in the order of the view; one per diagnostic and place.
     pub problems: Vec<ViewProblem>,
+}
+
+/// One place in a plain text editor, including places of project-wide problems.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct TextProblem {
+    /// The diagnostic to show at this place.
+    pub id: String,
+    /// Its rule.
+    pub rule: &'static str,
+    /// Its severity.
+    pub severity: Severity,
+    /// A one-based line if known.
+    pub line: Option<usize>,
+    /// The exact range in editor units, if known.
+    pub range: Option<crate::edit::RangeDto>,
+}
+
+/// The places a text editor can mark in an unchanged file.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct TextProblems {
+    /// The revision checked.
+    pub revision: RevisionDto,
+    /// Whether the check is still running.
+    pub partial: bool,
+    /// The hash of the text used to map the places, absent when there were no places.
+    pub hash: Option<String>,
+    /// All marked places in this file, in text order.
+    pub problems: Vec<TextProblem>,
 }
 
 /// Which problems the Problems window lists.
@@ -312,6 +342,8 @@ struct Hit {
 pub(crate) struct DiagnosticIndex {
     diagnostics: Vec<Diagnostic>,
     by_id: HashMap<String, usize>,
+    /// The Problems window groups project diagnostics together even across several files.
+    by_file: HashMap<Arc<Utf8Path>, Vec<Hit>>,
     by_axiom: HashMap<AxiomId, Vec<Hit>>,
     by_doc: HashMap<DocId, Vec<Hit>>,
     by_entity: HashMap<SharedStr, Vec<Hit>>,
@@ -362,6 +394,24 @@ struct RangeHit {
 }
 
 impl DiagnosticIndex {
+    /// All marked locations of this file, regardless of the diagnostic's main place or group.
+    pub(crate) fn file_locations(&self, path: &Utf8Path) -> Vec<(&Diagnostic, &Location)> {
+        let hits = self.by_file.get(path).or_else(|| {
+            let wanted = crate::paths::Located::of(path);
+            self.by_file
+                .iter()
+                .find(|(file, _)| wanted.same_as(file))
+                .map(|(_, hits)| hits)
+        });
+        hits.into_iter()
+            .flatten()
+            .map(|hit| {
+                let diagnostic = &self.diagnostics[hit.diagnostic];
+                (diagnostic, &diagnostic.locations[hit.location])
+            })
+            .collect()
+    }
+
     /// The group of the problems in the file `path`, by place on the file system: how a text tab finds its group.
     pub(crate) fn group_of_file(&self, path: &Utf8Path) -> Option<ProblemGroupKey> {
         self.groups
@@ -406,6 +456,13 @@ impl DiagnosticIndex {
                     diagnostic: i,
                     location: j,
                 };
+                if diagnostic.severity != Severity::Info {
+                    index
+                        .by_file
+                        .entry(Arc::clone(&location.file))
+                        .or_default()
+                        .push(hit);
+                }
                 match &location.anchor {
                     Some(Anchor::Row { axiom, .. }) => {
                         index.by_axiom.entry((*axiom).into()).or_default().push(hit);
@@ -755,6 +812,13 @@ impl DiagnosticIndex {
                 rule: diagnostic.rule,
                 severity: diagnostic.severity,
                 anchor: anchor.clone(),
+                value_type_path: match &diagnostic.origin {
+                    super::Origin::Finding(finding) => match &finding.kind {
+                        analysis::FindingKind::NoLanguage { path, .. } => Some(path.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                },
                 counted: counted && diagnostic.severity != Severity::Info,
             });
         }

@@ -1615,6 +1615,32 @@ fn ontology_view_source_and_popup_annotations() {
 }
 
 #[test]
+fn the_import_path_shows_only_when_it_is_indirect() {
+    let dir = folder();
+    for (name, body) in [
+        ("a", "Import(<http://e/b>) Import(<http://e/c>)"),
+        ("b", "Import(<http://e/c>)"),
+        ("c", "Declaration(Class(<http://e/X>))"),
+    ] {
+        fs::write(
+            dir.path.join(format!("{name}.ofn")),
+            format!("Ontology(<http://e/{name}> {body})"),
+        )
+        .unwrap();
+    }
+    let project = open(&dir.path);
+    let paths = |file| {
+        project
+            .core
+            .view_reference("http://e/X", Some(doc(&project, file).into()))
+            .unwrap()
+            .paths
+    };
+    assert!(paths("b.ofn").is_empty());
+    assert_eq!(paths("a.ofn").iter().map(Vec::len).collect::<Vec<_>>(), [2]);
+}
+
+#[test]
 fn reference_view_import_paths() {
     const OBJECT: &str = "http://purl.obolibrary.org/obo/BFO_0000030";
     let acme = open(&corpus("acme-mfg"));
@@ -1638,14 +1664,9 @@ fn reference_view_import_paths() {
         .core
         .view_reference(OBJECT, Some(mfg.into()))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(!view.paths.is_empty(), "{view:#?}");
-    assert!(view.paths[0][0].iri.contains("bfo"), "{:#?}", view.paths);
-    assert_eq!(
-        view.paths[0].last().and_then(|s| s.doc),
-        Some(declared),
-        "{:#?}",
-        view.paths
-    );
+    // mfg imports BFO directly. The header names it without a redundant path.
+    assert_eq!(view.declared_in.as_ref().map(|d| d.id), Some(declared));
+    assert!(view.paths.is_empty());
     let own = acme
         .core
         .view_reference(OBJECT, Some(declared))

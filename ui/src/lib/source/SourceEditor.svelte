@@ -4,7 +4,7 @@
   Retargeting keeps the old text until the new source arrives.
 -->
 <script lang="ts">
-  import type { Place } from "../actions/context";
+  import { editorFixes } from "./editorFixes";
   import { enterPlace, leavePlace } from "../actions/place.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import { Annotation, ChangeSet, Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
@@ -39,7 +39,7 @@
   import { problemMenu } from "../actions/problem";
   import { msg, t, worded } from "../i18n/i18n.svelte";
   import { LiveWords } from "../i18n/live.svelte";
-  import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
+  import { PROBLEM_GONE, problemIds, problemsNow } from "../problems/quickfix";
   import { leaveNumbers } from "../shell/keys";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
@@ -112,27 +112,7 @@
     }
   }
 
-  /** The marked ranges with problems at the caret. */
-  function markedAtCaret(): HTMLElement[] {
-    if (!view) return [];
-    const head = view.state.selection.main.head;
-    return [...view.dom.querySelectorAll<HTMLElement>("[data-problems]")].filter((m) => {
-      if (!view) return false;
-      const from = view.posAtDOM(m, 0);
-      return from <= head && head <= from + (m.textContent?.length ?? 0);
-    });
-  }
-
-  /** Edit › Show Quick Fixes (Alt+Enter) and Apply First Quick Fix (Alt+Shift+Enter) on the problems at the caret.
-   *  The editor keeps these keys as its own, since keys in a text field stay with it; the menu reaches the same
-   *  through the place. */
-  const place: Place = {
-    quickFixes: {
-      enabled: () => (problemIds(markedAtCaret()).length > 0 ? true : NO_PROBLEMS_HERE),
-      show: () => showFixesAt(markedAtCaret(), (element, ids) => popups.pin(element, ids, null)),
-      applyFirst: () => void applyFirstFixAt(ws, markedAtCaret, (element, ids) => popups.pin(element, ids, null)),
-    },
-  };
+  const { place, keys: fixKeys } = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null));
   onDestroy(() => leavePlace(place));
 
   /** The context menu on a marked range: the fixes and the rest of the problems' menu; one asked for later wins. */
@@ -248,8 +228,7 @@
         { key: "Mod-Shift-z", run: () => (void ws.step("redo"), true) },
         { key: "F2", run: () => (void step(true), true) },
         { key: "Shift-F2", run: () => (void step(false), true) },
-        { key: "Alt-Enter", run: () => (place.quickFixes?.show(), true) },
-        { key: "Alt-Shift-Enter", run: () => (place.quickFixes?.applyFirst(), true) },
+        ...fixKeys,
         ...foldKeymap,
         ...defaultKeymap,
       ]),

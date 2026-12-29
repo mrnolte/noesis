@@ -46,6 +46,7 @@
   let windowWidth = $state(window.innerWidth);
   let windowHeight = $state(window.innerHeight);
   const at = $derived(placeMenu({ left, top, flipLeft }, { width, height }, { width: windowWidth, height: windowHeight }));
+  const removalColumn = $derived(entries.some((entry) => entry.kind === "item" && entry.remove));
   let open: { index: number; left: number; top: number; flip: number; focusRequests: number } | null = $state(null);
 
   function measure() {
@@ -151,24 +152,28 @@
         onclick={(e) => openSub(index, e.currentTarget, true)}
         ><span class="chk"></span>{entry.label}<span class="kbd">{@html icons.caretRight}</span></button
       >
-    {:else if entry.remove}
+    {:else if entry.remove || (entry.avatar !== undefined && removalColumn)}
       {@const remove = entry.remove}
       <!-- Separate buttons keep removal outside the primary action. A menu holds entries only, so a screen reader does
            not see it: there Delete on the entry removes it. -->
       <div class="mrow" role="none">
         {@render item(entry, index)}
-        <button
-          type="button"
-          class="ib sm mx"
-          title={remove.title}
-          aria-label="{remove.title}: {entry.label}"
-          tabindex="-1"
-          aria-hidden="true"
-          onclick={(e) => {
-            e.stopPropagation();
-            remove.run();
-          }}>{@html icons.x}</button
-        >
+        {#if remove}
+          <button
+            type="button"
+            class="ib sm mx"
+            title={remove.title}
+            aria-label="{remove.title}: {entry.label}"
+            tabindex="-1"
+            aria-hidden="true"
+            onclick={(e) => {
+              e.stopPropagation();
+              remove.run();
+            }}>{@html icons.x}</button
+          >
+        {:else}
+          <span class="ib sm spacer" aria-hidden="true"></span>
+        {/if}
       </div>
     {:else}
       {@render item(entry, index)}
@@ -252,6 +257,10 @@
     flex: 1;
     min-width: 0;
     background: none;
+  }
+  .spacer {
+    flex: none;
+    visibility: hidden;
   }
   .mx {
     flex: none;

@@ -12,7 +12,6 @@
   import { nextProblem, previousProblem } from "../actions/view";
   import { icons } from "../icons";
   import Message from "./Message.svelte";
-  import type { TabProblems } from "./problems.svelte";
   import { oneOf, t } from "../i18n/i18n.svelte";
 
   let {
@@ -21,7 +20,7 @@
     onstep,
     onmore,
   }: {
-    problems: TabProblems;
+    problems: { counted: { id: string; severity: Severity }[]; pending: boolean; checking: boolean; revision: number };
     /** Jump to the problem with this diagnostic id. */
     onjump: (id: string) => void;
     onstep: (forward: boolean) => void;

@@ -1,6 +1,6 @@
 <!-- Ontology headers, imports, metrics and prefixes. The core supplies editable fields; indirect imports and built-in prefixes stay read-only. -->
 <script lang="ts">
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, untrack, type Snippet } from "svelte";
   import Lock from "./icons/Lock.svelte";
   import LockMark from "./LockMark.svelte";
   import Warning from "./icons/Warning.svelte";
@@ -23,7 +23,7 @@
   import { classes, ids, marksForRow } from "../problems/anchors";
   import { language, msg, t, worded } from "../i18n/i18n.svelte";
 
-  let { entry, adding = false }: { entry: Entry | null; adding?: boolean } = $props();
+  let { entry, adding = false, importGrip }: { entry: Entry | null; adding?: boolean; importGrip?: Snippet } = $props();
   const ctx = tab();
   const editable = $derived(ctx.doc !== null && (ctx.ws.documents.get(ctx.doc)?.editable ?? false));
   /** The ontology of the row. A row lives as long as its tab shows this ontology, and what is typed in it goes there. */
@@ -210,7 +210,8 @@
 {/snippet}
 
 {#snippet status(loaded: boolean, src: ImportSource)}
-  <span class="mk">
+  <span class="mk" class:direct={entry?.type === "import"}>
+    {@render importGrip?.()}
     {#if loaded}
       <span class="ok" role="img" aria-label={t("import-loaded")} title={t("import-loaded")}>{@html icons.check}</span>
     {:else if src.type === "Unresolved"}
@@ -520,6 +521,9 @@
   .more {
     margin-left: 5px;
     color: var(--text-faint);
+  }
+  .mk.direct {
+    margin-left: auto;
   }
   .ok,
   .bad {

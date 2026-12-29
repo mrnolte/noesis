@@ -251,6 +251,8 @@
     void ws.pendingReveal;
     void view;
     void current.key;
+    // A row's nested annotation path arrives with the first problem answer.
+    if (ws.pendingReveal?.anchor?.type === "Row" && s.problems.pending && s.problems.loading) return;
     untrack(nav.revealPending);
   });
 
@@ -583,7 +585,7 @@
           onclickcapture={(e) => onpress(e, it)}
           data-owner={owner(it) ?? undefined}
           data-key={it.key}
-          data-tip={grip(it) === "why" && it.type === "entry" && it.group.id !== "imports.direct" ? (orderFor(it)?.reason || undefined) : undefined}
+          data-tip={it.type === "entry" && it.group.id !== "imports.direct" ? (orderFor(it)?.reason || undefined) : undefined}
           style={"group" in it ? columnStyle(it.group) : undefined}
           data-focus={reachable(it) ? it.key : undefined}
           tabindex={reachable(it) ? 0 : undefined}
@@ -652,10 +654,11 @@
               {/each}
             </TableRow>
           {:else if it.type === "entry"}
-            {#if grip(it) === "drag" || (grip(it) === "why" && it.group.id === "imports.direct")}
-              <!-- Drag to reorder in the text. -->
+            {#snippet handle()}
               <span class="rgrip" role="presentation" title={t("view-reorder-tip")} onpointerdown={(e) => dragRow(e, it)}>{@html icons.grip}</span>
-            {/if}
+            {/snippet}
+            {@const movable = grip(it)}
+            {#if movable && it.entry.type !== "import"}{@render handle()}{/if}
             {#if it.entry.type === "row" && pending(it.entry.row)}
               <!-- Its content is on the way. -->
               <div class="ind pend" aria-busy="true"><span class="bone" class:still={motion() === 0}></span></div>
@@ -696,6 +699,7 @@
                 <!-- The keys of these rows are alike in every ontology: a draft must not reach the next one. -->
                 {#key showing}
                   <OntologyEntry
+                    importGrip={movable && it.entry.type === "import" ? handle : undefined}
                     bind:this={
                       () => undefined,
                       (component) => {
@@ -887,7 +891,11 @@
     width: 14px;
     height: 14px;
   }
-  .cell:hover > .rgrip {
+  :global(.mk) .rgrip {
+    position: static;
+    margin-right: 4px;
+  }
+  .cell:hover .rgrip {
     opacity: 1;
   }
   /* The focus shows as a bar at the left of its row; the tint of the current row stays when the focus is elsewhere. */

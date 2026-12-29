@@ -221,14 +221,30 @@ export class ViewState {
       }
     }
     if (wanted.length === 0) return;
+    void this.fetchRows(view, ref, wanted, mine);
+  };
+
+  /** A jump may need the annotation tree of a row outside the viewport. */
+  async loadForJump(id: AxiomIdDto): Promise<boolean> {
+    const view = this.view;
+    const ref = this.viewRef();
+    if (this.closed || !view || !ref || !this.live) return false;
+    const row = rowOf(view, axiomKey(id));
+    if (!row || !pending(row)) return true;
+    await this.fetchRows(view, ref, [id]);
+    return !this.closed && this.live && this.view?.rows === view.rows && view.rows.has(axiomKey(id));
+  }
+
+  private fetchRows(view: Arranged, ref: ViewRef, wanted: AxiomIdDto[], mine?: Set<string>) {
+    const of = view.rows;
     const key = this.current.key;
     const forget = () => {
-      for (const id of wanted) mine.delete(axiomKey(id));
+      for (const id of wanted) mine?.delete(axiomKey(id));
     };
-    void call(commands.viewRows(ref, wanted))
+    return call(commands.viewRows(ref, wanted))
       .then((answer) => {
         // Another view meanwhile asks for its own placeholders.
-        if (!this.view || this.current.key !== key || this.view.rows !== of) return;
+        if (this.closed || !this.live || !this.view || this.current.key !== key || this.view.rows !== of) return;
         this.known(answer.rows, answer.revision);
         // Of another revision than the view: asked for again, after the patch if the view is the older one.
         const at = Math.max(this.view.revision, this.through);
@@ -242,7 +258,7 @@ export class ViewState {
         if (wanted.length >= FILL) this.fillSoon();
       })
       .catch(forget);
-  };
+  }
 
   /** Whether the view waits for the field being edited, whose row a change on disk took: no other view comes before
    *  the field is left, which loads it. */

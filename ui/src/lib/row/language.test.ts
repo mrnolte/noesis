@@ -19,12 +19,13 @@ afterEach(() =>
   }),
 );
 
-const PENDING: LanguageDto = { document: null, closure: null, incomplete: true, pending: true, document_targets: [], closure_targets: [] };
+const PENDING: LanguageDto = { document: null, closure: null, incomplete: true, pending: true, target_unavailable: null, document_targets: [], closure_targets: [] };
 const READY: LanguageDto = {
   document: { expressivity: "ALE+(D)", profiles: ["DL", "EL"] },
   closure: { expressivity: "SROIQ(D)", profiles: [] },
   incomplete: true,
   pending: false,
+  target_unavailable: null,
   document_targets: [],
   closure_targets: [],
 };
@@ -115,6 +116,21 @@ describe("dia_10 expressivity and profiles in the metrics", () => {
 });
 
 describe("the metrics explain themselves and set targets", () => {
+  it("a_target_outside_the_project_is_disabled_and_says_why", async () => {
+    const calls = await mountMfg(() => ({ ...READY, target_unavailable: foreign("Outside this project") }));
+    await until(() => document.querySelector(".lang .dl") !== null);
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>(".lang .tag")];
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      expect(button.disabled).toBe(true);
+      expect(button.title).toBe("Outside this project");
+      button.click();
+    }
+    await tick();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(calls.set).toEqual([]);
+  });
+
   it("open_target_popup_cannot_drop_a_profile_added_elsewhere", async () => {
     let profiles = ["EL"];
     const calls = await mountMfg(() => ({

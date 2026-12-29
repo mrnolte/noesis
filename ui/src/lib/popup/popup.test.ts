@@ -154,7 +154,7 @@ describe("context popup forms", () => {
     component = null;
     detach?.();
 
-    // An owner in „Edit In“ opens with a click.
+    // A reference with its own click handler opens with a click.
     text = (await popupFor(`class="ref" data-ref="${entity.iri}" data-click`)).textContent ?? "";
     expect(text).toContain("Click to Open");
     expect(text).not.toContain("Ctrl+Click");

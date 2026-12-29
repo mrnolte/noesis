@@ -2074,11 +2074,78 @@ describe("entity tab", () => {
     rule: "owl.undeclared-entity",
     severity: "Warning",
     anchor: { type: "Row", axiom: { doc: 3, key }, iri: null, literal: null },
+    value_type_path: null,
     counted: true,
     ...over,
   });
   const withProblems = (list: object[]) => (cmd: string) =>
     cmd === "view_problems" ? { revision: 4, partial: false, problems: list } : undefined;
+
+  it("a_jump_loads_the_row_before_opening_its_annotation", async () => {
+    const view = mfgView();
+    const axiom = { doc: 3, key: 1690 };
+    const anchor = { type: "Row" as const, axiom, iri: null, literal: "nested" };
+    view.general_class_axiom_ids = Array.from({ length: 1100 }, (_, i) => ({ doc: 3, key: 1000 + i }));
+    const gca = (key: number) => ({
+      ...row(key, [entity(`A${key}`, `http://e/A${key}`)]),
+      annotations: key === axiom.key ? [note("nested", 0)] : [],
+    });
+    view.general_class_axioms = Array.from({ length: 100 }, (_, i) => gca(1000 + i));
+    mockIPC((cmd, args) => {
+      if (cmd === "view_ontology") return view;
+      if (cmd === "view_problems") return {
+        revision: view.revision, partial: false,
+        problems: [problem("missing", 1690, { rule: "literal.no-language", anchor, value_type_path: [0] })],
+      };
+      if (cmd === "view_rows") {
+        const { ids } = args as { ids: { key: number }[] };
+        return { revision: view.revision, rows: ids.map(({ key }) => gca(key)) };
+      }
+      return null;
+    }, { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    mountTest(ViewTab, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    ws.stepProblem(true);
+    await until(() => document.querySelector('[data-row="r:3:1690"]') !== null);
+    await tick();
+    expect(document.querySelector('[data-row^="n:3:1690:"] .tag[data-problems="missing"]')).not.toBeNull();
+  });
+
+  it("a_jump_waits_for_the_nested_annotation_path", async () => {
+    let answer!: (result: object) => void;
+    const pending = new Promise<object>((resolve) => { answer = resolve; });
+    const anchor = { type: "Row" as const, axiom: { doc: 3, key: 86 }, iri: null, literal: "same" };
+    await mountMachine({ current: noted(4, "same", ["same", "de"]) }, (cmd) => cmd === "view_problems" ? pending : undefined);
+    ws?.revealProblem({ view: { type: "Entity", iri: MACHINE }, anchor, ids: ["missing"], file: null, text: null });
+    await tick();
+    answer({ revision: 4, partial: false, problems: [problem("missing", 86, {
+      rule: "literal.no-language", anchor, value_type_path: [0],
+    })] });
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await tick();
+    expect(noteAt(0)?.querySelector(".tag")?.getAttribute("data-problems")).toBe("missing");
+  });
+
+  it("text_without_a_language_is_marked_at_its_type", async () => {
+    await mountMachine({ current: noted(4, "same", ["same", "de"]) }, withProblems([problem("missing", 86, {
+      rule: "literal.no-language",
+      anchor: { type: "Row", axiom: { doc: 3, key: 86 }, iri: null, literal: "same" },
+      value_type_path: [0],
+    })]));
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    ws?.stepProblem(true);
+    await until(() => noteAt(0) !== undefined);
+    expect(noteAt(0)?.querySelector(".tag")?.getAttribute("data-problems")).toBe("missing");
+    expect(noteAt(0)?.querySelector(".vf [data-problems]")).toBeNull();
+    expect(noteAt(1)?.querySelector("[data-problems]")).toBeNull();
+    expect(document.activeElement?.closest(".cell")?.getAttribute("data-key")).toBe(noteAt(0)?.dataset.row);
+  });
 
   it("pills_sit_left_of_folding", async () => {
     await mountMachine({ current: machineView(4) }, withProblems([problem("a", 86), problem("b", 86, { severity: "Info", counted: false })]));

@@ -1,6 +1,7 @@
-<!-- Usage owner navigation, axiom text and provenance. Enter opens the first owner; provenance determines copy/delete actions. -->
+<!-- Usage owner navigation, axiom text and provenance. Enter goes to the owner or opens a choice; provenance determines copy/delete actions. -->
 <script lang="ts">
   import { focusedElement } from "../focus.svelte";
+  import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import LockMark from "./LockMark.svelte";
   import Failed from "./icons/Failed.svelte";
   import type { OwnerDto, Row } from "../api/bindings";
@@ -40,13 +41,37 @@
     void ctx.run(msg("undo-delete", { name: text }), [{ type: "RemoveComponent", id: row.id }]);
   }
 
+  let button: HTMLButtonElement | undefined = $state();
+  let menu = $state.raw<OpenMenu | null>(null);
+  const title = $derived(row.owners.length === 1 ? t("row-go-to-owner", { name: ownerText(row.owners[0]) }) : t("row-choose-owner"));
+
+  function go(event?: MouseEvent) {
+    if (row.owners.length === 0) return;
+    if (row.owners.length === 1) return open(row.owners[0]);
+    menu = {
+      ...menuAt(null, button ?? null),
+      keyboard: !event?.detail,
+      label: title,
+      entries: row.owners.map((owner) => {
+        const kind = owner.type === "Entity" ? (owner.kind ?? "Iri") : "Ontology";
+        return {
+          kind: "item",
+          label: ownerText(owner),
+          title: owner.type === "Entity" ? owner.iri : ownerText(owner),
+          badge: { letter: badgeLetter(kind), kind },
+          run: () => open(owner),
+        };
+      }),
+    };
+  }
+
   /** Called by the list for Enter and Delete. */
   export function act(what: "edit" | "delete") {
-    if (what === "edit" && row.owners.length > 0) open(row.owners[0]);
+    if (what === "edit") go();
     if (what === "delete" && editable) remove();
   }
 
-  // The actions are only in the DOM while the pointer or the focus is on the row.
+  // Copy and Delete are only in the DOM while the pointer or focus is on the row.
   let pointer = $state(false);
   let element: HTMLElement | undefined = $state();
   /** The keyboard focus is in the row. */
@@ -68,34 +93,6 @@
         <span class="warn" title={t("row-source-error", { line: String(row.stale.line) })}><Failed /></span>
       {/if}
     </span>
-    <span class="td owners">
-      {#each row.owners as owner, i (i)}
-        {#if i > 0}<span class="sep">, </span>{/if}
-        {#if owner.type === "Entity"}
-          <button
-            type="button"
-            class="ref own k-{owner.kind ?? 'Iri'}"
-            data-ref={owner.iri}
-            data-click
-            title={t("open-something", { name: owner.text })}
-            onclick={(e) => !(e.ctrlKey || e.metaKey) && open(owner)}
-            ><span class="kb kb-{owner.kind ?? 'Iri'}">{badgeLetter(owner.kind ?? "Iri")}</span><span class="on">{ownerText(owner)}</span></button
-          >
-        {:else}
-          <button
-            type="button"
-            class="ref own"
-            data-doc={owner.doc}
-            data-click
-            title={t("open-something", { name: ownerText(owner) })}
-            onclick={(e) => !(e.ctrlKey || e.metaKey) && open(owner)}
-            ><span class="kb kb-Ontology">{badgeLetter("Ontology")}</span><span class="on">{ownerText(owner)}</span></button
-          >
-        {/if}
-      {:else}
-        <span class="none" title={t("row-no-view")}>—</span>
-      {/each}
-    </span>
     <span class="td flow axb {classes(marks.whole)}" data-problems={ids(marks.whole)}><Tokens tokens={row.tokens} marks={marks.tokens} /></span>
     <span class="td">
       <span
@@ -106,6 +103,12 @@
       >
     </span>
     <span class="end">
+      {#if row.owners.length}
+        <button type="button" class="ib sm go" bind:this={button} {title} aria-label={title}
+          aria-haspopup={row.owners.length > 1 ? "menu" : undefined}
+          aria-expanded={row.owners.length > 1 ? menu !== null : undefined}
+          onclick={go}>{@html icons.arrowSquareIn}</button>
+      {/if}
       {#if row.annotations.length > 0}
         <button
           type="button"
@@ -132,41 +135,9 @@
   </TableRow>
 </div>
 
+{#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
+
 <style>
-  .owners {
-    display: block;
-  }
-  .own {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 100%;
-    padding: 0;
-    border: 0;
-    background: none;
-    font: inherit;
-    font-family: var(--font-mono);
-    font-size: var(--size-mono);
-    cursor: pointer;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .on {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .own:hover {
-    text-decoration: underline;
-  }
-  .own :global(.kb) {
-    flex: none;
-  }
-  .sep,
-  .none {
-    color: var(--text-faint);
-  }
   .axb {
     font-family: var(--font-mono);
     font-size: var(--size-mono);

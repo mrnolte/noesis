@@ -29,7 +29,7 @@ afterEach(() =>
 const row = (key: number): Anchor => ({ type: "Row", axiom: { doc: 1, key }, iri: null, literal: null });
 
 function problem(id: string, key: number, over: Partial<ViewProblem> = {}): ViewProblem {
-  return { id, rule: "r", severity: "Warning", anchor: row(key), counted: true, ...over };
+  return { id, rule: "r", severity: "Warning", anchor: row(key), value_type_path: null, counted: true, ...over };
 }
 
 describe("navigate", () => {

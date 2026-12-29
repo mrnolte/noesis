@@ -10,11 +10,19 @@
   import { fileName } from "../paths";
   import { external } from "../source/input";
   import { applyEditorEdits, breaksFrom, editorText, fileText, lineBreaks, type EditorEdit } from "./lineBreaks";
-  import { editorTheme } from "../source/theme";
+  import { editorTheme, setStripe } from "../source/theme";
+  import { decorationField, setPart } from "../source/decorations";
+  import { Requests } from "../async/requests";
+  import { call } from "../api/core";
+  import { popupContext } from "../popup/side.svelte";
+  import { enterPlace, leavePlace } from "../actions/place.svelte";
+  import { editorFixes } from "../source/editorFixes";
+  import ProblemPills from "../problems/ProblemPills.svelte";
+  import { marksOf } from "./textProblems";
   import { leaveNumbers } from "../shell/keys";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import Skeleton from "../view/Skeleton.svelte";
-  import type { Message } from "../api/bindings";
+  import { commands, type Message, type ProblemMark, type TextProblems } from "../api/bindings";
   import { msg, worded } from "../i18n/i18n.svelte";
 
   let { ws, tab }: { ws: Workspace; tab: Tab } = $props();
@@ -31,6 +39,81 @@
   const fromBuffer = Annotation.define<boolean>();
 
   const path = $derived(tab.target.type === "file" ? tab.target.path : "");
+  const popups = popupContext();
+  const fixes = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null));
+  const loads = new Requests();
+  let diagnostics = $state.raw<TextProblems | null>(null);
+  let marks: ProblemMark[] = [];
+
+  function show(found: TextProblems | null) {
+    diagnostics = found;
+    if (!view) return;
+    const doc = view.state.doc;
+    marks = marksOf(doc, found?.problems ?? []);
+    view.dispatch({
+      effects: [
+        setPart.of({ version: found?.revision ?? 0, highlights: [], broken: [], folds: [], problems: marks }),
+        setStripe.of({
+          marks: marks.map((mark, i) => ({
+            severity: mark.severity,
+            at: (doc.lineAt(mark.from).number - 1) / Math.max(1, doc.lines - 1),
+            key: String(i),
+          })),
+          onmark: (key) => jump(marks[Number(key)]),
+        }),
+      ],
+    });
+  }
+
+  /** The core locates problems in the saved file. Never mark a draft or an answer for a previous tab target. */
+  async function refresh() {
+    const ticket = loads.next();
+    const buffer = ws.texts.get(path);
+    if (shown !== path || !buffer?.hash || buffer.edited || buffer.external) return show(null);
+    const hash = buffer.hash;
+    if (untrack(() => diagnostics && diagnostics.hash !== hash)) show(null);
+    try {
+      const found = await call(commands.textProblems(path));
+      if (ticket.current) show(found?.hash === hash ? found : null);
+    } catch {
+      // The file or project may be gone.
+      if (ticket.current) show(null);
+    }
+  }
+
+  $effect(() => {
+    void refresh();
+  });
+
+  function jump(mark: ProblemMark | undefined) {
+    if (!mark || !view || path !== shown) return;
+    const editor = view;
+    const { from, to } = mark;
+    editor.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    editor.focus();
+    // CodeMirror draws a newly visible line after measuring the scroller.
+    editor.requestMeasure({
+      read: () => {
+        if (view !== editor || !marks.includes(mark)) return null;
+        // An empty line has no text to decorate. Its line box still anchors the popup.
+        if (from === to) {
+          const { node } = editor.domAtPos(from);
+          return (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".cm-line");
+        }
+        return [...editor.dom.querySelectorAll<HTMLElement>("[data-problems]")].find((el) =>
+          el.dataset.problems?.split(" ").includes(mark.ids[0]) && editor.posAtDOM(el, 0) === from);
+      },
+      write: (el) => {
+        if (el?.isConnected && view === editor && marks.includes(mark) && editor.state.selection.main.from === from) popups.pin(el, mark.ids, null);
+      },
+    });
+  }
+
+  function step(forward: boolean) {
+    if (!view) return;
+    const { from } = view.state.selection.main;
+    jump(forward ? marks.find((m) => m.from > from) ?? marks[0] : marks.findLast((m) => m.from < from) ?? marks.at(-1));
+  }
 
   /** `to` takes `text`, the buffer's, as the smallest change, outside its undo history. */
   function follow(to: EditorView, text: string) {
@@ -55,8 +138,14 @@
           lineBreaks(text),
           drawSelection(),
           highlightActiveLine(),
-          keymap.of([...historyKeymap, ...defaultKeymap]),
+          keymap.of([
+            { key: "F2", run: () => (step(true), true) },
+            { key: "Shift-F2", run: () => (step(false), true) },
+            ...fixes.keys,
+            ...historyKeymap, ...defaultKeymap,
+          ]),
           editorTheme,
+          decorationField,
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": fileName(file) }),
           // Without its buffer (the tab points elsewhere, whose text is not there yet or cannot be read) nothing typed
@@ -143,15 +232,32 @@
   });
 
   onMount(() => {
+    const id = tab.id;
+    const stop = ws.onDiagnostics?.(() => void refresh(), id);
+    ws.steppers?.set(id, step);
     return () => {
+      stop?.();
+      leavePlace(fixes.place);
+      ws.steppers?.delete(id);
+      loads.end();
       view?.destroy();
       view = null;
     };
   });
 </script>
 
-<div class="text">
+<div class="text" role="presentation" onfocusin={(event) => enterPlace(fixes.place, event.currentTarget)}>
   {#if error}<p class="error" role="alert">{worded(error)}</p>{/if}
+  {#if diagnostics && diagnostics.problems.length > 0}
+    <div class="problems">
+      <ProblemPills
+        problems={{ counted: diagnostics.problems, revision: diagnostics.revision, pending: false, checking: diagnostics.partial }}
+        onjump={(id) => jump(marks.find((m) => m.ids.includes(id)))}
+        onstep={step}
+        onmore={() => ws.showProblems()}
+      />
+    </div>
+  {/if}
   <div class="body">
     <div class="host" role="presentation" bind:this={host} onkeydowncapture={leaveNumbers}></div>
     {#if shown === null && !error}<div class="wait"><Skeleton shape="text" /></div>{/if}
@@ -170,6 +276,11 @@
     position: relative;
     flex: 1;
     min-height: 0;
+  }
+  .problems {
+    display: flex;
+    justify-content: flex-end;
+    padding: 2px 12px;
   }
   .host {
     height: 100%;

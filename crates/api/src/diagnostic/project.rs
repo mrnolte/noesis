@@ -432,16 +432,26 @@ impl Problem<'_> {
                     .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))
             })
             .unwrap_or_else(|| declared.to_owned());
-        let mut diagnostic = Diagnostic::new(
-            rules::PROJECT_CATALOG_IRI_MISMATCH,
-            Severity::Error,
-            self.at(self.problem.line),
+        let reason = if iri != declared && iri.to_lowercase() == declared.to_lowercase() {
+            msg!(
+                "problem-catalog-iri-case",
+                iri = ontology(iri.to_owned()),
+                file = file(target.to_owned()),
+                declared = ontology(declared)
+            )
+        } else {
             msg!(
                 "problem-catalog-iri-mismatch",
                 iri = ontology(iri.to_owned()),
                 file = file(target.to_owned()),
                 declared = ontology(declared)
-            ),
+            )
+        };
+        let mut diagnostic = Diagnostic::new(
+            rules::PROJECT_CATALOG_IRI_MISMATCH,
+            Severity::Error,
+            self.at(self.problem.line),
+            reason,
             Some(msg!("detail-catalog-iri-mismatch")),
         );
         if let Some(doc) = doc {

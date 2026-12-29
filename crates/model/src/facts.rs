@@ -345,6 +345,11 @@ fn property_of(ope: &ObjectPropertyExpression<ArcStr>) -> &Iri {
     }
 }
 
+/// The property and value of one annotation, including an annotation on another axiom.
+pub fn annotation_parts(annotation: &crate::Annotation) -> (&Iri, Value) {
+    (&annotation.ap.0, value(&annotation.av))
+}
+
 fn value(av: &AnnotationValue<ArcStr>) -> Value {
     match av {
         AnnotationValue::Literal(Literal::Simple { literal }) => Value::Literal {

@@ -79,7 +79,7 @@
     <div class="pop-flag warn">{t("popup-deprecated")}</div>
   {/if}
   {#if view.paths.length > 0}
-    <div class="pop-lines">{@render importPaths(view.paths, t("popup-visible"), t("popup-visible"))}</div>
+    <div class="pop-lines">{@render importPaths(view.paths, t("column-imported-via"), t("column-imported-via"))}</div>
   {/if}
   {#if view.kinds.length === 0}
     <div class="pop-flag">{t("popup-resource")}</div>

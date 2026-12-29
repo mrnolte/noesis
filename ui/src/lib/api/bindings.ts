@@ -256,6 +256,8 @@ path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_
 path: string; 
 /**  The document, if the file is a loaded one. */
 doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { path })),
+	/**  Problems that mark the text of a file, including those grouped under Project. */
+	textProblems: (path: string) => typedError<TextProblems, ErrorDto>(__TAURI_INVOKE("text_problems", { path })),
 	/**  Takes back the settings entries that followed moved files (the notification's „Undo“). */
 	undoFollowed: (token: number) => typedError<null, ErrorDto>(__TAURI_INVOKE("undo_followed", { token })),
 	/**
@@ -2151,6 +2153,8 @@ export type LanguageChoice =
 
 /**  The groups of the Language window for one ontology and side. */
 export type LanguageDetails = {
+	/**  Why the project cannot store targets for this file, if it cannot. */
+	target_unavailable: Message | null,
 	/**  The revision they are of. */
 	revision: RevisionDto,
 	/**  Whether they are of an older model, or missing, and being computed; `LanguageChanged` follows. */
@@ -2171,6 +2175,8 @@ export type LanguageDetails = {
 
 /**  The expressivity and profiles of an ontology and of its import closure. */
 export type LanguageDto = {
+	/**  Why the project cannot store targets for this file, if it cannot. */
+	target_unavailable: Message | null,
 	/**  Of the ontology's own axioms (entities declared in its imports count as declared); `None` until computed. */
 	document: LanguageFigures | null,
 	/**  Of the import closure; `None` until computed. */
@@ -3252,10 +3258,7 @@ export type ReferenceView = {
 	 *  or `/`.
 	 */
 	namespace: string,
-	/**
-	 *  Every import path (at most [`super::MAX_PATHS`]) from the document the popup is asked from to the declaring
-	 *  document; empty if that one declares it itself, or if there is none to ask from.
-	 */
+	/**  Indirect import paths to the declaring document. A direct import is already visible in the header. */
 	paths: PathStep[][],
 };
 
@@ -4244,6 +4247,32 @@ id: AxiomIdDto } |
 /**  The prefix name; `""` is the default prefix. */
 name: string };
 
+/**  One place in a plain text editor, including places of project-wide problems. */
+export type TextProblem = {
+	/**  The diagnostic to show at this place. */
+	id: string,
+	/**  Its rule. */
+	rule: string,
+	/**  Its severity. */
+	severity: Severity,
+	/**  A one-based line if known. */
+	line: number | null,
+	/**  The exact range in editor units, if known. */
+	range: RangeDto | null,
+};
+
+/**  The places a text editor can mark in an unchanged file. */
+export type TextProblems = {
+	/**  The revision checked. */
+	revision: RevisionDto,
+	/**  Whether the check is still running. */
+	partial: boolean,
+	/**  The hash of the text used to map the places, absent when there were no places. */
+	hash: string | null,
+	/**  All marked places in this file, in text order. */
+	problems: TextProblem[],
+};
+
 /**  A run of text with one look. */
 export type TextRun = 
 /**  Text. */
@@ -4624,6 +4653,8 @@ export type ViewProblem = {
 	severity: Severity,
 	/**  What is meant in the view. */
 	anchor: Anchor,
+	/**  For a value type, the path from the axiom to the annotation. Empty for the axiom itself. */
+	value_type_path: number[] | null,
 	/**  Counted in the pills and visited by F2: false for information and in the usages of an entity. */
 	counted: boolean,
 };

@@ -115,6 +115,7 @@ problem-no-local-copy = Der Import { $import } von { $importers } kommt nur aus 
 problem-catalog-repeated = { $iri } ist noch einmal derselben Datei zugeordnet wie in Zeile { $line }
 problem-catalog-mapped-twice = { $iri } ist verschiedenen Zielen zugeordnet
 problem-catalog-iri-mismatch = Der Katalog ordnet { $iri } der Datei { $file } zu, die { $declared } deklariert
+problem-catalog-iri-case = Der Katalog ordnet { $iri } der Datei { $file } zu, die { $declared } deklariert. Die IRIs unterscheiden sich nur in der Groß- und Kleinschreibung.
 problem-catalog-unreadable = Der Katalog ist kein wohlgeformter XML-Katalog: { $why }
 problem-catalog-target-missing = Der Katalog ordnet { $iri } der Datei { $file } zu, die es nicht gibt
 problem-next-catalog-missing = Den nächsten Katalog { $file } gibt es nicht

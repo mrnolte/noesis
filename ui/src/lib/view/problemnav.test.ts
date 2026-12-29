@@ -27,7 +27,7 @@ it("a_jump_finds_its_row_again_as_the_rows_move_under_it", async () => {
   s.shown = tab.key;
   flushSync();
   const { id } = view.imports[0].row;
-  const problem: ViewProblem = { id: "a", rule: "r", severity: "Error", counted: true, anchor: { type: "Row", axiom: id, iri: null, literal: null } };
+  const problem: ViewProblem = { id: "a", rule: "r", severity: "Error", value_type_path: null, counted: true, anchor: { type: "Row", axiom: id, iri: null, literal: null } };
   const scrolled: number[] = [];
   const focused: string[] = [];
   s.list = { element: () => document.body, offset: (i: number) => i, scrollTo: (y: number) => scrolled.push(y), scrollToIndex: () => {} } as never;

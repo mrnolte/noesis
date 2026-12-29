@@ -16,7 +16,7 @@
   import FieldBox from "./FieldBox.svelte";
   import RichText from "./RichText.svelte";
   import Tokens from "./Tokens.svelte";
-  import { classes, ids, marksForRow } from "../problems/anchors";
+  import { classes, ids, marksForRow, typeKey } from "../problems/anchors";
   import ValueTypeTag from "./ValueTypeTag.svelte";
   import { msg, t, worded } from "../i18n/i18n.svelte";
 
@@ -337,6 +337,7 @@
         <span class="tcell">
           <ValueTypeTag
             bind:this={typeTag}
+            mark={cell ? marks?.types.get(typeKey(annotation?.path)) : undefined}
             value={shownType ?? cell?.value.value_type ?? newType}
             label={shownType === null ? (cell?.value.type_label ?? "") : labelOf(shownType)}
             editable={valueEditable}

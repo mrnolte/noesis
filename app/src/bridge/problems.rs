@@ -14,6 +14,20 @@ pub async fn problem_group_of(
     .await
 }
 
+/// Problems that mark the text of a file, including those grouped under Project.
+#[tauri::command]
+#[specta::specta]
+pub async fn text_problems(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    path: String,
+) -> Result<api::TextProblems, ErrorDto> {
+    blocking("text_problems", &windows, &window, move |core| {
+        core.text_problems(&path)
+    })
+    .await
+}
+
 /// The groups of the Problems window.
 #[tauri::command]
 #[specta::specta]

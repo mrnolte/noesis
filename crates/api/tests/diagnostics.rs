@@ -345,6 +345,72 @@ fn unresolved_import_can_be_removed_and_undone() {
 }
 
 #[test]
+fn text_problems_include_project_findings_at_each_catalog_entry() {
+    let f = fixture();
+    let path = "catalog-v001.xml";
+    let text = "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\r\n<!-- 🦉 -->\r\n<uri name=\"http://e/O\" uri=\"main.ttl\"/>\r\n</catalog>";
+    fs::write(f.project.join(path), text).expect("catalog");
+    let (core, _) = open(&f.project);
+    let mismatch = find(&core, rules::PROJECT_CATALOG_IRI_MISMATCH).expect("mismatch");
+    let location = &mismatch.locations[0];
+    let marks = core.text_problems(path).expect("text problems");
+    let problem = marks
+        .problems
+        .iter()
+        .find(|p| p.id == mismatch.id)
+        .expect("project problem");
+    assert_eq!(problem.line, Some(3));
+    let range = problem.range.expect("marked entry");
+    let bytes = location.range.clone().expect("catalog range");
+    let editor: Vec<_> = text.replace("\r\n", "\n").encode_utf16().collect();
+    assert_eq!(
+        String::from_utf16(&editor[range.from..range.to]).expect("marked text"),
+        text[bytes]
+    );
+    assert_eq!(marks.hash, Some(core.read_file(path).expect("file").hash));
+    assert!(
+        core.text_problems("other.txt")
+            .expect("unrelated")
+            .problems
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_edited_catalog_never_pairs_old_marks_with_a_new_hash() {
+    let f = fixture();
+    let path = "catalog-v001.xml";
+    let text = r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog"><uri name="http://e/O" uri="main.ttl"/></catalog>"#;
+    fs::write(f.project.join(path), text).unwrap();
+    let (core, _) = open(&f.project);
+    find(&core, rules::PROJECT_CATALOG_IRI_MISMATCH).expect("mismatch");
+    fs::write(
+        f.project.join(path),
+        text.replace("<uri", "<!-- moved -->\n<uri"),
+    )
+    .unwrap();
+    let marks = core.text_problems(path).unwrap();
+    assert!(marks.problems.is_empty() || marks.hash != Some(core.read_file(path).unwrap().hash));
+}
+
+#[test]
+fn a_catalog_iri_that_differs_only_in_case_says_so() {
+    for (name, case_only) in [("O", true), ("wrong", false)] {
+        let f = fixture();
+        fs::write(f.project.join("catalog-v001.xml"), format!(
+            "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri name=\"http://e/{name}\" uri=\"main.ttl\"/>\n</catalog>"
+        )).expect("catalog");
+        let (core, _) = open(&f.project);
+        let mismatch = find(&core, rules::PROJECT_CATALOG_IRI_MISMATCH).expect("mismatch");
+        assert_eq!(
+            mismatch.message.english().contains("only in case"),
+            case_only
+        );
+        assert_eq!(mismatch.locations[0].line, Some(2));
+    }
+}
+
+#[test]
 fn catalog_conflicts_mark_both_entries_and_header() {
     let f = fixture();
     fs::write(f.project.join("catalog-v001.xml"),
@@ -1119,6 +1185,78 @@ fn location_anchor_is_the_token() {
             iri: "http://e/o#C".into()
         })
     );
+}
+
+#[test]
+fn language_fix_previews_the_changed_annotation() {
+    let f = fixture();
+    fs::write(
+        f.project.join("other.ofn"),
+        r#"Prefix(:=<http://example.org/more#>)
+        Ontology(<http://example.org/more>
+        Annotation(Annotation(<http://www.w3.org/2000/01/rdf-schema#comment> "nested")
+            <http://www.w3.org/2000/01/rdf-schema#comment> "outer")
+        SubClassOf(Annotation(<http://www.w3.org/2000/01/rdf-schema#comment> "axiom") :A :B))"#,
+    )
+    .unwrap();
+    let (core, _) = open(&f.project);
+    let diagnostics = check(&core);
+    for word in ["nested", "axiom"] {
+        let issue = diagnostics.iter().find(|d| d.rule == rules::LITERAL_NO_LANGUAGE
+            && matches!(&d.locations[0].anchor, Some(api::Anchor::Row { literal: Some(text), .. }) if text == word)).unwrap();
+        let preview = core
+            .preview_quick_fix(&issue.id, &issue.fixes[0].key, None)
+            .unwrap();
+        for (rows, suffix) in [(&preview.removed, ""), (&preview.added, "@en")] {
+            let expected = format!("\"{word}\"{suffix}");
+            assert!(rows.iter().flatten().any(|token| matches!(token, api::view::TokenDto::Literal { text, .. } if text == &expected)), "{rows:?}");
+        }
+    }
+}
+
+#[test]
+fn text_without_a_language_is_marked_at_its_type() {
+    let f = fixture();
+    fs::write(
+        f.project.join("other.ofn"),
+        r#"Ontology(<http://example.org/more>
+        Annotation(Annotation(<http://www.w3.org/2000/01/rdf-schema#comment> "nested")
+            <http://www.w3.org/2000/01/rdf-schema#comment> "outer"))"#,
+    )
+    .unwrap();
+    let (core, _) = open(&f.project);
+    let diagnostics = check(&core);
+    let issue = diagnostics
+        .iter()
+        .find(|d| {
+            d.rule == rules::LITERAL_NO_LANGUAGE && d.locations[0].file.ends_with("other.ofn")
+        })
+        .unwrap();
+    let view = issue.locations[0].view.as_ref().unwrap();
+    let mut paths: Vec<_> = problems(&core, view)
+        .into_iter()
+        .filter(|p| p.rule == rules::LITERAL_NO_LANGUAGE)
+        .map(|p| serde_json::to_value(p).unwrap()["value_type_path"].clone())
+        .collect();
+    paths.sort_by_key(|path| path.as_array().map(Vec::len));
+    assert_eq!(paths, [serde_json::json!([]), serde_json::json!([0])]);
+    let nested = diagnostics.iter().find(|d| d.rule == rules::LITERAL_NO_LANGUAGE
+        && matches!(&d.locations[0].anchor, Some(api::Anchor::Row { literal: Some(text), .. }) if text == "nested")).unwrap();
+    let key = &nested.fixes[0].key;
+    let preview = core.preview_quick_fix(&nested.id, key, None).unwrap();
+    core.apply_quick_fix(&nested.id, key, None, &preview.key)
+        .unwrap();
+    let left = problems(&core, view)
+        .into_iter()
+        .filter(|p| p.rule == rules::LITERAL_NO_LANGUAGE)
+        .collect::<Vec<_>>();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&left[0]).unwrap()["value_type_path"],
+        serde_json::json!([])
+    );
+    core.undo().unwrap();
+    assert!(check(&core).iter().any(|d| d.id == nested.id));
 }
 
 #[test]

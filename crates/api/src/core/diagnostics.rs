@@ -89,6 +89,56 @@ impl Core {
         Ok(index.group_of_file(&state.root.join(path)))
     }
 
+    /// Problems for a plain text tab, including catalog entries grouped under Project.
+    pub fn text_problems(&self, path: &str) -> Result<crate::TextProblems, ApiError> {
+        let state = self.project()?;
+        let (revision, partial, index) = self.diagnostic_index_soon()?;
+        let hits = index.file_locations(&state.root.join(path));
+        let mut result = crate::TextProblems {
+            revision,
+            partial,
+            hash: None,
+            problems: Vec::new(),
+        };
+        if hits.is_empty() {
+            return Ok(result);
+        }
+        let file = self.read_file(path)?;
+        // A save can precede the reload that maps the new catalog entries.
+        if hits.iter().any(|(_, place)| {
+            state
+                .catalogs
+                .get(&*place.file)
+                .is_some_and(|saved| *saved != file.text)
+        }) {
+            return Ok(result);
+        }
+        let text = syntax::Text::new(&file.text);
+        result.hash = Some(file.hash);
+        for (diagnostic, place) in hits {
+            let range = place
+                .range
+                .as_ref()
+                .filter(|range| {
+                    range.start <= range.end
+                        && text.is_char_boundary(range.start)
+                        && text.is_char_boundary(range.end)
+                })
+                .map(|range| crate::edit::RangeDto::of(&text, range));
+            result.problems.push(crate::TextProblem {
+                id: diagnostic.id.clone(),
+                rule: diagnostic.rule,
+                severity: diagnostic.severity,
+                line: place.line,
+                range,
+            });
+        }
+        result
+            .problems
+            .sort_by_key(|p| (p.line, p.range.map(|r| r.from), p.severity));
+        Ok(result)
+    }
+
     /// The documents whose problems the filter lets through, by ontology; `None`: all.
     pub(super) fn problem_docs(
         &self,
@@ -899,10 +949,13 @@ impl Core {
         use crate::language::{TargetSide, TargetsSet};
         self.inner.tasks.user_input();
         let state = self.project()?;
-        let root = state.settings_to_change()?;
+        let snapshot = self.inner.snapshots.latest();
+        let document = snapshot
+            .document(doc)
+            .ok_or(ApiError::UnknownDocument(doc))?;
+        let (root, file) = Self::target_file(&state, document)?;
         let expected = crate::diagnostic::language::written(expected)?;
         let target = crate::diagnostic::language::written(targets)?;
-        let file = self.target_file(&state, doc)?;
         let label = if target.is_empty() {
             msg!("undo-remove-targets")
         } else {
@@ -952,15 +1005,15 @@ impl Core {
             })
     }
 
-    /// The file of the project document `doc` as the targets name it; a file outside the project folder has none.
-    fn target_file(&self, state: &ProjectState, doc: DocId) -> Result<settings::FileKey, ApiError> {
-        let snapshot = self.inner.snapshots.latest();
-        let document = snapshot
-            .document(doc)
-            .ok_or(ApiError::UnknownDocument(doc))?;
-        let key = settings::FileKey::of(&state.root, document.path());
+    /// Targets are project settings. Even a read-only ontology can have them if it has a project-relative key.
+    pub(super) fn target_file<'a>(
+        state: &'a ProjectState,
+        document: &model::Document,
+    ) -> Result<(&'a camino::Utf8Path, settings::FileKey), ApiError> {
+        let root = state.settings_to_change()?;
+        let key = settings::FileKey::of(root, document.path());
         if key.is_inside() {
-            Ok(key)
+            Ok((root, key))
         } else {
             Err(ApiError::Invalid(msg!(
                 "error-outside-project",

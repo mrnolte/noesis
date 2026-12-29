@@ -464,9 +464,7 @@ SubClassOf(:A ObjectMaxCardinality(1 :p))
     assert!(problems(&open, "project.profile-exceeded").is_empty());
 }
 
-#[test]
-fn closure_target_reports_import_once() {
-    use api::language::TargetSide;
+fn outside_import() -> Open {
     let dir = folder();
     let (project, lib) = (dir.path.join("project"), dir.path.join("lib"));
     for path in [&project, &lib] {
@@ -498,7 +496,38 @@ Import(<http://example.com/lib>)",
         CATALOG.replace("lib.ofn", "../lib/lib.ofn"),
     )
     .unwrap();
-    let open = open(&project, vec![dir]);
+    open(&project, vec![dir])
+}
+
+#[test]
+fn targets_say_whether_they_can_be_set() {
+    use api::language::TargetSide;
+    let open = outside_import();
+    for (name, outside) in [("main.ofn", false), ("lib.ofn", true)] {
+        let id = doc(&open, name);
+        let reason = open.core.ontology_language(id).unwrap().target_unavailable;
+        assert_eq!(reason.is_some(), outside);
+        for side in [TargetSide::Ontology, TargetSide::Closure] {
+            let details = open
+                .core
+                .language_details(id, side, &Default::default())
+                .unwrap();
+            assert_eq!(details.target_unavailable, reason);
+            if outside {
+                let error = open
+                    .core
+                    .set_language_targets(id, side, &[], &["EL".to_owned()])
+                    .unwrap_err();
+                assert_eq!(Some(error.message()), reason);
+            }
+        }
+    }
+}
+
+#[test]
+fn closure_target_reports_import_once() {
+    use api::language::TargetSide;
+    let open = outside_import();
     let main = doc(&open, "main.ofn");
     // Prime both caches before changing the target, as in an already open project.
     open.core.check().unwrap_or_else(|e| panic!("{e}"));

@@ -21,7 +21,7 @@
   }: {
     /** The direction it moves in. */
     axis: "x" | "y";
-    /** The gap between two islands, or the line at the right of the column it stands in. */
+    /** The gap between two islands, or the right edge of a column. */
     look?: "gap" | "column";
     label: string;
     title: string;
@@ -43,7 +43,6 @@
   const FAR = 50;
 
   let node: HTMLElement;
-  let held = $state(false);
   let measured = $state(0);
   const measure = () => (measured = node?.parentElement?.offsetWidth ?? 0);
   onMount(measure);
@@ -55,11 +54,7 @@
     const at = (e: PointerEvent) => (axis === "x" ? e.clientX : e.clientY);
     const start = at(event);
     const move = begin(node);
-    held = true;
-    followPress(event, (e) => move(at(e) - start), () => {
-      held = false;
-      measure();
-    });
+    followPress(event, (e) => move(at(e) - start), measure);
   }
 
   /** The pointer selects no text and leaves the focus where it is: Enter would undo the size just set. */
@@ -85,7 +80,6 @@
 <div
   bind:this={node}
   class="splitter {look} {axis}"
-  class:held
   role="separator"
   tabindex="0"
   aria-orientation={axis === "x" ? "vertical" : "horizontal"}
@@ -119,8 +113,7 @@
   .gap:focus-visible {
     border-radius: var(--radius-small);
   }
-  /* The border at the right of a column: a line in the middle of the room between the columns, stronger while the
-     pointer is on it. */
+  /* The cursor identifies the resize area without drawing a divider. */
   .column {
     position: absolute;
     top: -4px;
@@ -129,11 +122,5 @@
     width: 6px;
     cursor: col-resize;
     z-index: 1;
-    background: linear-gradient(var(--separator), var(--separator)) center / 1px 55% no-repeat;
-  }
-  .column:hover,
-  .column:focus-visible,
-  .column.held {
-    background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
   }
 </style>

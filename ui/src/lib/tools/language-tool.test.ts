@@ -30,6 +30,7 @@ function details(doc: number, filtered: boolean): LanguageDetails {
     doc,
     side: "Ontology",
     expressivity: "ALI",
+    target_unavailable: null,
     targets: [{ text: "ALC", exceeded: true }],
     groups: [
       { key: { type: "Construct", letter: "I" }, title: foreign("Inverse Roles"), detail: null, met: null, count: filtered ? 0 : 1, total: 1 },
@@ -50,14 +51,14 @@ const PAGE: LanguagePage = {
   ],
 };
 
-function mountTool(ui: Partial<Workspace["languageUi"]> = {}, pending = false): { ws: Workspace; asked: { doc: unknown; filter: unknown }[]; paged: { n: number } } {
+function mountTool(ui: Partial<Workspace["languageUi"]> = {}, pending = false, outside = false): { ws: Workspace; asked: { doc: unknown; filter: unknown }[]; paged: { n: number } } {
   const asked: { doc: unknown; filter: unknown }[] = [];
   const paged = { n: 0 };
   mockIPC((cmd, args) => {
     const a = args as Record<string, unknown>;
     if (cmd === "language_details") {
       asked.push({ doc: a.doc, filter: a.filter });
-      return { ...details(a.doc as number, (a.filter as { views: unknown[] | null }).views !== null), pending };
+      return { ...details(a.doc as number, (a.filter as { views: unknown[] | null }).views !== null), pending, target_unavailable: outside ? foreign("Outside this project") : null };
     }
     if (cmd === "language_page") {
       paged.n++;
@@ -80,6 +81,17 @@ const qa = (selector: string) => [...document.querySelectorAll<HTMLElement>(`[da
 const tabs = () => qa('[role="tab"]').map((e) => e.dataset.tab);
 
 describe("language tool window", () => {
+  it("a_target_outside_the_project_is_disabled_and_says_why", async () => {
+    mountTool({}, false, true);
+    await until(() => tabs().length === 3);
+    const button = q(".targets .tag") as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe("Outside this project");
+    button.click();
+    await tick();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it("content_without_a_click_the_current_ontology", async () => {
     // No click in the metrics: the window shows the current ontology at once, not a hint.
     const { asked } = mountTool();

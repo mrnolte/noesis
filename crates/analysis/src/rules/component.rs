@@ -16,6 +16,7 @@ pub(super) struct Stated<'a> {
     analysis: &'a Analysis,
     id: AxiomId,
     shape: Shape,
+    annotations: &'a model::Annotations,
     key: String,
 }
 
@@ -43,6 +44,7 @@ pub(crate) fn component(analysis: &Analysis, snapshot: &Snapshot, id: AxiomId) -
         analysis,
         id,
         shape: facts::shape(&comp.component),
+        annotations: model::annotation::row_annotations(comp),
         key: format!("{}|{}", id.doc.raw(), id.key.raw()),
     };
     for (rule, check) in RULES {
@@ -68,28 +70,50 @@ impl Stated<'_> {
 
 /// A literal of a text property without language tag.
 fn no_language(c: &Stated<'_>, rule: &'static str, out: &mut Vec<Finding>) {
-    let (Shape::AnnotationAssertion {
+    let mut check = |property: &Iri, value: &facts::Value, path: &[u32]| {
+        if value.is_plain_string() && c.analysis.index.is_text_property(property) {
+            let text: Arc<str> = value.text().unwrap_or_default().into();
+            let key = if path.is_empty() {
+                c.key.clone()
+            } else {
+                format!("{}|{path:?}", c.key)
+            };
+            out.push(finding(
+                rule,
+                key,
+                vec![Target::Literal {
+                    id: c.id,
+                    text: text.clone(),
+                }],
+                FindingKind::NoLanguage {
+                    property: property.clone(),
+                    text,
+                    path: path.to_vec(),
+                },
+            ));
+        }
+    };
+    if let Shape::AnnotationAssertion {
         property, value, ..
     }
-    | Shape::OntologyAnnotation { property, value }) = &c.shape
-    else {
-        return;
-    };
-    if value.is_plain_string() && c.analysis.index.is_text_property(property) {
-        let text: Arc<str> = value.text().unwrap_or_default().into();
-        out.push(finding(
-            rule,
-            c.key.clone(),
-            vec![Target::Literal {
-                id: c.id,
-                text: text.clone(),
-            }],
-            FindingKind::NoLanguage {
-                property: property.clone(),
-                text,
-            },
-        ));
+    | Shape::OntologyAnnotation { property, value } = &c.shape
+    {
+        check(property, value, &[]);
     }
+    fn visit(
+        set: &model::Annotations,
+        path: &mut Vec<u32>,
+        check: &mut impl FnMut(&Iri, &facts::Value, &[u32]),
+    ) {
+        for (index, annotation) in (0u32..).zip(set) {
+            path.push(index);
+            let (property, value) = facts::annotation_parts(annotation);
+            check(property, &value, path);
+            visit(model::annotation::nested(annotation), path, check);
+            path.pop();
+        }
+    }
+    visit(c.annotations, &mut Vec::new(), &mut check);
 }
 
 /// Equivalent classes of one namespace with different names (P02).

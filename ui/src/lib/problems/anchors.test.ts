@@ -24,7 +24,7 @@ function row(over: Partial<Row> = {}): Row {
 }
 
 function problem(over: Partial<ViewProblem> & { anchor: ViewProblem["anchor"] }): ViewProblem {
-  return { id: "p1", rule: "owl.undeclared-entity", severity: "Warning", counted: true, ...over };
+  return { id: "p1", rule: "owl.undeclared-entity", severity: "Warning", value_type_path: null, counted: true, ...over };
 }
 
 describe("anchors", () => {

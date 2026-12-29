@@ -1,10 +1,12 @@
 import { flushSync } from "svelte";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, describe, expect, it } from "vitest";
 import TextEditor from "./TextEditor.svelte";
+import { setPopupContext } from "../popup/side.svelte";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
-import { cleanUp, mountTest, pressAt, until } from "../../test/helpers";
+import { cleanUp, mountTest, pressAt, stubRangeLayout, until } from "../../test/helpers";
 import { reactive } from "../../test/state.svelte";
 
 afterEach(() => cleanUp());
@@ -29,6 +31,123 @@ function workspace() {
 }
 
 describe("text editor", () => {
+  it("a_text_file_shows_the_problems_it_was_opened_for", async () => {
+    stubRangeLayout();
+    const file = reactive({ text: "header\r\nWrong name", hash: "saved", edited: false });
+    const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" }, preview: false }) as unknown as Tab;
+    const ws = {
+      texts: { open: async () => true, get: () => file },
+      steppers: new Map(),
+      onDiagnostics: () => () => {},
+    } as unknown as Workspace;
+    mockIPC((cmd) => cmd === "text_problems" ? {
+      hash: "saved", revision: 1, partial: false,
+      problems: [
+        { id: "catalog", rule: "project.catalog-iri-mismatch", severity: "Error", line: 2, range: { from: 7, to: 12 } },
+        { id: "catalog", rule: "project.catalog-iri-mismatch", severity: "Error", line: 2, range: { from: 13, to: 17 } },
+        { id: "warning", rule: "project.catalog-repeated", severity: "Warning", line: 1, range: null },
+      ],
+    } : []);
+    const pinned: string[] = [];
+    const editor = ((anchor: never, props: never) => {
+      setPopupContext({ revision: () => 0, tagClass: () => "", showAt: () => undefined, pin: (el) => void pinned.push(el.textContent ?? "") });
+      return (TextEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
+    }) as unknown as typeof TextEditor;
+    mountTest(editor, { target: document.body, props: { ws, tab }, context: new Map() });
+    await until(() => document.querySelector(".cm-editor") !== null);
+    await until(() => document.querySelector(".pp .e") !== null);
+    expect(document.querySelector('[data-problems="catalog"]')?.textContent).toBe("Wrong");
+    expect(document.querySelector('[data-problems="warning"]')?.textContent).toBe("header");
+    expect(document.querySelector(".pp .e")?.textContent?.trim()).toBe("1");
+    await until(() => document.querySelectorAll(".ovs-mark").length === 3);
+    document.querySelector<HTMLButtonElement>(".pp .e")?.click();
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement);
+    expect(view?.state.selection.main).toMatchObject({ from: 7, to: 12 });
+    await until(() => pinned.length === 1);
+    expect(pinned).toEqual(["Wrong"]);
+    ws.steppers.get("t")?.(true);
+    await until(() => pinned.length === 2);
+    expect(pinned).toEqual(["Wrong", "name"]);
+    pressAt(view!.contentDOM, { key: "Enter", code: "Enter", altKey: true });
+    expect(pinned).toEqual(["Wrong", "name", "name"]);
+    file.edited = true;
+    await until(() => document.querySelector("[data-problems]") === null);
+    expect(document.querySelector(".pp")).toBeNull();
+    await until(() => document.querySelector(".ovs-mark") === null);
+  });
+
+  it("a_shorter_saved_file_drops_jump_targets_before_the_next_answer", async () => {
+    stubRangeLayout();
+    const file = reactive({ text: "header\nWrong", hash: "saved" });
+    const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" } }) as unknown as Tab;
+    const ws = {
+      texts: { open: async () => true, get: () => file },
+      steppers: new Map(),
+    } as unknown as Workspace;
+    mockIPC((cmd) => cmd !== "text_problems" ? [] : file.hash !== "saved" ? new Promise(() => {}) : {
+      hash: "saved", revision: 1, partial: false,
+      problems: [{ id: "catalog", rule: "project.catalog-iri-mismatch", severity: "Error", line: 2, range: { from: 7, to: 12 } }],
+    });
+    mountTest(TextEditor, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector(".pp .e") !== null);
+    file.text = "x";
+    file.hash = "short";
+    flushSync();
+    expect(() => ws.steppers.get("t")?.(true)).not.toThrow();
+    expect(document.querySelector(".pp")).toBeNull();
+  });
+
+  it("an_empty_catalog_pins_its_problem_to_the_empty_line", async () => {
+    stubRangeLayout();
+    const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" }, preview: false }) as unknown as Tab;
+    const ws = {
+      texts: { open: async () => true, get: () => ({ text: "", hash: "saved" }) },
+      steppers: new Map(),
+      onDiagnostics: () => () => {},
+    } as unknown as Workspace;
+    mockIPC((cmd) => cmd === "text_problems" ? {
+      hash: "saved", revision: 1, partial: false,
+      problems: [{ id: "empty", rule: "project.catalog-xml", severity: "Error", line: 1, range: null }],
+    } : []);
+    const pinned: string[] = [];
+    const editor = ((anchor: never, props: never) => {
+      setPopupContext({ revision: () => 0, tagClass: () => "", showAt: () => undefined, pin: (el, ids) => { if (ids && el.matches(".cm-line")) pinned.push(...ids); } });
+      return (TextEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
+    }) as unknown as typeof TextEditor;
+    mountTest(editor, { target: document.body, props: { ws, tab }, context: new Map() });
+    await until(() => document.querySelector(".pp .e") !== null);
+    ws.steppers.get("t")?.(true);
+    await until(() => pinned.length === 1);
+    expect(pinned).toEqual(["empty"]);
+  });
+
+  it("a_late_problem_answer_cannot_mark_another_file_with_identical_text", async () => {
+    const tab = reactive({ id: "t", target: { type: "file", path: "one.xml" }, preview: true }) as unknown as Tab;
+    const ws = {
+      texts: { open: async () => true, get: () => ({ text: "same", hash: "same" }) },
+      steppers: new Map(),
+      onDiagnostics: () => () => {},
+    } as unknown as Workspace;
+    const answers = new Map<string, () => void>();
+    mockIPC((cmd, args) => {
+      if (cmd !== "text_problems") return null;
+      const { path } = args as { path: string };
+      return new Promise((resolve) => answers.set(path, () => resolve({
+        hash: "same", revision: 1, partial: false,
+        problems: [{ id: path, severity: "Error", rule: "project.catalog-repeated", line: 1, range: null }],
+      })));
+    });
+    mountTest(TextEditor, { target: document.body, props: { ws, tab } });
+    await until(() => answers.has("one.xml"));
+    tab.target = { type: "file", path: "two.xml" };
+    await until(() => answers.has("two.xml"));
+    answers.get("two.xml")!();
+    await until(() => document.querySelector('[data-problems="two.xml"]') !== null);
+    answers.get("one.xml")!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelector("[data-problems]")?.getAttribute("data-problems")).toBe("two.xml");
+  });
+
   it("crlf_text_file_keeps_its_line_breaks", async () => {
     const { ws, arrive } = workspace();
     const edited: string[] = [];

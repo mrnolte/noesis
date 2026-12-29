@@ -34,6 +34,7 @@ const DETAILS: LanguageDetails = {
   doc: 3,
   side: "Ontology",
   expressivity: "ALCI",
+  target_unavailable: null,
   targets: [{ text: "EL", exceeded: true }],
   groups: [
     { key: { type: "Construct", letter: "AL" }, title: msg("construct-title", { construct: oneOf("AL") }), detail: null, met: null, count: 0, total: 0 },

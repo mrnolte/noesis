@@ -135,6 +135,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             project::project_info,
             project::shows_project,
             problems::problem_group_of,
+            problems::text_problems,
             project::undo_followed,
             project::rename_project,
             project::settings_schema,

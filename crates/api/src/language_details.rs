@@ -76,6 +76,8 @@ pub struct LanguageFilter {
 /// The groups of the Language window for one ontology and side.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct LanguageDetails {
+    /// Why the project cannot store targets for this file, if it cannot.
+    pub target_unavailable: Option<Message>,
     /// The revision they are of.
     pub revision: RevisionDto,
     /// Whether they are of an older model, or missing, and being computed; `LanguageChanged` follows.

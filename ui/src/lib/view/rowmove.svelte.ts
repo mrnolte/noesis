@@ -41,7 +41,7 @@ export class RowMoves {
   /** Whether the row of `item` moves in the text: only rows of the ordered groups of an editable ontology. */
   readonly orderFor = (item: Item): Order | null => {
     const { view, target, ws } = this.s;
-    if (item.type !== "entry" || !this.s.live || !view?.reorder || target.type !== "ontology") return null;
+    if (item.type !== "entry" || !ORDERED_GROUPS.has(item.group.id) || !this.s.live || !view?.reorder || target.type !== "ontology") return null;
     const editable = ws.documents.get(target.doc)?.editable ?? false;
     return orderOf(item.group, item.group.entries.indexOf(item.entry), view.reorder, editable);
   };
@@ -66,34 +66,14 @@ export class RowMoves {
   };
 
   /** Whether the row of `item` shows a grip to drag it. */
-  readonly grip = (item: Item): "drag" | "why" | null => {
-    if (item.type !== "entry" || !ORDERED_GROUPS.has(item.group.id)) return null;
+  readonly grip = (item: Item): boolean => {
     const order = this.orderFor(item);
-    if (!order || !textItem(item.entry)) return null;
-    return order.reason === null ? (order.up || order.down ? "drag" : null) : "why";
+    return !!order && (order.up || order.down);
   };
 
   /** Drags the row of `item` within its group: a line shows the gap; dropped, the move goes to the core. */
   readonly dragRow = (event: PointerEvent, item: Item) => {
-    if (item.type !== "entry") return;
-    const ws = this.s.ws;
-    const reason = this.orderFor(item)?.reason;
-    if (reason) {
-      let reported = false;
-      startDrag(
-        event,
-        { title: "", icon: icons.grip },
-        () => {
-          if (!reported) {
-            ws.notify({ kind: "info", text: reason });
-            reported = true;
-          }
-          return null;
-        },
-        () => {},
-      );
-      return;
-    }
+    if (item.type !== "entry" || !this.grip(item)) return;
     const group = item.group;
     const index = group.entries.indexOf(item.entry);
     const key = this.s.current.key;

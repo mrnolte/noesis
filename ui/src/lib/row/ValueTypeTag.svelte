@@ -13,13 +13,17 @@
   import { msg, oneOf, t, worded } from "../i18n/i18n.svelte";
   import { languageName } from "../i18n/languageName";
 
+  import type { Mark } from "../problems/anchors";
+
   let {
+    mark,
     value,
     label,
     editable,
     load,
     onchange,
   }: {
+    mark?: Mark;
     value: ValueTypeDto;
     label: string;
     editable: boolean;
@@ -90,6 +94,7 @@
 
 <span class="vtt"
   ><TagPill
+    {mark}
     bind:element={anchor}
     text={label === "" ? t("value-type-none") : label}
     none={label === ""}

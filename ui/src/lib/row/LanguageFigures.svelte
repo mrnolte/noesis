@@ -70,7 +70,8 @@
 
   /** The document and side whose target popup is open, with the pill it hangs on; it ends with its document. */
   let editing = $state.raw<{ doc: number; side: Column["side"]; anchor: HTMLElement } | null>(null);
-  const edited = $derived(editing !== null && language !== null && editing.doc === doc ? editing : null);
+  const canEdit = $derived(language?.target_unavailable === null);
+  const edited = $derived(editing !== null && canEdit && editing.doc === doc ? editing : null);
   let refused = $state.raw<Message | null>(null);
 
   function explain(side: "Ontology" | "Closure", focus: string | null) {
@@ -177,10 +178,11 @@
             text={text ?? t("language-targets-none")}
             none={text === null}
             open={edited?.side === column.side}
-            title={t("language-targets-tip", { side: oneOf(column.side) })}
+            disabled={!canEdit}
+            title={language?.target_unavailable ? worded(language.target_unavailable) : t("language-targets-tip", { side: oneOf(column.side) })}
             label={t("language-targets-are", { side: oneOf(column.side), targets: text ?? msg("none") })}
             onclick={(e) => {
-              if (doc !== null && language !== null) editing = { doc, side: column.side, anchor: e.currentTarget as HTMLElement };
+              if (doc !== null && canEdit) editing = { doc, side: column.side, anchor: e.currentTarget as HTMLElement };
             }}
           />
         </span>

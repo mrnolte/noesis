@@ -20,12 +20,12 @@ afterEach(() => cleanUp({ afterUnmount: () => {
 } }));
 
 /** The entity tab of Machine with its usages open, in `mode`. */
-async function machine(mode: WideTables = "Scroll"): Promise<Workspace> {
+async function machine(mode: WideTables = "Scroll", view = machineView()): Promise<Workspace> {
   mockIPC(
     (cmd) => {
       switch (cmd) {
         case "view_entity":
-          return machineView();
+          return view;
         case "undo_state":
           return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
         default:
@@ -57,7 +57,7 @@ function usageRows(): HTMLElement[] {
 
 describe("tables", () => {
   it("kap9_table_columns_and_min_width", () => {
-    expect(TABLES.usages.map((c) => c.title && worded(c.title))).toEqual([null, "Edit In", "Axiom", "Ontology", null]);
+    expect(TABLES.usages.map((c) => c.title && worded(c.title))).toEqual([null, "Axiom", "Ontology", null]);
     expect(TABLES["imports.direct"].map((c) => c.title && worded(c.title))).toEqual([null, "Ontology", "Source", "Resolved From", "Referenced", null]);
     expect(TABLES["imports.indirect"].map((c) => c.title && worded(c.title))).toEqual([null, "Ontology", "Imported Via", "Resolved From", "Referenced", null]);
     expect(TABLES.prefixes.map((c) => c.title && worded(c.title))).toEqual([null, "Prefix", "Namespace", "Usages", null]);
@@ -67,9 +67,9 @@ describe("tables", () => {
     expect(minWidth("gca")).toBe(0);
     expect(widest(["usages", "prefixes", "imports.direct"])).toBe(minWidth("imports.direct"));
     // Fixed columns stay; shared ones have their least width, except when cells wrap.
-    expect(gridColumns("usages", "Scroll")).toBe("16px minmax(150px, 1fr) minmax(320px, 2.4fr) 96px 70px");
-    expect(gridColumns("usages", "Wrap")).toBe("16px minmax(120px, 1fr) minmax(120px, 2.4fr) 96px 70px");
-    expect(minWidth("usages", {}, "Wrap")).toBe(minWidth("usages") - 30 - 200);
+    expect(gridColumns("usages", "Scroll")).toBe("16px minmax(320px, 1fr) 96px 92px");
+    expect(gridColumns("usages", "Wrap")).toBe("16px minmax(120px, 1fr) 96px 92px");
+    expect(minWidth("usages", {}, "Wrap")).toBe(minWidth("usages") - 200);
     // A column that needs less than that keeps its own least width.
     expect(minWidth("prefixes", {}, "Wrap")).toBe(minWidth("prefixes") - 160);
     // Numbers are right-aligned.
@@ -238,13 +238,28 @@ describe("tables", () => {
     expect(w.tab(w.active)?.target.type).toBe("file");
   });
 
-  it("edit_in_opens_owner", async () => {
+  it("a_usage_goes_to_its_entity_with_a_button", async () => {
     const w = await machine();
-    const owners = [...document.querySelectorAll<HTMLButtonElement>(".tr[data-table='usages'] .own")];
-    expect(owners.map((o) => o.textContent)).toEqual(["Cbfo:BFO_0000040", "CCNCMachine", "mfg › General Class Axioms"]);
-    owners[1].click();
+    const button = document.querySelector<HTMLButtonElement>('[data-row="r:3:140"] .end .go');
+    expect(button?.title).toContain("CNCMachine");
+    button?.click();
     expect(w.tab(w.active)?.target).toEqual({ type: "entity", iri: "https://w3id.org/acme/mfg#CNCMachine" });
-    owners[2].click();
+    document.querySelector<HTMLButtonElement>('[data-row="r:3:141"] .end .go')?.click();
     expect(w.tab(w.active)?.target).toEqual({ type: "ontology", doc: 3 });
+  });
+
+  it("a_usage_of_several_entities_lets_choose", async () => {
+    const view = machineView();
+    const rows = view.sections[2].groups[0].rows;
+    rows[1].owners.push(...rows[0].owners);
+    const w = await machine("Scroll", view);
+    const button = document.querySelector<HTMLButtonElement>('[data-row="r:3:140"] .end .go')!;
+    button.click();
+    await until(() => !!document.querySelector('[role="menu"]'));
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    expect(entries).toHaveLength(2);
+    expect(entries[1].textContent).toContain("bfo:BFO_0000040");
+    entries[1].click();
+    expect(w.tab(w.active)?.target).toMatchObject({ type: "entity", iri: expect.stringContaining("BFO_0000040") });
   });
 });
