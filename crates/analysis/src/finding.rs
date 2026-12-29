@@ -98,6 +98,8 @@ pub enum FindingKind {
     NoLicense,
     /// `literal.no-language`.
     NoLanguage {
+        /// The annotation indices below the row, empty for the row itself.
+        path: Vec<u32>,
         /// The property.
         property: Iri,
         /// The text.

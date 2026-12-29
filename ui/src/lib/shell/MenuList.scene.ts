@@ -3,7 +3,7 @@
 import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import MenuList from "./MenuList.svelte";
-import type { MenuEntry } from "./menu";
+import { recentEntries, type MenuEntry } from "./menu";
 import { t } from "../i18n/i18n.svelte";
 import { LOOKS, made, mounted, setLook, settled, shoot } from "../scene";
 
@@ -46,5 +46,16 @@ test("a_submenu_at_the_window_edge_stays_inside_after_a_click", async () => {
     if (!sub) throw new Error("no submenu");
     expect(sub.right).toBeLessThanOrEqual(window.innerWidth);
     expect(sub.bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
+});
+
+test("paths_of_recent_projects_line_up_with_and_without_remove", async () => {
+  const projects = ["current", "other"].map((name) => ({ name, path: `/work/${name}`, folder: true, opened_ms: 0, missing: false }));
+  const entries = recentEntries(projects, projects[0].path, () => {}, () => {});
+  await mounted(MenuList, { entries, left: 16, top: 16, label: "Recent", onclose: () => {} }, async () => {
+    await settled();
+    const [current, other] = [...document.querySelectorAll(".mi .kbd")];
+    expect(current.getBoundingClientRect().right).toBe(other.getBoundingClientRect().right);
+    expect(document.querySelectorAll("button.mx")).toHaveLength(1);
   });
 });

@@ -420,6 +420,16 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
             assert!(diagnostic.fixes[0].title.english().contains("SubClassOf"));
         }
         let before = state(&core, &root);
+        let undeclared = || {
+            core.check()
+                .unwrap_or_else(|e| panic!("check: {e:?}"))
+                .diagnostics
+                .into_iter()
+                .filter(|problem| problem.rule == "owl.undeclared-entity")
+                .map(|problem| problem.message.english())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let known_warnings = undeclared();
         let mut count = 0;
         for (index, fix) in diagnostic.fixes.iter().enumerate() {
             let input = match &fix.kind {
@@ -454,6 +464,12 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
                 .unwrap_or_else(|e| panic!("{rule} fix {index} preview: {e}"));
             core.apply_quick_fix(&now.id, key, input, &preview.key)
                 .unwrap_or_else(|e| panic!("{rule} fix {index} apply: {e}"));
+            let after = undeclared();
+            assert!(
+                after.is_subset(&known_warnings),
+                "{rule} fix {index} introduced {:?}",
+                after.difference(&known_warnings)
+            );
             assert_ne!(
                 state(&core, &root),
                 before,

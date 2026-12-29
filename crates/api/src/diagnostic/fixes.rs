@@ -312,6 +312,49 @@ pub(super) fn replace(id: AxiomId, comp: Comp) -> Command {
     }
 }
 
+/// Declare only entities the change introduces. A rewrite keeps existing undeclared uses as they
+/// were, and an inverse can already include the declaration it needs. Keep the order stable across
+/// preview and apply, even if several new axioms use the same name.
+pub(crate) fn declare_new_uses(
+    snapshot: &Snapshot,
+    context: &analysis::Context,
+    commands: &mut Vec<Command>,
+) {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut existing = BTreeSet::new();
+    let mut needed = BTreeMap::new();
+    for command in commands.iter() {
+        let (doc, component) = match command {
+            Command::AddComponent { doc, component } => (*doc, component),
+            Command::ReplaceComponent { id, component } => {
+                if let Some(old) = snapshot.component(*id) {
+                    existing.extend(
+                        model::facts::facts(old)
+                            .uses
+                            .into_iter()
+                            .map(|(_, iri)| (id.doc, iri)),
+                    );
+                }
+                (id.doc, component)
+            }
+            _ => continue,
+        };
+        let facts = model::facts::facts(component);
+        if let Some((_, iri)) = facts.declares {
+            existing.insert((doc, iri));
+        }
+        for (kind, iri) in facts.uses {
+            needed.entry((doc, iri)).or_insert(kind);
+        }
+    }
+    for ((doc, iri), kind) in needed {
+        if !context.knows(snapshot, doc, &iri) && !existing.contains(&(doc, iri.clone())) {
+            commands.push(add(doc, model::hierarchy::declaration(kind, &iri)));
+        }
+    }
+}
+
 /// The axioms `from` of one finding, possibly of several documents, rewritten as `component`. Each document that holds
 /// some of them keeps its own: its first becomes `component` with the annotations of all of its axioms (equal ones
 /// once), the others go; nothing moves between documents. `None` if `component` names an entity that one of these
@@ -650,6 +693,38 @@ pub(crate) fn plan_inverse(
     Ok(made)
 }
 
+/// Row tokens omit annotations. Count each visible property/value pair separately
+/// so a change deep in a branch does not repeat all its unchanged ancestors.
+fn annotation_changes(
+    before: &model::Annotations,
+    after: &model::Annotations,
+    prefixes: &model::Prefixes,
+    removed: &mut Vec<Vec<TokenDto>>,
+    added: &mut Vec<Vec<TokenDto>>,
+) {
+    use std::collections::BTreeMap;
+    fn count(set: &model::Annotations, delta: i32, counts: &mut BTreeMap<model::Annotation, i32>) {
+        for item in set {
+            let flat = model::annotation::with_nested(item, Default::default());
+            *counts.entry(flat).or_default() += delta;
+            count(model::annotation::nested(item), delta, counts);
+        }
+    }
+    let mut counts = BTreeMap::new();
+    count(before, -1, &mut counts);
+    count(after, 1, &mut counts);
+    for (item, delta) in counts {
+        for _ in 0..delta.unsigned_abs() {
+            let row = crate::view::token_dtos(model::tokens::annotation(&item, prefixes));
+            if delta < 0 {
+                removed.push(row);
+            } else {
+                added.push(row);
+            }
+        }
+    }
+}
+
 /// What `commands` would change in `snapshot`.
 pub(crate) fn preview(
     snapshot: &Snapshot,
@@ -683,9 +758,38 @@ pub(crate) fn preview(
             Command::ReplaceComponent { id, component } => {
                 components += 1;
                 if let Some(comp) = snapshot.component(*id) {
+                    let before = model::annotation::row_annotations(comp);
+                    let after = model::annotation::row_annotations(component);
+                    if before != after
+                        && let Some(document) = snapshot.document(id.doc)
+                        && tokens(id.doc, comp) == tokens(id.doc, component)
+                    {
+                        annotation_changes(
+                            before,
+                            after,
+                            document.prefixes(),
+                            &mut removed,
+                            &mut added,
+                        );
+                        continue;
+                    }
                     removed.push(tokens(id.doc, comp));
                 }
                 added.push(tokens(id.doc, component));
+            }
+            Command::SetAxiomAnnotations { id, annotations } => {
+                components += 1;
+                if let (Some(comp), Some(document)) =
+                    (snapshot.component(*id), snapshot.document(id.doc))
+                {
+                    annotation_changes(
+                        model::annotation::row_annotations(comp),
+                        annotations,
+                        document.prefixes(),
+                        &mut removed,
+                        &mut added,
+                    );
+                }
             }
             Command::SetVersionIri { iri, .. } => other.push(match iri {
                 Some(iri) => msg!("change-version-iri", iri = entity(iri)),

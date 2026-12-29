@@ -64,6 +64,7 @@ const problem = (id: string, severity: ViewProblem["severity"] = "Warning"): Vie
   id,
   rule: "r",
   severity,
+  value_type_path: null,
   counted: true,
   anchor: { type: "Entity", iri: "http://e/A", doc: 1 },
 });

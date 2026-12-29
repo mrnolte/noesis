@@ -114,6 +114,7 @@ problem-no-local-copy = The import { $import } of { $importers } resolves only f
 problem-catalog-repeated = { $iri } is mapped again to the same file as in line { $line }
 problem-catalog-mapped-twice = { $iri } is mapped to different targets
 problem-catalog-iri-mismatch = The catalog maps { $iri } to { $file }, which declares { $declared }
+problem-catalog-iri-case = The catalog maps { $iri } to { $file }, which declares { $declared }. The IRIs differ only in case.
 problem-catalog-unreadable = The catalog is not a well-formed XML catalog: { $why }
 problem-catalog-target-missing = The catalog maps { $iri } to { $file }, which does not exist
 problem-next-catalog-missing = The next catalog { $file } does not exist

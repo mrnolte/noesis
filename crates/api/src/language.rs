@@ -106,6 +106,8 @@ pub struct LanguageFigures {
 /// The expressivity and profiles of an ontology and of its import closure.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct LanguageDto {
+    /// Why the project cannot store targets for this file, if it cannot.
+    pub target_unavailable: Option<crate::message::Message>,
     /// Of the ontology's own axioms (entities declared in its imports count as declared); `None` until computed.
     pub document: Option<LanguageFigures>,
     /// Of the import closure; `None` until computed.

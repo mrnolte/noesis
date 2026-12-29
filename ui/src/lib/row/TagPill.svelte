@@ -1,6 +1,9 @@
-<!-- Shared value-type and language-target popup button. None is dashed, overflow truncates, and warnings belong beside the value. -->
+<!-- Shared value-type and language-target popup button. None is dashed, overflow truncates, and a problem with the type is marked on the tag. -->
 <script lang="ts">
+  import { classes, ids, type Mark } from "../problems/anchors";
+
   let {
+    mark,
     text,
     none = false,
     open = false,
@@ -13,6 +16,7 @@
     /** What the pill shows; for `none` the word that says there is none. */
     text: string;
     none?: boolean;
+    mark?: Mark;
     /** Its popup is open. */
     open?: boolean;
     disabled?: boolean;
@@ -23,7 +27,7 @@
   } = $props();
 </script>
 
-<button bind:this={element} type="button" class="pill tag" class:none class:on={open} {disabled} {title} aria-label={label} aria-expanded={open} {onclick}
+<button bind:this={element} type="button" class="pill tag {classes(mark)}" data-problems={ids(mark)} class:none class:on={open} {disabled} {title} aria-label={label} aria-expanded={open} {onclick}
   >{text}</button
 >
 
@@ -48,6 +52,9 @@
   .tag:hover:not(:disabled) {
     border-color: var(--border-field-hover);
     color: var(--text);
+  }
+  .tag[data-problems] {
+    text-underline-offset: 2px;
   }
   .tag.none {
     background: transparent;

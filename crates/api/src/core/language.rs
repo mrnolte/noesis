@@ -63,6 +63,9 @@ impl Core {
         let (document_targets, closure_targets) =
             crate::diagnostic::language::Targets::read(&state, &snapshot).of(doc);
         Ok(LanguageDto {
+            target_unavailable: Self::target_file(&state, document)
+                .err()
+                .map(|e| e.message()),
             document_targets: crate::language::target_dtos(
                 &document_targets,
                 document_figures.as_ref(),
@@ -91,7 +94,7 @@ impl Core {
         use crate::language_details::LanguageDetails;
         let state = self.project()?;
         let snapshot = self.inner.snapshots.latest();
-        snapshot
+        let document = snapshot
             .document(doc)
             .ok_or(ApiError::UnknownDocument(doc))?;
         let scope = Self::scope_of(side);
@@ -116,6 +119,9 @@ impl Core {
                 .collect(),
         });
         Ok(LanguageDetails {
+            target_unavailable: Self::target_file(&state, document)
+                .err()
+                .map(|e| e.message()),
             revision: snapshot.revision().into(),
             pending,
             doc: doc.into(),

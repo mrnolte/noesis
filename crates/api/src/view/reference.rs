@@ -62,8 +62,7 @@ pub struct ReferenceView {
     /// The namespace of the IRI: the longest namespace of a prefix it lies in, else everything up to its last `#`
     /// or `/`.
     pub namespace: String,
-    /// Every import path (at most [`super::MAX_PATHS`]) from the document the popup is asked from to the declaring
-    /// document; empty if that one declares it itself, or if there is none to ask from.
+    /// Indirect import paths to the declaring document. A direct import is already visible in the header.
     pub paths: Vec<Vec<PathStep>>,
 }
 
@@ -295,7 +294,7 @@ pub(crate) fn view_reference(
     }
 }
 
-/// Every import path from `from` to `to` (at most [`super::MAX_PATHS`]), with the names of its steps.
+/// Indirect import paths from `from` to `to` (at most [`super::MAX_PATHS`]), with the names of its steps.
 fn path_steps(
     state: &ProjectState,
     snapshot: &Snapshot,
@@ -321,6 +320,7 @@ fn path_steps(
         .remove(&to)
         .unwrap_or_default()
         .iter()
+        .filter(|path| path.len() > 1)
         .map(|path| {
             path.iter()
                 .map(|iri| {

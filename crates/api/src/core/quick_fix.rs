@@ -107,11 +107,11 @@ impl Core {
             .plan(&diagnostic)
             .into_iter()
             .find(|p| p.fix.key == fix)
-            .map(|p| (p.fix.title, p.action)))
+            .map(|p| (p.fix.title, p.action, analysis.context().clone())))
         })??;
-        let (title, action) = planned.ok_or(ApiError::PreviewChanged)?;
+        let (title, action, context) = planned.ok_or(ApiError::PreviewChanged)?;
         let (mut made, mut warnings) = (None, Vec::new());
-        let commands = match action {
+        let mut commands = match action {
             crate::diagnostic::fixes::Action::External(operation) => {
                 let step =
                     crate::diagnostic::external::plan(&state, &operation, input, title.clone())?;
@@ -150,6 +150,7 @@ impl Core {
         if commands.is_empty() {
             return Err(ApiError::Invalid(msg!("error-fix-changes-nothing")));
         }
+        crate::diagnostic::fixes::declare_new_uses(&snapshot, &context, &mut commands);
         Ok(PlannedFix {
             title,
             snapshot,

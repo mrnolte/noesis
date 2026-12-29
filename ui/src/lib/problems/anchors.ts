@@ -19,6 +19,11 @@ export interface Mark {
   deprecated: boolean;
 }
 
+/** An empty path denotes the axiom itself. */
+export function typeKey(path: number[] = []): string {
+  return path.join(".");
+}
+
 /** The marks of one row. */
 interface RowMarks {
   /** By index into `row.tokens`. */
@@ -29,6 +34,8 @@ interface RowMarks {
   iris: Map<string, Mark>;
   /** By lexical form: the annotation values of the row and its nested annotations. */
   literals: Map<string, Mark>;
+  /** By annotation path, since two annotations can have the same words. */
+  types: Map<string, Mark>;
 }
 
 const RANK: Record<Severity, number> = { Error: 0, Warning: 1, WeakWarning: 2, Info: 3 };
@@ -93,12 +100,17 @@ function shown(row: Row) {
  * lexical form (also in nested annotations), else the whole row.
  */
 export function marksForRow(row: Row, problems: ViewProblem[]): RowMarks {
-  const out: RowMarks = { tokens: new Map(), whole: null, iris: new Map(), literals: new Map() };
+  const out: RowMarks = { tokens: new Map(), whole: null, iris: new Map(), literals: new Map(), types: new Map() };
   const own = shown(row);
   for (const problem of problems) {
     const anchor = problem.anchor;
     if (anchor.type !== "Row") continue;
     if (anchor.axiom.doc !== row.id.doc || anchor.axiom.key !== row.id.key) continue;
+    if (problem.value_type_path) {
+      const key = typeKey(problem.value_type_path);
+      out.types.set(key, join(out.types.get(key), problem));
+      continue;
+    }
     let placed = false;
     if (anchor.iri !== null) {
       row.tokens.forEach((token: TokenDto, i) => {
@@ -137,5 +149,6 @@ export function allIds(marks: RowMarks): string[] {
   marks.tokens.forEach(add);
   marks.iris.forEach(add);
   marks.literals.forEach(add);
+  marks.types.forEach(add);
   return [...found];
 }

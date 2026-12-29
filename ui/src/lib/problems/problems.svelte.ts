@@ -28,6 +28,7 @@ export class TabProblems {
   readonly counted = $derived(this.all.filter((p) => p.counted));
   /** Whether the first answer is not there yet. */
   readonly pending = $derived(this.data === null);
+  loading = $state(false);
   /** The check is not finished: what shows is what it found so far, the open tabs first. */
   readonly checking = $derived(this.data?.partial === true);
   readonly revision = $derived(this.data?.revision ?? 0);
@@ -91,12 +92,15 @@ export class TabProblems {
     const target = ref();
     if (target === null) return;
     const ticket = this.loads.next();
+    this.loading = true;
     try {
       const answer = await call(commands.viewProblems(target));
       if (!ticket.current) return;
       if (this.data === null || newer(this.data, answer)) this.data = answer;
     } catch {
       // The view is gone or the project closed: the marks stay as they are.
+    } finally {
+      if (ticket.current) this.loading = false;
     }
   }
 
@@ -111,6 +115,7 @@ export class TabProblems {
 
   /** Forgets the problems: another target (the preview tab) shows. */
   reset() {
+    this.loading = false;
     this.data = null;
     this.transient = [];
     this.loads.drop();

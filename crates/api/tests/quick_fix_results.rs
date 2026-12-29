@@ -93,6 +93,50 @@ fn has_rule(core: &Core, rule: &str) -> bool {
 }
 
 #[test]
+fn adding_a_license_declares_its_property() {
+    let property = "Declaration(AnnotationProperty(<http://purl.org/dc/terms/license>))";
+    for (imports, expected) in [("", 1), ("Import(<http://lib/o>)", 0)] {
+        let (_folder, core) = project(&[
+            ("main.ofn", &format!("Ontology(<http://e/o> {imports})")),
+            ("lib.ofn", &format!("Ontology(<http://lib/o> {property})")),
+        ]);
+        let declarations = || {
+            axioms(
+                &core.snapshots().latest(),
+                "main.ofn",
+                ComponentKind::DeclareAnnotationProperty,
+            )
+        };
+        let found = core.check().expect("check");
+        let issue = found
+            .diagnostics
+            .iter()
+            .find(|d| d.rule == "meta.no-license" && d.locations[0].file.ends_with("main.ofn"))
+            .expect("missing license");
+        let key = &issue.fixes[0].key;
+        let input = Some("https://creativecommons.org/licenses/by/4.0/");
+        let preview = core
+            .preview_quick_fix(&issue.id, key, input)
+            .expect("preview");
+        assert_eq!(preview.added.len(), 1 + expected);
+        core.apply_quick_fix(&issue.id, key, input, &preview.key)
+            .expect("add license");
+        assert_eq!(declarations().len(), expected);
+        assert!(!has_rule(&core, "owl.undeclared-entity"));
+        core.undo().expect("undo");
+        assert!(declarations().is_empty());
+        assert!(
+            axioms(
+                &core.snapshots().latest(),
+                "main.ofn",
+                ComponentKind::OntologyAnnotation
+            )
+            .is_empty()
+        );
+    }
+}
+
+#[test]
 fn version_fix_replaces_the_detected_segment() {
     for (version_iri, info, expected) in [
         ("http://e/o/2.0", "1.0", "http://e/o/1.0"),

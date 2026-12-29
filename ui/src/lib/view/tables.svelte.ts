@@ -28,15 +28,16 @@ export interface Column {
 /** The status column at the left (Loaded, Not Loaded, a stale row): inside the indent of the rows. */
 const STATUS: Column = { title: null, min: 16, share: 0 };
 /** Actions or the lock at the right. */
-const ACTIONS: Column = { title: null, min: 70, share: 0 };
+const ACTIONS: Column = { title: null, min: 92, share: 0 };
 /** The ontology tag. */
 const ONTOLOGY: Column = { title: msg("kind-ontology"), min: 96, share: 0 };
 
 /** The columns of each table, by the id of its group. */
 export const TABLES: Record<string, Column[]> = {
-  usages: [STATUS, { title: msg("column-edit-in"), min: 150, share: 1 }, { title: msg("column-axiom"), min: 320, share: 2.4 }, ONTOLOGY, ACTIONS],
+  usages: [STATUS, { title: msg("column-axiom"), min: 320, share: 1 }, ONTOLOGY, ACTIONS],
   "imports.direct": [
-    STATUS,
+    // The grip scrolls with the status. Both need their own space.
+    { ...STATUS, min: 34 },
     { title: msg("kind-ontology"), min: 260, share: 1.5 },
     { title: msg("column-source"), min: 96, share: 0 },
     { title: msg("column-resolved"), min: 160, share: 1 },
@@ -65,7 +66,8 @@ type Widths = Record<string, number>;
 
 /** The key of column `index` of table `id` in `Widths`. */
 export function columnKey(id: string, index: number): string {
-  return `${id}:${index}`;
+  // Stored widths of the usages table start at 2 for the axiom column.
+  return `${id}:${id === "usages" && index > 0 ? index + 1 : index}`;
 }
 
 /** The narrowest a dragged column gets, in px. */

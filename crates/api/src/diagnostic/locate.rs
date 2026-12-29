@@ -146,7 +146,7 @@ impl Locator<'_> {
         }
     }
 
-    /// The view in which the component `id` is edited: that of its first owner (column „Edit in“).
+    /// The view in which the component `id` is edited: that of its first owner.
     fn view_of(&self, id: AxiomId) -> Option<ViewRef> {
         let comp = self.snapshot.component(id)?;
         model::frame::owners(comp)

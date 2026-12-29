@@ -1,7 +1,7 @@
 // The problems of a view tab: marks along the scroll bar, F2 from one to the next, a place shown with its popup.
 
 import { tick } from "svelte";
-import type { Anchor, Message, ViewProblem } from "../api/bindings";
+import type { Message, ViewProblem } from "../api/bindings";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
@@ -30,13 +30,17 @@ export class ProblemNav {
       if (place === null) return null;
       const own = at(place.key);
       if (own !== undefined) return own;
+      for (const parent of place.parents?.toReversed() ?? []) {
+        const index = at(parent);
+        if (index !== undefined) return index;
+      }
       const folded = [place.group, place.section].find((id) => id !== null && (at(`g:${id}`) ?? at(`s:${id}`)) !== undefined);
       if (folded === undefined || folded === null) return null;
       return at(`g:${folded}`) ?? at(`s:${folded}`) ?? null;
     };
     this.stripe = stripeMarks(
       this.s.problems.counted,
-      (p) => header(locateInView(view, p.anchor)),
+      (p) => header(locateInView(view, p.anchor, p.value_type_path)),
       (i) => list.offset(i),
       list.totalHeight(),
       Math.max(1, this.s.listHeight),
@@ -50,20 +54,27 @@ export class ProblemNav {
   }
 
   /** The item of the problem, if it is in the list. */
-  private itemOf(problem: { anchor: Anchor }): number | null {
+  private itemOf(problem: ViewProblem): number | null {
     if (!this.s.view) return null;
-    const place = locateInView(this.s.view, problem.anchor);
+    const place = locateInView(this.s.view, problem.anchor, problem.value_type_path);
     return place === null ? null : this.at(place.key);
   }
 
-  /** The item index of the place of `anchor`, with the folds that hide it opened; -1 if it is not in the view. */
-  private async reveal(anchor: Anchor): Promise<number> {
+  /** The item index of the place of `problem`, with the folds that hide it opened; -1 if it is not in the view. */
+  private async reveal(problem: ViewProblem): Promise<number> {
     const s = this.s;
+    if (problem.anchor.type === "Row" && problem.value_type_path?.length && !(await s.loadForJump(problem.anchor.axiom))) return -1;
     if (!s.view) return -1;
-    const place = locateInView(s.view, anchor);
+    const place = locateInView(s.view, problem.anchor, problem.value_type_path);
     if (place === null) return -1;
     let opened = false;
     for (const id of [place.section, place.group]) if (id !== null && s.current.folding.collapsed.delete(id)) opened = true;
+    for (const parent of place.parents ?? []) {
+      if (!s.current.folding.expanded.has(parent)) {
+        s.current.folding.expanded.add(parent);
+        opened = true;
+      }
+    }
     if (opened) {
       touch(s.current.folding);
       s.foldVersion++;
@@ -82,7 +93,7 @@ export class ProblemNav {
   /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. */
   readonly show = async (problem: ViewProblem, position: { n: number; of: number } | null) => {
     const s = this.s;
-    if ((await this.reveal(problem.anchor)) < 0) return;
+    if ((await this.reveal(problem)) < 0) return;
     // The view can change at each step: the row is where its place is then.
     let index = this.itemOf(problem);
     if (index === null || !s.list) return;
@@ -111,14 +122,19 @@ export class ProblemNav {
       wanted.view.type === "Entity" ? target.type === "entity" && target.iri === wanted.view.iri : target.type === "ontology" && target.doc === wanted.view.doc;
     if (!mine) return;
     s.ws.pendingReveal = null;
-    if (wanted.anchor) void this.show({ id: wanted.ids[0] ?? "", rule: "", severity: "Error", anchor: wanted.anchor, counted: true }, null);
+    const { anchor } = wanted;
+    if (anchor) {
+      const id = wanted.ids[0] ?? "";
+      const problem = s.problems.all.find((p) => p.id === id && problemKey(p.anchor) === problemKey(anchor));
+      void this.show(problem ?? { id, rule: "", severity: "Error", anchor, value_type_path: null, counted: true }, null);
+    }
   };
 
   /** The places of a rejected command are marked until the model changes or Esc. */
   readonly markRejected = () => {
     this.s.problems.setTransient(
       this.s.ws.rejected.flatMap((d) =>
-        d.locations.flatMap((l) => (l.anchor ? [{ id: d.id, rule: d.rule, severity: "Error" as const, anchor: l.anchor, counted: false }] : [])),
+        d.locations.flatMap((l) => (l.anchor ? [{ id: d.id, rule: d.rule, severity: "Error" as const, anchor: l.anchor, value_type_path: null, counted: false }] : [])),
       ),
     );
   };

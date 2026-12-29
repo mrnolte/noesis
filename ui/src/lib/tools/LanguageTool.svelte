@@ -105,7 +105,8 @@
 
   /** What the window is asked now. While the details answer another question, the rows stay but lead nowhere. */
   const question = $derived(JSON.stringify([doc, side, filter]));
-  const edited = $derived(editing !== null && editing.doc === doc && editing.side === side ? editing : null);
+  const canEdit = $derived(doc !== null && details?.doc === doc && details.side === side && details.target_unavailable === null);
+  const edited = $derived(canEdit && editing !== null && editing.doc === doc && editing.side === side ? editing : null);
 
   /** Who waits for the next answer of the core. */
   let waiting: (() => void)[] = [];
@@ -496,10 +497,11 @@
           text={targetText ?? t("language-targets-none")}
           none={targetText === null}
           open={edited !== null}
-          title={t("language-targets-tip", { side: oneOf(side) })}
+          disabled={!canEdit}
+          title={details?.doc === doc && details?.target_unavailable ? worded(details.target_unavailable) : t("language-targets-tip", { side: oneOf(side) })}
           label={t("language-targets-are", { side: oneOf(side), targets: targetText ?? msg("none") })}
           onclick={(e) => {
-            if (doc !== null && details?.doc === doc && details.side === side) editing = { doc, side, anchor: e.currentTarget as HTMLElement };
+            if (doc !== null && canEdit) editing = { doc, side, anchor: e.currentTarget as HTMLElement };
           }}
         />
       </span>

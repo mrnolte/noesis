@@ -103,11 +103,19 @@ pub(super) const TELLINGS: &[Telling] = &[
             let Some(comp) = cx.comp(id) else {
                 return;
             };
+            let FindingKind::NoLanguage { path, .. } = &finding.kind else {
+                return;
+            };
             for lang in cx.languages() {
-                if let Some(new) = build::with_language(comp, &lang) {
+                let command = if path.is_empty() {
+                    build::with_language(comp, &lang).map(|new| replace(id, new))
+                } else {
+                    crate::edit::tag_nested(cx.snapshot, id, path, lang.clone())
+                };
+                if let Some(command) = command {
                     out.push((
                         msg!("fix-tag-as", language = text(lang)),
-                        Action::Commands(vec![replace(id, new)]),
+                        Action::Commands(vec![command]),
                     ));
                 }
             }

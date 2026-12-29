@@ -28,7 +28,7 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
       "lib/actions/keymap.ts": ["End", "Enter", "Escape", "Home"],
       "lib/actions/row.ts": ["Enter"],
       "lib/shell/screenshot.ts": ["Escape"],
-      "lib/source/SourceEditor.svelte": ["Alt-Enter", "Alt-Shift-Enter"],
+      "lib/source/editorFixes.ts": ["Alt-Enter", "Alt-Shift-Enter"],
     },
   },
   {

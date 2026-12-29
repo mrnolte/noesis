@@ -762,7 +762,40 @@ fn set_annotations(
     if matches!(op, NestedOp::Add(_)) && path.len() >= crate::view::MAX_ANNOTATION_DEPTH {
         return Err(FieldError::new(FieldPart::Field, msg!("field-nesting")).into());
     }
-    let annotations = apply_nested(document, own, &path, &op)?;
+    Ok(annotation_command(document, id, comp, &path, &op)?.map(|command| (label, vec![command])))
+}
+
+/// Apply a language quick fix to the same nested annotation as editing its type tag.
+pub(crate) fn tag_nested(
+    snapshot: &Snapshot,
+    id: AxiomId,
+    path: &[u32],
+    tag: String,
+) -> Option<Command> {
+    let op = NestedOp::Replace(FieldValueDto::Annotation {
+        property: None,
+        value: None,
+        value_type: Some(ValueTypeDto::Language { tag }),
+    });
+    annotation_command(
+        snapshot.document(id.doc)?,
+        id,
+        snapshot.component(id)?,
+        path,
+        &op,
+    )
+    .ok()?
+}
+
+fn annotation_command(
+    document: &Document,
+    id: AxiomId,
+    comp: &Comp,
+    path: &[u32],
+    op: &NestedOp,
+) -> Result<Option<Command>, FieldError> {
+    let own = ann::row_annotations(comp);
+    let annotations = apply_nested(document, own, path, op)?;
     if annotations == *own {
         return Ok(None);
     }
@@ -774,7 +807,7 @@ fn set_annotations(
         },
         None => Command::SetAxiomAnnotations { id, annotations },
     };
-    Ok(Some((label, vec![command])))
+    Ok(Some(command))
 }
 
 fn edit_nested(

@@ -518,6 +518,22 @@ describe("reordering in the text", () => {
     }
   });
 
+  it("an_import_that_cannot_move_has_no_grip", async () => {
+    await mountMfg({ ...mfgView(), reorder: { type: "Canonical", format: "OWL/XML" } });
+    const direct = document.querySelector('.tr[data-table="imports.direct"]:not(.th)')!;
+    expect(direct.closest(".cell")?.querySelector(".rgrip")).toBeNull();
+  });
+
+  it("the_import_grip_has_its_own_space_beside_the_status", async () => {
+    const view = mfgView();
+    const imp = view.imports[0];
+    view.imports.push({ ...imp, iri: "http://example.org/other", row: { ...imp.row, id: { doc: 3, key: 709 } } });
+    await mountMfg(view);
+    const direct = document.querySelector<HTMLElement>('.tr[data-table="imports.direct"]:not(.th)')!;
+    expect(direct.querySelector(".mk .rgrip + .ok")).not.toBeNull();
+    expect(direct.style.gridTemplateColumns).toMatch(/^34px /);
+  });
+
   it("move_keyboard_sends_move", async () => {
     const view = mfgView();
     const moved: unknown[] = [];
