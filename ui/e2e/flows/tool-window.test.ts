@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { openFromProject, showTool, toolButton, treeRow } from "../support/project";
-import { byText, choose, chooseIn, contextMenu, dialogClosed, dismiss, switchTo, textOf, until, windowsOf } from "../support/ui";
+import { byText, choose, chooseBelow, contextMenu, dialogClosed, dismiss, switchTo, textOf, until, windowsOf } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -29,7 +29,7 @@ async function inOwnWindow(b: WebdriverIO.Browser, title: string) {
   await switchTo(b, "main");
   const before = new Set(await windowsOf(b, "tool"));
   await (await toolButton(b, title, `${title} Options`)).click();
-  await chooseIn(b, "tool.viewMode", "Window");
+  await chooseBelow(b, "tool.viewMode", "Window");
   let added: string | undefined;
   await b.waitUntil(async () => (added = (await windowsOf(b, "tool")).find((handle) => !before.has(handle))) !== undefined, {
     timeout: 15_000,
@@ -67,7 +67,7 @@ test("a_tool_window_that_does_not_start_docks_again_and_can_open_later", async (
     };
   });
   await (await toolButton(b, "Classes", "Classes Options")).click();
-  await chooseIn(b, "tool.viewMode", "Window");
+  await chooseBelow(b, "tool.viewMode", "Window");
   await byText(b, ".balloon", "Classes Stays in the Project Window", 20_000);
   await b.$('section[aria-label="Classes"]').waitForDisplayed({ timeout: 5_000 });
   expect(await windowsOf(b, "tool")).toEqual([]);

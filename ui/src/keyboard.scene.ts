@@ -9,6 +9,8 @@ import EditorPage from "./editor/EditorPage.svelte";
 import { uiSettings } from "./lib/settings.svelte";
 import { msg, t } from "./lib/i18n/i18n.svelte";
 import ProblemArea from "./lib/problems/ProblemArea.svelte";
+import { ToolLayout } from "./lib/tools/layout.svelte";
+import ProblemsTool from "./lib/tools/ProblemsTool.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
 import { Workspace } from "./lib/shell/workspace.svelte";
 import SourceEditor from "./lib/source/SourceEditor.svelte";
@@ -372,6 +374,8 @@ test("an_unpinned_tool_window_stays_while_the_focus_is_on_its_divider", async ()
   await inProjectWindow(async () => {
     labelled("Entities Options").click();
     await settled();
+    document.querySelector<HTMLElement>('.menu-pop [data-action="tool.viewMode"]')!.click();
+    await settled();
     [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].find((entry) => entry.textContent?.includes("Dock Unpinned"))!.click();
     await settled();
     const tool = () => document.querySelector('[data-tool="entities"]');
@@ -508,6 +512,29 @@ test("the_rows_of_a_view_say_how_deep_they_stand", async () => {
     expect(level(".grp-h")).toBe("2");
     expect([...document.querySelectorAll('.editor [role="treeitem"]')].filter((row) => !row.hasAttribute("aria-level"))).toEqual([]);
   });
+});
+
+test("switches_in_the_menu_of_the_eye_keep_the_focus_and_escape_goes_back_to_it", async () => {
+  mockApp(LOOKS[0], coreMock);
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  await mounted(ProblemsTool, { ws, layout: new ToolLayout() }, async () => {
+    const eye = () => labelled(t("problems-view"));
+    await until(() => eye() !== null, "the eye");
+    eye().focus();
+    await press("{Enter}");
+    const first = focused();
+    expect(first.getAttribute("role")).toBe("menuitemcheckbox");
+    await press("{Enter}");
+    expect(focused()).toBe(first);
+    expect(first.getAttribute("aria-checked")).toBe("false");
+    await press("{ArrowDown}");
+    expect(focused().textContent).toContain(t("problems-warnings"));
+    await press("{Escape}");
+    expect(menu()).toBeNull();
+    expect(focused()).toBe(eye());
+  });
+  ws.stop();
 });
 
 test("a_button_that_opens_a_menu_says_so", async () => {

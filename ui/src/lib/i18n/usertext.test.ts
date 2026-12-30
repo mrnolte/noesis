@@ -55,6 +55,7 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
         '<g fill="#fff" stroke="#fff" stroke-width="28" stroke-linejoin="round">{}</g><g fill="#1e1f22">{}</g></svg>',
         '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="-16 -16 288 288">',
         'url("data:image/svg+xml,{}") 17 3, pointer',
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><rect x="32" y="40" width="192" height="176" rx="12" fill="none" stroke="currentColor" stroke-width="16"/><rect x="{}" y="{}" width="{}" height="{}"/></svg>',
       ],
       "lib/row/OntologyEntry.svelte": ["ro cycle"],
       "lib/scroll/overlay.ts": ["ovs-mark ovs-mark-{}", "ovs-rail ovs-{}{}{}"],

@@ -110,7 +110,8 @@ describe("tool windows", () => {
     const options = document.querySelector<HTMLButtonElement>('[aria-label="Entities Options"]');
     options?.click();
     flushSync();
-    const items = [...document.querySelectorAll(".menu-pop .mi, .menu-pop .mlab")].map((e) => e.textContent?.trim());
+    const all = () => [...document.querySelectorAll<HTMLElement>(".menu-pop .mi, .menu-pop .mlab")];
+    const items = all().map((e) => e.textContent?.trim());
     expect(items).toEqual([
       "Filter Entities by Ontology",
       "●Show Everything",
@@ -118,20 +119,20 @@ describe("tool windows", () => {
       "Working Ontology Only",
       "Choose Ontologies…",
       "View Mode",
-      "●Dock Pinned",
-      "Dock Unpinned",
-      "Undock",
-      "Float",
-      "Window",
       "Move To",
-      "●Left Top",
-      "Left Bottom",
-      "Right Top",
-      "Right Bottom",
-      "Bottom Left",
-      "Bottom Right",
       "HideShift+Esc",
     ]);
+    const below = (name: string) => {
+      const had = items.length;
+      all().find((e) => e.textContent?.trim() === name)?.click();
+      flushSync();
+      return all().slice(had);
+    };
+    expect(below("View Mode").map((e) => e.textContent?.trim())).toEqual(["●Dock Pinned", "Dock Unpinned", "Undock", "Float", "Window"]);
+    // Each place has a sign that shows where it is, and the check mark after its name.
+    const places = below("Move To");
+    expect(places.map((e) => e.textContent?.trim())).toEqual(["Left Top●", "Left Bottom", "Right Top", "Right Bottom", "Bottom Left", "Bottom Right"]);
+    expect(new Set(places.map((e) => e.querySelector("svg")?.innerHTML)).size).toBe(6);
     [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.includes("Right Bottom"))?.click();
     expect(layout.tools.entities).toEqual({ slot: "rb", mode: "pinned", visible: true });
   });

@@ -1212,7 +1212,6 @@ export interface Messages {
   "problems-foreground-tip": never;
   "problems-gone": never;
   "problems-hidden-by": "parts";
-  "problems-hide": "name";
   "problems-information": never;
   "problems-keys": "fixes" | "next";
   "problems-no-fixes": never;
@@ -1230,13 +1229,14 @@ export interface Messages {
   "problems-part-severities": never;
   "problems-part-tabs": never;
   "problems-problem": never;
+  "problems-rule-names": never;
   "problems-rule-off": "rule";
   "problems-severities": never;
   "problems-severity": "severity";
-  "problems-show": "name";
   "problems-still-checking": never;
   "problems-still-checking-project": never;
   "problems-suppress": never;
+  "problems-view": never;
   "problems-waiting": "task";
   "problems-warnings": never;
   "problems-weak-warnings": never;

@@ -414,7 +414,9 @@ problems-check-rules = Regeln werden geprüft …
 problems-check-stopped = Die Prüfung ist abgebrochen: { $why }
 problems-waiting = Warten auf das Projekt: { $task }
 problems-checking-dots = Wird geprüft …
+problems-view = In „Probleme“ anzeigen
 problems-severities = Schweregrade
+problems-rule-names = Regelnamen anzeigen
 problems-errors = Fehler
 problems-warnings = Warnungen
 problems-weak-warnings = Schwache Warnungen
@@ -932,7 +934,6 @@ problems-severity = { $severity ->
     }
 problems-at = Problem { $at } von { $count } · { $key } Nächstes
 problems-keys = { $fixes } · { $next } Nächstes Problem
-problems-show = { $name } anzeigen
 language-targets-none = keine
 language-targets-tip = { $side ->
     [Ontology] Profile und Beschreibungslogik, in denen die Ontologie bleiben soll — Klicken zum Ändern
@@ -1067,7 +1068,6 @@ save-input-discard = { $action ->
 drop-unreadable = Nicht lesbar
 drop-unreadable-why = nicht lesbar: { $why }
 drop-file-why = { $file } ({ $why })
-problems-hide = { $name } ausblenden
 problems-count = { $severity ->
     [Error] { $count } Fehler
     [Warning] { $count ->

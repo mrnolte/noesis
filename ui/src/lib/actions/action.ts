@@ -41,6 +41,8 @@ export interface Action<C> {
   readonly enabled?: (ctx: C) => Enabled;
   /** „✓“ for a switch that is on, „●“ for the choice made, else nothing. */
   readonly checked?: (ctx: C) => "✓" | "●" | "";
+  /** A sign before its title in a menu. */
+  readonly icon?: string;
   /** Whether it is offered at all at a place with `ctx` (Add Annotation only for a row that takes one); else it is
    *  offered, greyed out while `enabled` says why not. */
   readonly shown?: (ctx: C) => boolean;

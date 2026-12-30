@@ -2,6 +2,7 @@
 // focus mode.
 
 import type { Message } from "../api/bindings";
+import { placeIcons } from "../icons";
 import { isAbsolute } from "../paths";
 import { changeUiSetting } from "../settings.svelte";
 import { wideTablesMenu } from "../shell/menu";
@@ -260,6 +261,7 @@ export const pinTab = defineAction<TabMenuContext>({
 export const splitRight = defineAction<TabMenuContext>({
   id: "tab.splitRight",
   name: msg("action-split-right"),
+  icon: placeIcons.right,
   group: msg("menu-tabs"),
   scope: "app",
   run: (c) => {
@@ -270,6 +272,7 @@ export const splitRight = defineAction<TabMenuContext>({
 export const splitDown = defineAction<TabMenuContext>({
   id: "tab.splitDown",
   name: msg("action-split-down"),
+  icon: placeIcons.below,
   group: msg("menu-tabs"),
   scope: "app",
   run: (c) => {

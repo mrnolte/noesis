@@ -3103,6 +3103,8 @@ export type ProblemsPart = {
 	severities?: string[],
 	/**  Only the problems of the tabs in the foreground. */
 	foreground?: boolean,
+	/**  Whether each problem names its rule. */
+	rules?: boolean,
 };
 
 /**  An OWL 2 profile. */

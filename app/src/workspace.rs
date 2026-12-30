@@ -295,6 +295,8 @@ pub struct ProblemsPart {
     pub severities: Vec<String>,
     /// Only the problems of the tabs in the foreground.
     pub foreground: bool,
+    /// Whether each problem names its rule.
+    pub rules: bool,
 }
 
 /// What a window sends of its state. The project window sends all of it, an editor window its groups

@@ -20,6 +20,8 @@ import plus from "@phosphor-icons/core/assets/regular/plus.svg?raw";
 import restore from "@phosphor-icons/core/assets/regular/copy-simple.svg?raw";
 import rows from "@phosphor-icons/core/assets/regular/rows.svg?raw";
 import funnel from "@phosphor-icons/core/assets/regular/funnel.svg?raw";
+import eye from "@phosphor-icons/core/assets/regular/eye.svg?raw";
+import tag from "@phosphor-icons/core/assets/regular/tag.svg?raw";
 import browsers from "@phosphor-icons/core/assets/regular/browsers.svg?raw";
 import square from "@phosphor-icons/core/assets/regular/square.svg?raw";
 import textBold from "@phosphor-icons/core/assets/regular/text-b.svg?raw";
@@ -89,6 +91,8 @@ export const icons = {
   x,
   brackets,
   browsers,
+  eye,
+  tag,
   collapseAll,
   expandAll,
   locate,
@@ -113,6 +117,22 @@ export const icons = {
   arrowSquareIn,
   cube,
   stack,
+} as const;
+
+/** A window with the part at `x`, `y` filled: where something goes. */
+const part = (x: number, y: number, width: number, height: number) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><rect x="32" y="40" width="192" height="176" rx="12" fill="none" stroke="currentColor" stroke-width="16"/><rect x="${x}" y="${y}" width="${width}" height="${height}"/></svg>`;
+
+/** The places of tool windows (left, right and bottom, two each) and of a split. */
+export const placeIcons = {
+  lt: part(32, 40, 72, 88),
+  lb: part(32, 128, 72, 88),
+  rt: part(152, 40, 72, 88),
+  rb: part(152, 128, 72, 88),
+  bl: part(32, 144, 96, 72),
+  br: part(128, 144, 96, 72),
+  right: part(128, 40, 96, 176),
+  below: part(32, 128, 192, 88),
 } as const;
 
 /** The pointer over links that leave the view: „arrow square out“, dark with a light rim so it

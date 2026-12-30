@@ -17,6 +17,7 @@ let ws: Workspace | null = null;
 afterEach(() => cleanUp({ afterUnmount: () => {
   ws?.stop();
   ws = null;
+  noRules = false;
 } }));
 
 const place = (file: string, line: number) => ({ file, line, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null });
@@ -24,7 +25,7 @@ const place = (file: string, line: number) => ({ file, line, column: 1, range: n
 function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
   // Problem 1 has a quick fix, the others none.
   const fixes = n === 1 ? [{ title: foreign("Fix It"), kind: { type: "Change" as const, components: 1 }, key: "k" }] : [];
-  return { id: `d${n}`, rule: "r", severity, locations: [place("/p/a.ttl", n)], message: foreign(`Problem ${n}`), detail: null, related: [], fixes, suppressible: true };
+  return { id: `d${n}`, rule: n === 2 ? "unlisted.rule" : "r", severity, locations: [place("/p/a.ttl", n)], message: foreign(`Problem ${n}`), detail: null, related: [], fixes, suppressible: true };
 }
 
 /** Groups beyond the one of a.ttl: file, document, warnings. */
@@ -33,6 +34,9 @@ let extraGroups: [string, number | null, number][] = [];
 /** Where the core says a problem is, and how often it was asked. */
 let spot: unknown = { type: "Gone" };
 let spots = 0;
+
+/** Whether the core fails to name the rules. */
+let noRules = false;
 
 /** The filters the window asked the core with. */
 const asked: { text?: string | null }[] = [];
@@ -72,6 +76,8 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         });
         return { revision: 4, stand: 1, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
+      if (cmd === "rule_catalog" && noRules) return Promise.reject({ code: "Internal", message: foreign("no rules") });
+      if (cmd === "rule_catalog") return [{ id: "g", title: foreign("Group"), switchable: true, rules: [{ id: "r", title: foreign("Rule of the Test") }] }];
       if (cmd === "problem_spot") {
         spots++;
         return Promise.resolve(spot).then((at) => ({ revision: 4, stand: 1, spot: at }));
@@ -149,14 +155,79 @@ describe("problems tool", () => {
     expect(document.querySelector(".grp")).toBe(first);
   });
 
-  it("severity_buttons_toggle_the_filter", async () => {
+  it("the_eye_shows_and_hides_the_severities", async () => {
     await mountTool(false);
-    const warning = document.querySelector<HTMLButtonElement>('button[aria-label="Hide Warnings"]');
-    expect(warning?.getAttribute("aria-pressed")).toBe("true");
-    warning?.click();
+    const eye = document.querySelector<HTMLButtonElement>('button[aria-label="Show in Problems"]')!;
+    expect(eye.classList.contains("on")).toBe(false);
+    eye.click();
     await tick();
-    // One severity off: the filter names the others.
+    const entry = (label: string) => [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].find((e) => e.querySelector(".t")?.textContent === label)!;
+    const names = ["Errors", "Warnings", "Weak Warnings", "Information"];
+    expect(names.map((name) => entry(name).getAttribute("aria-checked"))).toEqual(["true", "true", "true", "true"]);
+    expect(entry("Errors").getAttribute("role")).toBe("menuitemcheckbox");
+    expect(new Set(names.map((name) => entry(name).querySelector("svg")?.innerHTML)).size).toBe(4);
+    entry("Warnings").click();
+    await tick();
+    // One severity off: the filter names the others. The menu stays for the next one, and the eye says that not all show.
     expect(ws?.problemsUi.severities).toEqual(["Error", "WeakWarning", "Info"]);
+    expect(entry("Warnings").getAttribute("aria-checked")).toBe("false");
+    for (const name of ["Errors", "Weak Warnings"]) entry(name).click();
+    await tick();
+    expect(ws?.problemsUi.severities).toEqual(["Info"]);
+    // The last one stays: a list of nothing helps no one, and all of them at once would come as a surprise.
+    entry("Information").click();
+    await tick();
+    expect(ws?.problemsUi.severities).toEqual(["Info"]);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await tick();
+    expect(document.querySelector(".menu-pop")).toBeNull();
+    expect(document.querySelector('button[aria-label="Show in Problems"]')?.classList.contains("on")).toBe(true);
+    // A chip says so also where the eye does not show, and brings them back.
+    const chip = [...document.querySelectorAll(".fchip")].find((c) => c.textContent?.includes("Severities"))!;
+    expect(chip.querySelector(".fmain")?.getAttribute("title")).toBe("Information");
+    chip.querySelector<HTMLButtonElement>('[aria-label="Show Everything"]')!.click();
+    await tick();
+    expect(ws?.problemsUi.severities).toEqual([]);
+    expect(document.querySelector(".fchip")).toBeNull();
+    expect(document.querySelector('button[aria-label="Show in Problems"]')?.classList.contains("on")).toBe(false);
+  });
+
+  it("rules_show_their_ids_when_their_names_cannot_be_had", async () => {
+    noRules = true;
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length >= 3);
+    ws!.problemsUi.rules = true;
+    await until(() => document.querySelector(".pr .rule")?.textContent === "r");
+    // Switched on again, the names are asked for again.
+    noRules = false;
+    ws!.problemsUi.rules = false;
+    await until(() => document.querySelector(".pr .rule") === null);
+    ws!.problemsUi.rules = true;
+    await until(() => document.querySelector(".pr .rule")?.textContent === "Rule of the Test");
+  });
+
+  it("the_names_of_rules_show_when_asked_for_as_the_settings_name_them", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length >= 3);
+    expect(document.querySelector(".pr .rule")).toBeNull();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Show in Problems"]')!.click();
+    await tick();
+    const names = [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].find((e) => e.textContent?.includes("Show Rule Names"))!;
+    expect(names.getAttribute("aria-checked")).toBe("false");
+    names.click();
+    await until(() => document.querySelector(".pr .rule")?.textContent === "Rule of the Test");
+    expect(ws?.problemsUi.rules).toBe(true);
+    // A problem of no rule the settings list keeps its id.
+    expect(document.querySelectorAll(".pr .rule")[1].textContent).toBe("unlisted.rule");
+  });
+
+  it("the_menu_of_the_window_has_the_files_as_a_submenu_and_no_severities", async () => {
+    await mountTool(false);
+    document.querySelector<HTMLButtonElement>('[aria-label="Problems Options"]')!.click();
+    await tick();
+    const items = [...document.querySelectorAll(".menu-pop .mi")];
+    expect(items.map((e) => e.textContent?.trim())).toEqual(["Show Problems of Files of", "View Mode", "Move To", "HideShift+Esc"]);
+    expect(items.slice(0, 3).every((e) => e.getAttribute("aria-haspopup") === "menu")).toBe(true);
   });
 
   it("foreground_filter_lists_what_the_foreground_tabs_show", async () => {

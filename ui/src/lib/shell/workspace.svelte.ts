@@ -384,11 +384,13 @@ export class Workspace {
   get compactEmptySections(): boolean {
     return uiSettings.current?.compactEmptySections ?? true;
   }
-  /** The Problems tool window: the groups the user closed and the severities shown, empty: all. */
-  problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean }>({
+  /** The Problems tool window: the groups the user closed, the severities shown, empty: all, and whether problems name
+   *  their rules. */
+  problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean; rules: boolean }>({
     collapsed: [],
     severities: [],
     foreground: false,
+    rules: false,
   });
   /** Whether the taxonomies mark where an entity is declared, bold here, italic outside the closure: the setting
    *  `editor.mark_declared`. */

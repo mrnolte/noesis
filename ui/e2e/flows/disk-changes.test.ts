@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { withApp } from "../support/app";
 import { openEntity, openFromProject, showTool, toolButton, treeRow } from "../support/project";
-import { actionItem, byLabel, byText, choose, chooseIn, contextMenu, dialogButton, fileHolds, Key, mainMenu, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
+import { actionItem, byLabel, byText, choose, chooseBelow, chooseIn, contextMenu, dialogButton, fileHolds, Key, mainMenu, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
 
 type Browser = WebdriverIO.Browser;
 
@@ -441,7 +441,7 @@ test("a_tool_window_that_fails_late_after_a_project_switch_leaves_the_next_proje
       };
     });
     await (await toolButton(b, "Classes", "Classes Options")).click();
-    await chooseIn(b, "tool.viewMode", "Window");
+    await chooseBelow(b, "tool.viewMode", "Window");
 
     // Meanwhile the window shows the next project. It was never open, so it has the layout of a new window and nothing
     // of the project before: no Classes, until they are shown and get a window of their own.
@@ -453,7 +453,7 @@ test("a_tool_window_that_fails_late_after_a_project_switch_leaves_the_next_proje
     expect(await windowsOf(b, "tool"), "tool windows of the project before").toHaveLength(0);
     await showTool(b, "Classes");
     await (await toolButton(b, "Classes", "Classes Options")).click();
-    await chooseIn(b, "tool.viewMode", "Window");
+    await chooseBelow(b, "tool.viewMode", "Window");
     await until(b, async () => (await windowsOf(b, "tool")).length === 1, "the next project's Classes in a window");
     await switchTo(b, "main");
 

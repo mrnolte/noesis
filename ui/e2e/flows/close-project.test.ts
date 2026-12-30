@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type App, appProcesses, withApp, within } from "../support/app";
 import { leaveFocusMode, openFromProject, toolButton } from "../support/project";
-import { actionItem, byLabel, byText, choose, chooseIn, clickLast, dialogClosed, dismiss, fileHolds, Key, mainMenu, menuItem, shortcut, switchTo, type, until, windowsOf } from "../support/ui";
+import { actionItem, byLabel, byText, choose, chooseBelow, chooseIn, clickLast, dialogClosed, dismiss, fileHolds, Key, mainMenu, menuItem, shortcut, switchTo, type, until, windowsOf } from "../support/ui";
 
 const LIMIT = 100_000;
 const TREE = '[role="tree"][aria-label="Project"]';
@@ -158,7 +158,7 @@ test("windows_of_a_closed_project_go_with_it_and_another_project_stays", { timeo
     await until(b, async () => (await windowsOf(b, "editor")).length === 1, "an editor window", 15_000);
     await switchTo(b, "main");
     await (await toolButton(b, "Classes", "Classes Options")).click();
-    await chooseIn(b, "tool.viewMode", "Window");
+    await chooseBelow(b, "tool.viewMode", "Window");
     await until(b, async () => (await windowsOf(b, "tool")).length === 1, "a tool window", 15_000);
     await openRecentBeside(b, first);
 
@@ -213,7 +213,7 @@ test("a_tool_window_in_its_own_window_leaves_the_welcome_window", { timeout: LIM
 
     await switchTo(b, "main");
     await (await toolButton(b, "Classes", "Classes Options")).click();
-    await chooseIn(b, "tool.viewMode", "Window");
+    await chooseBelow(b, "tool.viewMode", "Window");
     await until(b, async () => (await windowsOf(b, "tool")).length === 1, "a tool window", 15_000);
     await switchTo(b, "tool");
     await b.$('section[aria-label="Classes"]').waitForDisplayed({ timeout: 15_000 });

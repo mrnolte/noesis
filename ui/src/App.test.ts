@@ -269,6 +269,8 @@ describe("App", () => {
     await until(() => project() !== null);
     document.querySelector<HTMLElement>('[aria-label="Project Options"]')?.click();
     await until(() => document.querySelector('[data-action="tool.viewMode"]') !== null);
+    document.querySelector<HTMLElement>('[data-action="tool.viewMode"]')?.click();
+    await tick();
     const entry = [...document.querySelectorAll<HTMLElement>('[data-action="tool.viewMode"]')].find((e) => e.textContent?.includes("Window"));
     entry?.click();
     await until(() => document.querySelector(".balloon") !== null);

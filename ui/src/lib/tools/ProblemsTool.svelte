@@ -31,6 +31,7 @@
   import type { Place } from "../actions/context";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import type { MenuEntry } from "../shell/menu";
+  import Popup from "../shell/Popup.svelte";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import type { ToolLayout } from "./layout.svelte";
   import ToolWindow from "./ToolWindow.svelte";
@@ -111,21 +112,8 @@
       ws.infos().length === 0,
     ),
   );
-  /** The filters in force, a chip each: the foreground tabs, the ontologies. */
-  const filtered = $derived([
-    ...(ws.problemsUi.foreground
-      ? [{ label: t("problems-foreground-tabs"), title: t("problems-foreground-tip"), entries: [], onclear: () => (ws.problemsUi.foreground = false) }]
-      : []),
-    ...(filters(setting)
-      ? [
-          {
-            label: scopeLabel(setting, (doc) => ws.ontologyName(doc)),
-            title: t("problems-only-files", { what: scopeLabel(setting, (doc) => ws.ontologyName(doc)) }),
-            onclear: () => ws.setToolScope("problems", everything()),
-          },
-        ]
-      : []),
-  ]);
+  /** The choice of files, as a submenu, whose title the heading of the choices would repeat. */
+  const files = $derived<MenuEntry[]>([{ kind: "submenu", label: t("problems-choose-files"), items: scopeEntries.slice(1) }]);
   const keyOf = (key: Group["key"]): string => (key.type === "Project" ? "project" : key.type === "Tab" ? `tab:${key.tab}` : key.path);
   const total = (g: Group) => g.counts.error + g.counts.warning + g.counts.weak_warning + g.counts.info;
 
@@ -583,18 +571,85 @@
     const all = SEVERITIES.map((s) => s.severity);
     const current = ws.problemsUi.severities.length === 0 ? all : ws.problemsUi.severities;
     const next = on ? [...new Set([...current, severity])] : current.filter((s) => s !== severity);
-    // The empty filter means all severities; removing the final severity restores all.
-    ws.problemsUi.severities = next.length === all.length || next.length === 0 ? [] : next;
+    // The last one stays; no severity named means all of them.
+    if (next.length > 0) ws.problemsUi.severities = next.length === all.length ? [] : next;
   }
 
-  const filterEntries = $derived(
-    SEVERITIES.map(({ severity, label }): MenuEntry => ({
+  const shows = (severity: Severity) => ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity);
+
+  /** What the eye shows and hides; its menu stays open for the next one. */
+  const eyeEntries = $derived<MenuEntry[]>([
+    ...SEVERITIES.map(({ severity, label }): MenuEntry => ({
       kind: "item",
-      label: t("problems-show", { name: label }),
-      checked: ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity) ? "✓" : "",
-      run: () => setSeverity(severity, !(ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity))),
+      label: worded(label),
+      icon: SEVERITY_ICON[severity],
+      tone: severity,
+      checked: shows(severity) ? "✓" : "",
+      toggle: true,
+      keepOpen: true,
+      run: () => setSeverity(severity, !shows(severity)),
     })),
-  );
+    { kind: "separator" },
+    {
+      kind: "item",
+      label: t("problems-rule-names"),
+      icon: icons.tag,
+      checked: ws.problemsUi.rules ? "✓" : "",
+      toggle: true,
+      keepOpen: true,
+      run: () => (ws.problemsUi.rules = !ws.problemsUi.rules),
+    },
+  ]);
+
+  /** The filters in force, a chip each: the severities, the foreground tabs, the ontologies. */
+  const filtered = $derived([
+    ...(ws.problemsUi.severities.length > 0
+      ? [
+          {
+            label: t("problems-severities"),
+            title: SEVERITIES.filter(({ severity }) => shows(severity)).map(({ label }) => worded(label)).join(", "),
+            entries: eyeEntries,
+            onclear: () => (ws.problemsUi.severities = []),
+          },
+        ]
+      : []),
+    ...(ws.problemsUi.foreground
+      ? [{ label: t("problems-foreground-tabs"), title: t("problems-foreground-tip"), entries: [], onclear: () => (ws.problemsUi.foreground = false) }]
+      : []),
+    ...(filters(setting)
+      ? [
+          {
+            label: scopeLabel(setting, (doc) => ws.ontologyName(doc)),
+            title: t("problems-only-files", { what: scopeLabel(setting, (doc) => ws.ontologyName(doc)) }),
+            entries: scopeEntries,
+            onclear: () => ws.setToolScope("problems", everything()),
+          },
+        ]
+      : []),
+  ]);
+
+  /** The titles of the rules by id, as the settings show them; asked for once they are to show. */
+  let ruleTitles = $state.raw<Map<string, MessageText> | null>(null);
+  $effect(() => {
+    if (!ws.problemsUi.rules) return;
+    let current = true;
+    commands.ruleCatalog().then(
+      (groups) => {
+        if (current) ruleTitles = new Map(groups.flatMap((group) => group.rules.map((rule) => [rule.id, rule.title] as const)));
+      },
+      (err) => {
+        if (!current) return;
+        // Their ids are left.
+        ruleTitles = new Map();
+        ws.report(err);
+      },
+    );
+    return () => (current = false);
+  });
+  function ruleName(id: string): string {
+    const title = ruleTitles?.get(id);
+    return title ? worded(title) : id;
+  }
 
   // The rows were built anew (a group folded, new problems): the pages of the rows in sight come again, as the list
   // does not tell its range when only the items changed.
@@ -717,20 +772,15 @@
   focus={() => list?.element()}
   found={search === "" ? "" : t("found-count", { count })}
   onfilter={onsearch}
-  count={count > 0 ? count : null} menuTop={[...scopeEntries, { kind: "separator" }, { kind: "heading", label: t("problems-severities") }, ...filterEntries]} {filtered}>
+  count={count > 0 ? count : null} menuTop={files} {filtered}>
   {#snippet tools()}
-    {#each SEVERITIES as { severity, label } (severity)}
-      {@const on = ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity)}
-      <button
-        type="button"
-        class="ib sm sevb s-{severity}"
-        class:off={!on}
-        aria-pressed={on}
-        title={t(on ? "problems-hide" : "problems-show", { name: label })}
-        aria-label={t(on ? "problems-hide" : "problems-show", { name: label })}
-        onclick={() => setSeverity(severity, !on)}>{@html SEVERITY_ICON[severity]}</button
-      >
-    {/each}
+    <Popup entries={eyeEntries} label={t("problems-view")}>
+      {#snippet button({ open, trigger })}
+        <button type="button" class="ib sm" class:on={open || ws.problemsUi.severities.length > 0} aria-label={t("problems-view")} title={t("problems-view")} {...trigger}
+          >{@html icons.eye}</button
+        >
+      {/snippet}
+    </Popup>
     <button
       type="button"
       class="ib sm sevb"
@@ -822,7 +872,7 @@
                     ? `:${r.d.locations[0].column}`
                     : ""}{/if}</span
               >
-              <span class="rule">{r.d.rule}</span>
+              {#if ws.problemsUi.rules && ruleTitles !== null}<span class="rule">{ruleName(r.d.rule)}</span>{/if}
             </div>
           {:else if r.type === "also"}
             <div class="also"><Message text={alsoAt(r.at, r.d.locations[0])} /></div>

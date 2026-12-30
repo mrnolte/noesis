@@ -414,7 +414,9 @@ problems-check-rules = Checking the rules…
 problems-check-stopped = The check stopped: { $why }
 problems-waiting = Waiting for the project: { $task }
 problems-checking-dots = Checking…
+problems-view = Show in Problems
 problems-severities = Severities
+problems-rule-names = Show Rule Names
 problems-errors = Errors
 problems-warnings = Warnings
 problems-weak-warnings = Weak Warnings
@@ -909,7 +911,6 @@ problems-severity = { $severity ->
     }
 problems-at = Problem { $at } of { $count } · { $key } Next
 problems-keys = { $fixes } · { $next } Next Problem
-problems-show = Show { $name }
 language-targets-none = none
 language-targets-tip = { $side ->
     [Ontology] Profiles and a Description Logic Name the Ontology Should Stay Within — Click to Change
@@ -1035,7 +1036,6 @@ save-input-discard = { $action ->
 drop-unreadable = Unreadable
 drop-unreadable-why = Unreadable: { $why }
 drop-file-why = { $file } ({ $why })
-problems-hide = Hide { $name }
 problems-count = { $severity ->
     [Error] { $count ->
     [one] { $count } Error

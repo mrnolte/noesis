@@ -224,7 +224,7 @@ async function watched<T>(browser: Browser, take: () => Promise<T>): Promise<{ t
 
 /** A menu item (also a submenu or a radio item) of an open menu, by its label. */
 export async function menuItem(browser: Browser, label: string) {
-  return byText(browser, '[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]', label);
+  return byText(browser, '[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"], [role="menu"] [role="menuitemcheckbox"]', label);
 }
 
 /** The entry of the action `id` in an open menu; for an entry of a list (a quick fix, a tool window, a choice) the one
@@ -247,6 +247,12 @@ export async function choose(browser: Browser, ...ids: string[]) {
 /** Clicks the entry `label` of the list the action `id` shows in an open menu. */
 export async function chooseIn(browser: Browser, id: string, label: string) {
   await (await actionItem(browser, id, label)).click();
+}
+
+/** Opens the submenu of the action `id` in an open menu and clicks its entry `label`. */
+export async function chooseBelow(browser: Browser, id: string, label: string) {
+  await choose(browser, id);
+  await chooseIn(browser, id, label);
 }
 
 /** Opens the menu `menu` of the main menu and follows the actions `ids`, e.g. `("File", "file.saveAll")`. The menus of

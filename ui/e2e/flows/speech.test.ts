@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { leaveFocusMode, openEntity, openFromProject, toolButton } from "../support/project";
-import { actionItem, byLabel, byText, choose, chooseIn, contextMenu, dialogButton, dialogClosed, dismiss, Key, mainMenu, menuItem, shortcut, switchTo, switchToShowing, textOf, type, until } from "../support/ui";
+import { actionItem, byLabel, byText, choose, chooseBelow, contextMenu, dialogButton, dialogClosed, dismiss, Key, mainMenu, menuItem, shortcut, switchTo, switchToShowing, textOf, type, until } from "../support/ui";
 import { type Language, say, speaks } from "../support/words";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
@@ -71,7 +71,7 @@ test("flow_every_window_follows_the_language", async () => {
   await until(b, typed, "the text is typed");
 
   await (await toolButton(b, "Project", "Project Options")).click();
-  await chooseIn(b, "tool.viewMode", "Window");
+  await chooseBelow(b, "tool.viewMode", "Window");
   const tool = await switchToShowing(b, "tool", project());
   await b.switchToWindow(main);
   const undoInEnglish = await undoEntry(b);
