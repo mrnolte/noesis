@@ -63,9 +63,17 @@ import xCircle from "@phosphor-icons/core/assets/regular/x-circle.svg?raw";
 import checkCircle from "@phosphor-icons/core/assets/regular/check-circle.svg?raw";
 import cube from "@phosphor-icons/core/assets/regular/cube.svg?raw";
 import stack from "@phosphor-icons/core/assets/regular/stack.svg?raw";
+import clockBack from "@phosphor-icons/core/assets/regular/clock-counter-clockwise.svg?raw";
+import cornersOut from "@phosphor-icons/core/assets/regular/corners-out.svg?raw";
+import cornersIn from "@phosphor-icons/core/assets/regular/corners-in.svg?raw";
+import table from "@phosphor-icons/core/assets/regular/table.svg?raw";
 import caretUp from "@phosphor-icons/core/assets/regular/caret-up.svg?raw";
 
 export const icons = {
+  clockBack,
+  cornersOut,
+  cornersIn,
+  table,
   check,
   functionIcon,
   lightbulb,

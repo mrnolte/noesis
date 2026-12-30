@@ -2,6 +2,7 @@
 // focus is a target (`MenuTarget`), and the view does what the action asks (`MenuAction`).
 
 import type { Message } from "../api/bindings";
+import { icons } from "../icons";
 import type { MenuEntry } from "../shell/menu";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
 import type { IriLineKind, MenuAction, MenuTarget } from "../view/menus";
@@ -39,6 +40,7 @@ function onTargets<K extends Kind>(
     id: string;
     name: Message;
     group: Message;
+    icon?: string;
     keys?: readonly string[];
     tip?: Message;
     title?: (t: Target<K>) => Message;
@@ -272,6 +274,7 @@ export const importPaths = onTargets(["indirect"], {
 export const copyIri = onTargets(["import", "indirect", "reference"], {
   id: "iri.copy",
   name: msg("action-copy-iri"),
+  icon: icons.copy,
   group: msg("menu-editor"),
   title: (t) => (t.type === "import" ? msg("action-copy-import-iri") : msg("action-copy-iri")),
   run: (t, c) => c.act(t.type === "reference" ? { type: "copyIri", target: t.target } : { type: "copy", text: t.iri }),
@@ -294,6 +297,7 @@ export const copyNamespace = onTargets(["prefix"], {
 export const pinIri = onTargets(["iri"], {
   id: "iri.pin",
   name: msg("action-pin-iri"),
+  icon: icons.pin,
   group: msg("menu-view"),
   tip: msg("tip-pin-iri"),
   title: (t) => (t.pinned ? msg("action-unpin") : msg("action-pin")),

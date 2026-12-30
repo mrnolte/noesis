@@ -66,6 +66,7 @@ const NOT_IN_PROJECT = msg("why-not-in-project");
 export const selectInProject = defineAction<ShowsContext>({
   id: "file.selectInProject",
   name: msg("action-select-in-project"),
+  icon: icons.locate,
   group: msg("menu-navigate"),
   scope: "app",
   shown: (c) => c.ws.shell !== null && c.file !== null,
@@ -81,6 +82,7 @@ export const selectInProject = defineAction<ShowsContext>({
 export const selectInEntities = defineAction<ShowsContext>({
   id: "entity.selectInEntities",
   name: msg("action-select-in-entities"),
+  icon: icons.locate,
   group: msg("menu-navigate"),
   scope: "app",
   shown: (c) => c.ws.shell !== null && c.entity !== null,
@@ -120,6 +122,7 @@ export const copyRelativePath = defineAction<ShowsContext>({
 export const copyTabIri = defineAction<TabContext>({
   id: "tab.copyIri",
   name: msg("action-copy-iri"),
+  icon: icons.copy,
   group: msg("menu-edit"),
   scope: "app",
   shown: (c) => c.on !== undefined && c.on.target.type !== "file",
@@ -131,6 +134,7 @@ export const copyTabIri = defineAction<TabContext>({
 export const closeTab = defineAction<TabContext>({
   id: "tab.close",
   name: msg("action-close-tab"),
+  icon: icons.x,
   group: msg("menu-window"),
   keys: ["Mod+F4"],
   scope: "app",
@@ -143,6 +147,7 @@ export const closeTab = defineAction<TabContext>({
 export const reopenClosedTab = defineAction<TabContext>({
   id: "tab.reopenClosed",
   name: msg("action-reopen-tab"),
+  icon: icons.clockBack,
   group: msg("menu-window"),
   keys: ["Mod+Shift+T"],
   scope: "app",
@@ -205,6 +210,7 @@ export const toggleSource = defineAction<TabContext>({
 export const maximizeEditor = defineAction<TabContext>({
   id: "window.maximizeEditor",
   name: msg("action-toggle-maximized"),
+  icon: (c) => (c.ws.shell?.maximized() ? icons.cornersIn : icons.cornersOut),
   title: (c) => (c.ws.shell?.maximized() ? msg("action-restore-layout") : msg("action-maximize-editor")),
   group: msg("menu-window"),
   keys: ["Mod+Shift+F12"],
@@ -250,6 +256,7 @@ export const closeAll = closeSome("tab.closeAll", msg("action-close-all"), "all"
 export const pinTab = defineAction<TabMenuContext>({
   id: "tab.pin",
   name: msg("action-toggle-pinned"),
+  icon: icons.pin,
   title: (c) => (pinned(c) ? msg("action-unpin-tab") : msg("action-pin-tab")),
   group: msg("menu-tabs"),
   scope: "app",
@@ -312,6 +319,7 @@ export const moveToNewWindow = defineAction<TabMenuContext>({
 export const wideTables = defineAction<{ ws: Workspace; tables?: boolean }>({
   id: "view.wideTables",
   name: msg("action-wide-tables"),
+  icon: icons.table,
   group: msg("menu-view"),
   scope: "app",
   shown: (c) => c.tables !== false,

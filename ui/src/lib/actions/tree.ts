@@ -5,7 +5,7 @@ import type { EntityKindDto, Message } from "../api/bindings";
 import { hasBelow } from "../kinds";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
-import { placeIcons } from "../icons";
+import { icons, placeIcons } from "../icons";
 import { MODES, SLOTS, type ToolId, type ToolLayout } from "../tools/layout.svelte";
 import { type Action, type Scope, defineAction } from "./action";
 import * as files from "./file";
@@ -89,6 +89,7 @@ export const open = defineAction<TreeContext>({
 export const copyIris = defineAction<TreeContext>({
   id: "tree.copyIris",
   name: msg("action-copy-iri"),
+  icon: icons.copy,
   title: (c) => (c.iris && c.iris.length > 1 ? msg("action-copy-iris", { count: c.iris.length }) : msg("action-copy-iri")),
   group: msg("menu-editor"),
   scope: "tree",
