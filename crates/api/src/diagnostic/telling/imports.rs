@@ -4,10 +4,10 @@ use analysis::{FindingKind, Target, ids};
 use commands::Command;
 
 use super::{Telling, main_doc};
-use crate::diagnostic::fixes::{Action, Fix, remove};
+use crate::diagnostic::fixes::{Action, Fixes, remove};
 use crate::message::msg;
 
-fn remove_import(finding: &analysis::Finding, out: &mut Vec<Fix>) {
+fn remove_import(finding: &analysis::Finding, out: &mut Fixes) {
     if let FindingKind::UnusedImport { component, .. } = &finding.kind {
         out.push((
             msg!("fix-remove-import"),

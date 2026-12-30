@@ -71,7 +71,7 @@ const problem = (id: string, keys: string[]): Diagnostic => ({
   detail: null,
   related: [],
   suppressible: true,
-  fixes: keys.map((key) => ({ title: foreign(`Fix ${key}`), kind: { type: "Change", components: 1 }, key })),
+  fixes: keys.map((key) => ({ title: foreign(`Fix ${key}`), kind: { type: "Change", components: 1 }, key, name: key })),
 });
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

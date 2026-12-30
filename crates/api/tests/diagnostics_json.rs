@@ -87,6 +87,13 @@ fn renumber_keys(json: &mut Value, keys: &mut Vec<(Value, u64)>) {
                 } else if field == "key" && value.is_string() {
                     // A fix's key hashes what it does, absolute paths included.
                     *value = Value::String("<fix key>".to_owned());
+                } else if field == "name"
+                    && value.as_str().is_some_and(|name| {
+                        name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                {
+                    // A fix's name hashes its title, which may name a path.
+                    *value = Value::String("<fix name>".to_owned());
                 } else {
                     renumber_keys(value, keys);
                 }

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use analysis::{Finding, Target};
 use model::{AxiomId, DocId, Iri};
 
-use crate::diagnostic::fixes::{Action, Fix, FixContext, Then};
+use crate::diagnostic::fixes::{Action, Fix, FixContext, Fixes, Then, once_each};
 use crate::message::{Arg, Message, msg};
 
 /// The message of a finding and more about it.
@@ -25,7 +25,7 @@ struct Telling {
     /// Message and detail; `None` for a finding of another kind than the rule makes.
     words: fn(&Finding, &FixContext<'_>) -> Option<Words>,
     /// Appends the fixes, the most relevant first.
-    fixes: fn(&Finding, &FixContext<'_>, &mut Vec<Fix>),
+    fixes: fn(&Finding, &FixContext<'_>, &mut Fixes),
 }
 
 fn telling(rule: &str) -> Option<&'static Telling> {
@@ -59,9 +59,15 @@ pub(super) fn words(finding: &Finding, cx: &FixContext<'_>) -> Words {
 
 /// The fixes of `finding`, the most relevant first; one without any jumps to its place.
 pub(super) fn fixes(finding: &Finding, cx: &FixContext<'_>) -> Vec<Fix> {
-    let mut out: Vec<Fix> = Vec::new();
+    let mut out = Fixes::default();
     if let Some(telling) = telling(finding.rule) {
         (telling.fixes)(finding, cx, &mut out);
+    }
+    let mut out = out.0;
+    for fix in &mut out {
+        if let Action::Commands(commands) = &mut fix.action {
+            *commands = once_each(cx.snapshot, std::mem::take(commands));
+        }
     }
     // A closure may contain read-only assertions. Offer only fixes that can actually be
     // applied; keeping an imported value can still remove conflicting writable assertions.
@@ -70,7 +76,7 @@ pub(super) fn fixes(finding: &Finding, cx: &FixContext<'_>) -> Vec<Fix> {
             .document(doc)
             .is_some_and(|d| d.editable().is_editable())
     };
-    out.retain(|(_, action)| match action {
+    out.retain(|fix| match &fix.action {
         Action::Commands(commands) => {
             !commands.is_empty()
                 && commands
@@ -92,7 +98,7 @@ pub(super) fn fixes(finding: &Finding, cx: &FixContext<'_>) -> Vec<Fix> {
     if out.is_empty()
         && let Some(target) = finding.targets.first()
     {
-        out.push((msg!("fix-go-to-problem"), Action::Navigate(target.clone())));
+        out.push((msg!("fix-go-to-problem"), Action::Navigate(target.clone())).into());
     }
     out
 }
@@ -132,6 +138,7 @@ fn go_to_entity(doc: DocId, iri: &Iri) -> Fix {
             iri: iri.clone(),
         }),
     )
+        .into()
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -70,6 +71,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-create-folder"
@@ -81,6 +83,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -147,6 +150,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "prefix": {
@@ -224,6 +228,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-change-ontology-iri"
@@ -277,6 +282,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -293,6 +299,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -314,6 +321,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-change-ontology-iri"
@@ -347,6 +355,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-go-to-other-file"
@@ -438,6 +447,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -505,6 +515,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -584,6 +595,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "first": {
@@ -626,6 +638,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -721,6 +734,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -788,6 +802,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -867,6 +882,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -946,6 +962,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1025,6 +1042,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1104,6 +1122,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1183,6 +1202,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1262,6 +1282,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1341,6 +1362,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1420,6 +1442,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1499,6 +1522,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1578,6 +1602,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1657,6 +1682,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1736,6 +1762,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1815,6 +1842,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -1894,6 +1922,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "first": {
@@ -1936,6 +1965,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2043,6 +2073,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2122,6 +2153,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2201,6 +2233,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2280,6 +2313,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2359,6 +2393,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2438,6 +2473,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2517,6 +2553,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2596,6 +2633,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2675,6 +2713,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2754,6 +2793,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2833,6 +2873,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -2912,6 +2953,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -2990,6 +3032,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3068,6 +3111,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3146,6 +3190,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3224,6 +3269,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3302,6 +3348,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3380,6 +3427,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3458,6 +3506,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3536,6 +3585,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3614,6 +3664,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3692,6 +3743,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3770,6 +3822,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3848,6 +3901,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -3914,6 +3968,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -3981,6 +4036,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -4060,6 +4116,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4138,6 +4195,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4216,6 +4274,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4294,6 +4353,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4372,6 +4432,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4450,6 +4511,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4528,6 +4590,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4606,6 +4669,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4684,6 +4748,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4762,6 +4827,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4840,6 +4906,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4918,6 +4985,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -4996,6 +5064,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -5074,6 +5143,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -5152,6 +5222,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -5235,6 +5306,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-change-ontology-iri"
@@ -5288,6 +5360,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -5304,6 +5377,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -5325,6 +5399,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-change-ontology-iri"
@@ -5358,6 +5433,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-go-to-other-file"
@@ -5449,6 +5525,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -5516,6 +5593,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -5583,6 +5661,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -5650,6 +5729,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -5729,6 +5809,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -5808,6 +5889,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -5887,6 +5969,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -5966,6 +6049,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -6045,6 +6129,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -6124,6 +6209,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -6203,6 +6289,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6281,6 +6368,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6359,6 +6447,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6437,6 +6526,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6515,6 +6605,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6593,6 +6684,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6671,6 +6763,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6749,6 +6842,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6827,6 +6921,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6905,6 +7000,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -6983,6 +7079,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7061,6 +7158,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7139,6 +7237,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7205,6 +7304,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -7272,6 +7372,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -7351,6 +7452,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7429,6 +7531,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7507,6 +7610,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7585,6 +7689,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7663,6 +7768,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7741,6 +7847,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7819,6 +7926,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7897,6 +8005,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -7975,6 +8084,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -8053,6 +8163,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -8131,6 +8242,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -8209,6 +8321,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -8287,6 +8400,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -8365,6 +8479,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -8443,6 +8558,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-axiom"
@@ -8506,6 +8622,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -8599,6 +8716,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-license"
@@ -8675,6 +8793,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-go-to-import"
@@ -8739,6 +8858,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "prefix": {
@@ -8804,6 +8924,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "prefix": {
@@ -8820,6 +8941,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "prefix": {
@@ -8928,6 +9050,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-go-to-import"
@@ -8984,6 +9107,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "version": {
@@ -9000,6 +9124,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "iri": {
@@ -9117,6 +9242,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-map-to-local-file"
@@ -9128,6 +9254,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-import"
@@ -9208,6 +9335,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-map-to-local-file"
@@ -9219,6 +9347,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-import"
@@ -9331,6 +9460,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-map-to-local-file"
@@ -9342,6 +9472,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-remove-import"
@@ -9404,6 +9535,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "language": {
@@ -9483,6 +9615,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -9555,6 +9688,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -9575,6 +9709,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -9591,6 +9726,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -9607,6 +9743,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -9623,6 +9760,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -9639,6 +9777,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -9723,6 +9862,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-range"
@@ -9797,6 +9937,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -9881,6 +10022,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-domain"
@@ -9897,6 +10039,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-range"
@@ -9976,6 +10119,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-domain"
@@ -10050,6 +10194,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -10129,6 +10274,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -10213,6 +10359,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-range"
@@ -10287,6 +10434,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -10371,6 +10519,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-range"
@@ -10445,6 +10594,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -10529,6 +10679,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-range"
@@ -10603,6 +10754,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -10687,6 +10839,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-range"
@@ -10761,6 +10914,7 @@ expression: problems(name)
           "components": 0,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -10845,6 +10999,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-domain"
@@ -10924,6 +11079,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-domain"
@@ -10940,6 +11096,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-range"
@@ -11019,6 +11176,7 @@ expression: problems(name)
           },
           "type": "Input"
         },
+        "name": "<fix name>",
         "title": {
           "args": {},
           "id": "fix-add-comment"
@@ -11093,6 +11251,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "label": {
@@ -11198,6 +11357,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -11308,6 +11468,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -11418,6 +11579,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -11528,6 +11690,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -11638,6 +11801,7 @@ expression: problems(name)
           },
           "type": "Navigate"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -11728,6 +11892,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "file": {
@@ -11748,6 +11913,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {
@@ -11764,6 +11930,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -11780,6 +11947,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -11796,6 +11964,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -11812,6 +11981,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -11828,6 +11998,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "kind": {
@@ -11892,6 +12063,7 @@ expression: problems(name)
           "components": 1,
           "type": "Change"
         },
+        "name": "<fix name>",
         "title": {
           "args": {
             "entity": {

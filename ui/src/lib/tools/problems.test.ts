@@ -24,7 +24,7 @@ const place = (file: string, line: number) => ({ file, line, column: 1, range: n
 
 function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
   // Problem 1 has a quick fix, the others none.
-  const fixes = n === 1 ? [{ title: foreign("Fix It"), kind: { type: "Change" as const, components: 1 }, key: "k" }] : [];
+  const fixes = n === 1 ? [{ title: foreign("Fix It"), kind: { type: "Change" as const, components: 1 }, key: "k", name: "k" }] : [];
   return { id: `d${n}`, rule: n === 2 ? "unlisted.rule" : "r", severity, locations: [place("/p/a.ttl", n)], message: foreign(`Problem ${n}`), detail: null, related: [], fixes, suppressible: true };
 }
 
@@ -632,9 +632,11 @@ describe("pages of the problems as the content changes", () => {
     summaries?: number;
     fails?: boolean;
     spot?: unknown;
+    calls?: string[];
   }) {
     mockIPC(
       (cmd, args) => {
+        core.calls?.push(cmd);
         const a = args as { filter: { text: string | null } };
         if (cmd === "problem_summary") {
           core.summaries = (core.summaries ?? 0) + 1;
@@ -1061,6 +1063,36 @@ describe("pages of the problems as the content changes", () => {
     found.resolve([problem("d1", "first")]);
     await sleep(20);
     expect(document.querySelector(".menu-pop")).toBeNull();
+  });
+
+  it("the_first_fix_on_its_way_does_nothing_after_a_click_elsewhere", async () => {
+    const calls: string[] = [];
+    const found = deferred<unknown>();
+    const later = deferred<unknown>();
+    const fix = { title: foreign("Remove"), kind: { type: "Change", components: 1 }, key: "k", name: "n" };
+    const core = {
+      revision: 4,
+      text: null,
+      page: (_: string | null): unknown => ({ revision: 4, stand: 1, total: 1, items: [problem("d1", "first")] }),
+      byId: () => found.promise,
+      total: 1,
+      stand: 1,
+      calls,
+    };
+    mountPages(core);
+    await until(() => shown().length === 1);
+    core.revision = 5;
+    core.page = () => later.promise;
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await sleep(300);
+    document.querySelector<HTMLElement>('[data-tool="problems"] .pr')!.click();
+    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!, { key: "Enter", altKey: true, shiftKey: true });
+    await sleep(20);
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    found.resolve([{ ...problem("d1", "first"), fixes: [fix] }]);
+    await sleep(20);
+    expect(calls).toContain("diagnostics_by_id");
+    expect(calls).not.toContain("preview_quick_fix");
   });
 
   it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {

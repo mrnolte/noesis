@@ -225,7 +225,7 @@ describe("source editor", () => {
     message: foreign("A is not declared"),
     detail: null,
     related: [],
-    fixes: [{ title: foreign(fix), kind: { type: "Change", components: 1 }, key: "k" }],
+    fixes: [{ title: foreign(fix), kind: { type: "Change", components: 1 }, key: "k", name: "k" }],
     suppressible: true,
   });
 

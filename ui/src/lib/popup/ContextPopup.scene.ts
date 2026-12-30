@@ -70,7 +70,7 @@ const PROBLEMS = [
   problem("d1", "Error", {
     rule: "entity.deprecated",
     message: msg("problem-deprecated", { entity: { type: "Entity", value: IRI } }),
-    fixes: [{ title: msg("fix-remove-axiom"), kind: { type: "Change", components: 1 }, key: "k1" }],
+    fixes: [{ title: msg("fix-remove-axiom"), kind: { type: "Change", components: 1 }, key: "k1", name: "k1" }],
   }),
   problem("d2", "WeakWarning", { rule: "prefix.unused", message: msg("problem-prefix-unused", { prefix: { type: "Code", value: "prov:" } }), fixes: [] }),
 ];

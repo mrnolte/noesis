@@ -3175,6 +3175,11 @@ export type QuickFix = {
 	 *  is not the one that was offered.
 	 */
 	key: string,
+	/**
+	 *  Which fix of the problem it is, whatever it does in detail and however its title words it now: the fix of the
+	 *  same name is offered in its place once this one is not planned any more.
+	 */
+	name: string,
 };
 
 /**  What a quick fix does. */

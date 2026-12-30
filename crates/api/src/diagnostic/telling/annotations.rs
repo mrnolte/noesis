@@ -3,11 +3,11 @@
 use analysis::{FindingKind, ids, names};
 use commands::Command;
 use model::facts::{Shape, build, shape};
-use model::{Annotations, AxiomId, Comp, annotation};
+use model::{AxiomId, Comp, Component, DocId, annotation};
 
 use super::{Telling, components, main_doc, reason};
 use crate::diagnostic::InputKind;
-use crate::diagnostic::fixes::{Action, FixContext, Then, add, label_of, remove, replace};
+use crate::diagnostic::fixes::{Action, Fix, FixContext, Then, add, label_of, remove, replace};
 use crate::message::{kind_case, msg};
 
 /// Labels up to this many characters are names. In a large ontology with many descriptions among its labels, the longest
@@ -17,11 +17,18 @@ const LONGEST_NAME: usize = 40;
 /// How much of a value the title of a fix shows, in characters.
 const LONGEST_TITLE: usize = 60;
 
-/// The beginning of `value` on one line, for the title of a fix.
-fn excerpt(value: &str) -> String {
-    let line = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    let Some((end, _)) = line.char_indices().nth(LONGEST_TITLE) else {
-        return line;
+/// How much of the beginning of a value, and of the text where it differs from another, a title shows with both.
+const LONGEST_PART: usize = 30;
+
+/// `value` on one line.
+fn one_line(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The first `most` characters of `line` up to the end of a word, with an ellipsis where that leaves something out.
+fn beginning(line: &str, most: usize) -> String {
+    let Some((end, _)) = line.char_indices().nth(most) else {
+        return line.to_owned();
     };
     let cut = match line[..end].rfind(' ') {
         // The character after may be the space that ends a word.
@@ -30,6 +37,53 @@ fn excerpt(value: &str) -> String {
         None => end,
     };
     format!("{}…", &line[..cut])
+}
+
+/// What the titles of fixes show of `values`, for each: its beginning on one line, and where a longer one begins as
+/// another, also the text from where the two differ.
+fn excerpts<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let lines: Vec<String> = values.map(one_line).collect();
+    let short: Vec<String> = lines
+        .iter()
+        .map(|line| beginning(line, LONGEST_TITLE))
+        .collect();
+    let alike = |line: &str, other: &str| -> usize {
+        line.char_indices()
+            .zip(other.chars())
+            .find(|((_, a), b)| a != b)
+            .map_or(line.len().min(other.len()), |((at, _), _)| at)
+    };
+    lines
+        .iter()
+        .zip(&short)
+        .map(|(line, title)| {
+            let differs = lines
+                .iter()
+                .zip(&short)
+                .filter(|(other, begins)| *other != line && *begins == title)
+                .map(|(other, _)| alike(line, other))
+                .max();
+            let Some(differs) = differs else {
+                return title.clone();
+            };
+            // From the word where they differ, unless it is a very long one.
+            let word = if line[differs..].starts_with(' ') {
+                differs + 1
+            } else {
+                line[..differs].rfind(' ').map_or(0, |space| space + 1)
+            };
+            let near = line[..differs]
+                .char_indices()
+                .rev()
+                .nth(LONGEST_PART / 2)
+                .map_or(0, |(at, _)| at);
+            format!(
+                "{} {}",
+                beginning(line, LONGEST_PART),
+                beginning(&line[word.max(near)..], LONGEST_PART)
+            )
+        })
+        .collect()
 }
 
 /// The text of the annotation `comp` without surrounding space; `None` for another value.
@@ -42,17 +96,52 @@ fn value_text(comp: &Comp) -> Option<String> {
     }
 }
 
-/// Whether the label `text` rather describes than names, beside a label of `shortest` characters.
-fn describes(text: &str, shortest: usize) -> bool {
-    let length = text.chars().count();
-    (length > LONGEST_NAME || text.contains(['\n', '\r'])) && length >= 2 * shortest
+/// How a label that may be a description reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    /// Long, but it may be a long name.
+    Long,
+    /// It ends as a sentence or has paragraphs.
+    Described,
+}
+
+/// How the label `text` reads if it may be a description, beside other labels of which the shortest name has
+/// `shortest` characters; without that, only what reads as a description may be one.
+fn describes(text: &str, shortest: Option<usize>) -> Option<Reads> {
+    let paragraphs = text
+        .lines()
+        .skip_while(|line| line.trim().is_empty())
+        .any(|line| line.trim().is_empty());
+    let length = one_line(text).chars().count();
+    if !paragraphs && length <= LONGEST_NAME || shortest.is_some_and(|name| length < 2 * name) {
+        return None;
+    }
+    let sentence = text
+        .trim_end_matches(|c: char| c.is_whitespace() || "\"'”’“»«)]".contains(c))
+        .ends_with(['.', '!', '?', '…', '。']);
+    match shortest {
+        _ if paragraphs || sentence => Some(Reads::Described),
+        Some(_) => Some(Reads::Long),
+        None => None,
+    }
+}
+
+/// A comment as a fix leaves it.
+struct Said {
+    id: AxiomId,
+    comp: Comp,
+    /// What it states without its annotations.
+    bare: Component,
+    /// Whether the document has it otherwise.
+    changed: bool,
 }
 
 /// Makes the labels `labels` comments, each in its document with its text, language and annotations. A comment that
-/// says the same there already gets the annotations of both.
+/// says the same there is one with it only if the annotations of one are among those of the other: which of them
+/// belong together stays as it was.
 fn as_comments(cx: &FixContext<'_>, labels: &[AxiomId]) -> Option<Vec<Command>> {
     let mut out = Vec::new();
-    let mut joined: Vec<(AxiomId, Annotations)> = Vec::new();
+    let mut said: Vec<Said> = Vec::new();
     for id in labels {
         let label = cx.comp(*id)?;
         let comment = build::with_property(label, model::rdfs!("comment"))?;
@@ -60,53 +149,71 @@ fn as_comments(cx: &FixContext<'_>, labels: &[AxiomId]) -> Option<Vec<Command>> 
         if comment == *label {
             return None;
         }
-        let Some((there, own)) = same_statement(cx, *id, &comment) else {
-            out.push(replace(*id, comment));
-            continue;
-        };
-        let added = annotation::row_annotations(&comment).iter().cloned();
-        match joined.iter_mut().find(|(of, _)| *of == there) {
-            Some((_, all)) => all.extend(added),
-            None => joined.push((there, own.iter().cloned().chain(added).collect())),
+        let bare = annotation::without_row_annotations(&comment.component);
+        for (there, comp) in same_statements(cx, id.doc, &comment, &bare) {
+            if said.iter().all(|other| other.id != there) {
+                said.push(Said {
+                    id: there,
+                    comp: comp.clone(),
+                    bare: bare.clone(),
+                    changed: false,
+                });
+            }
         }
-        out.push(remove(*id));
-    }
-    for (id, all) in joined {
-        let comp = cx.comp(id)?;
-        if all != *annotation::row_annotations(comp) {
-            out.push(replace(
-                id,
-                annotation::with_row_annotations(comp, all.clone())
-                    .unwrap_or_else(|| annotation::annotated(comp.component.clone(), all)),
-            ));
+        let own = annotation::row_annotations(&comment);
+        let mut same: Vec<&mut Said> = said
+            .iter_mut()
+            .filter(|other| other.id.doc == id.doc && other.bare == bare)
+            .collect();
+        if same
+            .iter()
+            .any(|other| own.is_subset(annotation::row_annotations(&other.comp)))
+        {
+            out.push(remove(*id));
+        } else if let Some(less) = same
+            .iter_mut()
+            .find(|other| annotation::row_annotations(&other.comp).is_subset(own))
+        {
+            less.comp = comment;
+            less.changed = true;
+            out.push(remove(*id));
+        } else {
+            said.push(Said {
+                id: *id,
+                comp: comment,
+                bare,
+                changed: true,
+            });
         }
     }
+    out.extend(
+        said.into_iter()
+            .filter(|comment| comment.changed)
+            .map(|comment| replace(comment.id, comment.comp)),
+    );
     Some(out)
 }
 
-/// The component of the document of `beside` that states what `comp` does, with its annotations.
-fn same_statement<'a>(
+/// The components of `doc` that state what `comp` does, `bare` without its annotations.
+fn same_statements<'a>(
     cx: &FixContext<'a>,
-    beside: AxiomId,
+    doc: DocId,
     comp: &Comp,
-) -> Option<(AxiomId, &'a Annotations)> {
-    let store = cx.snapshot.document(beside.doc)?.store();
-    let bare = annotation::without_row_annotations(&comp.component);
-    let of_subject = annotation::assertion_subject(&comp.component).map(|iri| model::iri(&iri));
-    let keys: Vec<_> = match &of_subject {
-        Some(iri) => store.by_iri(iri).collect(),
-        None => store.by_kind(model::Kinded::kind(comp)).collect(),
+    bare: &Component,
+) -> Vec<(AxiomId, &'a Comp)> {
+    let Some(document) = cx.snapshot.document(doc) else {
+        return Vec::new();
+    };
+    let store = document.store();
+    let keys: Vec<_> = match bare {
+        // Its annotations are part of what it states.
+        Component::OntologyAnnotation(_) => store.by_kind(model::Kinded::kind(comp)).collect(),
+        _ => store.logically_equal(bare).collect(),
     };
     keys.into_iter()
-        .filter_map(|key| Some((key, store.get(key)?)))
-        .find(|(_, other)| annotation::without_row_annotations(&other.component) == bare)
-        .map(|(key, other)| {
-            let id = AxiomId {
-                doc: beside.doc,
-                key,
-            };
-            (id, annotation::row_annotations(other))
-        })
+        .filter_map(|key| Some((AxiomId { doc, key }, store.get(key)?)))
+        .filter(|(_, other)| annotation::without_row_annotations(&other.component) == *bare)
+        .collect()
 }
 
 pub(super) const TELLINGS: &[Telling] = &[
@@ -402,7 +509,10 @@ pub(super) const TELLINGS: &[Telling] = &[
         },
         fixes: |finding, cx, out| {
             let FindingKind::AnnotationValues {
-                subject, values, ..
+                subject,
+                lang: Some(lang),
+                values,
+                ..
             } = &finding.kind
             else {
                 return;
@@ -420,30 +530,51 @@ pub(super) const TELLINGS: &[Telling] = &[
                 .filter(|(_, text)| !name.is_empty() && names::normalize_label(text) == name)
                 .map(|(at, _)| *at);
             let named = spelled.next().filter(|_| spelled.next().is_none());
-            // A description among the labels loses nothing as a comment, so that comes before removing any.
-            for (at, text) in &texts {
-                let shortest = texts
+            let shown = excerpts(texts.iter().map(|(_, text)| text.as_str()));
+            let shown: Vec<(usize, &str, String)> = texts
+                .iter()
+                .zip(shown)
+                .map(|((at, text), shown)| (*at, text.as_str(), shown))
+                .collect();
+            // Labels without a language may be of several, and an abbreviation says nothing of how long a name is.
+            let shortest = |at: usize| {
+                texts
                     .iter()
-                    .filter(|(other, _)| other != at)
-                    .map(|(_, text)| text.chars().count())
-                    .min();
+                    .filter(|(other, text)| {
+                        *other != at && !lang.is_empty() && !model::names::is_acronym(text)
+                    })
+                    .map(|(_, text)| one_line(text).chars().count())
+                    .min()
+            };
+            let mut comments = Vec::new();
+            for (at, value, title) in &shown {
                 if named != Some(*at)
-                    && shortest.is_some_and(|shortest| describes(text, shortest))
+                    && let Some(reads) = describes(value, shortest(*at))
                     && let Some(commands) = as_comments(cx, &values[*at])
                 {
-                    out.push((
-                        msg!("fix-make-comment", value = text(excerpt(text))),
+                    let fix = Fix::about(
+                        values[*at][0],
+                        msg!("fix-make-comment", value = text(title.clone())),
                         Action::Commands(commands),
-                    ));
+                    );
+                    comments.push((reads, fix));
                 }
+            }
+            let (described, long): (Vec<_>, Vec<_>) = comments
+                .into_iter()
+                .partition(|(reads, _)| *reads == Reads::Described);
+            // A description loses nothing as a comment, so that comes before removing any.
+            for (_, fix) in described {
+                out.push(fix);
             }
             // One value stays with every assertion of it; equal assertions in several documents are the other
             // rule's question.
-            let mut keeps: Vec<&(usize, String)> = texts.iter().collect();
-            keeps.sort_by_key(|(at, _)| named != Some(*at));
-            for (at, value) in keeps {
-                out.push((
-                    msg!("fix-keep-value", value = text(excerpt(value))),
+            let mut keeps: Vec<_> = shown.iter().collect();
+            keeps.sort_by_key(|(at, ..)| named != Some(*at));
+            for (at, _, title) in keeps {
+                out.push(Fix::about(
+                    values[*at][0],
+                    msg!("fix-keep-value", value = text(title.clone())),
                     Action::Commands(
                         values
                             .iter()
@@ -453,6 +584,9 @@ pub(super) const TELLINGS: &[Telling] = &[
                             .collect(),
                     ),
                 ));
+            }
+            for (_, fix) in long {
+                out.push(fix);
             }
         },
     },

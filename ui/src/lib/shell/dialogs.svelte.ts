@@ -1,5 +1,6 @@
 import type { AxiomIdDto, NewFileKind } from "../api/bindings";
-import { Requests } from "../async/requests";
+import { untilGoingOn } from "../async/goingon.svelte";
+import { Requests, type Ticket } from "../async/requests";
 import type { FixDialog } from "../problems/dialogs";
 import type { ScopeSetting } from "./scope";
 import type { NewEntityContext } from "./workspace.svelte";
@@ -44,6 +45,11 @@ export class DialogRequests {
   /** Marks a preview that may become the next question after its contents arrive. */
   beginPreview() {
     return this.previews.next();
+  }
+
+  /** Runs `work` with the mark of a preview that is no longer wanted once the user goes on meanwhile. */
+  preparePreview<T>(work: (ticket: Ticket) => Promise<T>): Promise<T> {
+    return untilGoingOn(work, this.previews);
   }
 
   replace<T extends DialogRequest>(next: T): T {

@@ -42,7 +42,7 @@ const problem: Diagnostic = {
   detail: null,
   related: [],
   suppressible: true,
-  fixes: ["one", "two"].map((key) => ({ title: foreign(`Fix ${key}`), kind: { type: "Change", components: 1 }, key })),
+  fixes: ["one", "two"].map((key) => ({ title: foreign(`Fix ${key}`), kind: { type: "Change", components: 1 }, key, name: key })),
 };
 
 const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();

@@ -24,8 +24,8 @@ afterEach(() =>
 
 const location = { file: "/p/a.ttl", line: 1, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null };
 
-function diagnostic(fix: Omit<QuickFix, "key">, key = "k"): Diagnostic {
-  return { id: "d1", rule: "r", severity: "Warning", locations: [location], message: foreign(""), detail: null, related: [], fixes: [{ ...fix, key }], suppressible: true };
+function diagnostic(fix: Omit<QuickFix, "key" | "name"> & { name?: string }, key = "k"): Diagnostic {
+  return { id: "d1", rule: "r", severity: "Warning", locations: [location], message: foreign(""), detail: null, related: [], fixes: [{ name: fix.title.id, ...fix, key }], suppressible: true };
 }
 
 const preview = (over: Partial<QuickFixPreview> = {}): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], warnings: [], confirm: false, ...over });
@@ -168,7 +168,7 @@ describe("quick fixes", () => {
     expect(await running).toBe(false);
   });
 
-  it("replanning_a_stale_apply_leaves_a_newer_dialog_open", async () => {
+  it("a_refused_apply_leaves_a_newer_dialog_open_and_is_reported", async () => {
     let rejectApply!: (error: unknown) => void;
     const fix = { title: title("Remove Prefixes"), kind: { type: "Change" as const, components: 3 } };
     const calls = setup((cmd) => {
@@ -184,10 +184,10 @@ describe("quick fixes", () => {
     await until(() => rejectApply !== undefined);
     const rename = w.dialog.replace({ type: "renameProject" });
     rejectApply(changedError);
-    await until(() => calls.filter((cmd) => cmd === "preview_quick_fix").length === 2);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(w.dialog.current).toBe(rename);
     expect(await running).toBe(false);
+    expect(w.dialog.current).toBe(rename);
+    expect(calls.filter((cmd) => cmd === "apply_quick_fix")).toHaveLength(1);
+    expect(w.error).toBe("changed");
   });
 
   it("a_quick_fix_waiting_for_its_preview_cannot_apply_in_the_next_project", async () => {
@@ -370,7 +370,7 @@ describe("quick fixes", () => {
       if (cmd === "apply_quick_fix") applied.push(args);
       return undefined;
     });
-    const fix = (name: string) => ({ title: title(name), kind: { type: "Change", components: 1 } as const, key: name });
+    const fix = (name: string) => ({ title: title(name), kind: { type: "Change", components: 1 } as const, key: name, name });
     const d = { ...diagnostic({ title: title("a"), kind: { type: "Change", components: 1 } }), fixes: ["a", "b", "c", "d"].map(fix) };
     const menu = problemMenu(ws!, [d]);
     const names = (list: Entries) => list.map((e) => (e.kind === "separator" ? "—" : e.label));
@@ -557,6 +557,74 @@ describe("quick fixes at marks", () => {
     const shown: [HTMLElement, string[]][] = [];
     await applyFirstFixAt(ws!, () => [marks[0]], (element, ids) => void shown.push([element, ids]), () => marks);
     expect(shown).toEqual([[marks[0], ["d1", "d2"]]]);
+  });
+
+  it("the_first_fix_neither_runs_nor_says_there_is_none_once_the_user_went_on", async () => {
+    for (const found of [[diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } })], [], [withoutFix("d1")]]) {
+      let answer!: (value: Diagnostic[]) => void;
+      const calls = setup((cmd) => (cmd === "diagnostics_by_id" ? new Promise((resolve) => (answer = resolve)) : cmd === "preview_quick_fix" ? preview() : undefined));
+      const w = ws!;
+      const running = applyFirstFixAt(w, () => [mark("d1")], unexpected);
+      await until(() => answer !== undefined);
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      answer(found);
+      await running;
+      expect(calls).not.toContain("preview_quick_fix");
+      expect(calls).not.toContain("apply_quick_fix");
+      expect(noticeText(w)).toBe("");
+      w.stop();
+    }
+  });
+
+  it.each(["a key", "a click"])("a_preview_does_not_open_once_the_user_went_on: %s", async (way) => {
+    let answer!: (plan: QuickFixPreview) => void;
+    const calls = setup((cmd) => (cmd === "preview_quick_fix" ? new Promise((resolve) => (answer = resolve)) : undefined));
+    const running = runFix(ws!, diagnostic({ title: title("Remove Prefixes"), kind: { type: "Change", components: 3 } }), 0);
+    await until(() => answer !== undefined);
+    document.body.dispatchEvent(way === "a key" ? new KeyboardEvent("keydown", { key: "x", bubbles: true }) : new PointerEvent("pointerdown", { bubbles: true }));
+    answer(preview({ confirm: true }));
+    expect(await running).toBe(false);
+    expect(question()).toBeNull();
+    expect(calls).not.toContain("apply_quick_fix");
+  });
+
+  it("a_refused_fix_is_reported_once_the_user_went_on", async () => {
+    let refuse!: (error: unknown) => void;
+    const fix = { title: title("Remove Import"), kind: { type: "Change" as const, components: 1 } };
+    setup((cmd) => {
+      if (cmd === "preview_quick_fix") return preview();
+      if (cmd === "apply_quick_fix") return new Promise((_resolve, reject) => (refuse = reject));
+      return cmd === "diagnostics_by_id" ? [diagnostic(fix, "k2")] : undefined;
+    });
+    const running = runFix(ws!, diagnostic(fix), 0);
+    await until(() => refuse !== undefined);
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    refuse(changedError);
+    expect(await running).toBe(false);
+    expect(question()).toBeNull();
+    expect(ws!.error).toBe("changed");
+  });
+
+  it("a_fix_whose_title_words_it_otherwise_now_is_still_the_same_one", async () => {
+    const kind = { type: "Change" as const, components: 1 };
+    const now = diagnostic({ title: title("Keep “long… b”"), name: "b", kind }, "k3");
+    now.fixes.unshift({ title: title("Keep “long…”"), name: "a", kind, key: "k2" });
+    const planned: unknown[] = [];
+    setup((cmd, args) => {
+      if (cmd === "diagnostics_by_id") return [now];
+      if (cmd !== "preview_quick_fix") return undefined;
+      const { fix } = args as { fix: string };
+      planned.push(fix);
+      if (fix === "k") throw changedError;
+      return preview();
+    });
+    const running = runFix(ws!, diagnostic({ title: title("Keep “long…”"), name: "b", kind }), 0);
+    await until(() => question() !== null);
+    expect(planned).toEqual(["k", "k3"]);
+    // The question says what is done now.
+    expect(question()?.title).toEqual(title("Keep “long… b”"));
+    ws!.dialog.find("quickfixPreview")?.value.resolve(null);
+    expect(await running).toBe(false);
   });
 
   it("a_failing_lookup_is_reported", async () => {

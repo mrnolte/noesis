@@ -7,7 +7,7 @@ use model::{Comp, EntityKind, Iri};
 use super::{Telling, entities, go_to_entity, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{
-    Action, Fix, FixContext, Then, add, inverse_name, label_of, remove, replace, rewrite,
+    Action, FixContext, Fixes, Then, add, inverse_name, label_of, remove, replace, rewrite,
 };
 use crate::message::{Message, kind_case, msg};
 
@@ -20,14 +20,14 @@ fn subject(finding: &Finding) -> Option<(model::DocId, &Iri, EntityKind)> {
 }
 
 /// Jumps to the entity.
-fn go(finding: &Finding, out: &mut Vec<Fix>) {
+fn go(finding: &Finding, out: &mut Fixes) {
     if let Some((doc, iri, _)) = subject(finding) {
         out.push(go_to_entity(doc, iri));
     }
 }
 
 /// Removes the axioms of the finding.
-fn remove_axioms(finding: &Finding, title: Message, out: &mut Vec<Fix>) {
+fn remove_axioms(finding: &Finding, title: Message, out: &mut Fixes) {
     if let FindingKind::Entity { axioms, .. } | FindingKind::Entities { axioms, .. } = &finding.kind
     {
         out.push((
@@ -38,7 +38,7 @@ fn remove_axioms(finding: &Finding, title: Message, out: &mut Vec<Fix>) {
 }
 
 /// Deletes the entity with everything its document says about it.
-fn delete(finding: &Finding, cx: &FixContext<'_>, out: &mut Vec<Fix>) {
+fn delete(finding: &Finding, cx: &FixContext<'_>, out: &mut Fixes) {
     if let Some((doc, iri, _)) = subject(finding) {
         out.push((
             msg!("fix-delete-entity", entity = entity(iri)),
@@ -51,7 +51,7 @@ fn delete(finding: &Finding, cx: &FixContext<'_>, out: &mut Vec<Fix>) {
 fn declare_equivalent(
     finding: &Finding,
     component: impl Fn(&Iri, &Iri) -> Option<model::Component>,
-    out: &mut Vec<Fix>,
+    out: &mut Fixes,
 ) {
     let FindingKind::Entities { iris, .. } = &finding.kind else {
         return;

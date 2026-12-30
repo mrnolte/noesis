@@ -57,7 +57,7 @@ function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): D
     detail: null,
     related: [],
     suppressible: true,
-    fixes: [{ title: foreign("Fix"), kind: { type: "Change", components: 1 }, key: "k" }],
+    fixes: [{ title: foreign("Fix"), kind: { type: "Change", components: 1 }, key: "k", name: "k" }],
   };
 }
 
@@ -199,7 +199,7 @@ describe("problem area of a pinned popup", () => {
     return { space, props, args: (cmd: string) => calls.filter(([name]) => name === cmd).map(([, args]) => args) };
   }
   /** `d` with fixes of these names. */
-  const fixed = (id: string, names: string[]): Diagnostic => ({ ...diagnostic(id), fixes: names.map((name) => ({ title: foreign(name), kind: { type: "Change", components: 1 }, key: name })) });
+  const fixed = (id: string, names: string[]): Diagnostic => ({ ...diagnostic(id), fixes: names.map((name) => ({ title: foreign(name), kind: { type: "Change", components: 1 }, key: name, name })) });
   const fixes = (at: ParentNode = document) => [...at.querySelectorAll(".fix .ft")].map((e) => e.textContent?.trim());
   const press = async (key: string, more: KeyboardEventInit = {}) => {
     (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
@@ -364,7 +364,7 @@ describe("problem area of a pinned popup", () => {
 
   it("a_menu_opened_with_the_pointer_takes_the_keys_from_the_area", async () => {
     const two = diagnostic("d1");
-    two.fixes.push({ ...two.fixes[0], title: foreign("Other"), key: "k2" });
+    two.fixes.push({ ...two.fixes[0], title: foreign("Other"), key: "k2", name: "k2" });
     const space = setup((cmd) => (cmd === "diagnostics_by_id" ? [two] : null));
     space.project = { revision: 4, root: "/p", documents: [], current: null, name: "p", has_settings: true };
     let closed = 0;

@@ -743,16 +743,16 @@
     applyFirst: () => {
       const row = selectedRow();
       if (!row) return;
-      // A slow lookup for an earlier request (the selection moved on, a menu opened) does not act after a newer one.
-      const ticket = menus.next();
-      void current(row).then((d) => {
+      void untilGoingOn(async (ticket) => {
+        const d = await current(row);
+        // A slow lookup does not act once the user went on (the selection moved, a menu opened, a click elsewhere).
         if (!d || !ticket.current) return;
         void applyFirstFixOf(ws, [d], () => {
           show(row.key);
           const anchor = rowElement(row.key);
           if (anchor) menu = { entries: problemMenu(ws, [d]), ...menuAt(null, anchor), label: t("problems-problem") };
         });
-      });
+      }, menus);
     },
   };
 

@@ -78,10 +78,10 @@
     return [at, ...rest.filter((d) => d.fixes.length > 0), ...rest.filter((d) => d.fixes.length === 0)];
   });
   const shown = $derived(all ? ordered : ordered.slice(0, MAX));
-  /** What the fix `fi` of `d` is called whatever stands before it: the problem and its title, and which of that title. */
+  /** What the fix `fi` of `d` is called whatever stands before it: the problem and its name, and which of that name. */
   const nameOf = (d: Diagnostic, fi: number): string => {
-    const title = JSON.stringify(d.fixes[fi].title);
-    return `${d.id} ${d.fixes.slice(0, fi).filter((fix) => JSON.stringify(fix.title) === title).length} ${title}`;
+    const { name } = d.fixes[fi];
+    return `${d.id} ${d.fixes.slice(0, fi).filter((fix) => fix.name === name).length} ${name}`;
   };
   /** A row the keys go through: the fix `fi`, or „More“ in the place of that fix and those after it. */
   interface Row {

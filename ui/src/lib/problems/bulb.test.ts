@@ -16,7 +16,7 @@ const problem = (id: string, severity: Severity, fixes = 1): Diagnostic => ({
   message: foreign(id),
   detail: null,
   related: [],
-  fixes: Array.from({ length: fixes }, (_, i) => ({ title: foreign(`Fix ${i}`), kind: { type: "Change", components: 1 }, key: `k${i}` })),
+  fixes: Array.from({ length: fixes }, (_, i) => ({ title: foreign(`Fix ${i}`), kind: { type: "Change", components: 1 }, key: `k${i}`, name: `k${i}` })),
   suppressible: true,
 });
 

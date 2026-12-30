@@ -68,6 +68,9 @@ pub struct QuickFix {
     /// The fix with what it does as planned: a fix of the problem planned to do something else has another key, and
     /// is not the one that was offered.
     pub key: String,
+    /// Which fix of the problem it is, whatever it does in detail and however its title words it now: the fix of the
+    /// same name is offered in its place once this one is not planned any more.
+    pub name: String,
 }
 
 impl QuickFix {
@@ -76,7 +79,13 @@ impl QuickFix {
     /// what RDF reads) is never applied by its key.
     pub(crate) fn new(title: Message, kind: QuickFixKind) -> QuickFix {
         let key = key_of(&title, &kind);
-        QuickFix { title, kind, key }
+        let name = key_of(&title, &std::mem::discriminant(&kind));
+        QuickFix {
+            title,
+            kind,
+            key,
+            name,
+        }
     }
 }
 
@@ -156,8 +165,45 @@ pub(crate) enum Then {
     },
 }
 
-/// One fix: title and action.
-pub(crate) type Fix = (Message, Action);
+/// One fix.
+#[derive(Clone, Debug)]
+pub(crate) struct Fix {
+    pub(crate) title: Message,
+    pub(crate) action: Action,
+    /// What it is about, where its title may word that otherwise after a change.
+    about: Option<AxiomId>,
+}
+
+impl Fix {
+    /// The fix `title` about `axiom` among fixes of the same words.
+    pub(super) fn about(axiom: AxiomId, title: Message, action: Action) -> Fix {
+        Fix {
+            title,
+            action,
+            about: Some(axiom),
+        }
+    }
+}
+
+impl From<(Message, Action)> for Fix {
+    fn from((title, action): (Message, Action)) -> Fix {
+        Fix {
+            title,
+            action,
+            about: None,
+        }
+    }
+}
+
+/// The fixes of a finding, the most relevant first.
+#[derive(Default)]
+pub(crate) struct Fixes(pub(super) Vec<Fix>);
+
+impl Fixes {
+    pub(super) fn push(&mut self, fix: impl Into<Fix>) {
+        self.0.push(fix.into());
+    }
+}
 
 /// A fix as the UI shows it, with what applying it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,7 +279,7 @@ impl<'a> Fixer<'a> {
                         .into_iter()
                         .map(|fix| Planned {
                             fix: dto(&fix, |t| self.locator.locate(t)),
-                            action: fix.1,
+                            action: fix.action,
                         }),
                 );
             }
@@ -310,6 +356,41 @@ pub(super) fn replace(id: AxiomId, comp: Comp) -> Command {
         id,
         component: Arc::new(comp),
     }
+}
+
+/// `commands` where they would write a component the document has already, or write one twice: it stays once, and what
+/// was to become it goes. A document holds each component once.
+pub(super) fn once_each(snapshot: &Snapshot, commands: Vec<Command>) -> Vec<Command> {
+    let touched: std::collections::HashSet<AxiomId> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::RemoveComponent { id } | Command::ReplaceComponent { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let mut written: Vec<(DocId, Arc<Comp>)> = Vec::new();
+    let mut there = |doc: DocId, component: &Arc<Comp>| {
+        let stays = snapshot
+            .document(doc)
+            .and_then(|document| document.store().find(component))
+            .is_some_and(|key| !touched.contains(&AxiomId { doc, key }));
+        let new = (doc, Arc::clone(component));
+        let again = written.contains(&new);
+        written.push(new);
+        stays || again
+    };
+    commands
+        .into_iter()
+        .filter_map(|command| match &command {
+            Command::AddComponent { doc, component } => {
+                (!there(*doc, component)).then_some(command)
+            }
+            Command::ReplaceComponent { id, component } if there(id.doc, component) => {
+                Some(remove(*id))
+            }
+            _ => Some(command),
+        })
+        .collect()
 }
 
 /// Declare only entities the change introduces. A rewrite keeps existing undeclared uses as they
@@ -851,10 +932,9 @@ pub(crate) fn change_key(snapshot: &Snapshot, label: &Message, commands: &[Comma
 
 /// The quick fix the UI shows for `fix`.
 pub(crate) fn dto(fix: &Fix, locate: impl Fn(&Target) -> Location) -> QuickFix {
-    let (title, action) = fix;
-    QuickFix::new(
-        title.clone(),
-        match action {
+    let mut shown = QuickFix::new(
+        fix.title.clone(),
+        match &fix.action {
             Action::External(_) | Action::Inverse { .. } => QuickFixKind::Change { components: 0 },
             Action::Commands(commands) => QuickFixKind::Change {
                 components: u32::try_from(commands.len()).unwrap_or(u32::MAX),
@@ -876,7 +956,11 @@ pub(crate) fn dto(fix: &Fix, locate: impl Fn(&Target) -> Location) -> QuickFix {
                 prompt: prompt.clone(),
             },
         },
-    )
+    );
+    if let Some(axiom) = fix.about {
+        shown.name = crate::refactor::preview_key(&format!("{}\u{1f}{axiom:?}", fix.title.id));
+    }
+    shown
 }
 
 #[cfg(test)]
