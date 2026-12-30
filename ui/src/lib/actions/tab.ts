@@ -2,7 +2,7 @@
 // focus mode.
 
 import type { Message } from "../api/bindings";
-import { placeIcons } from "../icons";
+import { icons, placeIcons } from "../icons";
 import { isAbsolute } from "../paths";
 import { changeUiSetting } from "../settings.svelte";
 import { wideTablesMenu } from "../shell/menu";
@@ -283,6 +283,10 @@ export const splitDown = defineAction<TabMenuContext>({
 export const moveToOpposite = defineAction<TabMenuContext>({
   id: "tab.moveToOpposite",
   name: msg("action-move-to-opposite"),
+  icon: (c) => {
+    const side = c.ws.editors.oppositeSide(c.group);
+    return side ? placeIcons[side] : undefined;
+  },
   group: msg("menu-tabs"),
   scope: "app",
   shown: (c) => c.ws.editors.opposite(c.group) !== null,
@@ -295,6 +299,7 @@ export const moveToOpposite = defineAction<TabMenuContext>({
 export const moveToNewWindow = defineAction<TabMenuContext>({
   id: "tab.moveToNewWindow",
   name: msg("action-move-to-new-window"),
+  icon: icons.arrowSquareOut,
   group: msg("menu-tabs"),
   scope: "app",
   run: (c) => {

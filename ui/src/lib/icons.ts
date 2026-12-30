@@ -127,6 +127,7 @@ export const icons = {
   pin,
   refresh,
   arrowSquareIn,
+  arrowSquareOut,
   cube,
   stack,
 } as const;
@@ -143,7 +144,9 @@ export const placeIcons = {
   rb: part(152, 128, 72, 88),
   bl: part(32, 144, 96, 72),
   br: part(128, 144, 96, 72),
+  left: part(32, 40, 96, 176),
   right: part(128, 40, 96, 176),
+  above: part(32, 40, 192, 88),
   below: part(32, 128, 192, 88),
 } as const;
 

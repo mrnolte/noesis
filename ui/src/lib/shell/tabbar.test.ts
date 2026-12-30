@@ -4,6 +4,7 @@ import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectInfo } from "../api/bindings";
 import type { MenuEntry } from "./menu";
+import { icons, placeIcons } from "../icons";
 import { entries } from "../actions/menus";
 import { app } from "../actions/platform.svelte";
 import { copyPath, TAB_MENU, barContext } from "../actions/tab";
@@ -612,6 +613,19 @@ describe("tab bar", () => {
     ws.editors.split("doc:0", "g1", "bottom");
     expect(ws.editors.groups.length).toBe(3);
     expect(ws.editors.opposite("g2")).toBeNull();
+  });
+
+  it("moving_a_tab_shows_where_it_goes", () => {
+    mockIPC(() => null);
+    for (const [side, there, back] of [["right", "right", "left"], ["bottom", "below", "above"]] as const) {
+      const ws = workspace(3);
+      ws.editors.split("doc:2", "g1", side);
+      const icon = (id: string, group: string, label: string) =>
+        item(entries(TAB_MENU, { ...barContext(ws, ws.tab(id)), tabs: [], group }), label).icon;
+      expect(icon("doc:0", "g1", "Move to Opposite Group")).toBe(placeIcons[there]);
+      expect(icon("doc:2", ws.editors.opposite("g1")!, "Move to Opposite Group")).toBe(placeIcons[back]);
+      expect(icon("doc:0", "g1", "Move to New Window")).toBe(icons.arrowSquareOut);
+    }
   });
 
   it("close_left_and_unmodified_skip_pinned", () => {

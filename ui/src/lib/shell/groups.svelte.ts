@@ -83,6 +83,14 @@ export class EditorGroups {
     return this.groups.length === 2 ? (this.groups.find((g) => g.id !== group)?.id ?? null) : null;
   }
 
+  /** Where the other group is, if there are exactly two. */
+  oppositeSide(group: string): "left" | "right" | "above" | "below" | null {
+    const { root } = this;
+    if (this.opposite(group) === null || root.type !== "split") return null;
+    const first = root.a.type === "group" && root.a.id === group;
+    return root.dir === "row" ? (first ? "right" : "left") : first ? "below" : "above";
+  }
+
   /** The group right of `group`: the first group of the right part of the nearest row split it is left in. */
   rightOf(group: string): string | null {
     const path: EditorNode[] = [];
