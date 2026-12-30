@@ -29,6 +29,68 @@ function key(node: Element, name: string) {
 
 const editor = () => document.querySelector<HTMLElement>("[contenteditable]");
 
+describe("the keys of the value type", () => {
+  const focused = () => document.activeElement?.textContent?.trim();
+  async function mountTag(value: object) {
+    const changes: unknown[] = [];
+    const types = { revision: 1, languages: ["de", "en"], datatypes: [{ iri: "http://e/a", name: "xsd:a" }] };
+    mountTest(ValueTypeTag, {
+      target: document.body,
+      props: { value, label: "x", editable: true, load: () => Promise.resolve(types), onchange: (next: unknown) => changes.push(next) } as never,
+    });
+    document.querySelector<HTMLElement>(".vtt button")!.click();
+    await settle();
+    return { changes, press: async (name: string) => (key(document.activeElement!, name), await settle()) };
+  }
+
+  it("left_and_right_pass_iri_and_none_without_a_change", async () => {
+    const { changes, press } = await mountTag({ type: "Datatype", iri: "http://e/a" });
+    expect(focused()).toBe("Datatype");
+    const seen: unknown[] = [];
+    for (let i = 0; i < 4; i++) {
+      await press("ArrowRight");
+      seen.push(focused());
+    }
+    expect(seen).toEqual(["IRI", "None", "Language", "Datatype"]);
+    await press("ArrowLeft");
+    expect(focused()).toBe("Language");
+    expect(changes).toEqual([]);
+    expect(document.querySelector('[role="tablist"]')).not.toBeNull();
+  });
+
+  it("up_and_down_go_through_the_list_and_enter_takes_the_entry", async () => {
+    const { changes, press } = await mountTag({ type: "Language", tag: "en" });
+    await press("ArrowDown");
+    // From the segments to the entry in force.
+    expect(focused()).toMatch(/^en/);
+    await press("ArrowUp");
+    expect(focused()).toMatch(/^de/);
+    await press("ArrowRight");
+    expect(focused()).toBe("Datatype");
+    await press("ArrowDown");
+    expect(focused()).toBe("xsd:a");
+    expect(changes).toEqual([]);
+    (document.activeElement as HTMLElement).click();
+    expect(changes).toEqual([{ type: "Datatype", iri: "http://e/a" }]);
+  });
+
+  it("the_arrows_in_the_field_for_another_language_stay_its_own", async () => {
+    const { press } = await mountTag({ type: "Language", tag: "en" });
+    const field = document.querySelector<HTMLInputElement>(".other input")!;
+    field.focus();
+    for (const name of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) await press(name);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("escape_leaves_the_value_type_as_it_is", async () => {
+    const { changes, press } = await mountTag({ type: "Language", tag: "en" });
+    await press("ArrowRight");
+    await press("Escape");
+    expect(document.querySelector('[role="tablist"]')).toBeNull();
+    expect(changes).toEqual([]);
+  });
+});
+
 describe("answers to row fields", () => {
   it("a_successful_commit_preserves_text_entered_while_waiting", async () => {
     const pending = deferred<FieldError | null>();

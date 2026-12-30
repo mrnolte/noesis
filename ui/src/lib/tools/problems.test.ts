@@ -512,6 +512,36 @@ describe("pages of the problems as the content changes", () => {
     expect(new Set(shown()).size).toBe(shown().length);
   });
 
+  it("rows_that_read_alike_show_their_lines", async () => {
+    const anchor = { type: "Entity" as const, doc: 3, iri: "http://e/A" };
+    const on = (id: string, text: string, line: number): Diagnostic => ({ ...problem(id, text), locations: [{ ...place("/p/a.ttl", line), anchor }] });
+    mountPages({ revision: 4, text: null, total: 3, page: () => ({ revision: 4, total: 3, items: [on("d1", "same", 176), on("d2", "same", 182), on("d3", "other", 190)] }) });
+    await until(() => shown().length === 3);
+    const lines = [...document.querySelectorAll('[data-tool="problems"] .pr .where')].map((w) => w.textContent?.match(/:\d+$/)?.[0] ?? "");
+    expect(lines).toEqual([":176", ":182", ""]);
+  });
+
+  it("a_problem_alone_again_loses_its_line", async () => {
+    const anchor = { type: "Entity" as const, doc: 3, iri: "http://e/A" };
+    // The last one, on the second page, reads like the first.
+    const all = Array.from({ length: 201 }, (_, i): Diagnostic => ({ ...problem(`d${i}`, i === 200 ? "p0" : `p${i}`), locations: [{ ...place("/p/a.ttl", i + 1), anchor }] }));
+    const core = { revision: 4, text: null, total: 201, page: (_: string | null, offset: number): unknown => ({ revision: core.revision, total: core.total, items: all.slice(offset, offset + 200) }) };
+    mountPages(core);
+    await until(() => shown().includes("p0"));
+    const tree = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]');
+    pressAt(tree, { key: "End" });
+    await until(() => shown().includes("p199") && shown().at(-1) === "p0");
+    pressAt(tree, { key: "Home" });
+    const first = () => document.querySelector('[data-tool="problems"] .pr .where')?.textContent ?? "";
+    await until(() => shown()[0] === "p0" && first().endsWith(":1"));
+    all.pop();
+    core.revision = 5;
+    core.total = 200;
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: ["d200"], changed: [], all: false });
+    await until(() => document.querySelector('[data-tool="problems"] .grp .cnts')?.textContent?.trim() === "200");
+    expect(first()).not.toContain(":1");
+  });
+
   it("a_fixed_problem_leaves_the_others_until_the_new_page_comes", async () => {
     const later = deferred<unknown>();
     const items = ["d1", "d2", "d3"].map((id) => problem(id, id));

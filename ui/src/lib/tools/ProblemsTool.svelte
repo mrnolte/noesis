@@ -24,7 +24,7 @@
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
-  import { alsoAt, furtherPlaces, placeOf } from "../problems/place";
+  import { alsoAt, furtherPlaces, linesOfAlike, placeOf } from "../problems/place";
   import { problemMenu } from "../actions/problem";
   import { NO_PROBLEM_SELECTED, PROBLEM_GONE, applyFirstFixOf, problemsNow } from "../problems/quickfix";
   import type { Place } from "../actions/context";
@@ -58,7 +58,7 @@
   };
   type Row =
     | { type: "group"; key: string; group: Group; open: boolean; total: number }
-    | { type: "problem"; key: string; d: Diagnostic; group: Group; index: number; stale: boolean }
+    | { type: "problem"; key: string; d: Diagnostic; group: Group; index: number; stale: boolean; line: string }
     | { type: "also"; key: string; d: Diagnostic; at: Location }
     | { type: "pending"; key: string; group: Group; index: number };
 
@@ -350,6 +350,7 @@
       // Pages of two states can both have a problem that moved over their border: it shows once, the place of the
       // other waits for its page.
       const shown = new Set<string>();
+      const problems: Extract<Row, { type: "problem" }>[] = [];
       for (let i = 0; i < total(group); i++) {
         const page = group.items ? undefined : pages.get(`${id}:${Math.floor(i / PAGE)}`);
         const answers = page !== undefined && page.query === query ? page : undefined;
@@ -360,9 +361,13 @@
           continue;
         }
         shown.add(d.id);
-        out.push({ type: "problem", key: rowKey.problem(id, d), d, group, index: i, stale });
+        const row = { type: "problem" as const, key: rowKey.problem(id, d), d, group, index: i, stale, line: "" };
+        problems.push(row);
+        out.push(row);
         for (const [j, at] of furtherPlaces(d.locations).entries()) out.push({ type: "also", key: rowKey.also(id, d, j), d, at });
       }
+      const lines = linesOfAlike(problems.map((row) => row.d));
+      for (const row of problems) row.line = lines.get(row.d.id) ?? "";
     }
     return out;
   }
@@ -691,7 +696,7 @@
               <span class="msg"><Message text={r.d.message} /></span>
               <!-- Where it is in the model, as the views show it; the line only for places without one. -->
               <span class="where"
-                >{#if r.d.locations[0]?.anchor}<Message text={placeOf(r.d.locations[0])} />{:else}{r.d.locations[0]?.line ?? ""}{r.d.locations[0]?.column
+                >{#if r.d.locations[0]?.anchor}<Message text={placeOf(r.d.locations[0])} />{r.line}{:else}{r.d.locations[0]?.line ?? ""}{r.d.locations[0]?.column
                     ? `:${r.d.locations[0].column}`
                     : ""}{/if}</span
               >
