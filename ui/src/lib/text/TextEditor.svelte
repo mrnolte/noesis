@@ -147,6 +147,7 @@
           ]),
           editorTheme,
           decorationField,
+          fixes.bulb,
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": fileName(file) }),
           // Without its buffer (the tab points elsewhere, whose text is not there yet or cannot be read) nothing typed

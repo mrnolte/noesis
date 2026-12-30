@@ -486,6 +486,46 @@ describe("keys of the tree", () => {
     expect(document.querySelector('.menu-pop[aria-label="Problem"]')?.textContent).toContain("Fix It");
   });
 
+  it("the_bulb_of_the_selected_problem_opens_its_menu", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
+    expect(document.querySelector(".fix-bulb")).toBeNull();
+    await selectProblem(list, 1);
+    const bulb = document.querySelector<HTMLElement>(".sel .fix-bulb")!;
+    expect(bulb.title).toBe("Show Quick Fixes (Alt+Enter)");
+    bulb.click();
+    await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
+    expect(document.querySelector('.menu-pop[aria-label="Problem"]')?.textContent).toContain("Fix It");
+  });
+
+  it("a_row_without_a_fix_has_no_bulb", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    await selectProblem(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!, 2);
+    expect(document.querySelector(".fix-bulb")).toBeNull();
+  });
+
+  it("escape_leaves_the_rule_menu_step_by_step", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
+    await selectProblem(list, 1);
+    pressAt(list, { key: "Enter", altKey: true });
+    const at = () => document.activeElement as HTMLElement;
+    await until(() => at().textContent === "Fix It");
+    // Past the fix, and past Go to Source where that is on.
+    for (let i = 0; i < 3 && at().dataset.action !== "problem.configureRule"; i++) pressAt(at(), { key: "ArrowDown", bubbles: true });
+    expect(at().dataset.action).toBe("problem.configureRule");
+    pressAt(at(), { key: "ArrowRight", bubbles: true });
+    await until(() => at().dataset.action === "problem.suppressHere" || at().dataset.action === "problem.suppressInFile");
+    pressAt(at(), { key: "Escape", bubbles: true });
+    await until(() => at().dataset.action === "problem.configureRule");
+    expect(document.querySelectorAll(".menu-pop")).toHaveLength(1);
+    pressAt(at(), { key: "Escape", bubbles: true });
+    await until(() => document.querySelector(".menu-pop") === null);
+  });
+
   it("several_fixes_are_shown_before_one_is_applied", async () => {
     const calls: string[] = [];
     await mountTool(false, calls, {}, (n) => {
@@ -511,7 +551,7 @@ describe("keys of the tree", () => {
     await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
     const menu = document.querySelector('.menu-pop[aria-label="Problem"]')?.textContent ?? "";
     expect(menu).toContain("No Quick Fixes");
-    expect(menu).toContain("Suppress Here");
+    expect(menu).toContain("Configure Rule");
   });
 
   it("alt_shift_enter_on_a_problem_without_fixes_says_so", async () => {
@@ -933,6 +973,31 @@ describe("pages of the problems as the content changes", () => {
     waiting.resolve([two]);
     await until(() => document.querySelector(".menu-pop") !== null);
     expect(list.scrollTop).toBeGreaterThan(0);
+  });
+
+  it("a_menu_that_comes_late_does_not_open_for_another_row", async () => {
+    const found = deferred<unknown>();
+    const core = {
+      revision: 4,
+      text: null,
+      page: (_: string | null): unknown => ({ revision: 4, total: 2, items: [problem("d1", "first"), problem("d2", "second")] }),
+      byId: () => found.promise,
+      total: 2,
+    };
+    mountPages(core);
+    await until(() => shown().length === 2);
+    // The rows wait for their next check: the menu looks the problem up first.
+    core.revision = 5;
+    core.page = () => new Promise(() => {});
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await new Promise((r) => setTimeout(r, 300));
+    const [first, second] = document.querySelectorAll<HTMLElement>('[data-tool="problems"] .pr');
+    first.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    second.click();
+    found.resolve([problem("d1", "first")]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelector(".menu-pop")).toBeNull();
+    expect(second.classList.contains("sel")).toBe(true);
   });
 
   it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {

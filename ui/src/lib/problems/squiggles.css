@@ -56,3 +56,28 @@
   text-decoration-style: dashed;
   text-decoration-color: var(--squiggle-weak);
 }
+
+/* The light bulb of the selected row; filled for an error (`bulb.ts`). */
+.fix-bulb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-control);
+  color: var(--squiggle-warning);
+  cursor: pointer;
+}
+.fix-bulb.error {
+  color: var(--error);
+}
+.fix-bulb:hover {
+  background: var(--bg-hover);
+}
+.cm-gutterElement .fix-bulb {
+  vertical-align: text-bottom;
+}
+.fix-bulb svg {
+  width: 14px;
+  height: 14px;
+}

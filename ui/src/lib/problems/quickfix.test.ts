@@ -5,7 +5,7 @@ import type { Diagnostic, QuickFix, QuickFixPreview } from "../api/bindings";
 import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { problemMenu } from "../actions/problem";
-import { applyFirstFixAt, FIX_GONE, switchRuleOff, problemIds, runFix, showFixesAt } from "./quickfix";
+import { applyFirstFixAt, FIX_GONE, switchRuleOff, problemIds, runFix, showFixesAt, showFixesOf } from "./quickfix";
 import { ProjectSession } from "../shell/session.svelte";
 import ViewHost from "../shell/ViewHost.svelte";
 import { app } from "../actions/platform.svelte";
@@ -312,31 +312,98 @@ describe("quick fixes", () => {
     ]);
   });
 
+  type Entries = ReturnType<typeof problemMenu>;
+  /** The entry `label` of `list` or of its submenus. */
+  const entryNamed = (list: Entries, label: string): Entries[number] | undefined => {
+    for (const e of list) {
+      if ((e.kind === "item" || e.kind === "submenu") && e.label === label) return e;
+      const below = e.kind === "submenu" ? entryNamed(e.items, label) : undefined;
+      if (below) return below;
+    }
+    return undefined;
+  };
+  const choose = (list: Entries, label: string) => {
+    const entry = entryNamed(list, label);
+    if (entry?.kind !== "item") throw new Error(`no entry ${label}`);
+    entry.run();
+  };
+
   it("problem_menu_lists_fixes_and_settings_actions", () => {
     setup(() => undefined);
     const d = diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } });
     // Separators as "—", headings as "# " and their text.
-    const shown = (list: ReturnType<typeof problemMenu>) => list.map((e) => (e.kind === "separator" ? "—" : e.kind === "heading" ? `# ${e.label}` : e.label));
+    const shown = (list: Entries) => list.map((e) => (e.kind === "separator" ? "—" : e.kind === "heading" ? `# ${e.label}` : e.label));
     ws!.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
-    expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Suppress Here", "Suppress in File", "Disable Rule r", "Edit Rule Settings…", "—", "Copy Message"]);
-    const edit = problemMenu(ws!, [d]).find((e) => e.kind === "item" && e.label === "Edit Rule Settings…");
-    if (edit?.kind === "item") edit.run();
+    const menu = problemMenu(ws!, [d]);
+    expect(shown(menu)).toEqual(["Remove Import", "—", "Go to Source", "Configure Rule", "—", "Copy Message"]);
+    const rule = entryNamed(menu, "Configure Rule");
+    if (rule?.kind !== "submenu") throw new Error("no submenu");
+    expect(shown(rule.items)).toEqual(["Suppress Here", "Suppress in File", "Disable Rule r", "—", "Edit Rule Settings…"]);
+    // Every entry has a sign; that of a fix tells an error from the rest.
+    expect([...menu, ...rule.items].filter((e) => (e.kind === "item" || e.kind === "submenu") && !e.icon)).toEqual([]);
+    expect(menu[0]).toMatchObject({ tone: "Warning" });
+    expect(problemMenu(ws!, [{ ...d, severity: "Error" }])[0]).toMatchObject({ tone: "Error" });
+    choose(menu, "Edit Rule Settings…");
     expect([ws!.settingsOpen, ws!.settingsPage, ws!.settingsRule]).toEqual([true, "inspections", "r"]);
     ws!.settingsOpen = false;
     // Several problems: each under a heading of its message; one without a fix says so.
     const two = problemMenu(ws!, [d, { ...d, id: "d2", fixes: [], suppressible: false }]);
-    expect(shown(two).filter((l) => l.startsWith("#") || l === "Suppress Here" || l === "No Quick Fixes")).toEqual([
+    expect(shown(two).filter((l) => l.startsWith("#") || l === "Configure Rule" || l === "No Quick Fixes")).toEqual([
       expect.stringMatching(/^# /),
-      "Suppress Here",
+      "Configure Rule",
       expect.stringMatching(/^# /),
       "No Quick Fixes",
-      "Suppress Here",
+      "Configure Rule",
     ]);
-    expect(two.find((e) => e.kind === "item" && e.label === "No Quick Fixes")).toMatchObject({ disabled: true });
-    const off = problemMenu(ws!, [{ ...d, suppressible: false }]).find((e) => e.kind === "item" && e.label === "Suppress Here");
-    expect(off).toMatchObject({ disabled: true, title: "Can Only Be Suppressed in the Whole File" });
+    expect(entryNamed(two, "No Quick Fixes")).toMatchObject({ disabled: true });
+    expect(entryNamed(problemMenu(ws!, [{ ...d, suppressible: false }]), "Suppress Here")).toMatchObject({ disabled: true, title: "Can Only Be Suppressed in the Whole File" });
+    // The source text itself needs no way to it.
+    expect(entryNamed(problemMenu(ws!, [d], true), "Go to Source")).toBeUndefined();
     ws!.project = { revision: 4, root: "/p/a.ttl", documents: [], current: 3, name: "a.ttl", has_settings: false };
-    expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Copy Message"]);
+    expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Go to Source", "—", "Copy Message"]);
+  });
+
+  it("go_to_source_asks_for_the_problem_by_its_id", async () => {
+    const calls = setup((cmd) => (cmd === "file_target" ? { type: "Text", path: "catalog.xml" } : undefined));
+    const d = diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } });
+    // Also a place a row of a view stands for.
+    const row = { ...location, range: { start: 4, end: 9 }, anchor: { type: "Row" as const, axiom: { doc: 3, key: 1 }, iri: null, literal: null }, view: { type: "Entity" as const, iri: "http://e/A" } };
+    choose(problemMenu(ws!, [{ ...d, locations: [row] }]), "Go to Source");
+    expect(ws!.pendingReveal).toMatchObject({ view: { type: "Ontology", doc: 3 }, text: { id: "d1", related: null } });
+    expect(ws!.tab(ws!.active)?.mode).toBe("source");
+    // A file that is no ontology opens at its line.
+    choose(problemMenu(ws!, [{ ...d, locations: [{ ...location, doc: null, file: "/p/catalog.xml" }] }]), "Go to Source");
+    await until(() => calls.includes("file_target"));
+    // Without a place in the text it is off and says why.
+    for (const locations of [[], [location]]) {
+      expect(entryNamed(problemMenu(ws!, [{ ...d, locations }]), "Go to Source")).toMatchObject({ disabled: true, title: "No Place in the Source Text" });
+    }
+  });
+
+  it("a_refused_suppression_is_reported", async () => {
+    setup((cmd) => {
+      if (cmd === "suppress_diagnostic") throw new Error("Settings Are Read-Only");
+      return undefined;
+    });
+    ws!.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    choose(problemMenu(ws!, [diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } })]), "Suppress in File");
+    await until(() => ws!.error === "Settings Are Read-Only");
+  });
+
+  it("a_menu_of_a_closed_project_changes_nothing", async () => {
+    const calls = setup(() => undefined);
+    const w = ws!;
+    w.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    const placed = { ...diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } }), locations: [{ ...location, range: { start: 4, end: 9 } }] };
+    const menu = problemMenu(w, [placed]);
+    const old = w.session;
+    w.session = new ProjectSession(w);
+    old.end();
+    const before = calls.length;
+    for (const label of ["Remove Import", "Go to Source", "Suppress Here", "Suppress in File", "Disable Rule r", "Edit Rule Settings…"]) choose(menu, label);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls.slice(before)).toEqual([]);
+    expect([w.settingsOpen, w.pendingReveal]).toEqual([false, null]);
   });
 
   it("the_menu_of_a_problem_opens_the_page_of_its_rule", async () => {
@@ -434,6 +501,21 @@ describe("quick fixes at marks", () => {
   it("apply_first_on_problems_that_are_gone_says_so", async () => {
     setup((cmd) => (cmd === "diagnostics_by_id" ? [] : undefined));
     await applyFirstFixAt(ws!, () => [mark("d1")], unexpected);
+    expect(noticeText(ws)).toBe("Problem No Longer Exists");
+  });
+
+  it("the_bulb_of_a_problem_that_went_says_so", async () => {
+    let now = [withFix("d1")];
+    setup((cmd) => (cmd === "diagnostics_by_id" ? now : undefined));
+    const shown: HTMLElement[] = [];
+    const marks = [mark("d9"), mark("d1")];
+    await showFixesOf(ws!, ["d1"], () => marks, (element) => void shown.push(element));
+    expect(shown).toEqual([marks[1]]);
+    // Another row meanwhile: nothing opens there, and the problem is not called gone.
+    await showFixesOf(ws!, ["d1"], () => [mark("d9")], unexpected);
+    expect(noticeText(ws)).not.toBe("Problem No Longer Exists");
+    now = [];
+    await showFixesOf(ws!, ["d1"], () => marks, unexpected);
     expect(noticeText(ws)).toBe("Problem No Longer Exists");
   });
 

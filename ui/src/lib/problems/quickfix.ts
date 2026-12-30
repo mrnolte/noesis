@@ -229,6 +229,16 @@ export function showFixesAt(marked: HTMLElement[], pin: (element: HTMLElement, i
   if (ids.length > 0) pin(marked[0], ids);
 }
 
+/** The problems `ids` a light bulb stood for, pinned with their fixes at the first of the marks `marked` that carries
+ *  one of them; says so if they are gone, and shows nothing where the user has moved on. */
+export async function showFixesOf(ws: Workspace, ids: string[], marked: () => HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {
+  const found = await problemsNow(ws, ids);
+  if (found === null) return;
+  if (found.length === 0) return ws.notify({ kind: "info", text: PROBLEM_GONE });
+  const at = marked().find((mark) => problemIds([mark]).some((id) => ids.includes(id)));
+  if (at) pin(at, ids);
+}
+
 /** Ask for the current fixes at the marks before deciding whether to show the choices, at the mark there then: they can
  *  be drawn anew meanwhile. */
 export async function applyFirstFixAt(ws: Workspace, marked: () => HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {

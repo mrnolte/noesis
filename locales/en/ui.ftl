@@ -216,6 +216,8 @@ wide-tables-whole-tip = The view is as wide as its widest table and scrolls as a
 ## Problems and drafts
 
 action-fixes-list = Fixes of the Problem
+action-go-to-source = Go to Source
+action-configure-rule = Configure Rule
 action-suppress-here = Suppress Here
 action-suppress-in-file = Suppress in File
 action-disable-rule = Disable Rule
@@ -226,6 +228,7 @@ learn-more-about = Learn More: { $topic }
 tip-learn-more = Opens the page about this kind of problem in the browser
 action-copy-message = Copy Message
 why-only-in-file = Can Only Be Suppressed in the Whole File
+why-no-place-in-text = No Place in the Source Text
 action-apply-again = Apply Again
 tip-apply-again = Types the draft into the text as it is now, in place of what it deleted where that is still there
 action-discard = Discard

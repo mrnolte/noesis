@@ -2227,6 +2227,24 @@ describe("entity tab", () => {
     expect(document.querySelector(".pp .pill .h")?.textContent?.trim()).toBe("1");
   });
 
+  it("the_row_in_focus_shows_the_bulb_of_its_fix", async () => {
+    const fixable = { id: "a", rule: "r", severity: "Info", locations: [], message: foreign("a"), detail: null, related: [], suppressible: true, fixes: [{ title: foreign("Fix"), kind: { type: "Change", components: 1 }, key: "k" }] };
+    await mountMachine({ current: machineView(4) }, (cmd) =>
+      cmd === "diagnostics_by_id" ? [fixable] : withProblems([problem("a", 86, { severity: "Info" })])(cmd));
+    await until(() => document.querySelector(".pp .pill") !== null);
+    expect(document.querySelector(".fix-bulb")).toBeNull();
+    const row = document.querySelector<HTMLElement>('[data-focus="r:3:86"]')!;
+    row.focus();
+    await until(() => row.querySelector(".fix-bulb") !== null);
+    // For the pointer only: the keys have Alt+Enter.
+    expect(row.querySelector(".fix-bulb")?.getAttribute("tabindex")).toBeNull();
+    const other = [...document.querySelectorAll<HTMLElement>("[data-focus]")].find((cell) => cell !== row && !cell.querySelector("[data-problems]"))!;
+    other.focus();
+    await until(() => document.querySelector(".fix-bulb") === null);
+    await sleep(200);
+    expect(document.querySelector(".fix-bulb")).toBeNull();
+  });
+
   it("no_buttons_without_problems", async () => {
     await mountMachine({ current: machineView(4) }, withProblems([]));
     await until(() => document.querySelector('[role="toolbar"]') !== null);

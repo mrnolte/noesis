@@ -112,12 +112,14 @@
 | Move To | `tool.moveTo` | – | Tool Window Options | yes |
 | Hide | `tool.hide` | Shift+Esc | Tool Window Options | yes |
 | Fixes of the Problem | `problem.fixes` | – | Problem | yes |
-| Suppress Here | `problem.suppressHere` | – | Problem | yes |
-| Suppress in File | `problem.suppressInFile` | – | Problem | yes |
-| Disable Rule | `problem.disableRule` | – | Problem | yes |
-| Edit Rule Settings… | `problem.editRule` | – | Problem | yes |
+| Go to Source | `problem.goToSource` | – | Problem | yes |
+| Configure Rule | `problem.configureRule` | – | Problem | yes |
 | Learn More | `problem.learnMore` | – | Problem | yes |
 | Copy Message | `problem.copyMessage` | – | Problem | yes |
+| Suppress Here | `problem.suppressHere` | – | Problem › Configure Rule | yes |
+| Suppress in File | `problem.suppressInFile` | – | Problem › Configure Rule | yes |
+| Disable Rule | `problem.disableRule` | – | Problem › Configure Rule | yes |
+| Edit Rule Settings… | `problem.editRule` | – | Problem › Configure Rule | yes |
 | Apply Again | `draft.applyAgain` | – | Source Not Taken | yes |
 | Copy | `draft.copy` | – | Source Not Taken | yes |
 | Discard | `draft.discard` | – | Source Not Taken | yes |

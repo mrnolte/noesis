@@ -150,7 +150,7 @@
         data-action={entry.action}
         onmouseenter={(e) => openSub(index, e.currentTarget, false)}
         onclick={(e) => openSub(index, e.currentTarget, true)}
-        ><span class="chk"></span>{entry.label}<span class="kbd">{@html icons.caretRight}</span></button
+        >{#if entry.icon}<span class="sign" aria-hidden="true">{@html entry.icon}</span>{:else}<span class="chk"></span>{/if}{entry.label}<span class="kbd">{@html icons.caretRight}</span></button
       >
     {:else if entry.remove || (entry.avatar !== undefined && removalColumn)}
       {@const remove = entry.remove}

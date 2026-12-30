@@ -28,7 +28,7 @@ export function entryOf<C>(action: Action<C>, ctx: C, keys: readonly Scope[]): M
   const enabled = action.enabled?.(ctx) ?? true;
   const label = titleOf(action, ctx, platform);
   if (action.items) {
-    return { kind: "submenu", action: action.id, label, disabled: enabled !== true, title: tipOf(action.tip, enabled), items: itemsOf(action, ctx) };
+    return { kind: "submenu", action: action.id, label, icon: action.icon, disabled: enabled !== true, title: tipOf(action.tip, enabled), items: itemsOf(action, ctx) };
   }
   return {
     kind: "item",

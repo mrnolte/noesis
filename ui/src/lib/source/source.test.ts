@@ -8,7 +8,7 @@ import { foreign, msg } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { setPopupContext } from "../popup/side.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, stubRangeLayout, until } from "../../test/helpers";
 import { shownAt } from "../fixtures";
 
 let ws: Workspace | null = null;
@@ -224,9 +224,9 @@ describe("source editor", () => {
     // Right click on the mark: its fixes and the rest of the menu.
     rightClick(mark);
     await until(() => (document.body.textContent ?? "").includes("Declare A"));
-    expect(document.body.textContent).toContain("Suppress Here");
-    expect(document.body.textContent).toContain("Disable Rule owl.undeclared-entity");
-    expect(document.body.textContent).toContain("Edit Rule Settings…");
+    expect(document.body.textContent).toContain("Configure Rule");
+    expect(document.body.textContent).toContain("Copy Message");
+    expect(document.body.textContent).not.toContain("Go to Source");
 
     // The caret where there is no problem: Show Quick Fixes is off and says why, Alt+Enter does nothing.
     const content = document.querySelector<HTMLElement>(".cm-content")!;
@@ -255,6 +255,31 @@ describe("source editor", () => {
     applyFirstFix.run?.(null);
     await until(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ id: "d1", fix: "k" });
+  });
+
+  it("the_line_of_the_caret_shows_the_bulb_of_its_fix", async () => {
+    stubRangeLayout();
+    let fix = true;
+    await markedSource(() => [{ ...declare("Declare A"), ...(fix ? {} : { fixes: [] }) }]);
+    const editor = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-content")!)!;
+    const bulb = () => document.querySelector<HTMLElement>(".cm-lineNumbers .fix-bulb");
+    expect(bulb()).toBeNull();
+    // Anywhere in the line, not only on the mark; the number gives way.
+    editor.dispatch({ selection: { anchor: TEXT.indexOf("Class> .") } });
+    await until(() => bulb() !== null);
+    expect(bulb()!.closest(".cm-gutterElement")?.textContent).toBe("");
+    bulb()!.click();
+    editor.dispatch({ selection: { anchor: 0 } });
+    expect(bulb()).toBeNull();
+    // Input takes it away until the core knows the text.
+    editor.dispatch({ selection: { anchor: TEXT.indexOf(":A a") } });
+    await until(() => bulb() !== null);
+    editor.dispatch({ changes: { from: 0, insert: "#\n" } });
+    expect(bulb()).toBeNull();
+    fix = false;
+    editor.dispatch({ selection: { anchor: TEXT.indexOf(":A a") + 3 } });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(bulb()).toBeNull();
   });
 
   it("the_menu_of_a_mark_asked_for_last_wins", async () => {

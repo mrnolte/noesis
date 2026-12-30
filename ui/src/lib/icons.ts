@@ -53,6 +53,12 @@ import treeStructure from "@phosphor-icons/core/assets/regular/tree-structure.sv
 import arrowSquareOut from "@phosphor-icons/core/assets/regular/arrow-square-out.svg?raw";
 import refresh from "@phosphor-icons/core/assets/regular/arrows-clockwise.svg?raw";
 import lightbulb from "@phosphor-icons/core/assets/regular/lightbulb.svg?raw";
+import lightbulbFill from "@phosphor-icons/core/assets/fill/lightbulb-fill.svg?raw";
+import bookOpen from "@phosphor-icons/core/assets/regular/book-open.svg?raw";
+import eyeSlash from "@phosphor-icons/core/assets/regular/eye-slash.svg?raw";
+import fileX from "@phosphor-icons/core/assets/regular/file-x.svg?raw";
+import pencil from "@phosphor-icons/core/assets/regular/pencil-simple.svg?raw";
+import prohibit from "@phosphor-icons/core/assets/regular/prohibit.svg?raw";
 import xCircle from "@phosphor-icons/core/assets/regular/x-circle.svg?raw";
 import checkCircle from "@phosphor-icons/core/assets/regular/check-circle.svg?raw";
 import cube from "@phosphor-icons/core/assets/regular/cube.svg?raw";
@@ -63,6 +69,12 @@ export const icons = {
   check,
   functionIcon,
   lightbulb,
+  lightbulbFill,
+  bookOpen,
+  eyeSlash,
+  fileX,
+  pencil,
+  prohibit,
   xCircle,
   checkCircle,
   caretUp,

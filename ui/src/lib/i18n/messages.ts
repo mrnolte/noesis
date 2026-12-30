@@ -23,6 +23,7 @@ export interface Messages {
   "action-collapse": never;
   "action-collapse-all": never;
   "action-compact-empty": never;
+  "action-configure-rule": never;
   "action-copy": never;
   "action-copy-import-iri": never;
   "action-copy-iri": never;
@@ -64,6 +65,7 @@ export interface Messages {
   "action-focus-mode": never;
   "action-fold": never;
   "action-folder": never;
+  "action-go-to-source": never;
   "action-hide": never;
   "action-hide-all-tools": never;
   "action-import-paths": never;
@@ -2007,6 +2009,7 @@ export interface Messages {
   "why-deleted-text-gone": never;
   "why-draft-gone": never;
   "why-no-closed-tab": never;
+  "why-no-place-in-text": never;
   "why-no-project": never;
   "why-no-project-settings": never;
   "why-no-recent-projects": never;

@@ -23,6 +23,8 @@
   import { placesOf, rowId, treeItem } from "../list/treeitem";
   import VirtualList from "../list/VirtualList.svelte";
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
+  import { bulbOf } from "../problems/bulb";
+  import FixBulb from "../problems/FixBulb.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, furtherPlaces, linesOfAlike, placeOf } from "../problems/place";
@@ -490,6 +492,8 @@
   /** The user goes to the row `key`. */
   function pick(key: string) {
     drop();
+    // A menu still on its way was of the row before.
+    menus.drop();
     selected = key;
   }
 
@@ -698,6 +702,12 @@
     if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, rowElement(row.key) ?? anchor), label: t("problems-problem") };
   }
 
+  /** The point below `element`, for its menu. */
+  function below(element: HTMLElement) {
+    const { left, bottom } = element.getBoundingClientRect();
+    return { x: left, y: bottom };
+  }
+
   /** Opens the problem of `row`, as it is now. */
   async function openRow(row: Extract<Row, { type: "problem" }>) {
     ws.dropPlaces();
@@ -864,6 +874,10 @@
                 void menuFor(r, { x: e.clientX, y: e.clientY }, e.currentTarget);
               }}
             >
+              {#if selected === r.key}
+                {@const bulb = bulbOf([r.d])}
+                {#if bulb}<FixBulb error={bulb.error} onopen={(element) => void menuFor(r, below(element), element)} />{/if}
+              {/if}
               <span class="sev s-{r.d.severity}" role="img" aria-label={severityName(r.d.severity)}>{@html SEVERITY_ICON[r.d.severity]}</span>
               <span class="msg"><Message text={r.d.message} /></span>
               <!-- Where it is in the model, as the views show it; the line only for places without one. -->
@@ -1024,12 +1038,19 @@
     margin-bottom: -4px;
   }
   .pr {
+    position: relative;
     display: flex;
     align-items: baseline;
     gap: 8px;
     min-height: var(--tree-row);
     padding: 2px 8px 2px 24px;
     cursor: default;
+  }
+  /* In the indentation of the row. */
+  .pr :global(.fix-bulb) {
+    position: absolute;
+    left: 5px;
+    top: calc((var(--tree-row) - 16px) / 2);
   }
   .pr:hover {
     background: var(--hover-tint);

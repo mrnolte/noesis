@@ -216,6 +216,8 @@ wide-tables-whole-tip = Die Ansicht ist so breit wie ihre breiteste Tabelle und 
 ## Probleme und Entwürfe
 
 action-fixes-list = Quickfixes des Problems
+action-go-to-source = Zum Quelltext
+action-configure-rule = Regel konfigurieren
 action-suppress-here = Hier unterdrücken
 action-suppress-in-file = In der Datei unterdrücken
 action-disable-rule = Regel abschalten
@@ -226,6 +228,7 @@ learn-more-about = Mehr erfahren: { $topic }
 tip-learn-more = Öffnet die Seite zu dieser Art von Problem im Browser
 action-copy-message = Meldung kopieren
 why-only-in-file = Lässt sich nur in der ganzen Datei unterdrücken
+why-no-place-in-text = Keine Stelle im Quelltext
 action-apply-again = Erneut anwenden
 tip-apply-again = Fügt den Entwurf in den jetzigen Text ein, anstelle dessen, was er gelöscht hat, falls das noch da ist
 action-discard = Verwerfen

@@ -37,6 +37,8 @@ export type MenuEntry =
       kind: "submenu";
       action?: string;
       label: string;
+      /** A sign before the label. */
+      icon?: string;
       disabled?: boolean;
       /** The tooltip; why it is off, while it is. */
       title?: string;

@@ -6,7 +6,7 @@ import { MODIFIERS } from "../actions/action";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem, walked } from "../problems/navigate";
-import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, showFixesAt } from "../problems/quickfix";
+import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, showFixesAt, showFixesOf } from "../problems/quickfix";
 import { stripeKey, stripeMarks } from "../problems/stripe";
 import type { Ticket } from "../async/requests";
 import type { RailMark } from "../scroll/overlay";
@@ -214,6 +214,12 @@ export class ProblemNav {
 
   /** Alt+Enter: the problems of the item in focus with their fixes, pinned. */
   readonly showFixesHere = () => showFixesAt(this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));
+
+  /** The ids of the problems the item in focus shows. */
+  readonly idsHere = () => problemIds(this.marksHere());
+
+  /** The light bulb of the item in focus: the problems `ids` it stood for with their fixes, pinned. */
+  readonly showFixesOf = (ids: string[]) => void showFixesOf(this.s.ws, ids, () => this.marksHere(), (element) => this.popups.pin(element, ids, null));
 
   /** Alt+Shift+Enter: apply a single fix or show the choices for the focused item. */
   readonly applyFirstFixHere = () => void applyFirstFixAt(this.s.ws, () => this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));

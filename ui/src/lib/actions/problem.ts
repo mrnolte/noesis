@@ -1,11 +1,14 @@
-// The actions on a problem: its fixes, suppressing it, disabling its rule or changing its settings, the page of
-// its rule, and copying its message, as the menu of a problem in the Problems tool window and in the source text lists
-// them. The pinned popup of a view or the source shows the same fixes and suppressions in its own form.
+// The actions on a problem: its fixes, its place in the source text, suppressing it, disabling its rule or changing its
+// settings, the page of its rule, and copying its message, as the menu of a problem in the Problems tool window and in
+// the source text lists them. The pinned popup of a view or the source shows the same fixes and suppressions in its own
+// form.
 
 import { commands, type Diagnostic } from "../api/bindings";
 import { call } from "../api/core";
 import { rulePage } from "../docs";
 import { msg, worded } from "../i18n/i18n.svelte";
+import { icons } from "../icons";
+import { hasSource, openSource } from "../problems/navigate";
 import { NO_QUICK_FIXES, runFix, suppress, switchRuleOff } from "../problems/quickfix";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
@@ -17,6 +20,8 @@ import { type MenuLayout, entries, sectionsOf } from "./menus";
 export interface ProblemContext {
   ws: Workspace;
   d: Diagnostic;
+  /** The source text itself shows it. */
+  inSource?: boolean;
 }
 
 /** Settings of the project keep suppressions and rules; a single file has none. */
@@ -31,11 +36,23 @@ export const fixesList = defineAction<ProblemContext>({
   items: (c) =>
     c.d.fixes.length === 0
       ? [{ kind: "item", label: worded(NO_QUICK_FIXES), disabled: true, run: () => {} }]
-      : c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: worded(fix.title), run: () => void runFix(c.ws, c.d, i) })),
+      : c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: worded(fix.title), icon: icons.lightbulb, tone: c.d.severity === "Error" ? "Error" : "Warning", run: () => void runFix(c.ws, c.d, i) })),
+});
+
+export const goToSource = defineAction<ProblemContext>({
+  id: "problem.goToSource",
+  name: msg("action-go-to-source"),
+  group: msg("menu-problems"),
+  scope: "app",
+  icon: icons.code,
+  shown: (c) => !c.inSource,
+  enabled: (c) => (hasSource(c.d) ? true : msg("why-no-place-in-text")),
+  run: (c) => openSource(c.ws, c.d),
 });
 
 export const suppressHere = defineAction<ProblemContext>({
   id: "problem.suppressHere",
+  icon: icons.eyeSlash,
   name: msg("action-suppress-here"),
   group: msg("menu-problems"),
   scope: "app",
@@ -46,6 +63,7 @@ export const suppressHere = defineAction<ProblemContext>({
 
 export const suppressInFile = defineAction<ProblemContext>({
   id: "problem.suppressInFile",
+  icon: icons.fileX,
   name: msg("action-suppress-in-file"),
   group: msg("menu-problems"),
   scope: "app",
@@ -55,6 +73,7 @@ export const suppressInFile = defineAction<ProblemContext>({
 
 export const disableRule = defineAction<ProblemContext>({
   id: "problem.disableRule",
+  icon: icons.prohibit,
   name: msg("action-disable-rule"),
   title: (c) => msg("action-disable-this-rule", { rule: c.d.rule }),
   group: msg("menu-problems"),
@@ -65,6 +84,7 @@ export const disableRule = defineAction<ProblemContext>({
 
 export const editRule = defineAction<ProblemContext>({
   id: "problem.editRule",
+  icon: icons.gear,
   name: msg("action-edit-rule"),
   group: msg("menu-problems"),
   scope: "app",
@@ -74,6 +94,7 @@ export const editRule = defineAction<ProblemContext>({
 
 export const learnMore = defineAction<ProblemContext>({
   id: "problem.learnMore",
+  icon: icons.bookOpen,
   name: msg("learn-more"),
   group: msg("menu-problems"),
   scope: "app",
@@ -87,20 +108,44 @@ export const learnMore = defineAction<ProblemContext>({
 
 export const copyMessage = defineAction<ProblemContext>({
   id: "problem.copyMessage",
+  icon: icons.copy,
   name: msg("action-copy-message"),
   group: msg("menu-problems"),
   scope: "app",
   run: (c) => void c.ws.copyText(worded(c.d.message)),
 });
 
+/** What to do about the rule of a problem. */
+export const RULE_MENU: MenuLayout<ProblemContext> = {
+  keys: [],
+  items: [suppressHere, suppressInFile, disableRule, "-", editRule],
+};
+
+export const configureRule = defineAction<ProblemContext>({
+  id: "problem.configureRule",
+  name: msg("action-configure-rule"),
+  group: msg("menu-problems"),
+  scope: "app",
+  icon: icons.pencil,
+  shown: hasSettings,
+  items: (c) => entries(RULE_MENU, c),
+});
+
 /** The menu of one problem. */
 export const PROBLEM_MENU: MenuLayout<ProblemContext> = {
   keys: [],
-  items: [{ inline: fixesList }, "-", suppressHere, suppressInFile, disableRule, editRule, "-", learnMore, copyMessage],
+  items: [{ inline: fixesList }, "-", goToSource, configureRule, "-", learnMore, copyMessage],
 };
 
 /** The context menu of problems `diagnostics`: the menu of each, under a heading of its message where there are
- *  several. */
-export function problemMenu(ws: Workspace, diagnostics: Diagnostic[]): MenuEntry[] {
-  return sectionsOf(diagnostics.map((d) => ({ heading: worded(d.message), entries: entries(PROBLEM_MENU, { ws, d }) })));
+ *  several. Its entries do nothing once the project has left the window. */
+export function problemMenu(ws: Workspace, diagnostics: Diagnostic[], inSource = false): MenuEntry[] {
+  const session = ws.session;
+  const guarded = (entry: MenuEntry): MenuEntry => {
+    if (entry.kind === "submenu") return { ...entry, items: entry.items.map(guarded) };
+    if (entry.kind !== "item") return entry;
+    const { run } = entry;
+    return { ...entry, run: () => { if (session.alive) run(); } };
+  };
+  return sectionsOf(diagnostics.map((d) => ({ heading: worded(d.message), entries: entries(PROBLEM_MENU, { ws, d, inSource }).map(guarded) })));
 }

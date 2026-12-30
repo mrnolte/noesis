@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { openFromProject, toolButton, treeRow } from "../support/project";
-import { byText, chooseIn, contextMenu, dialogButton, Key, shortcut, switchTo, textOf, until } from "../support/ui";
+import { byText, choose, chooseIn, contextMenu, dialogButton, Key, shortcut, switchTo, textOf, until } from "../support/ui";
 
 let app: App;
 beforeEach(async () => {
@@ -67,6 +67,45 @@ test("flow_quickfix", async () => {
   await (await dialogButton(b, "Apply")).click();
   await until(b, async () => !(await dialog.isExisting()), "preview closed");
   await gone(b, NO_INVERSE);
+});
+
+test("the_menu_and_the_bulb_of_a_problem_lead_to_its_source_its_rule_and_its_fixes", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  const NO_DOMAIN = "controls has no domain";
+  // The place in the text, though a row of a view stands for it too.
+  await contextMenu(b, await problemRow(b, "controls", NO_DOMAIN));
+  await choose(b, "problem.goToSource");
+  await until(b, () => b.execute(() => !!document.querySelector(".cm-activeLine")?.textContent?.includes(":controls")), "the caret at controls in the source");
+  // The bulb of its line shows the fixes.
+  const inText = b.$(".cm-lineNumbers .fix-bulb");
+  await inText.waitForDisplayed({ timeout: 10_000, timeoutMsg: "no bulb at the line" });
+  await shortcut(b, [Key.Escape]);
+  await inText.click();
+  await byText(b, "button.fix", "Add Domain");
+  await shortcut(b, [Key.Escape]);
+  await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
+  await until(b, async () => !(await b.$(".cm-content").isExisting()), "the view again");
+
+  // The bulb of the selected problem opens its menu; its rule is configured below it, one step to undo.
+  await (await problemRow(b, "controls", NO_DOMAIN)).click();
+  await b.$('[data-tool="problems"] .sel .fix-bulb').click();
+  await choose(b, "problem.configureRule", "problem.suppressHere");
+  await gone(b, NO_DOMAIN);
+  await (await byText(b, '[role="tab"]', "mfg")).click();
+  await shortcut(b, [Key.Ctrl, "z"]);
+  await problemRow(b, "controls", NO_DOMAIN);
+
+  // The bulb of the row in focus in a view, which takes the keyboard back from the filter.
+  await (await byText(b, '[role="tab"]', "mfg")).click();
+  await shortcut(b, [Key.F2]);
+  await b.$(".pinned").waitForDisplayed({ timeout: 10_000 });
+  await shortcut(b, [Key.Escape]);
+  const inView = b.$(".cell.focused > .fix-bulb");
+  await inView.waitForDisplayed({ timeout: 10_000, timeoutMsg: "no bulb at the row" });
+  await inView.click();
+  await b.$("button.fix").waitForDisplayed({ timeout: 10_000 });
+  await shortcut(b, [Key.Escape]);
 });
 
 test("a_double_click_on_a_broken_statement_selects_it_in_the_source", async () => {

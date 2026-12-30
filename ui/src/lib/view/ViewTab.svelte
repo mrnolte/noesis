@@ -18,6 +18,7 @@
   import DeclarationPills from "../row/DeclarationPills.svelte";
   import StatementRow from "../row/StatementRow.svelte";
   import TableRow from "../row/TableRow.svelte";
+  import RowBulb from "../problems/RowBulb.svelte";
   import UsageRow from "../row/UsageRow.svelte";
   import Splitter from "../drag/Splitter.svelte";
   import { icons } from "../icons";
@@ -611,6 +612,9 @@
           aria-setsize={places.get(it.key)?.of}
           aria-selected={reachable(it) ? selection.has(it.key) || (!keys.marked && current.focus === it.key) : undefined}
         >
+          {#if current.focus === it.key && editing.key === null && it.type !== "gap"}
+            <RowBulb ids={nav.idsHere} content={[it, problems.all]} onopen={nav.showFixesOf} />
+          {/if}
           {#if it.type === "head" && view}
             <div class="ind head">
               <IriLine
@@ -912,6 +916,13 @@
   }
   .cell:hover .rgrip {
     opacity: 1;
+  }
+  /* The light bulb of the row in focus: between its grip and its text. */
+  .cell > :global(.fix-bulb) {
+    position: absolute;
+    z-index: 2;
+    left: 13px;
+    top: 6px;
   }
   /* The focus shows as a bar at the left of its row; the tint of the current row stays when the focus is elsewhere. */
   .cell:focus-visible::after,

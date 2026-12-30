@@ -112,7 +112,7 @@
     }
   }
 
-  const { place, keys: fixKeys } = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null));
+  const { place, keys: fixKeys, bulb } = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null));
   onDestroy(() => leavePlace(place));
 
   /** The context menu on a marked range: the fixes and the rest of the problems' menu; one asked for later wins. */
@@ -127,7 +127,7 @@
     const point = { x: event.clientX, y: event.clientY };
     const ticket = menus.next();
     void problemsNow(ws, ids).then((found) => {
-      if (found && found.length > 0 && ticket.current) menu = { entries: problemMenu(ws, found), ...menuAt(point, marked), label: t("menu-problems") };
+      if (found && found.length > 0 && ticket.current) menu = { entries: problemMenu(ws, found, true), ...menuAt(point, marked), label: t("menu-problems") };
     });
     return true;
   }
@@ -212,6 +212,7 @@
       drawSelection(),
       highlightActiveLine(),
       decorationField,
+      bulb,
       EditorView.domEventHandlers({
         contextmenu: (event) => onContextMenu(event),
         // The user scrolls on: no popup once the place comes into sight again.
