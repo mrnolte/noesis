@@ -501,7 +501,7 @@ describe("tool windows", () => {
     // The display name and the path.
     expect(texts()[0]).toContain("AcmeManufacturing");
     expect(texts()[0]).toContain("/p/acme-mfg");
-    expect(texts().slice(1)).toEqual(["imports", "catalog-v001.xml", "mfg.ttlCurrent", "bfo.owl", "README.md"]);
+    expect(texts().slice(1)).toEqual(["imports", "catalog-v001.xml", "mfg.ttlWorkingOntology", "bfo.owl", "README.md"]);
     expect(document.querySelector('[data-doc-id="4"]')?.classList.contains("ro")).toBe(true);
     const mfg = document.querySelector('[data-doc-id="3"]')?.closest<HTMLButtonElement>(".tmain");
     mfg?.click();

@@ -126,6 +126,7 @@ action-collapse = Collapse
 why-not-here = Not Here
 read-only = Read-Only
 why-some-read-only = Some Rows Are Read-Only
+why-anonymous-value = An Anonymous Individual Has No Value Type
 why-some-editable = Some Rows Are Editable
 why-read-only-or-built-in = Read-Only or Built-In
 why-built-in = Built-In: Predefined by the Format
@@ -584,7 +585,6 @@ project-new = New…
 project-online = Online Resources
 project-external = External Files
 project-not-loaded = { $path } (Not Loaded)
-project-current = Current
 notifications-none = No Notifications
 
 ## Filters

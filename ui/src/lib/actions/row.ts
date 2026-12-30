@@ -113,13 +113,20 @@ export const annotate = onTargets(["row"], {
   run: (t, c) => c.act({ type: "annotate", key: t.key }),
 });
 
-export const valueType = onTargets(["row"], {
+export const valueType = onTargets(["row", "selection"], {
   id: "row.valueType",
   name: msg("action-change-value-type"),
   group: msg("menu-editor"),
-  shown: (t) => t.info.value !== null,
-  enabled: (t) => (t.info.canChangeType ? true : READ_ONLY),
-  run: (t, c) => c.act({ type: "valueType", key: t.key }),
+  shown: (t) => (t.type === "selection" ? t.noun === "annotation" : t.info.value !== null),
+  // Of selected annotations all change or none, as Delete.
+  enabled: (t) => {
+    if (t.type === "selection") {
+      if (t.editable < t.count) return SOME_READ_ONLY;
+      return t.typed === false ? msg("why-anonymous-value") : true;
+    }
+    return t.info.canChangeType ? true : READ_ONLY;
+  },
+  run: (t, c) => c.act({ type: "valueType", key: t.type === "selection" ? (t.at ?? t.keys[0]) : t.key }),
 });
 
 /** The text Copy (Ctrl+C) copies from `t`, `null` where there is none, and what the entry is called there. */
@@ -394,7 +401,7 @@ export const VIEW_MENUS: { [K in Kind]: MenuLayout<ViewMenuContext> } = {
   title: menu(addToSection, "-", fold, view.expandAll, view.collapseAll),
   reference: menu(openReference, trees.openToTheRight, "-", trees.newBelow, "-", copyIri, copyShortName),
   pill: menu(openOntology, makeCurrent),
-  selection: menu(copy, copyToCurrent, editActions.moveAxioms, "-", remove),
+  selection: menu(valueType, "-", copy, copyToCurrent, editActions.moveAxioms, "-", remove),
   prefixSelection: menu(copy, remove),
   empty: menu(view.expandAll, view.collapseAll, "-", tab.wideTables),
 };

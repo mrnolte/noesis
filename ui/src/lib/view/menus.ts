@@ -84,8 +84,9 @@ export type MenuTarget =
   | { type: "title"; id: string; open: boolean; add: string | null; addId?: string; foldable?: boolean }
   | { type: "reference"; target: HoverTarget; iri: string | null; name: string; kind?: EntityKindDto | null }
   | { type: "pill"; doc: number; current: boolean }
-  /** Several selected rows: `editable` of them in editable documents. */
-  | { type: "selection"; keys: string[]; count: number; editable: number; noun: RowNoun }
+  /** Several selected rows: `editable` of them in editable documents, the one in focus `at`; not `typed` with an
+   *  anonymous individual among the values, which has no type to choose. */
+  | { type: "selection"; keys: string[]; count: number; editable: number; noun: RowNoun; at?: string | null; typed?: boolean }
   | { type: "prefixSelection"; count: number; editable: boolean; text: string }
   | { type: "empty" };
 

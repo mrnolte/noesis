@@ -242,11 +242,31 @@ impl Core {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
-        let index = Arc::new(index.replacing(
+        let mut index = index.replacing(
             &crate::diagnostic::language::RULES,
             state.language_diagnostics(&snapshot, &sources),
             &state.root,
-        ));
+        );
+        if !index.positioned()
+            && let Some(former) = shown
+                .as_ref()
+                .filter(|shown| shown.whole && shown.key.is_of(state))
+        {
+            let settings = state.diagnostic_settings();
+            // What was found in a text alone stays while its rule, its document and the suppressions let it.
+            let keep = |found: &mut Vec<Diagnostic>| {
+                found.retain(|d| {
+                    crate::diagnostic::settings::effective(&settings, d.rule, d.severity).is_some()
+                        && d.location()
+                            .and_then(|place| place.doc)
+                            .is_some_and(|doc| snapshot.document(doc).is_some())
+                });
+                let hidden = state.session.suppressions();
+                crate::diagnostic::suppress::retain_unsuppressed(state, &snapshot, found, &hidden);
+            };
+            index = index.with_former_places(&former.index, keep, &state.root);
+        }
+        let index = Arc::new(index);
         *shown = Some(Shown {
             key,
             index: Arc::clone(&index),
@@ -399,6 +419,7 @@ impl Core {
         // Stage 2, with the texts: the places in the texts, the syntax errors, the RDF statements without an axiom.
         // They take their time and come after, on a quiet task; the views are told that the first stage is there.
         self.diagnostics_announce();
+        tasks::pause::point("diagnostic_index.unplaced");
         self.prepare_diagnostics(&state, &snapshot, &sources, false, true)?;
         let all = self.with_analysis(&state, &snapshot, None, |analysis| {
             state.check_with(&snapshot, &sources, analysis)

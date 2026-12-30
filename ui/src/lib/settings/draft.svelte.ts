@@ -10,7 +10,7 @@ import { foreign, msg, t, worded } from "../i18n/i18n.svelte";
 import { hitRange } from "../tools/hit";
 import { alike } from "../row/targets";
 import { entriesText } from "./entries";
-import { type EntryOf, GROUPS, RULES } from "./rules";
+import { type EntryOf, GROUPS, OF_RULES, personal, RULES, USER_RULES } from "./rules";
 import { Suppressed } from "./suppressed.svelte";
 import { changeOfSides, SIDES, sidesOf, type Targets, TARGETS, targetsWords } from "./targets";
 
@@ -320,7 +320,12 @@ export class SettingsDraft {
 
   /** The value the layers before `layer` give. */
   private below(spec: SettingSpecDto, layer: EditedLayer): SettingValueDto | null {
-    return layer === "Project" && spec.levels.includes("User") ? this.valueOn(spec, "User") : spec.default;
+    return layer === "Project" && spec.levels.includes("User") && this.ofUser(spec.key) ? this.valueOn(spec, "User") : spec.default;
+  }
+
+  /** Whether the value the user has of the option `key` counts in the project. */
+  ofUser(key: string): boolean {
+    return !OF_RULES.includes(key) || personal(this);
   }
 
   /** What the field of an option holds: as it was typed, else its value. */
@@ -480,7 +485,8 @@ export class SettingsDraft {
 
   /** The value of the files on `layer`, without the changes: the one that counts there. */
   savedOf(spec: SettingSpecDto, layer: EditedLayer): SettingValueDto | null {
-    return this.setAt(spec.key, layer) ?? (layer === "Project" && spec.levels.includes("User") ? this.setAt(spec.key, "User") : null) ?? spec.default;
+    const ofUser = !OF_RULES.includes(spec.key) || (this.setAt(USER_RULES, "ProjectLocal") ?? this.setAt(USER_RULES, "Project"))?.value !== false;
+    return this.setAt(spec.key, layer) ?? (layer === "Project" && ofUser && spec.levels.includes("User") ? this.setAt(spec.key, "User") : null) ?? spec.default;
   }
 
   /** The value the file of `layer` gives an entry; `null` without one. */

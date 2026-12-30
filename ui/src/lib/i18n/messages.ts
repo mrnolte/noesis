@@ -484,6 +484,7 @@ export interface Messages {
   "error-window-closed": never;
   "field-annotation-gone": never;
   "field-anonymous": never;
+  "field-anonymous-type": never;
   "field-bold": never;
   "field-changed": never;
   "field-changed-disk": never;
@@ -1236,7 +1237,6 @@ export interface Messages {
   "profile-group": "profile";
   "profile-met": never;
   "profile-not-met": never;
-  "project-current": never;
   "project-external": never;
   "project-locate": never;
   "project-new": never;
@@ -1866,6 +1866,7 @@ export interface Messages {
   "undo-add-under": "parent" | "what";
   "undo-change-setting": "key";
   "undo-change-settings": never;
+  "undo-change-value-types": "count";
   "undo-close": never;
   "undo-close-project": "name";
   "undo-copy-axioms": "count" | "file";
@@ -1992,6 +1993,7 @@ export interface Messages {
   "welcome-theme": never;
   "welcome-title": never;
   "welcome-use-theme": "theme";
+  "why-anonymous-value": never;
   "why-at-bottom": never;
   "why-at-top": never;
   "why-built-in": never;

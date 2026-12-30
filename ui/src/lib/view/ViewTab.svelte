@@ -22,7 +22,7 @@
   import Splitter from "../drag/Splitter.svelte";
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
-  import { coreActions, setTab } from "./context";
+  import { coreActions, fieldError, setTab } from "./context";
   import { FieldEdit } from "./fieldedits.svelte";
   import { estimate, levelOf, reachable, treePlaces, type Item } from "./flatten";
   import { badgeLetter } from "../kinds";
@@ -201,6 +201,16 @@
     ...actions,
     open,
     edit: (target, value) => open(target).send(value),
+    typedWith: keys.typedWith,
+    changeTypes: async (ids, type) => {
+      if (!s.live) return { message: msg("view-loading-another"), range: null, part: "Field" };
+      try {
+        await call(commands.changeValueTypes(ids, type, s.revision()));
+        return null;
+      } catch (err) {
+        return fieldError(err);
+      }
+    },
     refused: (field, text, error) => ws.notify({ kind: "warning", reported: true, text: msg("field-refused", { field, text, why: error.message }) }),
     valueTypes: (doc) => ws.session.valueTypes.get(doc, s.revision()),
     reload: () => void s.load(),
@@ -380,7 +390,12 @@
       view: s.view,
       target: s.target,
       items: s.items,
-      act: (key, what) => rows.get(key)?.act(what),
+      act: (key, what) => {
+        const row = rows.get(key);
+        if (row) row.act(what);
+        // Out of sight, as the first row of a long selection can be.
+        else void s.focusAt(s.indexOf(key)).then(() => rows.get(key)?.act(what));
+      },
       deleteSelected: keys.deleteSelected,
       selectedRows: keys.selectedRows,
       selectedText: keys.selectedText,

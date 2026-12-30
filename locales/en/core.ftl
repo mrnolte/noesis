@@ -649,6 +649,7 @@ field-property-unknown = Type the property as prefixed name or <IRI>; the prefix
 field-no-language-tag = { $tag } is no language tag (BCP 47)
 field-datatype-not-absolute = { $datatype } is no absolute IRI
 field-anonymous = Anonymous individuals cannot be typed in
+field-anonymous-type = An anonymous individual has no value type
 field-iri-invalid = { $text } is no valid IRI; type it as <IRI> or as prefixed name
 field-type-iri = Type the IRI as prefixed name or <IRI>
 field-not-in-place = This row cannot be edited in place
@@ -1082,6 +1083,10 @@ characteristic-asymmetric = Asymmetric
 characteristic-reflexive = Reflexive
 characteristic-irreflexive = Irreflexive
 undo-delete-prefixes = Delete { $count } Prefixes
+undo-change-value-types = { $count ->
+    [one] Change Value Type
+   *[other] Change { $count } Value Types
+    }
 undo-delete-rows = { $count ->
     [one] Delete Row
    *[other] Delete { $count } Rows

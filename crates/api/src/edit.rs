@@ -375,6 +375,64 @@ pub(crate) fn plan_edit(
     }))
 }
 
+/// The transaction that gives the values of the annotations `ids` the type `value_type`, all or none, and what it
+/// renames; `None` if all have it. Two that say the same then become one, as an axiom is stated once.
+pub(crate) fn plan_value_types(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    ids: &[AxiomIdDto],
+    value_type: &ValueTypeDto,
+    expected: RevisionDto,
+) -> Result<Option<(Transaction, Vec<Renamed>)>, ApiError> {
+    let value = FieldValueDto::Annotation {
+        property: None,
+        value: None,
+        value_type: Some(value_type.clone()),
+    };
+    let mut commands: Vec<Command> = Vec::new();
+    for id in ids {
+        let of_node = component(snapshot, (*id).into())?;
+        if ann::of_component(&of_node.component)
+            .is_some_and(|a| ann::parts(a).value_type == ValueType::Anonymous)
+        {
+            // Its label is no text: as a literal the link to the node would be lost.
+            return Err(FieldError::new(FieldPart::ValueType, msg!("field-anonymous-type")).into());
+        }
+        let Some((_, planned)) = edit_row(state, snapshot, sources, (*id).into(), None, &value)?
+        else {
+            continue;
+        };
+        for command in planned {
+            let command = match command {
+                Command::ReplaceComponent { id, component }
+                    if snapshot
+                        .document(id.doc)
+                        .is_some_and(|d| d.store().find(&component).is_some())
+                        || commands.iter().any(|other| {
+                            matches!(other, Command::ReplaceComponent { id: of, component: there }
+                                if of.doc == id.doc && *there == component)
+                        }) =>
+                {
+                    Command::RemoveComponent { id }
+                }
+                command => command,
+            };
+            commands.push(command);
+        }
+    }
+    if commands.is_empty() {
+        return Ok(None);
+    }
+    let renamed = renamed(snapshot, &commands);
+    let transaction = Transaction {
+        label: msg!("undo-change-value-types", count = number(commands.len())).into(),
+        commands,
+        expected: expected.into(),
+    };
+    Ok(Some((transaction, renamed)))
+}
+
 /// A label and the commands of a planned edit.
 type Planned = Option<(Message, Vec<Command>)>;
 

@@ -650,6 +650,7 @@ field-property-unknown = Die Eigenschaft als Namen mit Präfix oder als <IRI> ei
 field-no-language-tag = { $tag } ist kein Sprachkürzel (BCP 47)
 field-datatype-not-absolute = { $datatype } ist keine absolute IRI
 field-anonymous = Anonyme Individuen lassen sich nicht eintippen
+field-anonymous-type = Ein anonymes Individuum hat keinen Werttyp
 field-iri-invalid = { $text } ist keine gültige IRI; als <IRI> oder als Namen mit Präfix eingeben
 field-type-iri = Die IRI als Namen mit Präfix oder als <IRI> eingeben
 field-not-in-place = Diese Zeile lässt sich nicht hier bearbeiten
@@ -1083,6 +1084,10 @@ characteristic-asymmetric = Asymmetrisch
 characteristic-reflexive = Reflexiv
 characteristic-irreflexive = Irreflexiv
 undo-delete-prefixes = { $count } Präfixe löschen
+undo-change-value-types = { $count ->
+    [one] Werttyp ändern
+   *[other] { $count } Werttypen ändern
+    }
 undo-delete-rows = { $count ->
     [one] Zeile löschen
    *[other] { $count } Zeilen löschen

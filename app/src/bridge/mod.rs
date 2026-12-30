@@ -30,6 +30,7 @@ use api::source::{
 use api::view::{
     DocumentView, EntityKindDto, EntityKinds, EntityMatches, EntityPage, EntityPatch, EntityPath,
     EntityScope, ImportPathsView, LinkTarget, NamespaceView, OntologyPatch, ReferenceView,
+    ValueTypeDto,
 };
 use api::{
     ApiError, CloseOptions, Core, Diagnostic, Diagnostics, EntityView, MergeReport, OntologyView,
@@ -176,6 +177,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             views::view_namespace,
             views::view_import_paths,
             edit::edit_field,
+            edit::change_value_types,
             edit::copy_to_current,
             edit::preview_new_entity,
             edit::new_entity,

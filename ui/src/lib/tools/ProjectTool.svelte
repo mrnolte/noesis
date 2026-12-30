@@ -383,7 +383,7 @@
         >
         <span class="tright">
           {#if e.doc !== null && !e.editable}<span class="lk" title={t("read-only")} role="img" aria-label={t("read-only")}>{@html icons.lock}</span>{/if}
-          {#if e.current}<span class="chip">{t("project-current")}</span>{/if}
+          {#if e.current}<span class="chip">{t("ontology-current")}</span>{/if}
         </span>
       {/if}
     {/snippet}

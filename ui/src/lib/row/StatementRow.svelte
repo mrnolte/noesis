@@ -187,6 +187,12 @@
       setEditing("value", true);
       return;
     }
+    const together = props.mode === "row" ? ctx.typedWith(props.row) : [];
+    if (together.length > 1) {
+      const error = await ctx.changeTypes(together, next);
+      if (error) ctx.refused(t("value-type"), next.type === "Plain" ? t("value-type-without") : labelOf(next), error);
+      return;
+    }
     const ticket = typeEdits.next();
     const error = await ctx.edit(target(), { type: "Annotation", property: null, value: null, value_type: next });
     if (error === null || (!ticket.current && !destroyed)) return;

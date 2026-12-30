@@ -145,7 +145,7 @@ pub enum FindingKind {
         namespace: String,
         /// The unresolved import.
         import: String,
-        /// Whether nothing in the document uses the namespace (`prefix.unused` holds too).
+        /// Whether nothing in the document uses the namespace (`prefix.unused` holds too, unless the settings allow it).
         unused: bool,
     },
     /// `owl.undeclared-entity`.

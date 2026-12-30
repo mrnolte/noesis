@@ -47,6 +47,8 @@ const suppressed = (rule: string, file: string, more: Partial<SuppressionDto> = 
 class Files {
   entries: Entry[] = [];
   problems: { layer: SettingLayer; key: string; entry: string | null }[] = [];
+  /** The values of options as a whole. */
+  sets: { layer: SettingLayer; key: string; value: SettingValueDto }[] = [];
   userRules = true;
   /** The layers whose files cannot be changed. */
   locked: SettingLayer[] = [];
@@ -66,7 +68,7 @@ class Files {
           key,
           value: personal ?? value,
           origin: personal ? "Project" : "Default",
-          set: personal ? [{ layer: "Project", value: personal }] : [],
+          set: personal ? [{ layer: "Project", value: personal }] : this.sets.filter((of) => of.key === key).map(({ layer, value }) => ({ layer, value })),
           entries: this.entries.filter((entry) => entry.key === key).map(({ layer, name, value, outside }) => ({ layer, name, value, outside })),
           problems: this.problems.filter((p) => p.key === key).map(({ layer, entry }) => ({ layer, index: null, entry, side: null, message: foreign("does not fit") })),
         };
@@ -249,6 +251,24 @@ it("a_project_that_leaves_personal_rules_out_says_so", async () => {
   expect(shown(UNUSED)).toBe("Not Set (Warning)");
   expect(said(UNUSED)).not.toContain("From your settings");
   expect((await apply(files)).changes).toEqual([{ layer: "Project", key: "diagnostics.user_rules", entry: null, value: bool(false) }]);
+});
+
+it("a_project_without_personal_rules_ignores_the_empty_prefix_of_the_user", async () => {
+  const EMPTY = "diagnostics.allow_unused_empty_prefix";
+  const files = new Files();
+  files.sets = [{ layer: "User", key: EMPTY, value: bool(true) }];
+  await opened(files);
+  const row = () => document.querySelector<HTMLElement>(`[data-key="${EMPTY}"]`)!;
+  const tick = () => row().querySelector<HTMLInputElement>("input")!;
+  expect(words(row())).not.toContain("does not use personal rule settings");
+  click(document.querySelector<HTMLElement>('[data-key="diagnostics.user_rules"] input')!);
+  expect(words(row())).toContain("This project does not use personal rule settings");
+  press("This Project", row());
+  expect(tick().checked).toBe(false);
+  expect(words(row())).not.toContain("From your settings");
+  // Turned on here it is the project's own value, not the one of the user again.
+  click(tick());
+  expect((await apply(files)).changes).toContainEqual({ layer: "Project", key: EMPTY, entry: null, value: bool(true) });
 });
 
 it("rules_of_a_group_turned_off_keep_their_value_and_say_why", async () => {

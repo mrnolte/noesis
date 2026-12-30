@@ -20,12 +20,17 @@ export function anchorKey(anchor: Anchor): string {
   }
 }
 
+/** Whether F2 and the arrows go to `problem`: information counts, but nobody has to visit it. */
+export function walked(problem: ViewProblem): boolean {
+  return problem.counted && problem.severity !== "Info";
+}
+
 /**
- * The counted problem after (`forward`) or before `from` in the order of the view, with wrap-around; `from` is an index
+ * The counted problem, not information, after (`forward`) or before `from` in the order of the view, with wrap-around; `from` is an index
  * into `problems` (the focused row's first problem), `null` for the top of the view. `null` if none counts.
  */
 export function nextProblem(problems: ViewProblem[], from: number | null, forward: boolean): ViewProblem | null {
-  const counted = problems.map((p, i) => ({ p, i })).filter(({ p }) => p.counted);
+  const counted = problems.map((p, i) => ({ p, i })).filter(({ p }) => walked(p));
   if (counted.length === 0) return null;
   if (from === null) return forward ? counted[0].p : counted[counted.length - 1].p;
   const next = forward ? counted.find(({ i }) => i > from) : [...counted].reverse().find(({ i }) => i < from);

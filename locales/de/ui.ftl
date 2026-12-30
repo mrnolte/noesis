@@ -126,6 +126,7 @@ action-collapse = Zuklappen
 why-not-here = Hier nicht möglich
 read-only = Schreibgeschützt
 why-some-read-only = Einige Zeilen sind schreibgeschützt
+why-anonymous-value = Ein anonymes Individuum hat keinen Werttyp
 why-some-editable = Einige Zeilen sind bearbeitbar
 why-read-only-or-built-in = Schreibgeschützt oder eingebaut
 why-built-in = Eingebaut: vom Format vorgegeben
@@ -584,7 +585,6 @@ project-new = Neu …
 project-online = Online-Ressourcen
 project-external = Externe Dateien
 project-not-loaded = { $path } (nicht geladen)
-project-current = Aktuell
 notifications-none = Keine Benachrichtigungen
 
 ## Filter

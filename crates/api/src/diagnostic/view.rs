@@ -27,7 +27,7 @@ pub struct ViewProblem {
     pub anchor: Anchor,
     /// For a value type, the path from the axiom to the annotation. Empty for the axiom itself.
     pub value_type_path: Option<Vec<u32>>,
-    /// Counted in the pills and visited by F2: false for information and in the usages of an entity.
+    /// Counted in the pill: false in the usages of an entity. F2 visits those counted, except information.
     pub counted: bool,
 }
 
@@ -456,13 +456,11 @@ impl DiagnosticIndex {
                     diagnostic: i,
                     location: j,
                 };
-                if diagnostic.severity != Severity::Info {
-                    index
-                        .by_file
-                        .entry(Arc::clone(&location.file))
-                        .or_default()
-                        .push(hit);
-                }
+                index
+                    .by_file
+                    .entry(Arc::clone(&location.file))
+                    .or_default()
+                    .push(hit);
                 match &location.anchor {
                     Some(Anchor::Row { axiom, .. }) => {
                         index.by_axiom.entry((*axiom).into()).or_default().push(hit);
@@ -544,6 +542,48 @@ impl DiagnosticIndex {
         let mut index = DiagnosticIndex::new(all, root);
         index.texts = self.texts.clone();
         index
+    }
+
+    /// The index, made without the source texts, with what `before` knew from them until they are looked at again: the
+    /// lines of the problems both have, and of those found only in a text the ones `keep` leaves. So the order of
+    /// the lists holds. The ranges are left out: they are of the older text.
+    pub(crate) fn with_former_places(
+        self,
+        before: &DiagnosticIndex,
+        keep: impl FnOnce(&mut Vec<Diagnostic>),
+        root: &Utf8Path,
+    ) -> DiagnosticIndex {
+        let mut gone: Vec<Diagnostic> = before
+            .diagnostics
+            .iter()
+            .filter(|d| of_text(d) && !self.by_id.contains_key(&d.id))
+            .cloned()
+            .map(|mut d| {
+                for place in d.locations.iter_mut().chain(&mut d.related) {
+                    place.range = None;
+                }
+                d
+            })
+            .collect();
+        keep(&mut gone);
+        let mut all = self.diagnostics;
+        for d in &mut all {
+            let Some(&i) = before.by_id.get(&d.id) else {
+                continue;
+            };
+            let former = &before.diagnostics[i];
+            let places = (d.locations.iter_mut().zip(&former.locations))
+                .chain(d.related.iter_mut().zip(&former.related));
+            for (place, was) in places {
+                if place.line.is_none() && place.file == was.file && place.anchor == was.anchor {
+                    place.line = was.line;
+                    place.column = was.column;
+                }
+            }
+        }
+        all.extend(gone);
+        super::sort(&mut all);
+        DiagnosticIndex::new(all, root)
     }
 
     /// Marks the index as made with the source texts `texts` (places in the text).
@@ -819,7 +859,7 @@ impl DiagnosticIndex {
                     },
                     _ => None,
                 },
-                counted: counted && diagnostic.severity != Severity::Info,
+                counted,
             });
         }
     }
@@ -829,6 +869,13 @@ impl DiagnosticIndex {
 struct Collector {
     problems: Vec<ViewProblem>,
     seen: HashSet<(usize, Anchor)>,
+}
+
+/// Whether `d` is found in the source text alone: a syntax error, a repeated statement, or a statement that is no axiom.
+fn of_text(d: &Diagnostic) -> bool {
+    d.rule == super::rules::SYNTAX_PARSE_ERROR
+        || d.rule == super::rules::SYNTAX_DUPLICATE_STATEMENT
+        || matches!(&d.origin, super::Origin::Finding(f) if f.key.starts_with(super::residual::KEY))
 }
 
 /// The stand of `groups`: a fingerprint of each group's problems in their order, with their places.

@@ -6,7 +6,7 @@ import type { EditedLayer, SettingsDraft } from "./draft.svelte";
 
 export const RULES = "diagnostics.rules";
 export const GROUPS = "diagnostics.groups";
-const USER_RULES = "diagnostics.user_rules";
+export const USER_RULES = "diagnostics.user_rules";
 
 /** What a rule can be set to: a severity, or off. */
 export type Choice = "Off" | Severity;
@@ -22,6 +22,9 @@ export interface EntryOf {
 
 export const ofRule = (rule: RuleDto): EntryOf => ({ key: RULES, name: rule.id });
 export const ofGroup = (group: RuleGroupDto): EntryOf => ({ key: GROUPS, name: group.id });
+
+/** The options that count for a user only while the project uses personal rule settings. */
+export const OF_RULES = [RULES, GROUPS, "diagnostics.allow_unused_empty_prefix"];
 
 /** Whether what the user sets of rules counts in the project. */
 export const personal = (draft: SettingsDraft) => draft.inEffect(USER_RULES)?.value !== false;

@@ -49,7 +49,8 @@
     diagnostics = found;
     if (!view) return;
     const doc = view.state.doc;
-    marks = marksOf(doc, found?.problems ?? []);
+    // Information counts, but has no mark and no stop, as in the views.
+    marks = marksOf(doc, (found?.problems ?? []).filter((p) => p.severity !== "Info"));
     view.dispatch({
       effects: [
         setPart.of({ version: found?.revision ?? 0, highlights: [], broken: [], folds: [], problems: marks }),

@@ -33,7 +33,7 @@ function problem(id: string, key: number, over: Partial<ViewProblem> = {}): View
 }
 
 describe("navigate", () => {
-  const all = [problem("a", 1), problem("b", 2, { counted: false }), problem("c", 3), problem("d", 4, { severity: "Info", counted: false })];
+  const all = [problem("a", 1), problem("b", 2, { counted: false }), problem("c", 3), problem("d", 4, { severity: "Info" })];
 
   it("next_wraps", () => {
     expect(nextProblem(all, null, true)?.id).toBe("a");
@@ -379,7 +379,7 @@ describe("stripe", () => {
   });
 
   it("stripe_marks_join_in_a_bucket_and_skip_info", () => {
-    const list = [problem("a", 1), problem("b", 1, { severity: "Error" }), problem("c", 9), problem("i", 5, { severity: "Info", counted: false })];
+    const list = [problem("a", 1), problem("b", 1, { severity: "Error" }), problem("c", 9), problem("i", 5, { severity: "Info" })];
     const itemOf = (p: ViewProblem) => (p.anchor.type === "Row" ? p.anchor.axiom.key : null);
     const marks = stripeMarks(list, itemOf, (i) => i * 10, 100, 400);
     expect(marks.map((m) => m.severity)).toEqual(["Error", "Warning"]);

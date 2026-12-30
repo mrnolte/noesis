@@ -5,7 +5,7 @@ import type { Message, ViewProblem } from "../api/bindings";
 import { MODIFIERS } from "../actions/action";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
-import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
+import { anchorKey as problemKey, nextProblem, walked } from "../problems/navigate";
 import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, showFixesAt } from "../problems/quickfix";
 import { stripeKey, stripeMarks } from "../problems/stripe";
 import type { Ticket } from "../async/requests";
@@ -167,14 +167,14 @@ export class ProblemNav {
   readonly step = async (forward: boolean) => {
     const s = this.s;
     const all = s.problems.all;
-    const counted = s.problems.counted;
-    if (counted.length === 0) return;
+    const stops = all.filter(walked);
+    if (stops.length === 0) return;
     s.ws.dropPlaces();
     const at = s.indexOf(s.current.focus);
     // `from`: an index into `all`; the row in focus decides, else the top of the view.
     let from: number | null = null;
     if (at >= 0) {
-      const positions = all.map((p, i) => ({ i, item: this.itemOf(p) })).filter((x) => x.item !== null && all[x.i].counted);
+      const positions = all.map((p, i) => ({ i, item: this.itemOf(p) })).filter((x) => x.item !== null && walked(all[x.i]));
       const same = positions.filter((x) => x.item === at);
       if (same.length > 0) from = forward ? same[same.length - 1].i : same[0].i;
       else {
@@ -185,8 +185,8 @@ export class ProblemNav {
     }
     const next = nextProblem(all, from, forward);
     if (!next) return;
-    const n = counted.indexOf(next) + 1;
-    await this.show(next, { n, of: counted.length });
+    const n = stops.indexOf(next) + 1;
+    await this.show(next, { n, of: stops.length });
   };
 
   /** Shows the counted problem `id`. */

@@ -100,6 +100,22 @@ pub async fn edit_field(
     .await
 }
 
+/// Gives the values of several annotations one type, as one step.
+#[tauri::command]
+#[specta::specta]
+pub async fn change_value_types(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    ids: Vec<AxiomIdDto>,
+    value_type: ValueTypeDto,
+    expected: RevisionDto,
+) -> Result<AppliedDto, ErrorDto> {
+    blocking("change_value_types", &windows, &window, move |core| {
+        core.change_value_types(&ids, &value_type, expected)
+    })
+    .await
+}
+
 /// Copies read-only rows into the current ontology.
 #[tauri::command]
 #[specta::specta]

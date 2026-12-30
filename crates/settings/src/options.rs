@@ -400,7 +400,7 @@ options! {
         applies: Applies::OnRead,
     };
 
-    /// Whether what the user says of rules and groups counts in the project.
+    /// Whether what the user says of rules, groups and the unused empty prefix counts in the project.
     pub const DIAGNOSTICS_USER_RULES: bool = true => {
         key: "diagnostics.user_rules",
         kind: Kind::Bool,

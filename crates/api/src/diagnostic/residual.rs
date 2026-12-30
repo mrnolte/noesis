@@ -9,6 +9,9 @@ use syntax::Sources;
 use super::{Location, locate::Locator, rules};
 use crate::project::ProjectState;
 
+/// What the key of each of these findings begins with.
+pub(crate) const KEY: &str = "residual:";
+
 /// Findings and exact token locations; only project documents are checked.
 pub(crate) fn findings(
     state: &ProjectState,
@@ -87,7 +90,7 @@ pub(crate) fn findings(
         .map(|((doc, iri, kind), locations)| {
             let finding = Finding {
                 rule: rules::OWL_UNDECLARED_ENTITY,
-                key: format!("residual:{doc:?}:{iri}:{kind:?}"),
+                key: format!("{KEY}{doc:?}:{iri}:{kind:?}"),
                 targets: vec![Target::Entity {
                     doc,
                     iri: iri.clone(),

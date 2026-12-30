@@ -79,7 +79,7 @@
 | Edit | `row.edit` | Enter | Row, Import, Prefix, IRI | yes |
 | Change Name… | `row.editName` | – | Row, Prefix | yes |
 | Add Annotation | `row.annotate` | – | Row | yes |
-| Change Value Type… | `row.valueType` | – | Row | yes |
+| Change Value Type… | `row.valueType` | – | Row, Selected Rows | yes |
 | Copy | `row.copy` | Ctrl+C | Row, IRI, Selected Rows, Selected Prefixes | yes |
 | Copy Value | `row.copyValue` | – | Row | yes |
 | Copy to Working Ontology | `row.copyToCurrent` | – | Row, Selected Rows | yes |

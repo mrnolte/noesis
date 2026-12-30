@@ -370,6 +370,8 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	viewImportPaths: (doc: DocIdDto, iri: string) => typedError<ImportPathsView, ErrorDto>(__TAURI_INVOKE("view_import_paths", { doc, iri })),
 	/**  Edits one field of a view. */
 	editField: (edit: FieldEditDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("edit_field", { edit })),
+	/**  Gives the values of several annotations one type, as one step. */
+	changeValueTypes: (ids: AxiomIdDto[], valueType: ValueTypeDto, expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("change_value_types", { ids, valueType, expected })),
 	/**  Copies read-only rows into the current ontology. */
 	copyToCurrent: (ids: AxiomIdDto[], expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("copy_to_current", { ids, expected })),
 	/**  What a new entity would be. */
@@ -4655,7 +4657,7 @@ export type ViewProblem = {
 	anchor: Anchor,
 	/**  For a value type, the path from the axiom to the annotation. Empty for the axiom itself. */
 	value_type_path: number[] | null,
-	/**  Counted in the pills and visited by F2: false for information and in the usages of an entity. */
+	/**  Counted in the pill: false in the usages of an entity. F2 visits those counted, except information. */
 	counted: boolean,
 };
 

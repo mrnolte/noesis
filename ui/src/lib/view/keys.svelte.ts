@@ -103,6 +103,8 @@ export class ViewKeys {
     if ((!selectable(item) && !prefixSelectable(item)) || (event.target as Element).closest("button.ont")) return;
     const ctrl = event.ctrlKey || event.metaKey;
     if (!ctrl && !event.shiftKey) {
+      // So does its value type.
+      if ((event.target as Element).closest(".vtt") && selection.has(item.key) && this.typedTogether()) return;
       selection.only(item.key);
       return;
     }
@@ -129,6 +131,19 @@ export class ViewKeys {
     const key = this.s.items.find((it) => selectable(it) && it.entry.row === row)?.key;
     if (key !== undefined && this.marked && this.s.selection.has(key)) return this.selectedRows().filter((r) => r.provenance.editable).map((r) => r.id);
     return [row.id];
+  };
+
+  /** Whether the value types of the selected rows change together: all are annotations that may change. */
+  private typedTogether(): boolean {
+    if (!this.marked) return false;
+    const target = this.selectionTarget();
+    return target.type === "selection" && target.count > 1 && target.noun === "annotation" && target.editable === target.count && target.typed !== false;
+  }
+
+  /** The annotations whose value type changes with that of `row`: the selection it is in, else itself. */
+  readonly typedWith = (row: Row): AxiomIdDto[] => {
+    const ids = this.typedTogether() ? this.selectedRows().map((r) => r.id) : [];
+    return ids.some((id) => axiomKey(id) === axiomKey(row.id)) ? ids : [row.id];
   };
 
   /** Whether the document of the view is an ontology that may change. */
@@ -184,6 +199,9 @@ export class ViewKeys {
       count: list.length,
       editable,
       noun,
+      // Opened by a key, the focus may be on a row beside the selection.
+      at: this.s.current.focus !== null && chosen.has(this.s.current.focus) ? this.s.current.focus : null,
+      typed: list.every((row) => row.annotation?.value.value_type.type !== "Anonymous"),
     };
   };
 

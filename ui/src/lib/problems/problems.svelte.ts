@@ -24,7 +24,7 @@ export class TabProblems {
 
   /** All problems, the transient ones last. */
   readonly all = $derived([...(this.data?.problems ?? []), ...this.transient]);
-  /** The problems that count (pills, F2), in the order of the view. */
+  /** The problems that count in the pill, in the order of the view. */
   readonly counted = $derived(this.all.filter((p) => p.counted));
   /** Whether the first answer is not there yet. */
   readonly pending = $derived(this.data === null);

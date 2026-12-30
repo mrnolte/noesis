@@ -56,7 +56,8 @@ use crate::dto::{
     AppliedDto, AxiomIdDto, DocIdDto, RevisionDto, TaskStatusDto, TransactionDto, UndoStateDto,
 };
 use crate::edit::{
-    FieldEditDto, TextItemDto, ValueTypes, plan_copy, plan_edit, plan_move, value_types,
+    FieldEditDto, TextItemDto, ValueTypes, plan_copy, plan_edit, plan_move, plan_value_types,
+    value_types,
 };
 use crate::error::ApiError;
 use crate::event::{
