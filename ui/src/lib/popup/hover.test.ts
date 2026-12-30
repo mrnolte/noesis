@@ -249,12 +249,10 @@ describe("references in a popup", () => {
     over("machine");
     vi.advanceTimersByTime(OPEN_DELAY);
     hover.enterPopup();
-    const popup = document.getElementById("popup") as HTMLElement;
-    popup.getBoundingClientRect = () => new DOMRect(40, 100, 380, 200);
     document.getElementById("inner")?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(hover.target).toEqual({ type: "entity", iri: "https://w3id.org/acme/mfg#Asset" });
     expect(hover.history).toEqual([{ type: "entity", iri: "https://w3id.org/acme/mfg#Machine" }]);
-    expect(hover.swapped).toMatchObject({ left: 40, top: 100, width: 380, height: 200 });
+    expect(hover.swapped).toBe(true);
     expect(opened).toEqual([]);
     hover.back();
     expect(hover.target).toEqual({ type: "entity", iri: "https://w3id.org/acme/mfg#Machine" });
@@ -266,7 +264,7 @@ describe("references in a popup", () => {
     hover.leavePopup();
     vi.advanceTimersByTime(CLOSE_DELAY);
     expect(hover.target).toBeNull();
-    expect(hover.swapped).toBeNull();
+    expect(hover.swapped).toBe(false);
   });
 
   it("ctrl_click_in_popup_opens", () => {

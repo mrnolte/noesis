@@ -10,7 +10,7 @@ const MARGIN = 8;
 export const GAP = 4;
 
 export type Box = { left: number; top: number; right: number; bottom: number };
-export type Placed = { left: number; top: number; maxHeight: number; maxWidth: number; minWidth: number; minHeight?: number };
+export type Placed = { left: number; top: number; maxHeight: number; maxWidth: number; minWidth: number };
 /** The size a popup may take, the side of its anchor it goes to while it fits there (else the side with more room;
  *  with `keep` always, so that content changing its height does not move it over the anchor), and whether it lines up
  *  with the right edge of its anchor instead of the left. */
@@ -85,18 +85,23 @@ export function placeMenu(
   return { left, top };
 }
 
-/** A popup that shows a target clicked in it: at the place of the one before and exactly as big. Bigger content
- *  scrolls, smaller leaves room, so that the pointer that clicked stays inside. */
-export function placeSwapped(
-  swapped: { left: number; top: number; bottom: number; width: number; height: number; above: boolean },
-): Placed {
+/** How far inside a popup the pointer stays when its content changes size. */
+const INSET = 12;
+
+/** `placed` for a popup of `size` at the reference `rect`, moved so that the pointer in it stays in it: away from the
+ *  reference and never out of `area`. */
+export function holding(placed: Placed, size: { width: number; height: number }, pointer: { x: number; y: number }, rect: Box, area: Box): Placed {
+  const width = Math.min(Math.max(size.width, placed.minWidth), placed.maxWidth);
+  const height = Math.min(size.height, placed.maxHeight);
+  const below = placed.top >= rect.bottom;
+  const inset = (length: number) => Math.min(INSET, length / 2);
+  /** The start nearest to `start` with `at` within the length, between `least` and `most`. */
+  const around = (start: number, length: number, at: number, least: number, most: number) =>
+    Math.max(least, Math.min(most, Math.min(at - inset(length), Math.max(at + inset(length) - length, start))));
   return {
-    left: swapped.left,
-    top: swapped.top,
-    maxHeight: swapped.height,
-    minHeight: swapped.height,
-    maxWidth: swapped.width,
-    minWidth: swapped.width,
+    ...placed,
+    left: around(placed.left, width, pointer.x, area.left, area.right - width),
+    top: below ? around(placed.top, height, pointer.y, placed.top, area.bottom - height) : around(placed.top, height, pointer.y, area.top, placed.top),
   };
 }
 
@@ -143,4 +148,14 @@ export function placeSide(
   const top = Math.max(area.top, Math.min(rowTop, area.bottom - shown));
   const left = right ? list.right + GAP : list.left - GAP - w;
   return { left, top, maxHeight, maxWidth, minWidth, right };
+}
+
+/** The least width a preview beside a popup needs to be read. */
+const BESIDE_MIN = 240;
+
+/** The preview of `row` of the popup `popup`: beside the popup, on the side with more room, its top at the row. Without
+ *  room there it goes over the popup (`over`), below or above the row and never over it. */
+export function placeBeside(popup: Box, row: Box, area: Box, width: number, height: number): Placed & { over: boolean } {
+  const room = Math.max(area.right - (popup.right + GAP), popup.left - GAP - area.left);
+  return room >= BESIDE_MIN ? { ...placeSide(popup, row.top, area, width, height), over: false } : { ...place(row, area, width, height), over: true };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReferenceAnnotation, TextBlock } from "../api/bindings";
-import { annotationLines, inside, MAX_HEIGHT, place, placeMenu, placeSide, placeSwapped } from "./layout";
+import { annotationLines, holding, inside, MAX_HEIGHT, place, placeBeside, placeMenu, placeSide, type Box } from "./layout";
 
 /** The text of the first run of a paragraph value. */
 const firstText = (blocks: TextBlock[]) => { const b = blocks[0]; return b?.type === "Paragraph" && b.runs[0]?.type === "Text" && b.runs[0].text; };
@@ -45,12 +45,27 @@ describe("size and place of context popups", () => {
     }
   });
 
-  it("swapped_popup_keeps_its_size", () => {
-    const swapped = { left: 50, top: 100, bottom: 300, width: 380, height: 200, above: false };
-    // Neither bigger nor smaller than before: the pointer that clicked stays inside.
-    expect(placeSwapped(swapped)).toEqual({ left: 50, top: 100, maxHeight: 200, minHeight: 200, maxWidth: 380, minWidth: 380 });
-    // Above the reference too it stays where it was.
-    expect(placeSwapped({ ...swapped, above: true }).top).toBe(100);
+  it("the_pointer_stays_inside_a_popup_whose_content_changed", () => {
+    const area = inside(null, 1200, 800);
+    const anchor = box(100, 100, 160, 118);
+    /** A popup of this size at `at` with the pointer there, and where it is then. */
+    const held = (at: Box, width: number, height: number, pointer: { x: number; y: number }) => {
+      const placed = holding(place(at, area, width, height), { width, height }, pointer, at, area);
+      const shown = { left: placed.left, top: placed.top, right: placed.left + width, bottom: placed.top + Math.min(height, placed.maxHeight) };
+      expect(pointer.x > shown.left && pointer.x < shown.right && pointer.y > shown.top && pointer.y < shown.bottom, JSON.stringify(shown)).toBe(true);
+      expect(shown.top >= at.bottom || shown.bottom <= at.top, "beside its element").toBe(true);
+      expect(shown.left >= area.left && shown.right <= area.right && shown.top >= area.top && shown.bottom <= area.bottom, "in the window").toBe(true);
+      return placed;
+    };
+    // The new content still reaches the pointer: the popup stands where any popup of its size would.
+    expect(held(anchor, 400, 300, { x: 200, y: 200 })).toMatchObject({ left: 100, top: 122 });
+    // Smaller than before: it moves under the pointer that clicked in the corner of the bigger one.
+    held(anchor, 320, 80, { x: 600, y: 500 });
+    // Above its element it grows and shrinks upward.
+    held(box(100, 700, 160, 718), 320, 80, { x: 300, y: 320 });
+    // At the edges of the window.
+    held(box(1100, 100, 1160, 118), 560, 420, { x: 640, y: 130 });
+    held(box(1100, 100, 1160, 118), 320, 60, { x: 640, y: 535 });
   });
 
   it("limits_of_a_popup_bound_its_size_and_choose_its_side", () => {
@@ -96,6 +111,23 @@ describe("size and place of context popups", () => {
     // Near the bottom of the window: moved up into it.
     placed = placeSide(box(100, 500, 400, 790), 770, area, 360, 200);
     expect(placed.top).toBe(792 - 200);
+  });
+
+  it("a_preview_without_room_beside_goes_above_or_below_its_row", () => {
+    const popup = box(100, 100, 500, 400);
+    const row = box(110, 200, 490, 224);
+    const wide = placeBeside(popup, row, inside(null, 1200, 800), 360, 200);
+    expect(wide).toMatchObject({ left: 504, top: 200, over: false });
+    // Room for less than can be read: over the popup, but never over the row.
+    const area = inside(null, 640, 420);
+    for (const [top, height] of [[110, 300], [200, 300], [360, 300]]) {
+      const at = box(110, top, 490, top + 24);
+      const placed = placeBeside(popup, at, area, 360, height);
+      const bottom = placed.top + Math.min(height, placed.maxHeight);
+      expect(placed.over).toBe(true);
+      expect(placed.top >= at.bottom || bottom <= at.top).toBe(true);
+      expect(placed.top >= area.top && bottom <= area.bottom && placed.left >= area.left && placed.left + 360 <= area.right).toBe(true);
+    }
   });
 });
 

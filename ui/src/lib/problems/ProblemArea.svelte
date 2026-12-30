@@ -1,27 +1,26 @@
 <!--
-  Context-popup diagnostics, fixes, suppression and the page of each rule. Pinned mode selects fixes with arrow keys,
-  applies with Enter and closes with Escape; the selected Change fix has a delayed inline preview.
+  Context-popup diagnostics: of each its severity with the page and the menu of its rule, what is wrong, why, and its first
+  quick fixes; what of that shows, the user chooses for all problems. Pinned mode selects fixes with arrow keys, applies
+  with Enter and closes with Escape; the fix under the pointer or chosen by a key shows what it changes beside the popup.
 -->
 <script lang="ts">
-  import { onDestroy, untrack } from "svelte";
-  import { commands, type Diagnostic, type QuickFixPreview } from "../api/bindings";
+  import { onDestroy, tick, untrack } from "svelte";
+  import { commands, type Diagnostic } from "../api/bindings";
   import { call } from "../api/core";
   import { Requests } from "../async/requests";
   import { applyFirstFix, quickFixes } from "../actions/edit";
   import { actionKey } from "../actions/menus";
-  import { ruleMenu } from "../actions/problem";
+  import { learnMore, ruleMenu, shownMenu } from "../actions/problem";
   import { nextProblem } from "../actions/view";
-  import { rulePage } from "../docs";
   import { icons } from "../icons";
-  import LearnMore from "../LearnMore.svelte";
-  import Tokens from "../row/Tokens.svelte";
-  import Note from "../shell/Note.svelte";
+  import type { Beside, Dwell } from "../popup/side.svelte";
+  import { uiSettings } from "../settings.svelte";
   import Popup from "../shell/Popup.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
   import { relatedLabel, relatedPlaces } from "./place";
   import { openLocation } from "./navigate";
   import Message from "./Message.svelte";
-  import { NO_QUICK_FIXES, runFix } from "./quickfix";
+  import { NO_QUICK_FIXES, runFix, SHOWN_FIXES } from "./quickfix";
   import { oneOf, t, worded } from "../i18n/i18n.svelte";
 
   let {
@@ -30,6 +29,9 @@
     revision,
     pinned = false,
     position = null,
+    asked = false,
+    keyed = false,
+    beside,
     onclose,
   }: {
     ws: Workspace;
@@ -38,6 +40,12 @@
     pinned?: boolean;
     /** „Problem 2 of 7“ while navigating with F2. */
     position?: { n: number; of: number } | null;
+    /** The user asked for the fixes: they show whatever the settings say. */
+    asked?: boolean;
+    /** It was pinned with a key. */
+    keyed?: boolean;
+    /** What shows beside the popup. */
+    beside?: Dwell<Beside>;
     onclose?: () => void;
   } = $props();
 
@@ -46,11 +54,21 @@
 
   let diagnostics: Diagnostic[] = $state([]);
   let all = $state(false);
-  /** The chosen fix by its name: it stays chosen when the fixes before it change. Once it is gone none is, so that Enter
-   *  never applies the one that took its place. */
+  /** The problems whose fixes all show. */
+  let unfolded: ReadonlySet<string> = $state.raw(new Set());
+  /** The chosen row, a fix or „More“, by its name: it stays chosen when the rows before it change. Once it is gone none
+   *  is, so that Enter never applies the one that took its place. */
   let chosen: string | null = $state(null);
-  let side: QuickFixPreview | null = $state(null);
   let box: HTMLDivElement | undefined = $state();
+
+  /** The fixes show though the settings hide them. */
+  let wanted = $state(false);
+  $effect(() => {
+    if (asked) wanted = true;
+  });
+  const showTitle = $derived(uiSettings.current?.problemTitle ?? true);
+  const showExplanation = $derived(uiSettings.current?.problemExplanation ?? true);
+  const showFixes = $derived(wanted || (uiSettings.current?.problemFixes ?? true));
 
   /** As asked for; where not all show at once, those with a fix come right after the first, at whose place the popup is:
    *  „More“ hides no fix behind problems without one. */
@@ -65,22 +83,34 @@
     const title = JSON.stringify(d.fixes[fi].title);
     return `${d.id} ${d.fixes.slice(0, fi).filter((fix) => JSON.stringify(fix.title) === title).length} ${title}`;
   };
-  const flat = $derived(shown.flatMap((d) => d.fixes.map((_, fi) => ({ d, fi, name: nameOf(d, fi) }))));
-  const pick = $derived(flat.find((f) => f.name === chosen));
-
-  const loads = new Requests();
-  const previews = new Requests();
-  onDestroy(() => {
-    loads.end();
-    previews.end();
+  /** A row the keys go through: the fix `fi`, or „More“ in the place of that fix and those after it. */
+  interface Row {
+    d: Diagnostic;
+    fi: number;
+    name: string;
+    more: boolean;
+  }
+  const rowsOf = (d: Diagnostic): Row[] => {
+    if (!showFixes) return [];
+    const rows = d.fixes.map((_, fi): Row => ({ d, fi, name: nameOf(d, fi), more: false }));
+    return unfolded.has(d.id) || rows.length <= SHOWN_FIXES ? rows : [...rows.slice(0, SHOWN_FIXES), { d, fi: SHOWN_FIXES, name: `${d.id} +`, more: true }];
+  };
+  const flat = $derived(shown.flatMap(rowsOf));
+  const pick = $derived(flat.find((row) => row.name === chosen));
+  // Fixes that show only now: the first is chosen, as when they show at once.
+  $effect(() => {
+    if (chosen === null && flat.length > 0) chosen = flat[0].name;
   });
 
+  const loads = new Requests();
+  onDestroy(() => loads.end());
+
   $effect(() => {
-    const wanted = ids;
+    const wantedIds = ids;
     void revision;
     const ticket = loads.next();
     // A list that follows its ids: a failure keeps what showed, and the next revision asks again.
-    void call(commands.diagnosticsById(wanted))
+    void call(commands.diagnosticsById(wantedIds))
       .then((found) => {
         if (!ticket.current) return;
         diagnostics = found;
@@ -89,22 +119,35 @@
       .catch(() => {});
   });
 
-  // The preview of the chosen fix, once the choice rests for a moment.
+  /** What the preview beside the popup shows for `row`: only a change without a question has one. */
+  const changeOf = (row: Row): Beside | null => {
+    const fix = row.d.fixes[row.fi];
+    return !row.more && fix.kind.type === "Change" ? { type: "change", id: row.d.id, key: fix.key, fix: row.name } : null;
+  };
+  /** The preview of the row `row`, whose element is `element`, at once; none where it has none. */
+  function preview(row: Row, element: HTMLElement | null | undefined) {
+    const change = changeOf(row);
+    if (change && element) beside?.focus(change, element);
+    else beside?.leave();
+  }
+  /** Chooses `row` with a key: it is in sight and shows its preview. */
+  async function choose(row: Row) {
+    chosen = row.name;
+    await tick();
+    const element = box?.querySelector<HTMLElement>(".sel");
+    element?.scrollIntoView?.({ block: "nearest" });
+    preview(row, element);
+  }
+  // The fix whose preview shows is planned anew with the problems; once it is gone the preview is.
   $effect(() => {
-    side = null;
-    if (!pinned || !pick || pick.d.fixes[pick.fi].kind.type !== "Change") return;
-    const ticket = previews.next();
-    const timer = setTimeout(() => {
-      void call(commands.previewQuickFix(pick.d.id, pick.d.fixes[pick.fi].key, null))
-        .then((p) => {
-          if (ticket.current) side = p;
-        })
-        .catch(() => {});
-    }, 150);
-    return () => {
-      clearTimeout(timer);
-      previews.drop();
-    };
+    const rows = flat;
+    untrack(() => {
+      const target = beside?.target;
+      if (target?.type !== "change") return;
+      const now = rows.find((row) => row.name === target.fix);
+      if (!now) beside?.leave();
+      else if (now.d.fixes[now.fi].key !== target.key) preview(now, beside?.row);
+    });
   });
 
   /** Where the focus was when the popup was pinned: the first focus goes to the area only from there or from inside
@@ -133,12 +176,31 @@
     focusDue = false;
     const active = document.activeElement;
     const popup = box.closest("[data-popup]") ?? box;
-    if (active === null || active === document.body || active === trigger || popup.contains(active)) box.focus();
+    if (active !== null && active !== document.body && active !== trigger && !popup.contains(active)) return;
+    box.focus();
+    // Asked for with a key: the first fix shows what it does, as one under the pointer.
+    untrack(() => asked && keyed && pick && void choose(pick));
   });
 
   async function apply(d: Diagnostic, index: number) {
     onclose?.();
     await runFix(ws, d, index);
+  }
+
+  /** Runs `change`, after which the focused button may be gone: the keys go on in the area then. */
+  async function unfold(change: () => void) {
+    const inside = box?.contains(document.activeElement) ?? false;
+    change();
+    await tick();
+    if (pinned && inside && !box?.contains(document.activeElement)) box?.focus();
+  }
+  /** Shows all fixes of a problem: the first that was not to be seen is chosen. */
+  async function moreFixes(row: Row, keys: boolean) {
+    await unfold(() => {
+      unfolded = new Set([...unfolded, row.d.id]);
+      chosen = nameOf(row.d, row.fi);
+    });
+    if (keys && pick) await choose(pick);
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -147,84 +209,110 @@
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onclose?.();
+      if (beside && beside.row !== null) beside.leave();
+      else onclose?.();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const at = flat.findIndex((f) => f.name === chosen);
+      const at = flat.findIndex((row) => row.name === chosen);
       const next = event.key === "ArrowDown" ? at + 1 : at < 0 ? flat.length - 1 : at - 1;
-      if (flat.length > 0) chosen = flat[(next + flat.length) % flat.length].name;
+      if (flat.length > 0) void choose(flat[(next + flat.length) % flat.length]);
     } else if (event.key === "Enter" && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat) return;
       const fix = flat[0];
-      if (fix && !event.repeat) void apply(fix.d, fix.fi);
+      if (fix) void apply(fix.d, fix.fi);
+      // None runs unseen.
+      else wanted = true;
     } else if (event.key === "Enter" && event.target === box) {
-      // Enter on a button inside (Suppress, Close, More, a menu) is that button's.
+      // Enter on a button inside (the page of the rule, a menu, More) is that button's.
       event.preventDefault();
-      if (pick) void apply(pick.d, pick.fi);
+      if (pick?.more) void moreFixes(pick, true);
+      else if (pick) void apply(pick.d, pick.fi);
     }
   }
-
-  /** What to do about the rules of the problems shown. */
-  const suppressing = $derived(ruleMenu(ws, shown, () => onclose?.()));
 </script>
 
 {#if diagnostics.length > 0}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="pa" class:pinned bind:this={box} tabindex={pinned ? 0 : -1} role="group" aria-label={t("menu-problems")} {onkeydown}>
-    {#if pinned}
-      <button type="button" class="x" title={t("button-close-esc")} aria-label={t("button-close")} onclick={() => onclose?.()}>{@html icons.x}</button>
-    {/if}
-    {#each shown as d (d.id)}
-      <div class="pd">
+    {#each shown as d, i (d.id)}
+      {@const context = { ws, d }}
+      {@const rule = ruleMenu(ws, d, () => onclose?.())}
+      <div class="pd" role="group" aria-label={worded(d.message)}>
         <div class="ph">
           <span class="ip-sev sev-{d.severity}">{t("problems-severity", { severity: oneOf(d.severity) })}</span>
-          <Message text={d.message} />
+          <div class="hb">
+            {#if learnMore.shown?.(context)}
+              <button type="button" role="link" class="ib sm help" title={t("tip-learn-more")} aria-label={t("learn-more-about", { topic: d.message })} onclick={() => learnMore.run?.(context)}>{@html icons.bookOpen}</button>
+            {/if}
+            <!-- Suppressions and rules live in the project settings; a single file has none. -->
+            {#if rule.length > 0}
+              <Popup entries={rule} label={t("action-configure-rule")}>
+                {#snippet button({ trigger })}
+                  <button type="button" class="ib sm pencil" title={t("action-configure-rule")} aria-label={t("action-configure-rule")} {...trigger}>{@html icons.pencil}</button>
+                {/snippet}
+              </Popup>
+            {/if}
+            {#if i === 0}
+              <Popup entries={shownMenu(ws, () => (wanted = false))} label={t("problems-options")}>
+                {#snippet button({ trigger })}
+                  <button type="button" class="ib sm dots" title={t("problems-options")} aria-label={t("problems-options")} {...trigger}>{@html icons.dotsVertical}</button>
+                {/snippet}
+              </Popup>
+            {/if}
+          </div>
         </div>
-        {#if d.detail}<div class="pdet"><Message text={d.detail} /></div>{/if}
+        {#if showTitle}<div class="pt" data-tip={d.detail ? worded(d.detail) : undefined}><Message text={d.message} /></div>{/if}
+        {#if showExplanation && d.detail}<div class="pdet"><Message text={d.detail} /></div>{/if}
         {#each relatedPlaces(d) as at}
           <button type="button" class="related" onclick={() => { onclose?.(); openLocation(ws, at, d); }}>
             {t("place-related", { place: relatedLabel(at) })}
           </button>
         {/each}
-        {#if d.fixes.length > 0}
+        {#if showFixes && d.fixes.length > 0}
           <ul class="fixes">
-            {#each d.fixes as fix, fi (nameOf(d, fi))}
-              {@const name = nameOf(d, fi)}
+            {#each rowsOf(d) as row (row.name)}
+              {@const selected = pinned && row.name === chosen}
               <li>
-                <button type="button" class="fix" class:sel={pinned && name === chosen} onclick={() => void apply(d, fi)} onpointerenter={() => (chosen = name)}>
-                  <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={fix.title} /></span>
-                  {#if flat[0]?.d.id === d.id && fi === 0}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
-                </button>
-                {#if pinned && name === chosen && side && (side.added.length > 0 || side.removed.length > 0 || side.warnings.length > 0)}
-                  <div class="pv">
-                    {#each side.removed as tokens, i (i)}<div class="l rm"><span>−</span><Tokens {tokens} /></div>{/each}
-                    {#each side.added as tokens, i (i)}<div class="l ad"><span>+</span><Tokens {tokens} /></div>{/each}
-                    {#each side.warnings as warning, i (i)}<Note kind="warn"><Message text={warning} /></Note>{/each}
-                  </div>
+                {#if row.more}
+                  <button type="button" class="mf" class:sel={selected} onclick={(event) => void moreFixes(row, event.detail === 0)} onpointerenter={() => (chosen = row.name)}>
+                    {t("problems-more-fixes", { count: d.fixes.length - row.fi })}
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="fix"
+                    class:sel={selected}
+                    onclick={() => void apply(d, row.fi)}
+                    onpointerenter={(event) => {
+                      chosen = row.name;
+                      const change = changeOf(row);
+                      if (change) beside?.over(change, event.currentTarget);
+                    }}
+                    onpointerleave={() => beside?.leaving()}
+                    onfocus={(event) => {
+                      chosen = row.name;
+                      preview(row, event.currentTarget);
+                    }}
+                  >
+                    <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={d.fixes[row.fi].title} /></span>
+                    {#if flat[0]?.name === row.name}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
+                  </button>
                 {/if}
               </li>
             {/each}
           </ul>
-        {:else if pinned}
+        {:else if showFixes && pinned}
           <!-- Asked for with Show Quick Fixes: it says there is none; a hover shows the problem alone. -->
           <div class="nofix">{worded(NO_QUICK_FIXES)}</div>
         {/if}
-        <LearnMore href={rulePage(d.rule)} topic={d.message} onfail={(err) => ws.report(err)} />
       </div>
     {/each}
     {#if !all && diagnostics.length > MAX}
-      <button type="button" class="more" onclick={() => (all = true)}>{t("popup-more", { count: diagnostics.length - MAX })}</button>
+      <button type="button" class="more" onclick={() => void unfold(() => (all = true))}>{t("popup-more", { count: diagnostics.length - MAX })}</button>
     {/if}
     <div class="pf">
-      <!-- Suppressions and rules live in the project settings; a single file has none. -->
-      {#if suppressing.length > 0}
-        <Popup entries={suppressing} label={t("problems-suppress")}>
-          {#snippet button({ trigger })}
-            <button type="button" class="sbtn" {...trigger}>{t("problems-suppress")}</button>
-          {/snippet}
-        </Popup>
-      {/if}
       <span class="keys">{position
           ? t("problems-at", { at: position.n, count: position.of, key: actionKey(nextProblem) })
           : t("problems-keys", { fixes: actionKey(quickFixes), next: actionKey(nextProblem) })}</span>
@@ -248,8 +336,18 @@
   .ph {
     display: flex;
     gap: 8px;
-    align-items: baseline;
-    padding-right: 18px;
+    align-items: center;
+    min-height: 24px;
+  }
+  .hb {
+    display: flex;
+    gap: 2px;
+    margin-left: auto;
+    margin-right: -4px;
+  }
+  .pt {
+    margin-top: 2px;
+    font-weight: 600;
   }
   .ip-sev {
     flex: none;
@@ -294,7 +392,8 @@
     padding: 0;
     list-style: none;
   }
-  .fix {
+  .fix,
+  .mf {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -309,10 +408,16 @@
     text-align: left;
     cursor: pointer;
   }
-  .fix:hover {
+  .mf {
+    padding-left: 26px;
+    color: var(--link);
+  }
+  .fix:hover,
+  .mf:hover {
     background: var(--hover-tint);
   }
-  .fix.sel {
+  .fix.sel,
+  .mf.sel {
     background: var(--bg-select);
   }
   .bulb {
@@ -333,28 +438,6 @@
     font-size: var(--size-badge);
     color: var(--text-faint);
   }
-  .pv {
-    margin: 2px 0 4px 26px;
-    padding: 4px 6px;
-    border-radius: var(--radius-control);
-    background: var(--bg-popup);
-    font-family: var(--font-mono);
-    font-size: var(--size-small);
-  }
-  .l {
-    display: flex;
-    gap: 6px;
-  }
-  .rm {
-    color: var(--diff-removed);
-  }
-  .ad {
-    color: var(--diff-added);
-    font-weight: 600;
-  }
-  .pv :global(.note) {
-    font-family: var(--font-ui);
-  }
   .more {
     margin: 0 12px 6px;
     padding: 0;
@@ -373,34 +456,5 @@
     padding: 4px 12px 6px;
     font-size: var(--size-small);
     color: var(--text-faint);
-  }
-  .sbtn {
-    padding: 0 4px;
-    border: 0;
-    border-radius: var(--radius-control);
-    background: none;
-    color: var(--link);
-    font: inherit;
-    cursor: pointer;
-  }
-  .x {
-    position: absolute;
-    top: 6px;
-    right: 8px;
-    display: inline-flex;
-    padding: 2px;
-    border: 0;
-    border-radius: var(--radius-control);
-    background: none;
-    color: var(--text-faint);
-    cursor: pointer;
-  }
-  .x:hover {
-    color: var(--text);
-    background: var(--hover-tint);
-  }
-  .x :global(svg) {
-    width: 12px;
-    height: 12px;
   }
 </style>

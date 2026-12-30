@@ -634,29 +634,29 @@ test("a_menu_opened_with_a_key_stands_at_its_button_and_has_the_focus", async ()
 
 const PROBLEM: Diagnostic = { id: "d1", rule: "prefix.unused", severity: "Warning", locations: [], message: msg("problem-prefix-unused", { prefix: { type: "Code", value: "prov:" } }), detail: null, related: [], fixes: [], suppressible: true };
 
-/** The problems of the pinned popup with the menu Suppress open; `closed` counts how often it asked to close. */
+/** The problems of the pinned popup with the menu of the pencil open; `closed` counts how often it asked to close. */
 async function suppressing(run: (closed: () => number) => Promise<void>) {
   mockApp(LOOKS[0], (cmd, args) => (cmd === "diagnostics_by_id" ? [PROBLEM] : coreMock(cmd, args)));
   const ws = new Workspace();
   ws.project = projectInfo();
   let closed = 0;
   await mounted(ProblemArea, { ws, ids: ["d1"], revision: 4, pinned: true, position: { n: 1, of: 1 }, onclose: () => void closed++ }, async () => {
-    await until(() => document.querySelector(".sbtn") !== null, "the button");
-    document.querySelector<HTMLElement>(".sbtn")!.focus();
+    await until(() => document.querySelector(".pencil") !== null, "the button");
+    document.querySelector<HTMLElement>(".pencil")!.focus();
     await press("{Enter}");
-    expect(menu()?.getAttribute("aria-label")).toBe(t("problems-suppress"));
+    expect(menu()?.getAttribute("aria-label")).toBe(t("action-configure-rule"));
     await run(() => closed);
   });
   ws.stop();
 }
 
-test("the_button_suppress_says_that_it_opens_a_menu", async () => {
+test("the_pencil_of_a_problem_says_that_it_opens_a_menu", async () => {
   await suppressing(async () => {
-    expect(document.querySelector(".sbtn")!.getAttribute("aria-haspopup"), "told: Suppress").toBe("menu");
+    expect(document.querySelector(".pencil")!.getAttribute("aria-haspopup"), "told: the pencil").toBe("menu");
   });
 });
 
-test("the_menu_suppress_moves_with_the_arrows", async () => {
+test("the_menu_of_the_pencil_moves_with_the_arrows", async () => {
   await suppressing(async () => {
     expect(focused().textContent).toContain(t("action-suppress-here"));
     await press("{ArrowDown}");
@@ -666,12 +666,12 @@ test("the_menu_suppress_moves_with_the_arrows", async () => {
   });
 });
 
-test("escape_closes_the_menu_suppress_alone", async () => {
+test("escape_closes_the_menu_of_the_pencil_alone", async () => {
   await suppressing(async (closed) => {
     await press("{Escape}");
     expect(closed(), "how often the popup closed").toBe(0);
     expect(menu()).toBeNull();
-    expect(focused()).toBe(document.querySelector(".sbtn"));
+    expect(focused()).toBe(document.querySelector(".pencil"));
     await press("{Escape}");
     expect(closed(), "how often the popup closed").toBe(1);
   });

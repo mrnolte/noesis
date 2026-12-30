@@ -11,7 +11,8 @@ import { Workspace } from "../shell/workspace.svelte";
 import ProblemArea from "./ProblemArea.svelte";
 import ProblemPills from "./ProblemPills.svelte";
 import { TabProblems } from "./problems.svelte";
-import { cleanUp, mountTest } from "../../test/helpers";
+import { uiSettings } from "../settings.svelte";
+import { cleanUp, mountTest, uiSettingsOf } from "../../test/helpers";
 import { reactive } from "../../test/state.svelte";
 
 let ws: Workspace | null = null;
@@ -183,6 +184,171 @@ describe("problem pills", () => {
 });
 
 describe("problem area of a pinned popup", () => {
+  /** The area with `found`, in a project with settings. */
+  function area(found: Diagnostic[], more: { settings?: boolean; pinned?: boolean; asked?: boolean; answer?: (cmd: string, args: unknown) => unknown } = {}) {
+    const calls: [string, unknown][] = [];
+    const space = setup((cmd, args) => {
+      calls.push([cmd, args]);
+      return more.answer?.(cmd, args) ?? (cmd === "diagnostics_by_id" ? found : cmd === "preview_quick_fix" ? preview() : null);
+    });
+    vi.spyOn(space, "loadUndo").mockResolvedValue(undefined);
+    space.project = { revision: 4, root: "/p", documents: [], current: null, name: "p", has_settings: more.settings ?? true };
+    uiSettings.current ??= uiSettingsOf();
+    const props = reactive({ ws: space, ids: found.map((d) => d.id), revision: 4, pinned: more.pinned ?? true, asked: more.asked ?? false });
+    mountTest(ProblemArea, { target: document.body, props });
+    return { space, props, args: (cmd: string) => calls.filter(([name]) => name === cmd).map(([, args]) => args) };
+  }
+  /** `d` with fixes of these names. */
+  const fixed = (id: string, names: string[]): Diagnostic => ({ ...diagnostic(id), fixes: names.map((name) => ({ title: foreign(name), kind: { type: "Change", components: 1 }, key: name })) });
+  const fixes = (at: ParentNode = document) => [...at.querySelectorAll(".fix .ft")].map((e) => e.textContent?.trim());
+  const press = async (key: string, more: KeyboardEventInit = {}) => {
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
+    await settle();
+  };
+  const entry = (label: string) => [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].find((e) => e.textContent?.includes(label));
+
+  it("two_fixes_show_until_more_are_asked_for", async () => {
+    area([fixed("d1", ["a", "b", "c", "d"]), fixed("d2", ["x", "y"])]);
+    await settle();
+    expect(fixes()).toEqual(["a", "b", "x", "y"]);
+    const more = document.querySelectorAll<HTMLElement>(".mf");
+    expect([...more].map((e) => e.textContent?.trim())).toEqual(["More Quick Fixes (2)"]);
+    more[0].focus();
+    more[0].click();
+    await settle();
+    expect(fixes()).toEqual(["a", "b", "c", "d", "x", "y"]);
+    expect(document.querySelector(".mf")).toBeNull();
+    // The button is gone; the keys go on in the popup.
+    expect(document.activeElement).toBe(document.querySelector(".pa"));
+  });
+
+  it("the_keys_reach_the_fixes_behind_more", async () => {
+    const { args } = area([fixed("d1", ["a", "b", "c", "d"])]);
+    await settle();
+    await press("ArrowDown");
+    await press("ArrowDown");
+    expect(document.querySelector(".mf")?.classList.contains("sel")).toBe(true);
+    await press("Enter");
+    expect(args("apply_quick_fix")).toEqual([]);
+    expect(document.querySelector(".fix.sel")?.textContent).toContain("c");
+    await press("Enter");
+    expect(args("apply_quick_fix")).toEqual([expect.objectContaining({ id: "d1", fix: "c" })]);
+  });
+
+  it("the_pencil_acts_on_its_own_problem_after_the_list_changed", async () => {
+    const found = [diagnostic("d1"), { ...diagnostic("d2"), rule: "r2" }];
+    const { props, args } = area(found);
+    await settle();
+    expect(document.querySelectorAll(".pencil")).toHaveLength(2);
+    found.reverse();
+    props.revision = 5;
+    await settle();
+    const of = (id: string) => [...document.querySelectorAll<HTMLElement>(".pd")].find((e) => e.querySelector(".pt")?.textContent?.includes(id))!;
+    of("d2").querySelector<HTMLElement>(".pencil")!.click();
+    flushSync();
+    expect(entry("Disable Rule r2")).toBeDefined();
+    // The list changes again while the menu is open.
+    found.reverse();
+    props.revision = 6;
+    await settle();
+    entry("Suppress Here")!.click();
+    await settle();
+    expect(args("suppress_diagnostic")).toEqual([{ id: "d2", scope: "Here" }]);
+    of("d1").querySelector<HTMLElement>(".pencil")!.click();
+    flushSync();
+    entry("Disable Rule r")!.click();
+    await settle();
+    expect(args("set_diagnostic_rule")).toEqual([{ rule: "r", enabled: false, severity: null }]);
+  });
+
+  it("the_pencil_of_a_closed_project_changes_nothing", async () => {
+    const { space, args } = area([diagnostic("d1")]);
+    await settle();
+    document.querySelector<HTMLElement>(".pencil")!.click();
+    flushSync();
+    space.session.end();
+    entry("Suppress Here")!.click();
+    await settle();
+    expect(args("suppress_diagnostic")).toEqual([]);
+  });
+
+  it("a_single_file_offers_no_pencil", async () => {
+    area([diagnostic("d1")], { settings: false });
+    await settle();
+    expect(document.querySelector(".pencil")).toBeNull();
+    expect(document.querySelector(".dots")).not.toBeNull();
+  });
+
+  it("the_options_choose_what_every_problem_shows", async () => {
+    const { args } = area([{ ...diagnostic("d1"), detail: foreign("why one") }, { ...diagnostic("d2"), detail: foreign("why two") }]);
+    await settle();
+    const count = (selector: string) => document.querySelectorAll(`.pd ${selector}`).length;
+    expect([count(".pt"), count(".pdet"), count(".fix")]).toEqual([2, 2, 2]);
+    // The options are those of every problem: they stand once.
+    expect(count(".dots")).toBe(1);
+    document.querySelector<HTMLElement>(".dots")!.click();
+    flushSync();
+    const shown = () => [...document.querySelectorAll(".menu-pop [role=menuitemcheckbox]")].map((e) => [e.querySelector(".t")?.textContent, e.getAttribute("aria-checked")]);
+    expect(shown()).toEqual([["Show Title", "true"], ["Show Explanation", "true"], ["Show Quick Fixes", "true"]]);
+    for (const label of ["Show Title", "Show Explanation", "Show Quick Fixes"]) entry(label)!.click();
+    await settle();
+    expect(args("change_ui_setting")).toEqual([{ change: { problemTitle: false } }, { change: { problemExplanation: false } }, { change: { problemFixes: false } }]);
+    // The menu stays; what shows follows the settings, whichever window changed them.
+    expect(count(".pt")).toBe(2);
+    uiSettings.current = uiSettingsOf({ problemTitle: false, problemExplanation: false, problemFixes: false });
+    flushSync();
+    expect(shown().map(([, on]) => on)).toEqual(["false", "false", "false"]);
+    expect([count(".pt"), count(".pdet"), count(".fix"), count(".ph")]).toEqual([0, 0, 0, 2]);
+    expect(document.querySelectorAll(".pd")[1].getAttribute("aria-label")).toBe("d2");
+  });
+
+  it("an_option_that_cannot_be_saved_is_reported_and_stays", async () => {
+    const { space } = area([diagnostic("d1")], {
+      answer: (cmd) => {
+        if (cmd === "change_ui_setting") throw new Error("Settings Are Read-Only");
+      },
+    });
+    await settle();
+    document.querySelector<HTMLElement>(".dots")!.click();
+    flushSync();
+    entry("Show Title")!.click();
+    await settle();
+    expect(space.error).toBe("Settings Are Read-Only");
+    expect(entry("Show Title")!.getAttribute("aria-checked")).toBe("true");
+    expect(document.querySelector(".pt")).not.toBeNull();
+  });
+
+  it("fixes_asked_for_show_though_the_option_hides_them", async () => {
+    uiSettings.current = uiSettingsOf({ problemFixes: false });
+    const { props, args } = area([fixed("d1", ["a", "b"])], { asked: true });
+    await settle();
+    expect(fixes()).toEqual(["a", "b"]);
+    // Another option leaves them; their own is about what shows there, too.
+    document.querySelector<HTMLElement>(".dots")!.click();
+    flushSync();
+    entry("Show Title")!.click();
+    await settle();
+    expect(fixes()).toEqual(["a", "b"]);
+    entry("Show Quick Fixes")!.click();
+    await settle();
+    expect(fixes()).toEqual([]);
+    // The key of the first fix shows them before anything runs.
+    props.asked = false;
+    document.querySelector<HTMLElement>(".pa")!.focus();
+    await press("Enter");
+    await press("Enter", { altKey: true, shiftKey: true });
+    expect(args("apply_quick_fix")).toEqual([]);
+    expect(fixes()).toEqual(["a", "b"]);
+  });
+
+  it("the_explanation_is_the_tooltip_of_the_title", async () => {
+    uiSettings.current = uiSettingsOf({ problemExplanation: false });
+    area([{ ...diagnostic("d1"), detail: foreign("why one") }]);
+    await settle();
+    expect(document.querySelector(".pdet")).toBeNull();
+    expect(document.querySelector(".pt")?.getAttribute("data-tip")).toBe("why one");
+  });
+
   it("takes_the_focus_when_its_diagnostics_come_after_it_opened", async () => {
     const found = deferred<Diagnostic[]>();
     const space = setup((cmd) => (cmd === "diagnostics_by_id" ? found.promise : null));
@@ -196,16 +362,6 @@ describe("problem area of a pinned popup", () => {
     expect(document.activeElement).toBe(box);
   });
 
-  it("shows_beside_the_chosen_fix_what_it_warns_of", async () => {
-    const answers: Record<string, unknown> = {
-      diagnostics_by_id: [diagnostic("d1")],
-      preview_quick_fix: { ...preview(), warnings: [foreign("isPartOf exists already")] },
-    };
-    const space = setup((cmd) => answers[cmd]);
-    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
-    await vi.waitFor(() => expect(document.querySelector(".note.warn")?.textContent?.trim()).toBe("isPartOf exists already"));
-  });
-
   it("a_menu_opened_with_the_pointer_takes_the_keys_from_the_area", async () => {
     const two = diagnostic("d1");
     two.fixes.push({ ...two.fixes[0], title: foreign("Other"), key: "k2" });
@@ -213,9 +369,9 @@ describe("problem area of a pinned popup", () => {
     space.project = { revision: 4, root: "/p", documents: [], current: null, name: "p", has_settings: true };
     let closed = 0;
     mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true, onclose: () => closed++ } });
-    await vi.waitFor(() => expect(document.querySelector(".sbtn")).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector(".pencil")).not.toBeNull());
     await settle();
-    const button = document.querySelector<HTMLElement>(".sbtn")!;
+    const button = document.querySelector<HTMLElement>(".pencil")!;
     const key = (name: string) => {
       document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
       flushSync();
@@ -246,44 +402,12 @@ describe("problem area of a pinned popup", () => {
     expect(closed).toBe(0);
   });
 
-  it("suppressing_names_each_problem_and_acts_on_the_one_chosen", async () => {
-    const calls: [string, unknown][] = [];
-    const found = [diagnostic("d1"), { ...diagnostic("d2"), rule: "r2" }];
-    const space = setup((cmd, args) => {
-      calls.push([cmd, args]);
-      return cmd === "diagnostics_by_id" ? found : null;
-    });
-    space.project = { revision: 4, root: "/p", documents: [], current: null, name: "p", has_settings: true };
-    let closed = 0;
-    const props = reactive({ ws: space, ids: ["d1", "d2"], revision: 4, pinned: true, onclose: () => closed++ });
-    mountTest(ProblemArea, { target: document.body, props });
-    await vi.waitFor(() => expect(document.querySelector(".sbtn")).not.toBeNull());
-    const open = () => {
-      document.querySelector<HTMLElement>(".sbtn")!.click();
-      flushSync();
-    };
-    const texts = (selector: string) => [...document.querySelectorAll(`.menu-pop ${selector}`)].map((e) => e.textContent?.trim());
-    open();
-    expect(texts(".mlab")).toEqual(["d1", "d2"]);
-    expect(texts(".mi").filter((text) => text?.includes("Disable"))).toEqual(["Disable Rule r", "Disable Rule r2"]);
-    [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].filter((e) => e.textContent?.includes("Suppress Here"))[1].click();
-    await settle();
-    expect(calls.filter(([cmd]) => cmd === "suppress_diagnostic").map(([, args]) => args)).toEqual([{ id: "d2", scope: "Here" }]);
-    expect(closed).toBe(1);
-    // One problem needs no heading.
-    found.pop();
-    props.revision = 5;
-    await settle();
-    open();
-    expect(texts(".mlab")).toEqual([]);
-  });
-
   it("a_problem_with_a_fix_is_not_left_behind_more", async () => {
     const without = (id: string) => ({ ...diagnostic(id), fixes: [] });
     const space = setup((cmd) => (cmd === "diagnostics_by_id" ? [without("d1"), without("d2"), without("d3"), diagnostic("d4")] : null));
     mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1", "d2", "d3", "d4"], revision: 4, pinned: true } });
     await settle();
-    const shown = () => [...document.querySelectorAll(".pd .ph")].map((e) => e.textContent?.match(/d\d/)?.[0]);
+    const shown = () => [...document.querySelectorAll(".pd .pt")].map((e) => e.textContent?.match(/d\d/)?.[0]);
     // The first is the one the popup was asked for at.
     expect(shown()).toEqual(["d1", "d4", "d2"]);
     document.querySelector<HTMLElement>(".more")!.click();
@@ -334,8 +458,8 @@ describe("problem area of a pinned popup", () => {
     mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
     flushSync();
     await settle();
-    const button = document.querySelector<HTMLButtonElement>(".sbtn");
-    if (!button) throw new Error("no suppress button");
+    const button = document.querySelector<HTMLButtonElement>(".pencil");
+    if (!button) throw new Error("no pencil");
     button.focus();
     const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
     button.dispatchEvent(enter);
@@ -416,7 +540,7 @@ describe("problem area of a pinned popup", () => {
       document.querySelector(".pa")!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
       await settle();
     };
-    const chosen = () => document.querySelector(".fix.sel")?.closest(".pd")?.querySelector(".ph")?.textContent ?? "none";
+    const chosen = () => document.querySelector(".fix.sel")?.closest(".pd")?.querySelector(".pt")?.textContent ?? "none";
     await press("ArrowDown");
     expect(chosen()).toContain("d2");
     found = found.slice(1);

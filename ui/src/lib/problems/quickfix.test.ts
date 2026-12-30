@@ -363,6 +363,28 @@ describe("quick fixes", () => {
     expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Go to Source", "—", "Copy Message"]);
   });
 
+  it("the_menu_of_a_problem_keeps_further_fixes_below_more", async () => {
+    const applied: unknown[] = [];
+    setup((cmd, args) => {
+      if (cmd === "preview_quick_fix") return preview();
+      if (cmd === "apply_quick_fix") applied.push(args);
+      return undefined;
+    });
+    const fix = (name: string) => ({ title: title(name), kind: { type: "Change", components: 1 } as const, key: name });
+    const d = { ...diagnostic({ title: title("a"), kind: { type: "Change", components: 1 } }), fixes: ["a", "b", "c", "d"].map(fix) };
+    const menu = problemMenu(ws!, [d]);
+    const names = (list: Entries) => list.map((e) => (e.kind === "separator" ? "—" : e.label));
+    expect(names(menu).slice(0, 4)).toEqual(["a", "b", "More Quick Fixes (2)", "—"]);
+    const more = menu[2];
+    if (more.kind !== "submenu") throw new Error("no submenu");
+    expect(names(more.items)).toEqual(["c", "d"]);
+    choose(menu, "d");
+    await until(() => applied.length === 1);
+    expect(applied[0]).toMatchObject({ id: "d1", fix: "d" });
+    // Two need no further level.
+    expect(names(problemMenu(ws!, [{ ...d, fixes: d.fixes.slice(0, 2) }])).slice(0, 3)).toEqual(["a", "b", "—"]);
+  });
+
   it("go_to_source_asks_for_the_problem_by_its_id", async () => {
     const calls = setup((cmd) => (cmd === "file_target" ? { type: "Text", path: "catalog.xml" } : undefined));
     const d = diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } });

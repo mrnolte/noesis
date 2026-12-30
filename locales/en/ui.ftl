@@ -392,7 +392,11 @@ refresh-something = Refresh { $name }
 
 ## Problems
 
-problems-suppress = Suppress ▸
+problems-options = Display Options
+problems-show-title = Show Title
+problems-show-explanation = Show Explanation
+problems-show-fixes = Show Quick Fixes
+problems-more-fixes = More Quick Fixes ({ $count })
 problems-checking = Checking
 problems-still-checking = Still Checking
 problems-still-checking-project = Still Checking the Project…

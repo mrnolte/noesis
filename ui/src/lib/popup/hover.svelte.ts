@@ -3,14 +3,16 @@
 // or data-problems. data-href resolves links; data-file opens absolute paths; data-click
 // leaves plain-click opening to the owner. Hover opens after 380 ms and closes after
 // 220 ms outside the popup. Ctrl/Cmd toggles the body's reference underline class.
-// Inside data-popup, plain reference clicks replace the content and preserve its box
-// with Back history. data-popup-bounds limits placement to the surrounding group/tool.
+// Inside data-popup, plain reference clicks replace the content, with Back history, and resting on a reference shows
+// what it stands for beside the popup; nothing opens from there (data-beside).
+// data-popup-bounds limits placement to the surrounding group/tool.
 // A popup, pinned or not, ends with its element: removed, or hidden with its tab.
 
 import { Requests } from "../async/requests";
 import { uiSettings } from "../settings.svelte";
 import { shown, whileShown } from "../shell/shown";
 import { rememberFocus } from "../shell/tabbable";
+import { type Beside, Dwell } from "./side.svelte";
 
 /** The diagnostics at the element (`data-problems`) come with a target: the popup shows them above its content.
  */
@@ -49,11 +51,13 @@ function referenceOf(element: HTMLElement): HoverTarget | null {
   return element.dataset.ref ? { type: "entity", iri: element.dataset.ref } : null;
 }
 
-/** Where a popup in place of another stands: its box when the click came. */
-type Swapped = { left: number; top: number; bottom: number; width: number; height: number; above: boolean };
-
 function popupOf(element: Element): HTMLElement | null {
   return element.closest<HTMLElement>("[data-popup]");
+}
+
+/** Whether `a` and `b` stand for the same thing, whatever problems it has. */
+function sameThing(a: HoverTarget | null, b: HoverTarget): boolean {
+  return a !== null && same({ ...a, problems: undefined }, { ...b, problems: undefined });
 }
 
 function followable(target: EventTarget | null): HTMLElement | null {
@@ -76,14 +80,20 @@ export class Hover {
   history: HoverTarget[] = $state([]);
   /** For each of `history`, whether its reference opened with a plain click. */
   private clicks: boolean[] = [];
-  /** Set while the popup shows a target clicked in it: where it stands and the most it may grow to. */
-  swapped: Swapped | null = $state(null);
+  /** The popup showed something else before: the new content takes the place of the old once it is there. */
+  swapped = $state(false);
+  /** What stands beside the popup for the reference or the quick fix in it that the pointer or the keyboard is on. */
+  readonly beside = new Dwell<Beside>();
   /** The reference opens with a plain click (`data-click`): „Click to Open“. */
   click = $state(false);
   /** The popup stays until Esc or a click elsewhere (F2, Alt+Enter, a click in the problem area). */
   pinned = $state(false);
   /** „Problem 2 of 7“ while F2 walks the problems. */
   position: { n: number; of: number } | null = $state(null);
+  /** The popup was pinned with a key. */
+  keyed = $state(false);
+  /** The last press in the window was one of a key. */
+  private byKey = false;
   ctrl = $state(false);
   /** The element whose popup shows. */
   private element: HTMLElement | null = null;
@@ -124,12 +134,16 @@ export class Hover {
     this.swaps = new Requests();
     const over = (event: Event) => {
       const element = reference(event.target);
-      if (element) this.over(element);
+      if (!element) return;
+      if (popupOf(element)) this.preview(element, false);
+      this.over(element);
     };
     const out = (event: Event) => {
       const element = reference(event.target);
       const to = reference((event as PointerEvent).relatedTarget);
-      if (element && element !== to) this.out();
+      if (!element || element === to) return;
+      if (popupOf(element) && !element.closest("[data-beside]")) this.beside.leaving();
+      this.out();
     };
     const click = (event: MouseEvent) => {
       if (!(event.ctrlKey || event.metaKey)) {
@@ -161,19 +175,34 @@ export class Hover {
         this.open(target);
       }
     };
-    const key = (event: KeyboardEvent) => this.setCtrl(event.ctrlKey || event.metaKey, doc);
+    const key = (event: KeyboardEvent) => {
+      if (event.type === "keydown") this.byKey = true;
+      this.setCtrl(event.ctrlKey || event.metaKey, doc);
+    };
+    const press = () => (this.byKey = false);
+    const focus = (event: FocusEvent) => {
+      const at = event.target;
+      if (!(at instanceof HTMLElement) || !popupOf(at) || at === this.beside.row) return;
+      this.beside.leave();
+      if (this.byKey && reference(at) === at) this.preview(at, true);
+    };
     const blur = () => this.setCtrl(false, doc);
     doc.addEventListener("pointerover", over);
     doc.addEventListener("pointerout", out);
     doc.addEventListener("click", click, true);
-    doc.addEventListener("keydown", key);
+    doc.addEventListener("pointerdown", press, true);
+    doc.addEventListener("focusin", focus);
+    // Before the key is handled, which may pin a popup.
+    doc.addEventListener("keydown", key, true);
     doc.addEventListener("keyup", key);
     doc.defaultView?.addEventListener("blur", blur);
     this.detach = () => {
       doc.removeEventListener("pointerover", over);
       doc.removeEventListener("pointerout", out);
       doc.removeEventListener("click", click, true);
-      doc.removeEventListener("keydown", key);
+      doc.removeEventListener("pointerdown", press, true);
+      doc.removeEventListener("focusin", focus);
+      doc.removeEventListener("keydown", key, true);
       doc.removeEventListener("keyup", key);
       doc.defaultView?.removeEventListener("blur", blur);
       // Nothing of the hover outlives it: no popup, no Ctrl underline, no late answer.
@@ -211,7 +240,7 @@ export class Hover {
     if (target) {
       event.preventDefault();
       event.stopPropagation();
-      this.swap(target, popup);
+      this.swap(target);
       return;
     }
     const href = element.dataset.href;
@@ -221,19 +250,43 @@ export class Hover {
     const ticket = this.swaps.next();
     void this.resolve(href)
       .then((found) => {
-        if (found && ticket.current && popup.isConnected) this.swap(found, popup);
+        if (found && ticket.current && popup.isConnected) this.swap(found);
       })
       .catch(() => {});
   }
 
-  /** Shows `target` in the popup `popup` in place of what it shows. A link clicked in the popup before and still
-   *  being resolved no longer counts. */
-  swap(target: HoverTarget, popup: HTMLElement) {
+  /** What the reference `element` of the popup stands for shows beside it, at once for the keyboard: nothing for what
+   *  the popup shows itself, and nothing from the preview. */
+  private preview(element: HTMLElement, keyboard: boolean) {
+    if (element.closest("[data-beside]") || element.classList.contains("pop-self")) return;
+    const own = (target: HoverTarget | null) => (target && !sameThing(this.target, target) ? target : null);
+    /** The preview instead of the tooltip. */
+    const instead = () => {
+      element.removeAttribute("title");
+      element.removeAttribute("data-tip");
+    };
+    const target = own(referenceOf(element));
+    const { href } = element.dataset;
+    const { resolve } = this;
+    if (target) instead();
+    else if (href === undefined || !resolve || referenceOf(element)) return;
+    const lookUp = async () => {
+      const other = own((await resolve?.(href ?? "")) ?? null);
+      if (other) instead();
+      return other;
+    };
+    const found = target ?? lookUp;
+    if (keyboard) this.beside.focus(found, element);
+    else this.beside.over(found, element);
+  }
+
+  /** Shows `target` in the popup in place of what it shows. A link clicked in the popup before and still being resolved
+   *  no longer counts. */
+  swap(target: HoverTarget) {
     this.swaps.drop();
+    this.beside.leave();
     if (!this.target || same(this.target, target)) return;
-    const box = popup.getBoundingClientRect();
-    const above = this.rect !== null && box.top < this.rect.top;
-    this.swapped = { left: box.left, top: box.top, bottom: box.bottom, width: box.width, height: box.height, above };
+    this.swapped = true;
     this.history = [...this.history, this.target];
     this.clicks = [...this.clicks, this.click];
     this.target = target;
@@ -244,6 +297,7 @@ export class Hover {
    *  no longer counts. */
   back() {
     this.swaps.drop();
+    this.beside.leave();
     const previous = this.history.at(-1);
     if (!previous) return;
     this.history = this.history.slice(0, -1);
@@ -258,7 +312,7 @@ export class Hover {
       clearTimeout(this.closeTimer);
       this.closeTimer = null;
     }
-    // References in a popup open nothing on hover, and nothing replaces a pinned popup.
+    // References in a popup show beside it, and nothing replaces a pinned popup.
     if (popupOf(element) || this.pinned) return;
     // Its popup shows, or is on its way.
     if (element === this.element || element === this.waiting) return;
@@ -320,6 +374,7 @@ export class Hover {
     // From the popup itself to the next problem: the focus still belongs where it came from.
     if (!this.giveBack || !focusLeft()) this.giveBack = rememberFocus();
     this.pinned = true;
+    this.keyed = this.byKey;
     this.position = position;
   }
 
@@ -345,13 +400,28 @@ export class Hover {
     this.unwatch = whileShown(element, () => this.hide());
     this.click = element.dataset.click !== undefined;
     if (same(this.target, target)) return true;
+    this.beside.leave();
     this.target = target;
-    this.rect = element.getBoundingClientRect();
-    this.bounds = element.closest("[data-popup-bounds]")?.getBoundingClientRect() ?? null;
+    this.measure(element);
     this.history = [];
     this.clicks = [];
-    this.swapped = null;
+    this.swapped = false;
     return true;
+  }
+
+  private measure(element: HTMLElement) {
+    this.rect = element.getBoundingClientRect();
+    this.bounds = element.closest("[data-popup-bounds]")?.getBoundingClientRect() ?? null;
+  }
+
+  /** The window has another size: the element stands elsewhere. */
+  resized() {
+    if (this.element && this.target) this.measure(this.element);
+  }
+
+  /** A press in the popup may take the focus there: it goes back when the popup closes, pinned or not. */
+  pressed() {
+    if (!this.giveBack && !focusLeft()) this.giveBack = rememberFocus();
   }
 
   /** The pointer left the reference. */
@@ -395,6 +465,7 @@ export class Hover {
   hide() {
     this.clear();
     this.swaps.drop();
+    this.beside.leave();
     this.unwatch?.();
     this.unwatch = null;
     this.element = null;
@@ -403,7 +474,7 @@ export class Hover {
     this.bounds = null;
     this.history = [];
     this.clicks = [];
-    this.swapped = null;
+    this.swapped = false;
     this.inPopup = false;
     this.pinned = false;
     this.position = null;

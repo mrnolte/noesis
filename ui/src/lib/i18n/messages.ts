@@ -1037,6 +1037,12 @@ export interface Messages {
   "option-popups-hover-close-title": never;
   "option-popups-hover-open": never;
   "option-popups-hover-open-title": never;
+  "option-popups-problem-explanation": never;
+  "option-popups-problem-explanation-title": never;
+  "option-popups-problem-fixes": never;
+  "option-popups-problem-fixes-title": never;
+  "option-popups-problem-title": never;
+  "option-popups-problem-title-title": never;
   "option-popups-tooltip": never;
   "option-popups-tooltip-title": never;
   "option-project-exclude": never;
@@ -1217,6 +1223,7 @@ export interface Messages {
   "problems-hidden-by": "parts";
   "problems-information": never;
   "problems-keys": "fixes" | "next";
+  "problems-more-fixes": "count";
   "problems-no-fixes": never;
   "problems-no-tabs": never;
   "problems-none": never;
@@ -1227,6 +1234,7 @@ export interface Messages {
   "problems-of-the-project": never;
   "problems-only-files": "what";
   "problems-open": "counts";
+  "problems-options": never;
   "problems-part-ontologies": never;
   "problems-part-search": never;
   "problems-part-severities": never;
@@ -1236,9 +1244,11 @@ export interface Messages {
   "problems-rule-off": "rule";
   "problems-severities": never;
   "problems-severity": "severity";
+  "problems-show-explanation": never;
+  "problems-show-fixes": never;
+  "problems-show-title": never;
   "problems-still-checking": never;
   "problems-still-checking-project": never;
-  "problems-suppress": never;
   "problems-view": never;
   "problems-waiting": "task";
   "problems-warnings": never;

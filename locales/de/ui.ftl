@@ -392,7 +392,11 @@ refresh-something = { $name } aktualisieren
 
 ## Probleme
 
-problems-suppress = Unterdrücken ▸
+problems-options = Anzeigeoptionen
+problems-show-title = Titel zeigen
+problems-show-explanation = Erklärung zeigen
+problems-show-fixes = Quickfixes zeigen
+problems-more-fixes = Weitere Quickfixes ({ $count })
 problems-checking = Prüfung läuft
 problems-still-checking = Prüfung läuft noch
 problems-still-checking-project = Das Projekt wird noch geprüft …

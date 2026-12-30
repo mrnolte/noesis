@@ -1,12 +1,14 @@
 // The problem part of the context popup: pinned by F2 („Problem 2 of 7“), four
-// problems of every severity with their fixes, one more than it shows at once („+1 More“); one whose fix warns of
-// something; in both themes and languages.
+// problems of every severity with their fixes, one more than it shows at once („+1 More“); one in its popup, whose fix
+// warns of something beside it; in both themes and languages.
 
-import { expect, test } from "vitest";
-import { page } from "vitest/browser";
+import { expect, onTestFinished, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import type { Arg, Diagnostic, Message, QuickFix, QuickFixPreview } from "../api/bindings";
 import { entity as token } from "../fixtures";
 import { msg, oneOf, t } from "../i18n/i18n.svelte";
+import ContextPopup from "../popup/ContextPopup.svelte";
+import { Hover } from "../popup/hover.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import ProblemArea from "./ProblemArea.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot } from "../scene";
@@ -54,7 +56,7 @@ for (const look of LOOKS) {
   });
 }
 
-// Beside the chosen fix stands what it changes and what it warns of.
+// Beside the popup stands what the chosen fix changes and what it warns of.
 const INVERSE = diagnostic("d5", "modeling.missing-inverse", "WeakWarning", msg("problem-missing-inverse", { kind: oneOf("ObjectProperty"), entity: entity(`${MFG}controls`) }), [
   { title: msg("fix-create-inverse", { entity: { type: "Code", value: "controlledBy" } }), kind: { type: "Change", components: 1 } },
 ]);
@@ -74,17 +76,29 @@ const PREVIEW: QuickFixPreview = {
 
 for (const look of LOOKS) {
   test(`scene_problem_area_warned_${look.name}`, async () => {
+    await page.viewport(1000, 260);
+    onTestFinished(() => page.viewport(1280, 800));
     mockApp(look, (cmd, args) => (cmd === "diagnostics_by_id" ? [INVERSE] : cmd === "preview_quick_fix" ? PREVIEW : coreMock(cmd, args)));
     const ws = new Workspace();
     ws.project = projectInfo();
     ws.current = 3;
-    const props = { ws, ids: [INVERSE.id], revision: 4, pinned: true, position: { n: 1, of: 1 }, onclose: () => {} };
-    await mounted(ProblemArea, props, async () => {
-      (document.getElementById("app") as HTMLElement).style.width = "440px";
+    const hover = new Hover(() => undefined);
+    const detach = hover.attach(document);
+    onTestFinished(() => {
+      detach();
+      ws.stop();
+    });
+    await mounted(ContextPopup, { hover, revision: 4, tagClass: (doc: number) => ws.tagClass(doc), ws }, async () => {
+      const anchor = document.createElement("span");
+      anchor.textContent = "controls";
+      anchor.style.cssText = "position:absolute;left:12px;top:12px";
+      document.body.append(anchor);
+      // Asked for with a key: the first fix shows what it does.
+      await userEvent.keyboard("{Alt}");
+      hover.pin(anchor, { type: "problem", problems: [INVERSE.id] });
       await expect.element(page.getByText(t("check-no-creator"))).toBeVisible();
       await settled();
-      await shoot(page.getByRole("group", { name: t("menu-problems") }), `problem-area-warned-${look.name}`);
+      await shoot(page, `problem-area-warned-${look.name}`);
     });
-    ws.stop();
   });
 }

@@ -1,14 +1,15 @@
 // The actions on a problem: its fixes, its place in the source text, suppressing it, disabling its rule or changing its
 // settings, the page of its rule, and copying its message, as the menu of a problem in the Problems tool window and in
-// a text lists them. The popup of a problem shows the fixes in its own form, and what to do about the rules as here.
+// a text lists them. The popup of a problem shows the fixes in its own form, and what to do about the rule as here.
 
-import { commands, type Diagnostic } from "../api/bindings";
+import { commands, type Diagnostic, type UiSettingChange } from "../api/bindings";
 import { call } from "../api/core";
 import { rulePage } from "../docs";
-import { msg, worded } from "../i18n/i18n.svelte";
+import { msg, t, worded } from "../i18n/i18n.svelte";
 import { icons } from "../icons";
 import { hasSource, openSource } from "../problems/navigate";
-import { NO_QUICK_FIXES, runFix, suppress, switchRuleOff } from "../problems/quickfix";
+import { NO_QUICK_FIXES, runFix, SHOWN_FIXES, suppress, switchRuleOff } from "../problems/quickfix";
+import { changeUiSetting, uiSettings } from "../settings.svelte";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
 import { defineAction } from "./action";
@@ -32,10 +33,12 @@ export const fixesList = defineAction<ProblemContext>({
   group: msg("menu-problems"),
   scope: "app",
   // A problem without a fix says so, greyed out.
-  items: (c) =>
-    c.d.fixes.length === 0
-      ? [{ kind: "item", label: worded(NO_QUICK_FIXES), disabled: true, run: () => {} }]
-      : c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: worded(fix.title), icon: icons.lightbulb, tone: c.d.severity === "Error" ? "Error" : "Warning", run: () => void runFix(c.ws, c.d, i) })),
+  items: (c) => {
+    if (c.d.fixes.length === 0) return [{ kind: "item", label: worded(NO_QUICK_FIXES), disabled: true, run: () => {} }];
+    const fixes = c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: worded(fix.title), icon: icons.lightbulb, tone: c.d.severity === "Error" ? "Error" : "Warning", run: () => void runFix(c.ws, c.d, i) }));
+    const more = fixes.slice(SHOWN_FIXES);
+    return more.length === 0 ? fixes : [...fixes.slice(0, SHOWN_FIXES), { kind: "submenu", label: t("problems-more-fixes", { count: more.length }), icon: icons.lightbulb, items: more }];
+  },
 });
 
 export const goToSource = defineAction<ProblemContext>({
@@ -156,5 +159,27 @@ function menuOfEach(layout: MenuLayout<ProblemContext>, ws: Workspace, diagnosti
 /** The context menu of the problems `diagnostics`. */
 export const problemMenu = (ws: Workspace, diagnostics: Diagnostic[], inSource = false) => menuOfEach(PROBLEM_MENU, ws, diagnostics, { inSource });
 
-/** What to do about the rules of the problems `diagnostics`, after `before`; nothing without settings of a project. */
-export const ruleMenu = (ws: Workspace, diagnostics: Diagnostic[], before: () => void) => menuOfEach(RULE_MENU, ws, diagnostics, { before });
+/** What to do about the rule of the problem `d`, after `before`; nothing without settings of a project. */
+export const ruleMenu = (ws: Workspace, d: Diagnostic, before: () => void) => menuOfEach(RULE_MENU, ws, [d], { before });
+
+/** What the popups of all problems show, settings of the user; `onfixes` hears that the quick fixes are to show or not.
+ *  The menu stays open. */
+export function shownMenu(ws: Workspace, onfixes: () => void): MenuEntry[] {
+  const { problemTitle = true, problemExplanation = true, problemFixes = true } = uiSettings.current ?? {};
+  const option = (label: string, on: boolean, change: UiSettingChange, before?: () => void): MenuEntry => ({
+    kind: "item",
+    label,
+    checked: on ? "✓" : "",
+    toggle: true,
+    keepOpen: true,
+    run: () => {
+      before?.();
+      void changeUiSetting(change).catch((err) => ws.report(err));
+    },
+  });
+  return [
+    option(t("problems-show-title"), problemTitle, { problemTitle: !problemTitle }),
+    option(t("problems-show-explanation"), problemExplanation, { problemExplanation: !problemExplanation }),
+    option(t("problems-show-fixes"), problemFixes, { problemFixes: !problemFixes }, onfixes),
+  ];
+}
