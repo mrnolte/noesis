@@ -474,3 +474,417 @@ fn combining_domains_across_files_clears_the_warning() {
     assert!(has_rule(&core, rule));
     assert!(!remains, "the combined domain is one domain");
 }
+
+const LABELS: &str = "project.functional-annotation";
+
+/// The titles of the fixes for the labels `values` of the class `name`.
+fn label_fixes(name: &str, values: &[&str]) -> Vec<String> {
+    let labels: String = values
+        .iter()
+        .map(|value| format!("AnnotationAssertion(rdfs:label :{name} \"{value}\"@en)\n"))
+        .collect();
+    let (_folder, core) = project(&[(
+        "main.ofn",
+        &format!("Ontology(<http://e/o>\nDeclaration(Class(:{name}))\n{labels})"),
+    )]);
+    let found = core.check().unwrap_or_else(|e| panic!("check: {e}"));
+    let problem = found
+        .diagnostics
+        .iter()
+        .find(|d| d.rule == LABELS)
+        .unwrap_or_else(|| panic!("several labels"));
+    problem.fixes.iter().map(|f| f.title.english()).collect()
+}
+
+#[test]
+fn the_label_that_spells_the_name_is_kept_first() {
+    for (name, values, first) in [
+        (
+            "hasProperty",
+            &["belongs to", "property of", "has property"][..],
+            "has property",
+        ),
+        (
+            "Digital_File",
+            &["Computer File", "Digital File"],
+            "Digital File",
+        ),
+        (
+            "SelfReflection",
+            &["Reflection", "Self-reflection"],
+            "Self-reflection",
+        ),
+        // Both spell it, or none does: as they are sorted.
+        (
+            "SelfInformation",
+            &["About", "Self-information", "self information"],
+            "About",
+        ),
+        ("Thing", &["B", "C"], "B"),
+        // A name without words is spelled by no label.
+        ("_", &["A", "~"], "A"),
+    ] {
+        let titles = label_fixes(name, values);
+        assert_eq!(titles.len(), values.len(), "{titles:?}");
+        assert_eq!(titles[0], format!("Keep “{first}”"), "{name}: {titles:?}");
+    }
+}
+
+#[test]
+fn a_long_label_offers_to_become_a_comment() {
+    let offered = |name: &str, values: &[&str]| -> Vec<String> {
+        label_fixes(name, values)
+            .into_iter()
+            .filter(|title| title.ends_with(" a Comment"))
+            .collect()
+    };
+    let relates = "Relates an agent to its preference quality.";
+    let titles = label_fixes("hasPreference", &[relates, "has preference"]);
+    // First, as it loses nothing; then the label to keep.
+    assert_eq!(
+        titles,
+        [
+            format!("Make “{relates}” a Comment"),
+            "Keep “has preference”".to_owned(),
+            "Keep “Relates an agent to its preference quality.”".to_owned(),
+        ]
+    );
+    // Several lines are no name, however short.
+    assert_eq!(
+        offered("Mill", &["Mill", "Cuts metal.\n\nTurns."]),
+        ["Make “Cuts metal. Turns.” a Comment"]
+    );
+    // A title shows the beginning of a long text, on one line.
+    let long = format!("The first words of it\n{}", "and more ".repeat(60));
+    assert_eq!(
+        offered("Mill", &["Mill", &long]),
+        ["Make “The first words of it and more and more and more and more…” a Comment"]
+    );
+    for (name, values) in [
+        // Forty characters are still a name, and so is one that is not twice as long as another.
+        (
+            "Mill",
+            &["Mill", "is reference of information realized by."][..],
+        ),
+        ("Mill", &["the milling machine of the factory", relates]),
+        // The name itself, spelled out.
+        (
+            "aVeryLongNameThatSaysAllThatThereIsToSayOfIt",
+            &[
+                "Short",
+                "a very long name that says all that there is to say of it",
+            ],
+        ),
+    ] {
+        assert_eq!(offered(name, values), Vec::<String>::new(), "{values:?}");
+    }
+}
+
+/// The annotations of `file` in the folder of `project`, opened anew from the disk: component and annotations.
+fn read_anew(folder: &common::Folder, file: &str) -> Vec<(String, Vec<String>)> {
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    core.open_project(
+        &folder.path,
+        &OpenOptions {
+            offline: true,
+            cache: Some(folder.path.join("cache")),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("open: {e}"));
+    let snapshot = core.snapshots().latest();
+    let mut all = axioms(&snapshot, file, ComponentKind::AnnotationAssertion);
+    all.extend(axioms(&snapshot, file, ComponentKind::OntologyAnnotation));
+    all
+}
+
+fn save_all(core: &Core) {
+    let report = core
+        .save_all(&api::SaveRequest {
+            allow_rewrite: true,
+        })
+        .unwrap_or_else(|e| panic!("save: {e}"));
+    assert!(report.failed.is_empty(), "{report:?}");
+}
+
+/// What `apply` does to the label with `text` in `before`: its property is that of a comment, all else is the same.
+fn with_comment(before: &[(String, Vec<String>)], text: &str) -> Vec<(String, Vec<String>)> {
+    let (label, comment) = ("rdf-schema#label", "rdf-schema#comment");
+    let mut after: Vec<_> = before
+        .iter()
+        .map(|(component, annotations)| {
+            let of_text = component.contains(text) && component.contains(label);
+            let component = if of_text {
+                component.replacen(label, comment, 1)
+            } else {
+                component.clone()
+            };
+            (component, annotations.clone())
+        })
+        .collect();
+    after.sort();
+    after
+}
+
+#[test]
+fn a_label_made_a_comment_keeps_its_text_language_and_annotations_in_every_format() {
+    use model::Format;
+    // Quotes, a line break, a character outside of the BMP; a language with a region, a datatype, none.
+    let text = "Cuts \\\"metal\\\" & <wood>.\n\nFräst 𝔐etall, wie es im Handbuch steht.";
+    let body = format!(
+        "Prefix(dc:=<http://purl.org/dc/elements/1.1/>)\nOntology(<http://e/o>\n\
+         Declaration(AnnotationProperty(dc:source))\nDeclaration(AnnotationProperty(dc:date))\n\
+         Declaration(Class(:Mill))\nDeclaration(Class(:Lathe))\nDeclaration(Class(:Saw))\n\
+         AnnotationAssertion(rdfs:label :Mill \"Mill\"@en-GB)\n\
+         AnnotationAssertion(Annotation(Annotation(rdfs:comment \"nested\"@de) dc:source \"handbook\"@en) \
+         Annotation(dc:date \"2026\"^^xsd:gYear) rdfs:label :Mill \"{text}\"@en-GB)\n\
+         AnnotationAssertion(rdfs:label :Lathe \"Lathe\")\n\
+         AnnotationAssertion(rdfs:label :Lathe \"{text}\")\n\
+         AnnotationAssertion(rdfs:label :Saw \"Saw\"^^:words)\n\
+         AnnotationAssertion(Annotation(dc:source :Mill) rdfs:label :Saw \"{text}\"^^:words)\n)"
+    );
+    for (format, file) in [
+        (Format::Functional, "main.ofn"),
+        (Format::Turtle, "o.ttl"),
+        (Format::RdfXml, "o.rdf"),
+        (Format::OwlXml, "o.owx"),
+        (Format::Manchester, "o.omn"),
+        (Format::NTriples, "o.nt"),
+    ] {
+        let (folder, _) = project(&[("main.ofn", &body)]);
+        if format != Format::Functional {
+            let main = folder.path.join("main.ofn");
+            let request = api::FormatRequest {
+                to: Some(format),
+                output: Some(folder.path.join(file)),
+                missing_declarations: model::MissingDeclarations::Add,
+                ..api::FormatRequest::default()
+            };
+            api::Project::open(&folder.path, &OpenOptions::default())
+                .expect("project")
+                .format(&main, &request)
+                .unwrap_or_else(|e| panic!("{file}: {e}"));
+            std::fs::remove_file(&main).expect("remove");
+        }
+        let core = Core::new().expect("core");
+        let options = OpenOptions {
+            offline: true,
+            cache: Some(folder.path.join("cache")),
+            ..OpenOptions::default()
+        };
+        core.open_project(&folder.path, &options).expect("open");
+        core.wait_for_sources().expect("sources");
+        let before = read_anew(&folder, file);
+        assert_eq!(before.len(), 6, "{file}: {before:#?}");
+        let bytes = std::fs::read(folder.path.join(file)).expect("read");
+        for _ in 0..3 {
+            assert!(apply(&core, LABELS, " a Comment"), "{file}: no fix");
+        }
+        assert!(!has_rule(&core, LABELS), "{file}");
+        save_all(&core);
+        assert_eq!(
+            read_anew(&folder, file),
+            with_comment(&before, "Handbuch"),
+            "{file}"
+        );
+        for _ in 0..3 {
+            core.undo().unwrap_or_else(|e| panic!("{file} undo: {e}"));
+        }
+        save_all(&core);
+        assert_eq!(read_anew(&folder, file), before, "{file} after undo");
+        if format == Format::Functional || format == Format::Turtle {
+            assert!(
+                std::fs::read(folder.path.join(file)).expect("read") == bytes,
+                "{file} has other bytes after undo"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_label_made_a_comment_joins_the_same_comment_with_the_annotations_of_both() {
+    let long = "A machine that cuts metal with a tool that turns.";
+    let (seen, told) = (
+        "rdfs:seeAlso <http://e/seen>",
+        "rdfs:isDefinedBy <http://e/told>",
+    );
+    let turtle_axiom = |property: &str, note: &str| {
+        format!(
+            "[] a owl:Axiom ; owl:annotatedSource :Mill ; owl:annotatedProperty {property} ; owl:annotatedTarget \"{long}\"@en ; {note} .\n"
+        )
+    };
+    let entity = [
+        (
+            "main.ofn",
+            format!(
+                "Ontology(<http://e/o>\nDeclaration(Class(:Mill))\nAnnotationAssertion(rdfs:label :Mill \"Mill\"@en)\n\
+                 AnnotationAssertion(Annotation({seen}) rdfs:label :Mill \"{long}\"@en)\n\
+                 AnnotationAssertion(Annotation({told}) rdfs:comment :Mill \"{long}\"@en)\n)"
+            ),
+        ),
+        (
+            "main.ttl",
+            format!(
+                "@prefix : <http://e/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+                 <http://e/o> a owl:Ontology .\n:Mill a owl:Class ; rdfs:label \"Mill\"@en , \"{long}\"@en ; rdfs:comment \"{long}\"@en .\n{}{}",
+                turtle_axiom("rdfs:label", seen),
+                turtle_axiom("rdfs:comment", told)
+            ),
+        ),
+        (
+            "header.ofn",
+            format!(
+                "Ontology(<http://e/o>\nAnnotation(rdfs:label \"o\"@en)\n\
+                 Annotation(Annotation({seen}) rdfs:label \"{long}\"@en)\n\
+                 Annotation(Annotation({told}) rdfs:comment \"{long}\"@en)\n)"
+            ),
+        ),
+    ];
+    for (file, text) in &entity {
+        let (folder, core) = project(&[(file, text)]);
+        let before = read_anew(&folder, file);
+        assert_eq!(before.len(), 3, "{file}: {before:#?}");
+        let bytes = std::fs::read(folder.path.join(file)).expect("read");
+        assert!(apply(&core, LABELS, " a Comment"), "{file}: no fix");
+        save_all(&core);
+        let after = read_anew(&folder, file);
+        assert_eq!(after.len(), 2, "{file}: {after:#?}");
+        let comment = after
+            .iter()
+            .map(|axiom| format!("{axiom:?}"))
+            .find(|axiom| axiom.contains(long))
+            .unwrap_or_else(|| panic!("{file}: the text is gone: {after:#?}"));
+        for part in [
+            "rdf-schema#comment",
+            "http://e/seen",
+            "http://e/told",
+            r#"lang: \"en\""#,
+        ] {
+            assert!(comment.contains(part), "{file}: no {part} in {comment}");
+        }
+        core.undo().expect("undo");
+        save_all(&core);
+        assert!(
+            std::fs::read(folder.path.join(file)).expect("read") == bytes,
+            "{file} has other bytes after undo"
+        );
+    }
+}
+
+#[test]
+fn a_label_of_two_ontologies_becomes_a_comment_in_each() {
+    let long = "A machine that cuts metal with a tool that turns.";
+    let (_folder, core) = project(&[
+        (
+            "main.ofn",
+            &format!(
+                "Ontology(<http://e/o> Import(<http://e/lib>) Declaration(Class(:Mill)) AnnotationAssertion(rdfs:label :Mill \"Mill\"@en) AnnotationAssertion(rdfs:label :Mill \"{long}\"@en))"
+            ),
+        ),
+        (
+            "lib.ofn",
+            &format!(
+                "Ontology(<http://e/lib> AnnotationAssertion(rdfs:label :Mill \" {long}\"@en))"
+            ),
+        ),
+    ]);
+    assert!(apply(&core, LABELS, " a Comment"));
+    let snapshot = core.snapshots().latest();
+    for (file, text) in [
+        ("main.ofn", format!("\"{long}\"")),
+        ("lib.ofn", format!("\" {long}\"")),
+    ] {
+        let all = axioms(&snapshot, file, ComponentKind::AnnotationAssertion);
+        let comments: Vec<_> = all
+            .iter()
+            .filter(|(axiom, _)| axiom.contains("rdf-schema#comment"))
+            .collect();
+        assert_eq!(comments.len(), 1, "{file}: {all:#?}");
+        assert!(comments[0].0.contains(&text), "{file}: {comments:?}");
+    }
+    assert!(!has_rule(&core, LABELS));
+}
+
+/// A comment changed after the preview is not overwritten by what was previewed.
+#[test]
+fn a_label_is_no_comment_once_its_text_or_the_comment_changed_after_the_preview() {
+    use api::dto::{CommandDto, TransactionDto};
+    let long = "A machine that cuts metal with a tool that turns.";
+    let (_folder, core) = project(&[(
+        "main.ofn",
+        &format!(
+            "Ontology(<http://e/o>\nDeclaration(Class(:Mill))\nAnnotationAssertion(rdfs:label :Mill \"Mill\"@en)\n\
+             AnnotationAssertion(Annotation(rdfs:seeAlso :a) rdfs:label :Mill \"{long}\"@en)\n\
+             AnnotationAssertion(rdfs:comment :Mill \"{long}\"@en)\n)"
+        ),
+    )]);
+    let found = core.check().expect("check");
+    let problem = found
+        .diagnostics
+        .iter()
+        .find(|d| d.rule == LABELS)
+        .expect("labels");
+    let fix = &problem.fixes[0];
+    let preview = core
+        .preview_quick_fix(&problem.id, &fix.key, None)
+        .expect("preview");
+    let snapshot = core.snapshots().latest();
+    let document = snapshot.documents().next().expect("document");
+    let comment = document
+        .store()
+        .iter()
+        .find(|(_, c)| format!("{c:?}").contains("rdf-schema#comment"))
+        .map(|(key, _)| model::AxiomId {
+            doc: document.id(),
+            key,
+        })
+        .expect("comment");
+    core.execute(TransactionDto {
+        label: api::foreign("Remove the comment"),
+        expected: snapshot.revision().into(),
+        commands: vec![CommandDto::RemoveComponent { id: comment.into() }],
+    })
+    .expect("remove");
+    let applied = core.apply_quick_fix(&problem.id, &fix.key, None, &preview.key);
+    assert!(
+        matches!(applied, Err(api::ApiError::PreviewChanged)),
+        "{applied:?}"
+    );
+    let left = axioms(
+        &core.snapshots().latest(),
+        "main.ofn",
+        ComponentKind::AnnotationAssertion,
+    );
+    assert!(
+        left.iter()
+            .any(|(axiom, notes)| axiom.contains(long) && notes.len() == 1),
+        "{left:#?}"
+    );
+}
+
+/// With comments counted as labels, a long one is a comment already.
+#[test]
+fn a_comment_that_counts_as_a_label_is_not_made_a_comment() {
+    let long = "A machine that cuts metal with a tool that turns.";
+    let labels = format!(
+        "Ontology(<http://e/o>\nDeclaration(Class(:Mill))\nAnnotationAssertion(rdfs:comment :Mill \"Mill\"@en)\n\
+         AnnotationAssertion(rdfs:comment :Mill \"{long}\"@en)\n)"
+    );
+    let folder = common::folder();
+    std::fs::create_dir_all(folder.path.join(".noesis")).expect("folder");
+    std::fs::write(
+        folder.path.join(".noesis/settings.toml"),
+        "[rendering]\nnames = [\"<http://www.w3.org/2000/01/rdf-schema#comment>@*\", \"fragment\"]\n",
+    )
+    .expect("settings");
+    std::fs::write(folder.path.join("main.ofn"), format!("{PREFIXES}{labels}")).expect("write");
+    let core = Core::new().expect("core");
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(folder.path.join("cache")),
+        ..OpenOptions::default()
+    };
+    core.open_project(&folder.path, &options).expect("open");
+    assert!(has_rule(&core, LABELS));
+    assert!(!apply(&core, LABELS, " a Comment"));
+}

@@ -107,6 +107,10 @@ const CASES: &[(&str, &str)] = &[
         "Ontology(<http://e/o> Declaration(Class(:A)) AnnotationAssertion(rdfs:label :A \"One\") AnnotationAssertion(rdfs:label :A \"Two\"))",
     ),
     (
+        "project.functional-annotation",
+        "Ontology(<http://e/o> Annotation(rdfs:label \"One\"@en) Annotation(Annotation(rdfs:comment \"note\") rdfs:label \"One text that is much too long for the name of an ontology\"@en))",
+    ),
+    (
         "meta.version-mismatch",
         "Ontology(<http://e/o> <http://e/o/2.0> Annotation(owl:versionInfo \"1.0\"))",
     ),

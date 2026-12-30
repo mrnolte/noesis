@@ -1,13 +1,113 @@
 //! Annotations: labels, comments, languages, versions and licenses.
 
-use analysis::{FindingKind, ids};
+use analysis::{FindingKind, ids, names};
 use commands::Command;
-use model::facts::build;
+use model::facts::{Shape, build, shape};
+use model::{Annotations, AxiomId, Comp, annotation};
 
 use super::{Telling, components, main_doc, reason};
 use crate::diagnostic::InputKind;
-use crate::diagnostic::fixes::{Action, Then, add, label_of, remove, replace};
+use crate::diagnostic::fixes::{Action, FixContext, Then, add, label_of, remove, replace};
 use crate::message::{kind_case, msg};
+
+/// Labels up to this many characters are names. In a large ontology with many descriptions among its labels, the longest
+/// name has 39 characters and the shortest description 43.
+const LONGEST_NAME: usize = 40;
+
+/// How much of a value the title of a fix shows, in characters.
+const LONGEST_TITLE: usize = 60;
+
+/// The beginning of `value` on one line, for the title of a fix.
+fn excerpt(value: &str) -> String {
+    let line = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((end, _)) = line.char_indices().nth(LONGEST_TITLE) else {
+        return line;
+    };
+    let cut = match line[..end].rfind(' ') {
+        // The character after may be the space that ends a word.
+        _ if line[end..].starts_with(' ') => end,
+        Some(space) => space,
+        None => end,
+    };
+    format!("{}…", &line[..cut])
+}
+
+/// The text of the annotation `comp` without surrounding space; `None` for another value.
+fn value_text(comp: &Comp) -> Option<String> {
+    match shape(&comp.component) {
+        Shape::AnnotationAssertion { value, .. } | Shape::OntologyAnnotation { value, .. } => {
+            value.text().map(|text| text.trim().to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Whether the label `text` rather describes than names, beside a label of `shortest` characters.
+fn describes(text: &str, shortest: usize) -> bool {
+    let length = text.chars().count();
+    (length > LONGEST_NAME || text.contains(['\n', '\r'])) && length >= 2 * shortest
+}
+
+/// Makes the labels `labels` comments, each in its document with its text, language and annotations. A comment that
+/// says the same there already gets the annotations of both.
+fn as_comments(cx: &FixContext<'_>, labels: &[AxiomId]) -> Option<Vec<Command>> {
+    let mut out = Vec::new();
+    let mut joined: Vec<(AxiomId, Annotations)> = Vec::new();
+    for id in labels {
+        let label = cx.comp(*id)?;
+        let comment = build::with_property(label, model::rdfs!("comment"))?;
+        // The settings may count comments as labels.
+        if comment == *label {
+            return None;
+        }
+        let Some((there, own)) = same_statement(cx, *id, &comment) else {
+            out.push(replace(*id, comment));
+            continue;
+        };
+        let added = annotation::row_annotations(&comment).iter().cloned();
+        match joined.iter_mut().find(|(of, _)| *of == there) {
+            Some((_, all)) => all.extend(added),
+            None => joined.push((there, own.iter().cloned().chain(added).collect())),
+        }
+        out.push(remove(*id));
+    }
+    for (id, all) in joined {
+        let comp = cx.comp(id)?;
+        if all != *annotation::row_annotations(comp) {
+            out.push(replace(
+                id,
+                annotation::with_row_annotations(comp, all.clone())
+                    .unwrap_or_else(|| annotation::annotated(comp.component.clone(), all)),
+            ));
+        }
+    }
+    Some(out)
+}
+
+/// The component of the document of `beside` that states what `comp` does, with its annotations.
+fn same_statement<'a>(
+    cx: &FixContext<'a>,
+    beside: AxiomId,
+    comp: &Comp,
+) -> Option<(AxiomId, &'a Annotations)> {
+    let store = cx.snapshot.document(beside.doc)?.store();
+    let bare = annotation::without_row_annotations(&comp.component);
+    let of_subject = annotation::assertion_subject(&comp.component).map(|iri| model::iri(&iri));
+    let keys: Vec<_> = match &of_subject {
+        Some(iri) => store.by_iri(iri).collect(),
+        None => store.by_kind(model::Kinded::kind(comp)).collect(),
+    };
+    keys.into_iter()
+        .filter_map(|key| Some((key, store.get(key)?)))
+        .find(|(_, other)| annotation::without_row_annotations(&other.component) == bare)
+        .map(|(key, other)| {
+            let id = AxiomId {
+                doc: beside.doc,
+                key,
+            };
+            (id, annotation::row_annotations(other))
+        })
+}
 
 pub(super) const TELLINGS: &[Telling] = &[
     Telling {
@@ -301,35 +401,54 @@ pub(super) const TELLINGS: &[Telling] = &[
             Some((message, Some(msg!("detail-functional-annotation"))))
         },
         fixes: |finding, cx, out| {
-            let FindingKind::AnnotationValues { values, .. } = &finding.kind else {
+            let FindingKind::AnnotationValues {
+                subject, values, ..
+            } = &finding.kind
+            else {
                 return;
             };
+            // The values as the groups have them: without surrounding space; none, no fix.
+            let texts: Vec<(usize, String)> = values
+                .iter()
+                .enumerate()
+                .filter_map(|(at, group)| Some((at, value_text(cx.comp(*group.first()?)?)?)))
+                .collect();
+            // The one label that spells the name of the subject is most likely the one to keep.
+            let name = names::normalize_label(names::local_name(subject));
+            let mut spelled = texts
+                .iter()
+                .filter(|(_, text)| !name.is_empty() && names::normalize_label(text) == name)
+                .map(|(at, _)| *at);
+            let named = spelled.next().filter(|_| spelled.next().is_none());
+            // A description among the labels loses nothing as a comment, so that comes before removing any.
+            for (at, text) in &texts {
+                let shortest = texts
+                    .iter()
+                    .filter(|(other, _)| other != at)
+                    .map(|(_, text)| text.chars().count())
+                    .min();
+                if named != Some(*at)
+                    && shortest.is_some_and(|shortest| describes(text, shortest))
+                    && let Some(commands) = as_comments(cx, &values[*at])
+                {
+                    out.push((
+                        msg!("fix-make-comment", value = text(excerpt(text))),
+                        Action::Commands(commands),
+                    ));
+                }
+            }
             // One value stays with every assertion of it; equal assertions in several documents are the other
             // rule's question.
-            for (at, group) in values.iter().enumerate() {
-                let Some(keep) = group.first() else {
-                    continue;
-                };
-                // The value as the group has it: without surrounding space; none, no fix.
-                let Some(value) =
-                    cx.comp(*keep)
-                        .and_then(|c| match model::facts::shape(&c.component) {
-                            model::facts::Shape::AnnotationAssertion { value, .. }
-                            | model::facts::Shape::OntologyAnnotation { value, .. } => {
-                                value.text().map(|text| text.trim().to_owned())
-                            }
-                            _ => None,
-                        })
-                else {
-                    continue;
-                };
+            let mut keeps: Vec<&(usize, String)> = texts.iter().collect();
+            keeps.sort_by_key(|(at, _)| named != Some(*at));
+            for (at, value) in keeps {
                 out.push((
-                    msg!("fix-keep-value", value = text(value)),
+                    msg!("fix-keep-value", value = text(excerpt(value))),
                     Action::Commands(
                         values
                             .iter()
                             .enumerate()
-                            .filter(|(other, _)| *other != at)
+                            .filter(|(other, _)| other != at)
                             .flat_map(|(_, group)| group.iter().map(|id| remove(*id)))
                             .collect(),
                     ),

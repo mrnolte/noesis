@@ -563,6 +563,7 @@ export interface Messages {
   "fix-keep-value": "value";
   "fix-keep-what-rdf-reads": never;
   "fix-make-classes-equivalent": never;
+  "fix-make-comment": "value";
   "fix-make-symmetric": never;
   "fix-map-to-local-file": never;
   "fix-merge-prefix": "prefix";

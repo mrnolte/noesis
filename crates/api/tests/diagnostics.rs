@@ -1004,6 +1004,36 @@ fn functional_annotation_fixes_respect_read_only_imports() {
     assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_some());
 }
 
+/// It would stay a label in the library, and the problem with it.
+#[test]
+fn a_label_that_is_also_in_a_read_only_import_offers_to_become_no_comment() {
+    let long = "A thing that stands for all the other things.";
+    for (imported, offered) in [(long, false), ("A", true)] {
+        let f = fixture();
+        let lib = f.project.with_file_name("library.ttl");
+        fs::write(&lib, format!("@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . <http://e/lib> a owl:Ontology . <http://e/o#A> rdfs:label \"{imported}\"@en .")).expect("library");
+        fs::write(
+            f.project.join("main.ttl"),
+            ONTOLOGY
+                .replace(
+                    "rdf:type owl:Ontology ;",
+                    "rdf:type owl:Ontology ; owl:imports <http://e/lib> ;",
+                )
+                .replace("\"A\"@en", &format!("\"A\"@en, \"{long}\"@en")),
+        )
+        .expect("main");
+        fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
+        let (core, _) = open(&f.project);
+        let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+        let titles: Vec<_> = d.fixes.iter().map(|f| f.title.english()).collect();
+        assert_eq!(
+            titles.iter().any(|t| t.ends_with(" a Comment")),
+            offered,
+            "{titles:?}"
+        );
+    }
+}
+
 #[test]
 fn resolver_diagnostic_id_survives_a_source_shift() {
     use api::dto::{CommandDto, TransactionDto};

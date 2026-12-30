@@ -514,8 +514,8 @@ pub fn shape(component: &Component) -> Shape {
 /// Components built by analysis quick fixes; callers validate their modeling preconditions.
 pub mod build {
     use horned_owl::model::{
-        Annotation, AnnotationValue, Build, Class, ClassExpression, DataProperty,
-        DataPropertyDomain, DataPropertyRange, DataRange, EquivalentClasses,
+        Annotation, AnnotationProperty, AnnotationValue, Build, Class, ClassExpression,
+        DataProperty, DataPropertyDomain, DataPropertyRange, DataRange, EquivalentClasses,
         EquivalentDataProperties, EquivalentObjectProperties, InverseObjectProperties, Literal,
         ObjectProperty, ObjectPropertyDomain, ObjectPropertyExpression, ObjectPropertyRange,
         SubObjectPropertyExpression, SubObjectPropertyOf, SymmetricObjectProperty,
@@ -774,6 +774,16 @@ pub mod build {
             }
             _ => None,
         })
+    }
+
+    /// The annotation `comp` with the property `property`: value, language and annotations are kept.
+    pub fn with_property(comp: &Comp, property: &str) -> Option<Comp> {
+        let new = Annotation {
+            ap: AnnotationProperty(Build::new_arc().iri(property)),
+            ..annotation::of_component(&comp.component)?.clone()
+        };
+        let component = annotation::with_annotation(&comp.component, new)?;
+        Some(annotation::annotated(component, comp.ann.clone()))
     }
 
     /// The annotations `a` and `b` with their values swapped (P20).
