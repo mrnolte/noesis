@@ -1144,6 +1144,57 @@ fn ui_settings_follow_wide_tables_compact_and_marking() {
 }
 
 #[test]
+fn what_the_popup_of_a_problem_shows_is_kept_option_by_option() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let file = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let user = UserSettings::at(file.clone());
+    let shown = |settings: &api::UiSettingsDto| {
+        [
+            settings.problem_title,
+            settings.problem_explanation,
+            settings.problem_fixes,
+        ]
+    };
+    for (change, now) in [
+        (
+            api::UiSettingChange::ProblemTitle(false),
+            [false, true, true],
+        ),
+        (
+            api::UiSettingChange::ProblemExplanation(false),
+            [false, false, true],
+        ),
+        (
+            api::UiSettingChange::ProblemFixes(false),
+            [false, false, false],
+        ),
+        (
+            api::UiSettingChange::ProblemTitle(true),
+            [true, false, false],
+        ),
+    ] {
+        user.change_ui(change).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(shown(&user.ui()), now);
+        assert_eq!(shown(&UserSettings::at(file.clone()).ui()), now, "kept");
+    }
+}
+
+#[test]
+fn a_settings_file_without_the_options_of_problems_shows_everything() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let file = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let before = "[popups]\nhover_open = 100\n";
+    fs::write(&file, before).unwrap_or_else(|e| panic!("{e}"));
+    let ui = UserSettings::at(file.clone()).ui();
+    assert!(ui.problem_title && ui.problem_explanation && ui.problem_fixes);
+    assert_eq!(ui.hover_open_ms, 100);
+    let kept = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(kept, before, "reading changes nothing");
+}
+
+#[test]
 fn user_settings_file_is_created_empty_once() {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
     let file = Utf8PathBuf::from_path_buf(dir.path().join("config").join("settings.toml"))

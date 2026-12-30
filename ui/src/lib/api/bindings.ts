@@ -4590,19 +4590,25 @@ export type UiFault = "Error" | "TypeError" | "ReferenceError" | "SyntaxError" |
  */
 export type UiSettingChange = 
 /**  The color theme. */
-({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; wideTables?: never } | 
+({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; wideTables?: never } | 
 /**  The language of the user interface. */
-({ language: LanguageChoice }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ language: LanguageChoice }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again. */
-({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; language?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  Whether web imports come from the cache only. */
-({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; theme?: never; wideTables?: never } | 
+({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  How tables wider than the view show. */
-({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; theme?: never } | 
+({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never } | 
 /**  Whether empty sections of the editor take less room. */
-({ compactEmptySections: boolean }) & { externalDrop?: never; language?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ compactEmptySections: boolean }) & { externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  Whether the entity trees mark where an entity is declared. */
-({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; offline?: never; theme?: never; wideTables?: never };
+({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+/**  Whether the popup of a problem says what is wrong. */
+({ problemTitle: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; theme?: never; wideTables?: never } | 
+/**  Whether the popup of a problem says why it is one. */
+({ problemExplanation: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+/**  Whether the popup of a problem offers its quick fixes without being asked for them. */
+({ problemFixes: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemTitle?: never; theme?: never; wideTables?: never };
 
 /**  What the windows follow of the user's settings changed; every window gets it anew. */
 export type UiSettingsChangedEvent = UiSettingsDto;
@@ -4640,6 +4646,12 @@ export type UiSettingsDto = {
 	compactEmptySections: boolean,
 	/**  Whether the entity trees mark where an entity is declared. */
 	markDeclared: boolean,
+	/**  Whether the popup of a problem says what is wrong. */
+	problemTitle: boolean,
+	/**  Whether the popup of a problem says why it is one. */
+	problemExplanation: boolean,
+	/**  Whether the popup of a problem offers its quick fixes without being asked for them. */
+	problemFixes: boolean,
 };
 
 /**  The part of a page that reported a fault. */

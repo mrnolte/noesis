@@ -208,6 +208,33 @@ How long the pointer rests on a control before its tooltip shows.
 - Default: `550` ms
 - Can be set: for you
 
+<h4 id="popups-problem-title">Show the Title of a Problem</h4>
+
+The popup of a problem says what is wrong.
+
+- Key: `popups.problem_title`
+- Value: `true` (on) or `false` (off)
+- Default: `true`
+- Can be set: for you
+
+<h4 id="popups-problem-explanation">Show the Explanation of a Problem</h4>
+
+The popup of a problem says why it is one. Off, the tooltip of its title still does.
+
+- Key: `popups.problem_explanation`
+- Value: `true` (on) or `false` (off)
+- Default: `true`
+- Can be set: for you
+
+<h4 id="popups-problem-fixes">Show the Quick Fixes of a Problem</h4>
+
+The popup of a problem offers its quick fixes. Off, they show when you ask for them.
+
+- Key: `popups.problem_fixes`
+- Value: `true` (on) or `false` (off)
+- Default: `true`
+- Can be set: for you
+
 <h4 id="notifications-info-duration">Hide Notifications After</h4>
 
 How long a notification that asks for nothing stays.

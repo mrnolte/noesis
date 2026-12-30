@@ -133,6 +133,9 @@ export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDt
     wideTables: "Scroll",
     compactEmptySections: true,
     markDeclared: true,
+    problemTitle: true,
+    problemExplanation: true,
+    problemFixes: true,
     ...changes,
   };
 }

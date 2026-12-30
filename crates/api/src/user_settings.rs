@@ -226,6 +226,15 @@ impl UserSettings {
             crate::UiSettingChange::MarkDeclared(on) => {
                 self.set(&options::EDITOR_MARK_DECLARED, Some(&on))
             }
+            crate::UiSettingChange::ProblemTitle(on) => {
+                self.set(&options::POPUPS_PROBLEM_TITLE, Some(&on))
+            }
+            crate::UiSettingChange::ProblemExplanation(on) => {
+                self.set(&options::POPUPS_PROBLEM_EXPLANATION, Some(&on))
+            }
+            crate::UiSettingChange::ProblemFixes(on) => {
+                self.set(&options::POPUPS_PROBLEM_FIXES, Some(&on))
+            }
         }
     }
 

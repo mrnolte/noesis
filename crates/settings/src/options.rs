@@ -649,6 +649,30 @@ options! {
         applies: Applies::OnRead,
     };
 
+    /// Whether the popup of a problem says what is wrong.
+    pub const POPUPS_PROBLEM_TITLE: bool = true => {
+        key: "popups.problem_title",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
+    /// Whether the popup of a problem says why it is one.
+    pub const POPUPS_PROBLEM_EXPLANATION: bool = true => {
+        key: "popups.problem_explanation",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
+    /// Whether the popup of a problem offers its quick fixes without being asked for them.
+    pub const POPUPS_PROBLEM_FIXES: bool = true => {
+        key: "popups.problem_fixes",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
     /// How long a notification that needs nothing stays.
     pub const NOTIFICATIONS_INFO_DURATION: Duration = Duration::from_secs(10) => {
         key: "notifications.info_duration",
@@ -758,6 +782,9 @@ mod tests {
             POPUPS_HOVER_OPEN.key(),
             POPUPS_HOVER_CLOSE.key(),
             POPUPS_TOOLTIP.key(),
+            POPUPS_PROBLEM_TITLE.key(),
+            POPUPS_PROBLEM_EXPLANATION.key(),
+            POPUPS_PROBLEM_FIXES.key(),
             NOTIFICATIONS_INFO_DURATION.key(),
             CACHE_OFFLINE.key(),
             CACHE_MAX_AGE_DAYS.key(),
