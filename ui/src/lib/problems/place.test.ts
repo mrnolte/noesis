@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { Anchor, Location, ViewRef } from "../api/bindings";
-import { alsoAt, placeOf } from "./place";
+import { alsoAt, furtherPlaces, placeOf } from "./place";
 
 const at = (anchor: Anchor | null, view: ViewRef | null = null, file = "/p/go.owl", line: number | null = 12): Location => ({
   file,
@@ -35,6 +35,19 @@ describe("place", () => {
 
   it("problem_without_model_place_keeps_its_line", () => {
     expect(placeOf(at(null, null, "C:\\p\\catalog-v001.xml", 7))).toEqual([{ type: "Text", value: "catalog-v001.xml:7" }]);
+  });
+
+  it("further_places_name_each_target_of_a_file_once", () => {
+    const entity = (iri: string, file?: string, line = 12) => at({ type: "Entity", doc: 1, iri }, null, file, line);
+    const a = entity("http://e/A");
+    const b = entity("http://e/B");
+    const elsewhere = entity("http://e/A", "/p/b.ttl");
+    // The place of the problem itself again, a second one twice, the same one in another file.
+    expect(furtherPlaces([a, entity("http://e/A", undefined, 13), b, entity("http://e/B", undefined, 14), elsewhere])).toEqual([b, elsewhere]);
+    // Lines of a text without a target in the model stay apart.
+    const lines = [at(null, null, "/p/c.xml", 1), at(null, null, "/p/c.xml", 2)];
+    expect(furtherPlaces(lines)).toEqual([lines[1]]);
+    expect(furtherPlaces([])).toEqual([]);
   });
 
   it("also_at_names_another_file", () => {

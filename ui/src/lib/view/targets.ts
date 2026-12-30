@@ -4,7 +4,7 @@
 import { commands, type EntityKindDto, type Row } from "../api/bindings";
 import { worded } from "../i18n/i18n.svelte";
 import { call } from "../api/core";
-import { followLink, openFile, openTarget } from "../popup/links";
+import { openFile, openTarget } from "../popup/links";
 import type { HoverTarget } from "../popup/hover.svelte";
 import type { TabTarget, Workspace } from "../shell/workspace.svelte";
 import type { Item } from "./flatten";
@@ -274,7 +274,8 @@ export function runMenu(action: MenuAction, h: MenuHost) {
       openFile(ws, action.path);
       break;
     case "browser":
-      void followLink(ws, action.href);
+      // Asked for by name: also an IRI the project knows leaves the app.
+      void call(commands.openLink(action.href)).catch((err) => ws.report(err));
       break;
     case "importPaths": {
       const node = h.listElement()?.querySelector<HTMLElement>(`.cell[data-key="${CSS.escape(action.key)}"] .via`);

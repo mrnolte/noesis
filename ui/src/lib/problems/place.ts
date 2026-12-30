@@ -43,6 +43,19 @@ export function relatedLabel(at: Location): string {
   return placeOf(at).map((part) => part.value).join("");
 }
 
+/** The places of a problem after the first, each target of a file once: the text marks every place, the list would only
+ *  repeat the same words. */
+export function furtherPlaces(locations: Location[]): Location[] {
+  const key = (at: Location) => JSON.stringify([at.file, placeOf(at)]);
+  const seen = new Set(locations.slice(0, 1).map(key));
+  return locations.slice(1).filter((at) => {
+    const id = key(at);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
 /** „also at“ a further place: its place, with the file when it lies in another one than the main place. */
 export function alsoAt(at: Location, main: Location | undefined): Segment[] {
   const elsewhere = at.anchor !== null && main !== undefined && main.file !== at.file;

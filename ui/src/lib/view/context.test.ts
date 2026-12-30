@@ -300,6 +300,15 @@ function menuItem(label: string): HTMLButtonElement | undefined {
 }
 
 describe("context menus in the view", () => {
+  it("open_in_browser_leaves_the_app_also_for_an_iri_of_the_project", async () => {
+    const asked = await mountMfg();
+    rightClick(document.querySelector('.tr[data-table="imports.direct"]:not(.th) .ref'));
+    menuItem("Open in Browser")?.click();
+    await until(() => asked.includes("open_link") || asked.includes("follow_link"));
+    expect(asked).toContain("open_link");
+    expect(asked).not.toContain("follow_link");
+  });
+
   it("context_menu_on_rows", async () => {
     const asked = await mountMfg();
     // An import row: its own menu, also on its IRI.

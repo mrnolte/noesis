@@ -15,7 +15,7 @@
     type SeverityCounts,
     type ViewRef, type Message as MessageText } from "../api/bindings";
   import { call, messageOf, newer } from "../api/core";
-  import { Requests } from "../async/requests";
+  import { Requests, type Ticket } from "../async/requests";
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
   import { severityName } from "../problems/severity";
@@ -24,7 +24,7 @@
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
-  import { alsoAt, placeOf } from "../problems/place";
+  import { alsoAt, furtherPlaces, placeOf } from "../problems/place";
   import { problemMenu } from "../actions/problem";
   import { NO_PROBLEM_SELECTED, PROBLEM_GONE, applyFirstFixOf, problemsNow } from "../problems/quickfix";
   import type { Place } from "../actions/context";
@@ -63,13 +63,17 @@
     | { type: "pending"; key: string; group: Group; index: number };
 
   /** The groups and counts the core gave, and the question (`query`) they answer. */
-  let summary = $state.raw<{ revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"]; groups: Group[]; query: string } | null>(null);
+  type Summary = { revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"]; groups: Group[]; query: string };
+  let summary = $state.raw<Summary | null>(null);
+  /** The state of the last answer of the core; ahead of `summary` while the pages in sight are on their way. */
+  let latest = $state.raw("");
   /** Why asking the core failed, while no answer is there. */
   let loadError = $state.raw<MessageText | null>(null);
   /** The pages loaded, by group and page number, with what they answer: the question and the state of the summary.
    *  A page of another question is no answer to this one and does not show; one of an older state shows until the
    *  new one comes. */
-  let pages = $state.raw(new Map<string, { query: string; state: string; items: Diagnostic[] }>());
+  type Pages = Map<string, { query: string; state: string; items: Diagnostic[] }>;
+  let pages = $state.raw<Pages>(new Map());
   let selected = $state<string | null>(null);
   let list: VirtualList<Row> | undefined = $state();
   let menu: OpenMenu | null = $state(null);
@@ -177,19 +181,39 @@
   const checking = $derived(ws.tasks.find((t) => t.title.id === "task-check-problems") ?? null);
   const busy = $derived(summary === null || (summary.partial && !summary.failed) || checking !== null);
 
-  /** Only the answer to the last question counts (a slow older answer, „still checking“, must not replace the final one
-   *  that came first). */
+  /** Only the answer to the last question counts. */
   const loads = new Requests();
+  /** The question being answered, and whether it came up again meanwhile. */
+  let loading: string | null = null;
+  let again = false;
+  /** The question asked last, and whether it changed since the last answer. */
+  let last: string | null = null;
+  let turned = false;
 
+  /** Asks the core for the groups. The same question during its answer is asked once more after it: the answers come
+   *  in order, and a run of changes does not keep the list from ever showing one. */
   async function load() {
-    const ticket = loads.next();
     const asks = untrack(() => query);
+    if (loading === asks) {
+      again = true;
+      return;
+    }
+    loading = asks;
+    again = false;
+    if (last !== asks) turned = true;
+    last = asks;
+    const ticket = loads.next();
+    await answer(asks, ticket);
+    if (!ticket.current) return;
+    loading = null;
+    if (again) void load();
+  }
+
+  async function answer(asks: string, ticket: Ticket) {
     try {
       const next = await call(commands.problemSummary(JSON.parse(asks)));
       // No answer at all (a window without a core behind it) changes nothing.
       if (!ticket.current || next === null || !newer<{ revision: number }>(summary, next)) return;
-      // The views of the tabs may have changed with any answer: they are asked again.
-      if (ws.problemsUi.foreground) queueMicrotask(() => void loadTabs());
       // Nothing new: the rows stay as they are, no redraw.
       if (
         summary !== null &&
@@ -201,17 +225,71 @@
         JSON.stringify(summary.groups) === JSON.stringify(next.groups)
       ) {
         summary = { ...summary, revision: next.revision };
-        return;
+        latest = stateOf(summary);
+        // The list may have moved while another question was on its way, which came to nothing. Only then: a page of
+        // other lists asks for the summary again, and filling after each answer would go round without end.
+        if (turned) queueMicrotask(() => fill(sight.start, sight.end));
+      } else {
+        // The new groups and the rows in sight show together: with the groups alone, rows the change has nothing to do
+        // with would go and come back. The first answer shows at once, there is nothing to keep.
+        const made: Summary = { ...next, query: asks };
+        latest = stateOf(made);
+        const filled = summary === null ? pages : await pagesFor(made, ticket);
+        if (!ticket.current) return;
+        pages = filled;
+        // What was asked for the list before does not count for this one: pages it dropped can be asked for again.
+        asked.clear();
+        for (const [id, page] of filled) if (page.state === latest) asked.set(id, `${asks}#${latest}`);
+        if (ws.problemsUi.foreground) tabGroups = groupsOf(made);
+        summary = made;
       }
-      // New findings: the pages in sight are asked for again; what shows stays until the new page is there.
-      summary = { ...next, query: asks };
-      queueMicrotask(() => refill());
+      turned = false;
       loadError = null;
+      // The views of the tabs may have changed with any answer: they are asked again.
+      if (ws.problemsUi.foreground) queueMicrotask(() => void loadTabs());
     } catch (err) {
       if (!ticket.current) return;
       // The project is not there yet (a window opening another one): ask again until it answers; what it says shows.
       loadError = messageOf(err);
       if (summary === null) later(1000);
+    }
+  }
+
+  /** The groups the list has with `made`: with the foreground filter, those of the tabs, their files as `made` has them. */
+  function groupsOf(made: Summary): Group[] {
+    if (!ws.problemsUi.foreground) return made.groups;
+    return tabGroups.flatMap((g) => {
+      if (g.items) return [g];
+      const file = made.groups.find((other) => keyOf(other.key) === keyOf(g.key));
+      return file ? [{ ...file, title: g.title }] : [];
+    });
+  }
+
+  /** The pages for the rows in sight once `made` shows, with those there that still answer its question. A page that
+   *  fails or is of other lists is left to `fill`. */
+  async function pagesFor(made: Summary, ticket: Ticket): Promise<Pages> {
+    const state = stateOf(made);
+    const out: Pages = new Map([...pages].filter(([, page]) => page.query === made.query));
+    const tried = new Set<string>();
+    // Further places of the problems shift the rows: the pages that came can bring others into sight.
+    for (;;) {
+      const next = rowsOf(groupsOf(made), out, made.query, state);
+      const start = Math.min(sight.start, Math.max(0, next.length - (sight.end - sight.start)));
+      const wanted = missing(next, start, sight.end).filter(({ id }) => !tried.has(id));
+      if (wanted.length === 0) return out;
+      await Promise.all(
+        wanted.map(async ({ id, key, page }) => {
+          tried.add(id);
+          const got = await call(commands.problemPage(key, JSON.parse(made.query), page * PAGE, PAGE)).catch(() => null);
+          if (got === null || !ticket.current) return;
+          if (got.stand !== made.stand) {
+            again = true;
+            return;
+          }
+          out.set(id, { query: made.query, state, items: got.items });
+        }),
+      );
+      if (!ticket.current) return out;
     }
   }
 
@@ -261,7 +339,8 @@
     also: (group: string, d: Diagnostic, place: number) => `a:${group}:${d.id}:${place}`,
   };
 
-  const rows = $derived.by(() => {
+  /** The rows of `groups` as `pages` fill them; a page of another state than `state` is stale. */
+  function rowsOf(groups: Group[], pages: Pages, query: string | null, state: string): Row[] {
     const out: Row[] = [];
     for (const group of groups) {
       const id = keyOf(group.key);
@@ -275,18 +354,21 @@
         const page = group.items ? undefined : pages.get(`${id}:${Math.floor(i / PAGE)}`);
         const answers = page !== undefined && page.query === query ? page : undefined;
         const d = group.items ? group.items[i] : answers?.items[i % PAGE];
-        const stale = answers !== undefined && summary !== null && answers.state !== stateOf(summary);
+        const stale = answers !== undefined && answers.state !== state;
         if (!d || shown.has(d.id)) {
           out.push({ type: "pending", key: rowKey.pending(id, i), group, index: i });
           continue;
         }
         shown.add(d.id);
         out.push({ type: "problem", key: rowKey.problem(id, d), d, group, index: i, stale });
-        for (const [j, at] of d.locations.slice(1).entries()) out.push({ type: "also", key: rowKey.also(id, d, j), d, at });
+        for (const [j, at] of furtherPlaces(d.locations).entries()) out.push({ type: "also", key: rowKey.also(id, d, j), d, at });
       }
     }
     return out;
-  });
+  }
+  /** The question the rows answer. Of its own: the same groups at a new revision must not build the rows anew. */
+  const answered = $derived(summary?.query ?? null);
+  const rows = $derived(rowsOf(groups, pages, answered, latest));
 
   // A row selected while it was loading: once its problem is there, that is the selected row.
   $effect(() => {
@@ -298,40 +380,35 @@
 
   /** The items in the DOM, as the list last said. */
   let sight = { start: 0, end: 30 };
-  function refill() {
-    fill(sight.start, sight.end, true);
-  }
 
   /** The state of the summary a page answers: a page of another state is asked for again. */
-  function stateOf(now: { revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"] }): string {
+  function stateOf(now: Summary): string {
     return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${JSON.stringify(now.failed)}`;
   }
 
-  // Another question: what showed answers another one; placeholders at once, until its pages come.
-  $effect(() => {
-    void query;
-    untrack(() => {
-      pages = new Map();
-      asked.clear();
-    });
-  });
+  /** The pages the rows from `start` to `end` and a few around them lack, or have of an older state. */
+  function missing(rows: Row[], start: number, end: number): { id: string; key: ProblemGroupKey; page: number }[] {
+    const out = new Map<string, { id: string; key: ProblemGroupKey; page: number }>();
+    for (let i = Math.max(0, start - 20); i < Math.min(rows.length, end + 20); i++) {
+      const row = rows[i];
+      if (row.type !== "pending" && !(row.type === "problem" && row.stale)) continue;
+      const key = row.group.key;
+      if (key.type === "Tab") continue;
+      const page = Math.floor(row.index / PAGE);
+      const id = `${keyOf(key)}:${page}`;
+      out.set(id, { id, key, page });
+    }
+    return [...out.values()];
+  }
 
-  /** The pages of the rows in sight come from the core: those not there, those of an older state, and with `again`
-   *  also those there, which stay on show until the new ones arrive. */
-  function fill(start: number, end: number, again = false) {
+  /** The pages of the rows in sight come from the core; what is there stays on show until the new ones arrive. */
+  function fill(start: number, end: number) {
     sight = { start, end };
     const now = summary;
     if (now === null || now.query !== query) return;
     const state = stateOf(now);
     const at = `${now.query}#${state}`;
-    for (let i = Math.max(0, start - 20); i < Math.min(rows.length, end + 20); i++) {
-      const row = rows[i];
-      if (row.type !== "pending" && !(row.type === "problem" && (row.stale || again))) continue;
-      const { group, index } = row;
-      if (group.key.type === "Tab") continue;
-      const key = group.key;
-      const page = Math.floor(index / PAGE);
-      const id = `${keyOf(group.key)}:${page}`;
+    for (const { id, key, page } of missing(rows, start, end)) {
       if (asked.get(id) === at) continue;
       asked.set(id, at);
       void call(commands.problemPage(key, JSON.parse(now.query), page * PAGE, PAGE))

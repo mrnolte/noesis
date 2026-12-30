@@ -377,12 +377,14 @@ describe("pages of the problems as the content changes", () => {
     positioned?: boolean;
     stand?: number;
     summaries?: number;
+    fails?: boolean;
   }) {
     mockIPC(
       (cmd, args) => {
         const a = args as { filter: { text: string | null } };
         if (cmd === "problem_summary") {
           core.summaries = (core.summaries ?? 0) + 1;
+          if (core.fails) throw new Error("no answer");
           return {
             revision: core.revision,
             stand: core.stand,
@@ -436,10 +438,15 @@ describe("pages of the problems as the content changes", () => {
 
   it("another_search_with_the_same_counts_shows_its_own_problems", async () => {
     const later = deferred<unknown>();
+    let asked = false;
     mountPages({
       revision: 4,
       text: null,
-      page: (text) => (text === "new" ? later.promise : { revision: 4, total: 1, items: [problem("d1", "old problem")] }),
+      page: (text) => {
+        if (text !== "new") return { revision: 4, total: 1, items: [problem("d1", "old problem")] };
+        asked = true;
+        return later.promise;
+      },
     });
     await until(() => shown().includes("old problem"));
     const tool = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]');
@@ -449,10 +456,14 @@ describe("pages of the problems as the content changes", () => {
     if (!input) throw new Error("no field");
     input.value = "new";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    // What answered the search before is no answer to this one: placeholders until its page comes.
-    await until(() => !shown().includes("old problem"));
+    await until(() => asked);
+    await tick();
+    // The rows stay until those of the new search can take their place; no placeholders in between.
+    expect(shown()).toEqual(["old problem"]);
+    expect(document.querySelector('[data-tool="problems"] .pr[aria-busy]')).toBeNull();
     later.resolve({ revision: 4, total: 1, items: [problem("d2", "new problem")] });
     await until(() => shown().includes("new problem"));
+    expect(shown()).toEqual(["new problem"]);
   });
 
   it("a_new_revision_keeps_the_rows_until_its_page_comes", async () => {
@@ -483,19 +494,141 @@ describe("pages of the problems as the content changes", () => {
     await until(() => shown().length > 0);
     pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]'), { key: "End" });
     await until(() => shown().includes("p199") && shown().includes("p200"));
+    const before = shown();
+    const counted = () => document.querySelector('[data-tool="problems"] .pr')?.getAttribute("aria-setsize");
     all = all.slice(1);
     core.revision = 5;
     core.total = 204;
     const page = core.page;
     core.page = (text, offset) => (offset === 0 ? page(text, 0) : later.promise.then(() => page(text, offset)));
     await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
-    // The first page is new and ends with the problem the second one, still old, begins with.
-    await until(() => shown().filter((text) => text === "p200").length === 1 && !shown().includes("p0"));
+    // The first page is there, the second is not: nothing changes until both can show.
     await new Promise((r) => setTimeout(r, 300));
-    expect(new Set(shown()).size).toBe(shown().length);
+    expect(shown()).toEqual(before);
     later.resolve();
-    await until(() => shown().at(-1) === "p204");
+    await until(() => counted() === "204");
+    expect(shown().at(-1)).toBe("p204");
+    expect(document.querySelector('[data-tool="problems"] .pr[aria-busy]')).toBeNull();
     expect(new Set(shown()).size).toBe(shown().length);
+  });
+
+  it("a_fixed_problem_leaves_the_others_until_the_new_page_comes", async () => {
+    const later = deferred<unknown>();
+    const items = ["d1", "d2", "d3"].map((id) => problem(id, id));
+    const core = { revision: 4, text: null, total: 3, page: (): unknown => ({ revision: 4, total: 3, items }) };
+    mountPages(core);
+    await until(() => shown().length === 3);
+    [...document.querySelectorAll<HTMLElement>('[data-tool="problems"] .pr')][2].click();
+    core.revision = 5;
+    core.total = 2;
+    let asked = false;
+    core.page = () => {
+      asked = true;
+      return later.promise;
+    };
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: ["d1"], changed: [], all: false });
+    await until(() => asked);
+    await tick();
+    expect(shown()).toEqual(["d1", "d2", "d3"]);
+    later.resolve({ revision: 5, total: 2, items: items.slice(1) });
+    await until(() => shown().length === 2);
+    expect(shown()).toEqual(["d2", "d3"]);
+    expect(document.querySelector('[data-tool="problems"] [aria-selected="true"] .msg')?.textContent).toBe("d3");
+  });
+
+  it("changes_during_a_slow_page_show_after_it_without_starting_over", async () => {
+    const first = deferred<unknown>();
+    const core = { revision: 4, text: null, page: (): unknown => ({ revision: 4, total: 1, items: [problem("d1", "r4")] }) };
+    mountPages(core);
+    await until(() => shown().includes("r4"));
+    core.revision = 5;
+    let asked = false;
+    core.page = () => {
+      asked = true;
+      return first.promise;
+    };
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await until(() => asked);
+    core.revision = 6;
+    core.page = () => ({ revision: 6, total: 1, items: [problem("d1", "r6")] });
+    await emitCore("DiagnosticsChanged", { revision: 6, added: [], removed: [], changed: [], all: true });
+    first.resolve({ revision: 5, total: 1, items: [problem("d1", "r5")] });
+    await until(() => shown().includes("r6"));
+  });
+
+  it("a_closed_group_takes_a_new_filter_without_asking_for_pages", async () => {
+    let pages = 0;
+    const core = { revision: 4, text: null, total: 1, page: (): unknown => (pages++, { revision: 4, total: 1, items: [problem("d1", "one")] }) };
+    mountPages(core);
+    await until(() => shown().includes("one"));
+    document.querySelector<HTMLElement>('[data-tool="problems"] .grp')?.click();
+    await until(() => shown().length === 0);
+    const before = pages;
+    core.total = 7;
+    ws!.problemsUi.severities = ["Warning"];
+    await until(() => document.querySelector('[data-tool="problems"] .grp .cnts')?.textContent?.trim() === "7");
+    expect(pages).toBe(before);
+  });
+
+  /** Two pages of problems; `wait` holds back the answers under a filter by severity. */
+  async function mountTwoPages(wait: Promise<void> | null) {
+    const all = Array.from({ length: 205 }, (_, i) => problem(`d${i}`, `p${i}`));
+    let filtered = 0;
+    const core: Parameters<typeof mountPages>[0] = {
+      revision: 4,
+      text: null,
+      total: 205,
+      page: (_, offset) => {
+        const answer = { revision: 4, total: 205, items: all.slice(offset, offset + 200) };
+        if (ws!.problemsUi.severities.length === 0) return answer;
+        filtered++;
+        return wait ? wait.then(() => answer) : answer;
+      },
+    };
+    mountPages(core);
+    await until(() => shown().includes("p0"));
+    const tree = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]');
+    return { core, press: (key: string) => pressAt(tree, { key }), filtered: () => filtered };
+  }
+
+  it("a_page_seen_before_a_filter_loads_again_after_it", async () => {
+    const { press, filtered } = await mountTwoPages(null);
+    press("End");
+    await until(() => shown().includes("p204"));
+    press("Home");
+    await until(() => shown().includes("p0"));
+    ws!.problemsUi.severities = ["Warning"];
+    await until(() => filtered() > 0);
+    await new Promise((r) => setTimeout(r, 50));
+    ws!.problemsUi.severities = [];
+    await new Promise((r) => setTimeout(r, 50));
+    press("End");
+    await until(() => shown().includes("p204"));
+  });
+
+  it("rows_scrolled_to_during_a_filter_taken_back_load", async () => {
+    const { press, filtered } = await mountTwoPages(new Promise(() => {}));
+    ws!.problemsUi.severities = ["Warning"];
+    await until(() => filtered() > 0);
+    press("End");
+    await new Promise((r) => setTimeout(r, 50));
+    ws!.problemsUi.severities = [];
+    await until(() => shown().includes("p204"));
+  });
+
+  it("rows_scrolled_to_load_also_when_the_first_answer_after_the_filter_fails", async () => {
+    const { core, press, filtered } = await mountTwoPages(new Promise(() => {}));
+    ws!.problemsUi.severities = ["Warning"];
+    await until(() => filtered() > 0);
+    press("End");
+    await new Promise((r) => setTimeout(r, 50));
+    core.fails = true;
+    const before = core.summaries ?? 0;
+    ws!.problemsUi.severities = [];
+    await until(() => (core.summaries ?? 0) > before);
+    core.fails = false;
+    await emitCore("DiagnosticsChanged", { revision: 4, added: [], removed: [], changed: [], all: true });
+    await until(() => shown().includes("p204"));
   });
 
   it("the_keys_go_on_from_a_row_selected_while_it_loaded", async () => {
