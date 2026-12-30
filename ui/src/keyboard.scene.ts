@@ -8,7 +8,8 @@ import type { Diagnostic } from "./lib/api/bindings";
 import EditorPage from "./editor/EditorPage.svelte";
 import { uiSettings } from "./lib/settings.svelte";
 import { msg, t } from "./lib/i18n/i18n.svelte";
-import ProblemArea from "./lib/problems/ProblemArea.svelte";
+import ContextPopup from "./lib/popup/ContextPopup.svelte";
+import { Hover } from "./lib/popup/hover.svelte";
 import { ToolLayout } from "./lib/tools/layout.svelte";
 import ProblemsTool from "./lib/tools/ProblemsTool.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
@@ -634,18 +635,22 @@ test("a_menu_opened_with_a_key_stands_at_its_button_and_has_the_focus", async ()
 
 const PROBLEM: Diagnostic = { id: "d1", rule: "prefix.unused", severity: "Warning", locations: [], message: msg("problem-prefix-unused", { prefix: { type: "Code", value: "prov:" } }), detail: null, related: [], fixes: [], suppressible: true };
 
-/** The problems of the pinned popup with the menu of the pencil open; `closed` counts how often it asked to close. */
-async function suppressing(run: (closed: () => number) => Promise<void>) {
+/** The pinned popup of a problem with the menu of the pencil open; `closed` tells whether it closed. */
+async function suppressing(run: (closed: () => boolean) => Promise<void>) {
   mockApp(LOOKS[0], (cmd, args) => (cmd === "diagnostics_by_id" ? [PROBLEM] : coreMock(cmd, args)));
   const ws = new Workspace();
   ws.project = projectInfo();
-  let closed = 0;
-  await mounted(ProblemArea, { ws, ids: ["d1"], revision: 4, pinned: true, position: { n: 1, of: 1 }, onclose: () => void closed++ }, async () => {
+  const hover = new Hover(() => undefined);
+  await mounted(ContextPopup, { hover, ws, revision: 4, tagClass: () => "o-1" }, async () => {
+    const anchor = document.createElement("span");
+    anchor.textContent = "Element";
+    document.body.prepend(anchor);
+    hover.pin(anchor, { type: "problem", problems: ["d1"] }, { n: 1, of: 1 });
     await until(() => document.querySelector(".pencil") !== null, "the button");
     document.querySelector<HTMLElement>(".pencil")!.focus();
     await press("{Enter}");
     expect(menu()?.getAttribute("aria-label")).toBe(t("action-configure-rule"));
-    await run(() => closed);
+    await run(() => hover.target === null);
   });
   ws.stop();
 }
@@ -669,11 +674,11 @@ test("the_menu_of_the_pencil_moves_with_the_arrows", async () => {
 test("escape_closes_the_menu_of_the_pencil_alone", async () => {
   await suppressing(async (closed) => {
     await press("{Escape}");
-    expect(closed(), "how often the popup closed").toBe(0);
+    expect(closed(), "the popup closed").toBe(false);
     expect(menu()).toBeNull();
     expect(focused()).toBe(document.querySelector(".pencil"));
     await press("{Escape}");
-    expect(closed(), "how often the popup closed").toBe(1);
+    expect(closed(), "the popup closed").toBe(true);
   });
 });
 

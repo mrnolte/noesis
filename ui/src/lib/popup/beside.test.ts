@@ -119,6 +119,7 @@ const inPopup = (selector: string) => {
 const enter = (element: Element) => {
   element.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
   element.dispatchEvent(new PointerEvent("pointerenter"));
+  element.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
 };
 const leave = (element: Element, to: Element | null = null) => {
   element.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: to }));
@@ -215,6 +216,59 @@ it("the_preview_of_a_fix_opens_beside_the_popup", async () => {
   await rested();
   expect(document.querySelectorAll(".spop")).toHaveLength(1);
   expect(beside()?.textContent).toContain("Name of urn:b");
+});
+
+it("a_name_in_the_title_of_a_fix_is_part_of_its_button", async () => {
+  const applied: unknown[] = [];
+  const named = problem("d1", ["one"]);
+  named.fixes[0].title = { id: "problem-deprecated", args: { entity: { type: "Entity", value: "urn:b" } } };
+  const { hover } = await pinned([], {
+    found: [named],
+    answer: (cmd, args) => {
+      if (cmd === "apply_quick_fix") applied.push(args.fix);
+    },
+  });
+  expect(fix(0).querySelector("[data-ref], [data-href], [data-file], [tabindex], [title]")).toBeNull();
+  const name = fix(0).querySelector<HTMLElement>(".ref")!;
+  expect(name.textContent).toBe("urn:b");
+  enter(name);
+  enter(fix(0));
+  await rested();
+  expect(beside()?.textContent).toContain("added by one");
+  name.click();
+  await until(() => applied.length > 0);
+  expect(applied).toEqual(["one"]);
+  expect(hover.target).toBeNull();
+});
+
+it("the_preview_of_another_fix_goes_with_the_choice", async () => {
+  const asks = problem("d1", ["one", "two", "three"]);
+  asks.fixes[1].kind = { type: "Navigate", location: { file: "/p/a.ttl", line: 1, column: 1, range: null, doc: null, axiom: null, anchor: null, view: null } };
+  await pinned([], { found: [asks] });
+  const more = inPopup(".mf");
+  // One that jumps, and „More“: neither has a preview; that of the first would say what Enter does not do.
+  for (const next of [fix(1), more]) {
+    enter(fix(0));
+    await rested();
+    expect(beside()?.textContent).toContain("added by one");
+    leave(fix(0), next);
+    enter(next);
+    await settle(0);
+    expect(main()!.querySelector(".sel")).toBe(next);
+    expect(beside()).toBeNull();
+    leave(next);
+  }
+  more.click();
+  await settle();
+  // One with a preview of its own, while the pointer has not rested on it yet.
+  enter(fix(0));
+  await rested();
+  leave(fix(0), fix(2));
+  enter(fix(2));
+  await settle(0);
+  expect(beside()).toBeNull();
+  await rested();
+  expect(beside()?.textContent).toContain("added by three");
 });
 
 it("a_late_preview_does_not_show_for_the_fix_before", async () => {
@@ -325,6 +379,52 @@ it("escape_closes_the_menu_then_the_preview_then_the_popup", async () => {
   expect(document.activeElement).toBe(row);
 });
 
+it("escape_closes_a_popup_whose_preview_does_not_show", async () => {
+  for (const answered of [() => new Promise(() => {}), () => Promise.reject(new Error("gone"))]) {
+    const { hover } = await pinned(["one", "two"], { answer: (cmd) => (cmd === "preview_quick_fix" ? answered() : undefined) });
+    await press("ArrowDown");
+    expect(beside()).toBeNull();
+    await press("Escape");
+    expect(main()).toBeNull();
+    expect(hover.target).toBeNull();
+    await cleanUp({ afterUnmount: () => ws?.stop() });
+  }
+});
+
+it("the_chosen_fix_and_its_preview_are_told", async () => {
+  await pinned(["one", "two", "three"]);
+  const box = inPopup(".pa");
+  const told = () => document.getElementById(box.getAttribute("aria-activedescendant") ?? "");
+  expect(told()).toBe(fix(0));
+  await press("ArrowDown");
+  await until(() => beside() !== null);
+  expect(told()).toBe(fix(1));
+  const chosen = fix(1);
+  expect(document.getElementById(chosen.getAttribute("aria-describedby") ?? "")).toBe(beside());
+  await press("ArrowDown");
+  expect(told()).toBe(inPopup(".mf"));
+  expect(beside()).toBeNull();
+  expect(chosen.hasAttribute("aria-describedby")).toBe(false);
+});
+
+it("the_first_fix_shows_what_it_does_when_the_fixes_of_the_pinned_problem_are_asked_for", async () => {
+  // Also where the settings hide the fixes until then.
+  for (const problemFixes of [true, false]) {
+    uiSettings.current = uiSettingsOf({ hoverOpenMs: OPEN_DELAY, hoverCloseMs: CLOSE_DELAY, problemFixes });
+    const { hover, row } = open({ found: [problem("d1", ["one", "two"])] });
+    await press("F2");
+    hover.pin(row, { type: "problem", problems: ["d1"] }, { n: 1, of: 2 });
+    await until(() => main()?.querySelector(".pa") != null);
+    await settle();
+    expect(beside()).toBeNull();
+    await press("Enter", { altKey: true });
+    hover.pin(row, { type: "problem", problems: ["d1"] });
+    await until(() => beside()?.textContent?.includes("added by one") === true);
+    hover.hide();
+    await cleanUp({ afterUnmount: () => ws?.stop() });
+  }
+});
+
 it("escape_closes_a_popup_under_the_pointer_and_keeps_its_meaning", async () => {
   await hovered();
   enter(inPopup('[data-ref="urn:b"]'));
@@ -383,6 +483,20 @@ it("the_references_of_a_pinned_popup_are_used_with_the_keys", async () => {
   await press("Escape");
   expect(main()).toBeNull();
   expect(document.activeElement).toBe(row);
+});
+
+it("space_presses_a_reference_as_enter_does", async () => {
+  const { hover, row } = open();
+  hover.pin(row, { type: "entity", iri: "urn:a" });
+  await until(() => main()?.querySelector('[data-ref="urn:b"]') != null);
+  await settle();
+  const link = inPopup('[data-ref="urn:b"]');
+  expect(link.getAttribute("role")).toBe("button");
+  link.focus();
+  const space = await press(" ");
+  // It does not scroll as well.
+  expect(space.defaultPrevented).toBe(true);
+  await until(() => main()?.textContent?.includes("Name of urn:b") === true);
 });
 
 it("a_menu_in_a_popup_under_the_pointer_gives_the_focus_back_with_it", async () => {

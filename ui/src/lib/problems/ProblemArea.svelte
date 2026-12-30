@@ -1,7 +1,7 @@
 <!--
   Context-popup diagnostics: of each its severity with the page and the menu of its rule, what is wrong, why, and its first
-  quick fixes; what of that shows, the user chooses for all problems. Pinned mode selects fixes with arrow keys, applies
-  with Enter and closes with Escape; the fix under the pointer or chosen by a key shows what it changes beside the popup.
+  quick fixes; what of that shows, the user chooses for all problems. Pinned mode selects fixes with arrow keys and applies
+  with Enter; the fix the pointer moved on or a key chose shows what it changes beside the popup, which closes with Escape.
 -->
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
@@ -28,6 +28,7 @@
     ids,
     revision,
     pinned = false,
+    pinnings = 0,
     position = null,
     asked = false,
     keyed = false,
@@ -38,6 +39,8 @@
     ids: string[];
     revision: number;
     pinned?: boolean;
+    /** Another number: it was pinned anew, maybe with the same problems. */
+    pinnings?: number;
     /** „Problem 2 of 7“ while navigating with F2. */
     position?: { n: number; of: number } | null;
     /** The user asked for the fixes: they show whatever the settings say. */
@@ -60,6 +63,7 @@
    *  is, so that Enter never applies the one that took its place. */
   let chosen: string | null = $state(null);
   let box: HTMLDivElement | undefined = $state();
+  const uid = $props.id();
 
   /** The fixes show though the settings hide them. */
   let wanted = $state(false);
@@ -97,6 +101,8 @@
   };
   const flat = $derived(shown.flatMap(rowsOf));
   const pick = $derived(flat.find((row) => row.name === chosen));
+  /** The id of the element of `row`: the focus stays on the area, which names the chosen row. */
+  const idOf = (row: Row) => `${uid}-${flat.findIndex(({ name }) => name === row.name)}`;
   // Fixes that show only now: the first is chosen, as when they show at once.
   $effect(() => {
     if (chosen === null && flat.length > 0) chosen = flat[0].name;
@@ -130,9 +136,30 @@
     if (change && element) beside?.focus(change, element);
     else beside?.leave();
   }
+  /** The row chosen is the one Enter runs: the preview of another fix does not outlast the choice. */
+  function pickRow(row: Row) {
+    chosen = row.name;
+    const target = beside?.target;
+    if (target?.type === "change" && target.fix !== row.name) beside?.leave();
+  }
+  /** The row the pointer moved on since a key chose one. Rows that scroll under a resting pointer do not count, nor do
+   *  its moves within one. */
+  let pointed: string | null = null;
+  function point(row: Row, element: HTMLElement) {
+    if (pointed === row.name) return;
+    pointed = row.name;
+    pickRow(row);
+    const change = changeOf(row);
+    if (change) beside?.over(change, element);
+  }
+  function unpoint(element: HTMLElement) {
+    pointed = null;
+    beside?.leaving(element);
+  }
   /** Chooses `row` with a key: it is in sight and shows its preview. */
   async function choose(row: Row) {
-    chosen = row.name;
+    pointed = null;
+    pickRow(row);
     await tick();
     const element = box?.querySelector<HTMLElement>(".sel");
     element?.scrollIntoView?.({ block: "nearest" });
@@ -156,6 +183,7 @@
   /** The pinning whose first focus is still to come. */
   let focusDue = false;
   $effect(() => {
+    void pinnings;
     if (!pinned) {
       focusDue = false;
       return;
@@ -172,6 +200,7 @@
   });
   // The area stands once its diagnostics are there; then it takes the focus of the pinning.
   $effect(() => {
+    void pinnings;
     if (!pinned || !box || !focusDue) return;
     focusDue = false;
     const active = document.activeElement;
@@ -206,12 +235,7 @@
   function onkeydown(event: KeyboardEvent) {
     // What the open menu took is its own.
     if (!pinned || event.defaultPrevented) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (beside && beside.row !== null) beside.leave();
-      else onclose?.();
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const at = flat.findIndex((row) => row.name === chosen);
       const next = event.key === "ArrowDown" ? at + 1 : at < 0 ? flat.length - 1 : at - 1;
@@ -235,7 +259,7 @@
 
 {#if diagnostics.length > 0}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div class="pa" class:pinned bind:this={box} tabindex={pinned ? 0 : -1} role="group" aria-label={t("menu-problems")} {onkeydown}>
+  <div class="pa" class:pinned bind:this={box} tabindex={pinned ? 0 : -1} role="group" aria-label={t("menu-problems")} aria-activedescendant={pinned && pick ? idOf(pick) : undefined} {onkeydown}>
     {#each shown as d, i (d.id)}
       {@const context = { ws, d }}
       {@const rule = ruleMenu(ws, d, () => onclose?.())}
@@ -276,27 +300,32 @@
               {@const selected = pinned && row.name === chosen}
               <li>
                 {#if row.more}
-                  <button type="button" class="mf" class:sel={selected} onclick={(event) => void moreFixes(row, event.detail === 0)} onpointerenter={() => (chosen = row.name)}>
+                  <button
+                    type="button"
+                    id={idOf(row)}
+                    class="mf"
+                    class:sel={selected}
+                    onclick={(event) => void moreFixes(row, event.detail === 0)}
+                    onpointermove={(event) => point(row, event.currentTarget)}
+                    onpointerleave={(event) => unpoint(event.currentTarget)}
+                  >
                     {t("problems-more-fixes", { count: d.fixes.length - row.fi })}
                   </button>
                 {:else}
                   <button
                     type="button"
+                    id={idOf(row)}
                     class="fix"
                     class:sel={selected}
                     onclick={() => void apply(d, row.fi)}
-                    onpointerenter={(event) => {
-                      chosen = row.name;
-                      const change = changeOf(row);
-                      if (change) beside?.over(change, event.currentTarget);
-                    }}
-                    onpointerleave={() => beside?.leaving()}
+                    onpointermove={(event) => point(row, event.currentTarget)}
+                    onpointerleave={(event) => unpoint(event.currentTarget)}
                     onfocus={(event) => {
-                      chosen = row.name;
+                      pickRow(row);
                       preview(row, event.currentTarget);
                     }}
                   >
-                    <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={d.fixes[row.fi].title} /></span>
+                    <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={d.fixes[row.fi].title} plain /></span>
                     {#if flat[0]?.name === row.name}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
                   </button>
                 {/if}

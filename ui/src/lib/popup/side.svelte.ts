@@ -39,21 +39,34 @@ export class Dwell<T = HoverTarget> {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** What `row` stands for, being looked up. */
   private readonly lookups = new Requests();
+  /** The row the pointer rests on, until what it stands for shows. */
+  private waiting: HTMLElement | null = null;
+  /** The keyboard chose what shows or is looked up. */
+  private keyed = false;
   /** Stops watching the row: its popup ends with it (removed, or hidden with its tab). */
   private unwatch: (() => void) | null = null;
 
-  /** The pointer is on `row`, which stands for `target`, or for what `target` finds. */
+  /** The pointer moves on `row`, which stands for `target`, or for what `target` finds. To be called when the pointer
+   *  moved, not when `row` came under it: that also happens while a list scrolls to what the keyboard chose. */
   over(target: T | (() => Promise<T | null>), row: HTMLElement) {
+    if (this.waiting === row) return;
     this.stop();
     if (this.row === row) return;
     // Without the user's settings no popup opens on hover.
     const delay = uiSettings.current?.hoverOpenMs;
     if (delay === undefined) return;
-    this.timer = setTimeout(() => this.focus(target, row), delay);
+    this.waiting = row;
+    this.keyed = false;
+    this.timer = setTimeout(() => this.open(target, row), delay);
   }
 
   /** The keyboard is on `row`. */
   focus(target: T | (() => Promise<T | null>), row: HTMLElement) {
+    this.keyed = true;
+    this.open(target, row);
+  }
+
+  private open(target: T | (() => Promise<T | null>), row: HTMLElement) {
     this.stop();
     if (!(target instanceof Function)) return this.show(target, row);
     const ticket = this.lookups.next();
@@ -81,8 +94,10 @@ export class Dwell<T = HoverTarget> {
     this.stop();
   }
 
-  /** The pointer left the row: what shows goes unless the pointer reaches it or comes back in time. */
-  leaving() {
+  /** The pointer left `row`, or without one what shows: it goes unless the pointer reaches it or comes back in time.
+   *  What the keyboard chose on another row stays. */
+  leaving(row?: HTMLElement) {
+    if (row && this.keyed && this.row !== row) return;
     this.stop();
     if (this.row !== null) this.timer = setTimeout(() => this.leave(), uiSettings.current?.hoverCloseMs ?? 0);
   }
@@ -99,6 +114,7 @@ export class Dwell<T = HoverTarget> {
   private stop() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.waiting = null;
     this.lookups.drop();
   }
 }

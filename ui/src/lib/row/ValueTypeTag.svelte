@@ -184,7 +184,7 @@ ${editable ? t("value-type-change") : t("value-type")}`}
                 type="button"
                 class="topt"
                 class:on={isOn({ type: "Datatype", iri: datatype.iri })}
-                onpointerenter={(event) => dwell.over({ type: "entity", iri: datatype.iri }, event.currentTarget)}
+                onpointermove={(event) => dwell.over({ type: "entity", iri: datatype.iri }, event.currentTarget)}
                 onfocus={(event) => dwell.focus({ type: "entity", iri: datatype.iri }, event.currentTarget)}
                 onclick={() => pick({ type: "Datatype", iri: datatype.iri })}>{datatype.name}</button
               >

@@ -3,8 +3,8 @@
 // or data-problems. data-href resolves links; data-file opens absolute paths; data-click
 // leaves plain-click opening to the owner. Hover opens after 380 ms and closes after
 // 220 ms outside the popup. Ctrl/Cmd toggles the body's reference underline class.
-// Inside data-popup, plain reference clicks replace the content, with Back history, and resting on a reference shows
-// what it stands for beside the popup; nothing opens from there (data-beside).
+// Inside data-popup, plain reference clicks replace the content, with Back history, and resting on a reference the
+// pointer moved to shows what it stands for beside the popup; nothing opens from there (data-beside).
 // data-popup-bounds limits placement to the surrounding group/tool.
 // A popup, pinned or not, ends with its element: removed, or hidden with its tab.
 
@@ -88,6 +88,8 @@ export class Hover {
   click = $state(false);
   /** The popup stays until Esc or a click elsewhere (F2, Alt+Enter, a click in the problem area). */
   pinned = $state(false);
+  /** Counts the pinnings: another one may keep the element and its problems and still asks for something else. */
+  pinnings = $state(0);
   /** „Problem 2 of 7“ while F2 walks the problems. */
   position: { n: number; of: number } | null = $state(null);
   /** The popup was pinned with a key. */
@@ -105,6 +107,8 @@ export class Hover {
   private openTimer: ReturnType<typeof setTimeout> | null = null;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private inPopup = false;
+  /** The reference the pointer moved on last. */
+  private pointed: HTMLElement | null = null;
   private detach: (() => void) | null = null;
   /** Gives the focus back to what had it when the popup was pinned, which took it. */
   private giveBack: (() => void) | null = null;
@@ -134,15 +138,21 @@ export class Hover {
     this.swaps = new Requests();
     const over = (event: Event) => {
       const element = reference(event.target);
-      if (!element) return;
-      if (popupOf(element)) this.preview(element, false);
-      this.over(element);
+      if (element) this.over(element);
+    };
+    // Not when it came under the pointer: a popup scrolls to what the keyboard chose in it.
+    const move = (event: Event) => {
+      const element = reference(event.target);
+      if (element === this.pointed) return;
+      this.pointed = element;
+      if (element && popupOf(element)) this.preview(element, false);
     };
     const out = (event: Event) => {
       const element = reference(event.target);
       const to = reference((event as PointerEvent).relatedTarget);
       if (!element || element === to) return;
-      if (popupOf(element) && !element.closest("[data-beside]")) this.beside.leaving();
+      this.pointed = null;
+      if (popupOf(element) && !element.closest("[data-beside]")) this.beside.leaving(element);
       this.out();
     };
     const click = (event: MouseEvent) => {
@@ -188,6 +198,7 @@ export class Hover {
     };
     const blur = () => this.setCtrl(false, doc);
     doc.addEventListener("pointerover", over);
+    doc.addEventListener("pointermove", move);
     doc.addEventListener("pointerout", out);
     doc.addEventListener("click", click, true);
     doc.addEventListener("pointerdown", press, true);
@@ -198,6 +209,7 @@ export class Hover {
     doc.defaultView?.addEventListener("blur", blur);
     this.detach = () => {
       doc.removeEventListener("pointerover", over);
+      doc.removeEventListener("pointermove", move);
       doc.removeEventListener("pointerout", out);
       doc.removeEventListener("click", click, true);
       doc.removeEventListener("pointerdown", press, true);
@@ -374,6 +386,7 @@ export class Hover {
     // From the popup itself to the next problem: the focus still belongs where it came from.
     if (!this.giveBack || !focusLeft()) this.giveBack = rememberFocus();
     this.pinned = true;
+    this.pinnings++;
     this.keyed = this.byKey;
     this.position = position;
   }

@@ -1,10 +1,11 @@
 <!--
   What a row stands for, beside its list or popup on the side with more room: a reference with its PopupBody, or what a
   quick fix changes. Beside a list it only shows. Beside a popup (`hold`) the pointer may go into it, to scroll or to
-  click a reference; without room there it stands over the popup, off its row, and lets the pointer through.
+  click a reference; without room there it stands over the popup, off its row, and lets the pointer through. It stays at
+  its row when that scrolls, and is told as the description of it.
 -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { commands, type QuickFixPreview } from "../api/bindings";
   import { call } from "../api/core";
   import { Requests } from "../async/requests";
@@ -17,6 +18,7 @@
   import { type Beside, popupContext } from "./side.svelte";
 
   const context = popupContext();
+  const id = $props.id();
   let {
     target,
     list,
@@ -41,6 +43,7 @@
   type Shown = Answer | { type: "change"; preview: QuickFixPreview };
   let answer: Shown | null = $state.raw(null);
   let popup: HTMLDivElement | undefined = $state();
+  let scroller: HTMLDivElement | undefined = $state();
   let placed: (Placed & { over?: boolean }) | null = $state(null);
 
   /** Only the answer for the target and revision shown now counts. */
@@ -64,9 +67,27 @@
       .catch(() => {});
   });
 
-  $effect(() => {
-    void answer;
-    void at;
+  /** Whether it is to be seen: its answer may still come, or never. */
+  export function shows(): boolean {
+    return popup != null;
+  }
+
+  /** Scrolls what shows by a page, down or up (`-1`); `false` if there is nothing to scroll. */
+  export function page(by: 1 | -1): boolean {
+    if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return false;
+    // The last line stays in sight, as when a page scrolls.
+    scroller.scrollTop += by * Math.max(LINE, scroller.clientHeight - LINE);
+    return true;
+  }
+  const LINE = 24;
+
+  /** Where the row is to be seen: scrolled out of its list, at the edge of that. */
+  function rowIn(list: DOMRect, row: DOMRect): DOMRect {
+    const within = (y: number) => Math.max(list.top, Math.min(list.bottom, y));
+    return new DOMRect(row.left, within(row.top), row.width, within(row.bottom) - within(row.top));
+  }
+
+  function put() {
     if (!popup || !list || !row) return;
     const area = inside(null, window.innerWidth, window.innerHeight);
     // Its natural size, which the place it had would narrow at the right edge.
@@ -75,7 +96,9 @@
     popup.style.maxWidth = "560px";
     popup.style.maxHeight = "none";
     const size = [popup.offsetWidth, popup.offsetHeight] as const;
-    const next = hold ? placeBeside(list.getBoundingClientRect(), row.getBoundingClientRect(), area, ...size) : placeSide(list.getBoundingClientRect(), row.getBoundingClientRect().top, area, ...size);
+    const beside = list.getBoundingClientRect();
+    const rect = rowIn(beside, row.getBoundingClientRect());
+    const next = hold ? placeBeside(beside, rect, area, ...size) : placeSide(beside, rect.top, area, ...size);
     // The style directives below skip a value that did not change.
     popup.style.left = `${next.left}px`;
     popup.style.top = `${next.top}px`;
@@ -83,12 +106,40 @@
     popup.style.maxWidth = `${next.maxWidth}px`;
     popup.style.maxHeight = `${next.maxHeight}px`;
     placed = next;
+  }
+
+  $effect(() => {
+    void answer;
+    void at;
+    void popup;
+    void list;
+    void row;
+    untrack(put);
+  });
+
+  $effect(() => {
+    if (!popup) return;
+    const own = popup;
+    const scrolled = (event: Event) => {
+      // Measuring it anew would take where its own content was scrolled to.
+      if (event.target instanceof Node && !own.contains(event.target) && event.target.contains(row)) put();
+    };
+    document.addEventListener("scroll", scrolled, true);
+    return () => document.removeEventListener("scroll", scrolled, true);
+  });
+
+  $effect(() => {
+    const described = row;
+    if (!popup || !hold || !described) return;
+    described.setAttribute("aria-describedby", id);
+    return () => described.removeAttribute("aria-describedby");
   });
 </script>
 
 {#if target && answer}
   <div
     bind:this={popup}
+    {id}
     class="spop pop-frame"
     class:held={hold !== undefined && !placed?.over}
     role="tooltip"
@@ -103,7 +154,7 @@
     onpointerenter={() => hold?.enter()}
     onpointerleave={() => hold?.leave()}
   >
-    <div class="spop-s" use:overlayScroll>
+    <div class="spop-s" bind:this={scroller} use:overlayScroll>
       {#key answer}
         {#if answer.type === "change"}
           <div class="change"><ChangeShown preview={answer.preview} /></div>

@@ -95,7 +95,7 @@ describe("context popup beside a list", () => {
     // No tooltip with the IRI any more.
     expect(options.every((o) => !o.hasAttribute("title"))).toBe(true);
     // Resting on one shows its popup beside the list after the delay.
-    options[1].dispatchEvent(new PointerEvent("pointerenter"));
+    options[1].dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, OPEN_DELAY - 100));
     expect(document.querySelector(".spop")).toBeNull();
     await until(() => document.querySelector(".spop") !== null);

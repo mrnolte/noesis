@@ -42,8 +42,10 @@ const problem: Diagnostic = {
   detail: null,
   related: [],
   suppressible: true,
-  fixes: ["one", "two"].map((key) => ({ title: foreign(`Fix ${key}`), kind: { type: "Change", components: 1 }, key, name: key })),
+  fixes: [],
 };
+const NAMES = ["one", "two", ...Array.from({ length: 38 }, (_, i) => `number ${i + 3}`)];
+const fixNamed = (key: string): Diagnostic["fixes"][number] => ({ title: foreign(`Fix ${key}`), kind: { type: "Change", components: 1 }, key, name: key });
 
 const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
 /** `inner` lies in the window. */
@@ -55,13 +57,20 @@ const inWindow = (inner: DOMRect) => {
 };
 const apart = (a: DOMRect, b: DOMRect) => expect(a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right, "one covers the other").toBe(true);
 
-/** A popup window of this size with an element at `left`, `top`; `axioms` answers how many the popup has at a revision. */
-async function stage(size: [number, number], at: { left: number; top: number }, axioms: () => number, run: (hover: Hover, anchor: HTMLElement, props: { revision: number }) => Promise<void>) {
+/** A popup window of this size with an element at `left`, `top`; `axioms` answers how many the popup has at a revision.
+ *  Its problem has `fixes` quick fixes, each with a preview of `lines` lines. */
+async function stage(
+  size: [number, number],
+  at: { left: number; top: number },
+  axioms: () => number,
+  run: (hover: Hover, anchor: HTMLElement, props: { revision: number }) => Promise<void>,
+  { fixes = 2, lines = 4 }: { fixes?: number; lines?: number } = {},
+) {
   await page.viewport(...size);
   mockApp(LOOKS[0], (cmd, args) => {
     if (cmd === "view_reference") return view(args.iri as string, args.iri === "urn:a" ? axioms() : 0);
-    if (cmd === "diagnostics_by_id") return [problem];
-    if (cmd === "preview_quick_fix") return { key: "p", files: [], label: foreign("Fix"), added: Array.from({ length: 4 }, () => [{ type: "Keyword", text: "added" }]), removed: [], other: [], warnings: [], confirm: false };
+    if (cmd === "diagnostics_by_id") return [{ ...problem, fixes: NAMES.slice(0, fixes).map(fixNamed) }];
+    if (cmd === "preview_quick_fix") return { key: "p", files: [], label: foreign("Fix"), added: Array.from({ length: lines }, () => [{ type: "Keyword", text: "added" }]), removed: [], other: [], warnings: [], confirm: false };
     return coreMock(cmd, args);
   });
   const ws = new Workspace();
@@ -160,4 +169,111 @@ test("the_preview_in_a_wide_window_stands_beside_the_popup", async () => {
     inWindow(box(".spop"));
     apart(box(".spop"), box(".gpop"));
   });
+});
+
+const rows = () => [...document.querySelectorAll<HTMLElement>(".gpop .fix")];
+/** The pinned popup of a problem whose many fixes all show. */
+async function unfolded(hover: Hover, anchor: HTMLElement) {
+  hover.pin(anchor, { type: "problem", problems: ["d1"] });
+  await until(() => document.querySelector(".gpop .mf") !== null, "the fixes");
+  document.querySelector<HTMLElement>(".gpop .mf")!.click();
+  await until(() => rows().length === NAMES.length, "all fixes");
+  await settled();
+}
+/** Long enough for the browser to tell a page that other content came under a resting pointer. */
+const rest = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+test("rows_that_scroll_under_a_resting_pointer_are_not_chosen", async () => {
+  await stage(
+    [1280, 800],
+    { left: 100, top: 60 },
+    () => 0,
+    async (hover, anchor) => {
+      await unfolded(hover, anchor);
+      const scroller = document.querySelector<HTMLElement>(".gpop-s")!;
+      const sight = () => rows().filter((row) => row.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().bottom);
+      const from = sight().length - 1;
+      const { left, top } = sight()[from].getBoundingClientRect();
+      const under = () => rows().indexOf(document.elementFromPoint(left + 20, top + 12)!.closest(".fix")!);
+      await userEvent.hover(sight()[from], { position: { x: 20, y: 12 } });
+      await until(() => rows()[from].classList.contains("sel"), "the row under the pointer");
+      document.querySelector<HTMLElement>(".gpop .pa")!.focus();
+      for (let row = from + 1; row < from + 5; row++) {
+        await userEvent.keyboard("{ArrowDown}");
+        await rest();
+        expect(rows().findIndex((r) => r.classList.contains("sel")), "the chosen row").toBe(row);
+      }
+      expect(scroller.scrollTop).toBeGreaterThan(0);
+      expect(under(), "the pointer rests on another row").not.toBe(from);
+      // The delays of the pointer are over: the preview is still that of the row the keys chose.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(rows().indexOf(hover.beside.row!)).toBe(from + 4);
+      expect(document.querySelector(".spop")).not.toBeNull();
+      // Moved again, the pointer chooses.
+      const now = under();
+      await userEvent.hover(rows()[now], { position: { x: 24, y: 12 } });
+      await until(() => rows()[now].classList.contains("sel"), "the row the pointer moved on");
+    },
+    { fixes: NAMES.length },
+  );
+});
+
+test("a_long_preview_scrolls_with_the_keys", async () => {
+  for (const size of [[1280, 800], [640, 420]] as const) {
+    await stage(
+      [...size],
+      { left: 100, top: 60 },
+      () => 0,
+      async (hover, anchor) => {
+        hover.pin(anchor, { type: "problem", problems: ["d1"] });
+        await until(() => rows().length === 2, "the fixes");
+        await settled();
+        await userEvent.keyboard("{ArrowDown}");
+        await until(() => document.querySelector(".spop-s .change") !== null, "the preview");
+        await settled();
+        const preview = document.querySelector<HTMLElement>(".spop-s")!;
+        expect(preview.scrollHeight).toBeGreaterThan(preview.clientHeight);
+        await userEvent.keyboard("{PageDown}");
+        await rest();
+        const down = preview.scrollTop;
+        expect(down).toBeGreaterThan(0);
+        expect(down).toBeLessThan(preview.clientHeight);
+        expect(document.querySelector<HTMLElement>(".gpop-s")!.scrollTop).toBe(0);
+        await userEvent.keyboard("{PageUp}");
+        await rest();
+        expect(preview.scrollTop).toBe(0);
+        expect(rows()[1].classList.contains("sel"), "the choice stays").toBe(true);
+      },
+      { lines: 120 },
+    );
+  }
+});
+
+test("the_preview_stays_at_its_row_while_the_popup_scrolls", async () => {
+  await stage(
+    [1280, 800],
+    { left: 100, top: 60 },
+    () => 0,
+    async (hover, anchor) => {
+      await unfolded(hover, anchor);
+      const scroller = document.querySelector<HTMLElement>(".gpop-s")!;
+      document.querySelector<HTMLElement>(".gpop .pa")!.focus();
+      for (let i = 0; i < 4; i++) await userEvent.keyboard("{ArrowDown}");
+      await until(() => document.querySelector(".spop") !== null, "the preview");
+      await settled();
+      const row = hover.beside.row!;
+      const before = box(".spop").top;
+      expect(Math.abs(before - row.getBoundingClientRect().top)).toBeLessThan(2);
+      scroller.scrollTop += 48;
+      await rest();
+      expect(box(".spop").top).toBeLessThan(before - 40);
+      expect(Math.abs(box(".spop").top - row.getBoundingClientRect().top)).toBeLessThan(2);
+      // Out of sight, it stays at the edge of the popup.
+      scroller.scrollTop = scroller.scrollHeight;
+      await rest();
+      expect(row.getBoundingClientRect().bottom).toBeLessThan(box(".gpop").top);
+      expect(Math.abs(box(".spop").top - box(".gpop").top)).toBeLessThan(2);
+    },
+    { fixes: NAMES.length },
+  );
 });

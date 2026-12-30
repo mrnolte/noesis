@@ -2,7 +2,8 @@
   Window-level context popup, measured within the bounds of the group or tool window of its element, again whenever its
   content changes: it keeps its side of the element and the pointer that is in it. PopupBody renders the reference,
   ProblemArea its diagnostics, the footer the navigation help, and SidePopup what the reference or the quick fix in it
-  under the pointer or the keyboard stands for. Escape closes an open menu first, then that preview, then the popup.
+  under the pointer or the keyboard stands for. Escape closes an open menu first, then that preview, then the popup; the
+  page keys scroll the preview while it is longer than it shows.
 -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
@@ -39,6 +40,7 @@
   let answer: Answer | null = $state(null);
   let popup: HTMLDivElement | undefined = $state();
   let scroller: HTMLDivElement | undefined = $state();
+  let side: SidePopup | undefined = $state();
   /** Everything in it, as high as it is. */
   let content: HTMLDivElement | undefined = $state();
   let placed: Placed = $state({ left: -10000, top: -10000, maxHeight: 420, maxWidth: 560, minWidth: 320 });
@@ -190,21 +192,27 @@
     if (event.key === "Escape" && hover.target && !hover.pinned && !composing(event) && !menuOpen()) hover.hide();
   }
 
-  /** Escape in a pinned popup, or with the focus nowhere: the preview goes first. */
+  /** Escape and the page keys in a pinned popup, or with the focus nowhere: they are first those of the preview. */
   function onpinnedkey(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !hover.pinned || event.defaultPrevented || composing(event) || menuOpen()) return;
+    if (!hover.pinned || event.defaultPrevented || composing(event) || menuOpen()) return;
     const active = document.activeElement;
     if (active !== null && active !== document.body && !popup?.contains(active)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (hover.beside.row !== null) hover.beside.leave();
-    else hover.hide();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (side?.shows()) hover.beside.leave();
+      else hover.hide();
+    } else if ((event.key === "PageDown" || event.key === "PageUp") && side?.page(event.key === "PageDown" ? 1 : -1)) {
+      event.preventDefault();
+    }
   }
 
-  /** Enter on a reference is a click on it: here, or in its tab with Ctrl/Cmd. */
+  /** Enter on a reference is a click on it: here, or in its tab with Ctrl/Cmd. Space presses it as any button. */
   function onkeydown(event: KeyboardEvent) {
     const at = event.target;
-    if (event.key !== "Enter" || event.defaultPrevented || event.repeat || !(at instanceof HTMLElement) || !at.matches(REFERENCES)) return;
+    if ((event.key !== "Enter" && event.key !== " ") || event.defaultPrevented || event.repeat || !(at instanceof HTMLElement) || !at.matches(REFERENCES)) return;
+    // Space on a real button clicks by itself.
+    if (event.key === " " && at.getAttribute("role") !== "button") return;
     event.preventDefault();
     event.stopPropagation();
     at.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: event.ctrlKey, metaKey: event.metaKey }));
@@ -243,7 +251,7 @@
         {/if}
         {#if ws && problems.length > 0}
           {#key problems.join(" ")}
-            <ProblemArea {ws} ids={problems} {revision} pinned={hover.pinned} position={hover.position} asked={hover.pinned && hover.position === null} keyed={hover.keyed} beside={hover.beside} onclose={() => hover.hide()} />
+            <ProblemArea {ws} ids={problems} {revision} pinned={hover.pinned} pinnings={hover.pinnings} position={hover.position} asked={hover.pinned && hover.position === null} keyed={hover.keyed} beside={hover.beside} onclose={() => hover.hide()} />
           {/key}
         {/if}
         {#key answer}
@@ -256,6 +264,7 @@
     </div>
   </div>
   <SidePopup
+    bind:this={side}
     target={hover.beside.target}
     row={hover.beside.row}
     list={popup}
