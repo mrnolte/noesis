@@ -355,7 +355,11 @@ it("a_press_in_the_preview_keeps_the_pinned_popup", async () => {
   beside()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   await settle();
   expect(main()).not.toBeNull();
-  document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  // Any other popup is outside.
+  const other = document.createElement("div");
+  other.dataset.popup = "";
+  document.body.append(other);
+  other.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   await settle();
   expect(main()).toBeNull();
 });

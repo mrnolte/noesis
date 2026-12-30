@@ -29,7 +29,8 @@
   $effect(() => {
     if (!hover.pinned) return;
     const down = (event: PointerEvent) => {
-      if (!(event.target instanceof Element && event.target.closest("[data-popup]"))) hover.hide();
+      const at = event.target as Element;
+      if (!popup?.contains(at) && !at.closest?.("[data-beside]")) hover.hide();
     };
     document.addEventListener("pointerdown", down, true);
     return () => document.removeEventListener("pointerdown", down, true);

@@ -37,7 +37,10 @@ test("a_double_click_on_a_problem_pins_its_fixes_at_the_place", async () => {
   await foreground.click();
   await (await byText(b, PROBLEM, NO_LANGUAGE)).doubleClick();
   await byText(b, ".pinned", NO_LANGUAGE);
-  await byText(b, "button.fix", "Tag as @en");
+  // Resting on a fix shows what it changes beside the popup.
+  await (await byText(b, "button.fix", "Tag as @en")).moveTo();
+  await b.$("[data-beside]").waitForDisplayed({ timeout: 10_000, timeoutMsg: "no preview of the fix" });
+  expect(await textOf(await b.$("[data-beside]").getElement())).toContain("@en");
 });
 
 test("flow_quickfix", async () => {
