@@ -401,7 +401,7 @@ export class SettingsDraft {
   resettable(key: string, layer: SettingLayer, entry: string | null = null): boolean {
     const edit = this.edit(key, layer, entry) ?? this.edit(key, layer);
     if (edit) return edit.value !== null || edit.wrong !== null;
-    return this.setAt(key, layer, entry) !== null || this.wrongAt(key, layer, entry).length > 0;
+    return entry === null ? this.setAt(key, layer) !== null || this.wrongAt(key, layer).length > 0 : this.written(key, layer, entry);
   }
 
   /** Whether the option is changed on `layer`. */
@@ -507,6 +507,11 @@ export class SettingsDraft {
   /** The value the file of `layer` gives an entry; `null` without one. */
   saved(key: string, layer: SettingLayer, entry: string): SettingValueDto | null {
     return this.setAt(key, layer, entry);
+  }
+
+  /** Whether the file of `layer` has an entry `entry`, be it one that does not count. */
+  written(key: string, layer: SettingLayer, entry: string): boolean {
+    return this.setAt(key, layer, entry) !== null || this.wrongAt(key, layer, entry).length > 0;
   }
 
   /** The value the file of this computer gives the option; `null` without one. */

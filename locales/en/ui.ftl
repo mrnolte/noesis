@@ -1132,6 +1132,7 @@ settings-rule-choice = { $choice ->
 settings-rule-is-default = { $severity } (Default)
 settings-rule-default = Default
 settings-group-off = The group is turned off
+settings-group-none-on = Every rule of the group is turned off
 settings-rules-filter = Filter Rules
 settings-rules-severities = Show Only Rules by Severity
 settings-rules-only = Show Only: { $severity }

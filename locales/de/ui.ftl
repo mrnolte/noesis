@@ -1164,6 +1164,7 @@ settings-rule-choice = { $choice ->
 settings-rule-is-default = { $severity } (Standard)
 settings-rule-default = Standard
 settings-group-off = Die Gruppe ist ausgeschaltet
+settings-group-none-on = Alle Regeln der Gruppe sind ausgeschaltet
 settings-rules-filter = Regeln filtern
 settings-rules-severities = Nur Regeln nach Schweregrad anzeigen
 settings-rules-only = Nur anzeigen: { $severity }

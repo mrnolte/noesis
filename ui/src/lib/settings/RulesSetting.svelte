@@ -124,7 +124,7 @@
     {#if locked}
       <Note>
         <Prose text={worded(draft.named(locked))} />
-        {#if draft.editedAny([RULES, GROUPS], layer)}<button type="button" class="act" onclick={(e) => act(e, () => draft.discardAny([RULES, GROUPS], layer))}>{t("settings-discard")}</button>{/if}
+        {#if draft.editedAny(OF_RULES, layer)}<button type="button" class="act" onclick={(e) => act(e, () => draft.discardAny(OF_RULES, layer))}>{t("settings-discard")}</button>{/if}
       </Note>
     {/if}
     {#if layer === "User" && !personal(draft)}<Note kind="warn">{t("settings-rules-not-used")}</Note>{/if}
@@ -137,68 +137,71 @@
   </div>
   <div class="panes">
     <RulesTree {draft} {layer} locked={locked !== null} onenter={() => control()?.focus()} />
-    <div class="detail" use:overlayScroll>
-      {#if chosen?.rule}
-        {@const { group, rule } = chosen}
-        {@const on = groupOn(draft, group, layer)}
-        {@const field = `${id}-field`}
-        <div data-entry={rule.id} data-rule={rule.id}>
-          <div class="name">{worded(rule.title)}</div>
-          {#if !on}
-            <Note>
-              <span id="{id}-off">{t("settings-group-off")}</span>
-              {#if locked === null}<button type="button" class="act on" onclick={(e) => act(e, () => setGroup(draft, group, layer, true))}>{t("settings-group-turn-on")}</button>{/if}
-            </Note>
-          {/if}
-          <div class="line">
-            <label for={field}>{t("settings-rule-severity")}</label>
-            <select
-              class="in"
-              id={field}
-              value={ruleChosen(draft, rule, layer)}
-              disabled={!on || locked !== null}
-              title={on ? undefined : t("settings-group-off")}
-              aria-describedby="{on ? '' : `${id}-off `}{field}-says {field}-about"
-              onchange={(e) => setRule(draft, rule, layer, e.currentTarget.value as Choice | typeof UNSET)}
-            >
-              {#if layer === "Project"}<option value={UNSET}>{t("settings-rule-unset", { severity: msg("settings-rule-choice", { choice: oneOf(ruleBefore(draft, rule)) }) })}</option>{/if}
-              {#each CHOICES as choice (choice)}<option value={choice}>{choiceText(rule, choice)}</option>{/each}
-            </select>
-          </div>
-          <div class="about">
-            <div id="{field}-about">{@render notes(ofRule(rule), rule.title, rule)}</div>
-            <p id="{field}-says"><Prose text={worded(rule.description)} query={draft.query} /></p>
-            {#if rule.why}<p><Prose text={worded(rule.why)} /></p>{/if}
-            <LearnMore href={rulePage(rule.id)} topic={rule.title} onfail={(err) => draft.report(err)} />
-          </div>
-          {#if rule.example}
-            <div class="sub" id="{id}-example">{t("settings-rule-example")}</div>
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex (a long line scrolls, also with the keys) -->
-            <pre role="region" aria-labelledby="{id}-example" tabindex="0">{rule.example}</pre>
-          {/if}
-          {#each OPTIONS_OF[rule.id] ?? [] as key (key)}
-            {@const option = draft.spec(key)}
-            {#if option}<SettingRow {draft} spec={option} />{/if}
-          {/each}
-          <div class="key"><Hit text={rule.pitfall ? `${rule.id} · ${rule.pitfall}` : rule.id} query={draft.query} /></div>
-        </div>
-      {:else if chosen}
-        {@const { group } = chosen}
-        <div data-entry={group.id}>
-          <div class="name">{worded(group.title)}</div>
-          <div class="about">
-            {#if !groupOn(draft, group, layer)}
+    <!-- Made anew for each row: another rule shows from its top. -->
+    {#key chosen?.key}
+      <div class="detail" use:overlayScroll>
+        {#if chosen?.rule}
+          {@const { group, rule } = chosen}
+          {@const on = groupOn(draft, group, layer)}
+          {@const field = `${id}-field`}
+          <div data-entry={rule.id} data-rule={rule.id}>
+            <div class="name">{worded(rule.title)}</div>
+            {#if !on}
               <Note>
-                <span>{t("settings-group-off")}</span>
+                <span id="{id}-off">{t("settings-group-off")}</span>
                 {#if locked === null}<button type="button" class="act on" onclick={(e) => act(e, () => setGroup(draft, group, layer, true))}>{t("settings-group-turn-on")}</button>{/if}
               </Note>
             {/if}
-            {@render notes(ofGroup(group), group.title, null)}
-            <p><Prose text={worded(draft.description(GROUPS))} query={draft.query} /></p>
+            <div class="line">
+              <label for={field}>{t("settings-rule-severity")}</label>
+              <select
+                class="in"
+                id={field}
+                value={ruleChosen(draft, rule, layer)}
+                disabled={!on || locked !== null}
+                title={on ? undefined : t("settings-group-off")}
+                aria-describedby="{on ? '' : `${id}-off `}{field}-says {field}-about"
+                onchange={(e) => setRule(draft, rule, layer, e.currentTarget.value as Choice | typeof UNSET)}
+              >
+                {#if layer === "Project"}<option value={UNSET}>{t("settings-rule-unset", { severity: msg("settings-rule-choice", { choice: oneOf(ruleBefore(draft, rule)) }) })}</option>{/if}
+                {#each CHOICES as choice (choice)}<option value={choice}>{choiceText(rule, choice)}</option>{/each}
+              </select>
+            </div>
+            <div class="about">
+              <div id="{field}-about">{@render notes(ofRule(rule), rule.title, rule)}</div>
+              <p id="{field}-says"><Prose text={worded(rule.description)} query={draft.query} /></p>
+              {#if rule.why}<p><Prose text={worded(rule.why)} /></p>{/if}
+              <LearnMore href={rulePage(rule.id)} topic={rule.title} onfail={(err) => draft.report(err)} />
+            </div>
+            {#if rule.example}
+              <div class="sub" id="{id}-example">{t("settings-rule-example")}</div>
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex (a long line scrolls, also with the keys) -->
+              <pre role="region" aria-labelledby="{id}-example" lang="en" tabindex="0">{rule.example}</pre>
+            {/if}
+            {#each OPTIONS_OF[rule.id] ?? [] as key (key)}
+              {@const option = draft.spec(key)}
+              {#if option}<SettingRow {draft} spec={option} />{/if}
+            {/each}
+            <div class="key"><Hit text={rule.pitfall ? `${rule.id} · ${rule.pitfall}` : rule.id} query={draft.query} /></div>
           </div>
-        </div>
-      {/if}
-    </div>
+        {:else if chosen}
+          {@const { group } = chosen}
+          <div data-entry={group.id}>
+            <div class="name">{worded(group.title)}</div>
+            <div class="about">
+              {#if !groupOn(draft, group, layer)}
+                <Note>
+                  <span>{t("settings-group-off")}</span>
+                  {#if locked === null}<button type="button" class="act on" onclick={(e) => act(e, () => setGroup(draft, group, layer, true))}>{t("settings-group-turn-on")}</button>{/if}
+                </Note>
+              {/if}
+              {@render notes(ofGroup(group), group.title, null)}
+              <p><Prose text={worded(draft.description(GROUPS))} query={draft.query} /></p>
+            </div>
+          </div>
+        {/if}
+      </div>
+    {/key}
   </div>
   {#if others.length > 0}
     <div class="others" role="group" aria-label={t("settings-rules-other")}>

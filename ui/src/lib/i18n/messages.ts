@@ -1589,6 +1589,7 @@ export interface Messages {
   "settings-for-project-tip": never;
   "settings-from-user": never;
   "settings-group-editor": never;
+  "settings-group-none-on": never;
   "settings-group-off": never;
   "settings-group-ontologies": never;
   "settings-group-tools": never;

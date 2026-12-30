@@ -13,8 +13,8 @@
   import { composing } from "../shell/keys";
   import Hit from "../tools/Hit.svelte";
   import { treeKey } from "../tools/treekeys";
-  import type { EditedLayer, SettingsDraft } from "./draft.svelte";
-  import { type Choice, entryText, groupOn, ofGroup, ofRule, OPTIONS_OF, problemText, ruleOn, setGroup, switchRule } from "./rules";
+  import { type EditedLayer, type SettingsDraft, valueText } from "./draft.svelte";
+  import { type Choice, entryText, groupOn, noneOn, ofGroup, ofRule, OPTIONS_OF, problemText, ruleOn, setGroup, switchRule } from "./rules";
   import type { RuleRow } from "./ruletree.svelte";
 
   let {
@@ -58,11 +58,20 @@
    *  otherwise. */
   function markOf({ group, rule }: RuleRow): { kind: "error" | "warn"; text: string } | null {
     const { key, name } = rule ? ofRule(rule) : ofGroup(group);
-    const wrong = [...draft.problemsOf(key, name), ...(rule ? (OPTIONS_OF[rule.id] ?? []) : []).flatMap((option) => draft.problemsLeft(option, layer))][0];
+    const options = rule ? (OPTIONS_OF[rule.id] ?? []) : [];
+    const wrong = [...draft.problemsOf(key, name), ...options.flatMap((option) => draft.problemsLeft(option, layer))][0];
     if (wrong) return { kind: "error", text: problemText(wrong.layer, draft.named(wrong.message)) };
     if (!locked && draft.changedElsewhere(key, layer, name)) return { kind: "warn", text: t("settings-elsewhere", { value: entryText(draft.saved(key, layer, name), rule) }) };
+    const option = locked ? undefined : options.flatMap((of) => draft.spec(of) ?? []).find((of) => draft.changedElsewhere(of.key, layer));
+    if (option) return { kind: "warn", text: t("settings-elsewhere", { value: valueText(option, draft.savedOf(option, layer)) }) };
     const local = draft.own(key, "ProjectLocal", name);
     return local === null ? null : { kind: "warn", text: t("settings-only-here", { value: entryText(local, rule) }) };
+  }
+
+  /** The id of the text that says why a rule cannot be turned on, or that a group that is on checks nothing. */
+  function aboutOf({ group, rule }: RuleRow): string | undefined {
+    if (rule !== null) return groupOn(draft, group, layer) ? undefined : `${uid}-group-off`;
+    return noneOn(draft, group, layer) ? `${uid}-none-on` : undefined;
   }
 
   async function choose(row: RuleRow) {
@@ -89,12 +98,13 @@
     else tree.fold(row, row.open);
   }
 
-  /** Enter and Down go on to what is found; Escape clears the text before it closes the dialog. */
+  /** Enter and Down go on to what is found, if anything is; Escape clears the text before it closes the dialog. */
   function onfilterkey(event: KeyboardEvent) {
     if (composing(event)) return;
     if (event.key === "Escape" && tree.text !== "") tree.text = "";
-    else if (event.key === "Enter" || event.key === "ArrowDown") list?.focus();
-    else return;
+    else if (event.key === "Enter" || event.key === "ArrowDown") {
+      if (rows.length > 0) list?.focus();
+    } else return;
     event.preventDefault();
   }
 
@@ -114,6 +124,7 @@
       {/each}
     </span>
   </div>
+  <div role="status">{#if rows.length === 0 && tree.filtering}<div class="none">{t("settings-rules-none")}</div>{/if}</div>
   <div
     class="tree"
     role="tree"
@@ -138,6 +149,7 @@
         {...treeItem(uid, row.key, { level: rule ? 2 : 1, place: places.get(row.key), selected: row === chosen, open: row.expandable ? row.open : undefined })}
         aria-checked={on}
         aria-disabled={fixed(row) || undefined}
+        aria-describedby={aboutOf(row)}
         onclick={() => tree.choose(row)}
       >
         {#if row.expandable}
@@ -151,12 +163,10 @@
         <span class="name"><Hit text={worded((rule ?? group).title)} query={tree.text.trim() === "" ? draft.query : tree.text} /></span>
         {#if mark}<span class="mark {mark.kind}" role="img" aria-label={mark.text} title={mark.text}>{@html mark.kind === "error" ? icons.warningCircle : icons.warning}</span>{/if}
       </div>
-    {:else}
-      {#if tree.filtering}
-        <div class="none">{t("settings-rules-none")}</div>
-      {/if}
     {/each}
   </div>
+  <span id="{uid}-group-off" hidden>{t("settings-group-off")}</span>
+  <span id="{uid}-none-on" hidden>{t("settings-group-none-on")}</span>
   {#if rows.length === 0 && tree.filtering}<button type="button" class="btn all" onclick={clear}>{t("show-everything")}</button>{/if}
 </div>
 
@@ -284,7 +294,7 @@
     color: var(--warning-text);
   }
   .none {
-    padding: 16px 12px 8px;
+    padding: 20px 12px 8px;
     color: var(--text-faint);
     font-size: var(--size-small);
     text-align: center;

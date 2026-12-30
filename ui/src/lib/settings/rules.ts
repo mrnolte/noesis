@@ -81,18 +81,26 @@ export function setRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer,
   set(draft, ofRule(rule), layer, to === "Off" ? { type: "Bool", value: false } : { type: "Text", value: to }, to === rule.severity);
 }
 
-/** Turns `rule` on or off on `layer`. On again, it is what the files say, else what it is by itself. */
+/** Turns `rule` on or off on `layer`. On again, it is what the files say, their entry as it stands there, be it one that
+ *  does not count; if they turn it off, what it is by itself. */
 export function switchRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer, on: boolean) {
   if (!on) return setRule(draft, rule, layer, "Off");
-  const saved = draft.saved(RULES, layer, rule.id);
-  const kept = choice(rule, saved ?? before(draft, ofRule(rule), layer));
-  if (kept === "Off") setRule(draft, rule, layer, rule.severity);
-  else if (saved === null) draft.setEntry(RULES, layer, rule.id, null);
-  else setRule(draft, rule, layer, kept);
+  if (choice(rule, draft.saved(RULES, layer, rule.id) ?? before(draft, ofRule(rule), layer)) === "Off") setRule(draft, rule, layer, rule.severity);
+  else draft.discard(RULES, layer, rule.id);
 }
 
+/** Turns `group` on or off on `layer`. On again, an entry the file has for it stays as it stands there, unless it turns
+ *  the group off. */
 export function setGroup(draft: SettingsDraft, group: RuleGroupDto, layer: EditedLayer, on: boolean) {
-  set(draft, ofGroup(group), layer, { type: "Bool", value: on }, on);
+  const saved = draft.saved(GROUPS, layer, group.id) ?? before(draft, ofGroup(group), layer);
+  if (on && draft.written(GROUPS, layer, group.id) && saved?.value !== false) draft.discard(GROUPS, layer, group.id);
+  else set(draft, ofGroup(group), layer, { type: "Bool", value: on }, on);
+}
+
+/** Whether `group` is on on `layer` with every rule of it turned off. */
+export function noneOn(draft: SettingsDraft, group: RuleGroupDto, layer: EditedLayer): boolean {
+  const rules = draft.ruleGroups.find(({ id }) => id === group.id)?.rules ?? [];
+  return groupOn(draft, group, layer) && rules.length > 0 && rules.every((rule) => ruleOn(draft, rule, layer) === "Off");
 }
 
 /** The value of an entry in words. */
