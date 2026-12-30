@@ -684,8 +684,9 @@ impl Core {
         let result = commands::save::write(&job, &options)
             .map_err(ApiError::from)
             .and_then(|file| {
-                // Settled by the write, before anything newer can be seen.
-                self.settle_versions(&state.session, doc, known, None);
+                tasks::pause::point("save.written");
+                self.settle_written(&state.session, doc, known, hash);
+                tasks::pause::point("save.settled");
                 self.inner.save_hold.pass();
                 self.request(|reply| Request::MarkSaved {
                     session: Arc::clone(&state.session),

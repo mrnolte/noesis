@@ -868,13 +868,15 @@ impl Unrecorded {
 
     /// Saves the document `a` of `core`, changed already, up to the record.
     fn saving(core: Core, folder: Folder, a: DocId) -> Unrecorded {
-        let before = folder.read("a.ttl");
         let hold = core.hold_saving();
+        let settled = tasks::pause::hold("save.settled");
         let saver = {
             let core = core.clone();
             thread::spawn(move || save(&core, &[a]))
         };
-        wait_written(&folder, "a.ttl", &before);
+        // Written is not enough: what the save wrote over may not be settled by then.
+        assert!(settled.reached(GUARD), "never written");
+        settled.release();
         assert_eq!(folder.read("a.ttl"), text(&core, a));
         Unrecorded {
             core,
@@ -1104,6 +1106,125 @@ fn a_version_overwritten_that_comes_back_is_asked_about_again() {
     let report = save(&core, &[a]);
     assert_eq!(codes(&report), vec![(a, SaveErrorCode::ExternallyChanged)]);
     assert_eq!(folder.read("a.ttl"), theirs);
+}
+
+/// What another program does to `a.ttl`: writes a text, or deletes the file.
+fn put(folder: &Folder, text: Option<&str>) {
+    match text {
+        Some(text) => {
+            folder.write("a.ttl", text);
+        }
+        None => fs::remove_file(folder.path.join("a.ttl")).unwrap_or_else(|e| panic!("{e}")),
+    }
+}
+
+/// The file `a.ttl` changed as `put` says and the watcher reported it.
+fn put_and_reported(core: &Core, folder: &Folder, text: Option<&str>) {
+    put(folder, text);
+    let path = folder.path.join("a.ttl");
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Changes `a.ttl` and saves it over what `before` makes of the file. Right after the file is written, before the save
+/// did anything else, `back` is there again and reported. That is a new change: the document stays unsaved with the
+/// changes of the user, who is asked.
+fn assert_asked_about_what_came_back(
+    before: impl FnOnce(&Core, &Folder, DocId),
+    back: Option<&str>,
+    typed_on: bool,
+) {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let a = doc(&open(&core, &folder), "a.ttl");
+    change(&core, a);
+    before(&core, &folder, a);
+    let mut mine = text(&core, a);
+    let written = tasks::pause::hold("save.written");
+    let settled = tasks::pause::hold("save.settled");
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || save(&core, &[a]))
+    };
+    assert!(written.reached(GUARD), "never written");
+    assert_eq!(folder.read("a.ttl"), mine);
+    put_and_reported(&core, &folder, back);
+    if typed_on {
+        change_to(&core, a, "other");
+        mine = text(&core, a);
+    }
+    written.release();
+    assert!(settled.reached(GUARD), "never settled");
+    let asked = vec![DiskChange {
+        doc: a.into(),
+        disk: FileVersionDto {
+            hash: back.map(|text| ContentHash::of(text.as_bytes()).to_string()),
+        },
+    }];
+    assert_eq!(core.disk_changes(), asked);
+    settled.release();
+    saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(core.disk_changes(), asked);
+    assert_eq!(text(&core, a), mine, "the changes of the user went");
+    assert!(dirty(&core, a), "the file does not hold the document");
+
+    let refused = match back {
+        Some(_) => SaveErrorCode::ExternallyChanged,
+        None => SaveErrorCode::ExternallyDeleted,
+    };
+    assert_eq!(codes(&save(&core, &[a])), vec![(a, refused)]);
+    assert_eq!(
+        fs::read_to_string(folder.path.join("a.ttl"))
+            .ok()
+            .as_deref(),
+        back
+    );
+    keep_mine(&core, a);
+    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+    assert_eq!(folder.read("a.ttl"), mine);
+    assert!(!dirty(&core, a));
+    assert!(core.externally_changed().is_empty());
+}
+
+#[test]
+fn an_overwritten_version_back_before_its_save_is_settled_is_asked_about_again() {
+    let theirs = with_d(A_TTL);
+    for typed_on in [false, true] {
+        let kept = |core: &Core, folder: &Folder, a: DocId| {
+            put_and_reported(core, folder, Some(&theirs));
+            keep_mine(core, a);
+        };
+        assert_asked_about_what_came_back(kept, Some(&theirs), typed_on);
+    }
+}
+
+#[test]
+fn a_file_created_again_and_deleted_before_its_save_is_settled_is_asked_about_again() {
+    let kept = |core: &Core, folder: &Folder, a: DocId| {
+        put_and_reported(core, folder, None);
+        keep_mine(core, a);
+    };
+    assert_asked_about_what_came_back(kept, None, false);
+}
+
+/// The file is in a version a save may replace again, which nobody reported: the question is about another one still.
+#[test]
+fn a_version_asked_about_that_comes_back_before_a_save_is_settled_stays_asked_about() {
+    let theirs = with_d(A_TTL);
+    let newer = theirs.replace(":D a", ":E a");
+    let as_read = |core: &Core, folder: &Folder, _: DocId| {
+        put_and_reported(core, folder, Some(&theirs));
+        put(folder, Some(A_TTL));
+    };
+    assert_asked_about_what_came_back(as_read, Some(&theirs), false);
+    let as_kept = |core: &Core, folder: &Folder, a: DocId| {
+        put_and_reported(core, folder, Some(&theirs));
+        keep_mine(core, a);
+        put_and_reported(core, folder, Some(&newer));
+        put(folder, Some(&theirs));
+    };
+    assert_asked_about_what_came_back(as_kept, Some(&newer), false);
 }
 
 #[test]

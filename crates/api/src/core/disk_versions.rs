@@ -149,6 +149,43 @@ impl Core {
             }));
     }
 
+    /// Settles the versions of the file of `doc` that were known as `known`: the save wrote `written` over them.
+    ///
+    /// One of them may have come back since the write. A reload that saw it before this call took it for the version
+    /// still to be written over and told nothing, so the file is read again: another version than `written` is to be
+    /// decided about like any found by a reload. No lock is held for that. From the moment the versions are settled a
+    /// reload judges by itself, and what it told first counts. A file that cannot be read now says nothing.
+    pub(super) fn settle_written(
+        &self,
+        session: &Session,
+        doc: DocId,
+        known: Known,
+        written: ContentHash,
+    ) {
+        self.settle_versions(session, doc, known, None);
+        // Nothing was known: a reload in between kept nothing back.
+        if known == Known::default() {
+            return;
+        }
+        let snapshot = self.inner.snapshots.latest();
+        let Some(document) = snapshot.document(doc) else {
+            return;
+        };
+        match Seen::read(session, document) {
+            Ok(seen) if seen.version == FileVersion::Content(written) => {}
+            // What it gives back needs no other look: whoever knew more has decided, and the save reads the file of a
+            // document without changes of its own again once it is recorded.
+            Ok(seen) => {
+                self.reload_saw(session, BTreeMap::from([(doc, seen)]));
+            }
+            Err(err) => logging::warn!(
+                "cannot read a file just written",
+                file = document.path(),
+                why = err
+            ),
+        }
+    }
+
     /// Settles the versions of the file of `doc` that were known as `known` and, with `read`, that one: it was
     /// written over or merged. One seen since stays, with what was decided about it.
     pub(super) fn settle_versions(
