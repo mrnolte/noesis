@@ -366,8 +366,8 @@ function acceptsFirst(event, accept) {
   const script = stepScript(readFileSync(join(workflows, "ui-tests.yml"), "utf8"), "Load the accepted references");
   const dir = mkdtempSync(join(tmpdir(), "noesis-accept-"));
   try {
-    // `gh` finds no artifact; `jq` then counts none and names no run.
-    const stubs = `gh() { echo '[]'; }\njq() { if [ "$1" = length ]; then echo 0; fi; }\n`;
+    // `gh` finds no artifact; `jq` then counts none and names no run. It reads to the end, or writing to it fails.
+    const stubs = `gh() { echo '[]'; }\njq() { cat > /dev/null; if [ "$1" = length ]; then echo 0; fi; }\n`;
     const env = { ...process.env, ACCEPT: accept, EVENT: event, NAME: "none", DIR: "none", GITHUB_REPOSITORY: "a/b", GITHUB_OUTPUT: "output" };
     const run = spawnSync(bash(), ["-eo", "pipefail", "-c", stubs + script.replaceAll("${{ matrix.system }}", "linux")], { cwd: dir, encoding: "utf8", env });
     assert.equal(run.status, 0, run.stderr);
