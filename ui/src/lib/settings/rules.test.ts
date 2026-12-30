@@ -730,6 +730,31 @@ it("a_rule_or_group_switched_off_and_on_leaves_its_entry_as_the_file_has_it", as
   expect(said("modeling")).toContain("In the project: does not fit");
 });
 
+it("a_severity_chosen_and_chosen_back_leaves_the_entry_as_the_file_has_it", async () => {
+  const files = new Files();
+  const RULE = "import.unresolved";
+  files.entries = [at("User", RULES, UNUSED, bool(true)), at("Project", RULES, UNUSED, bool(true))];
+  files.problems = [
+    { layer: "User", key: RULES, entry: RULE },
+    { layer: "Project", key: RULES, entry: RULE },
+  ];
+  await opened(files);
+  const there = (name: string) => {
+    const select = row(name)!.querySelector<HTMLSelectElement>("select")!;
+    const before = select.value;
+    for (const [value, changed] of [["Info", true], [before, false]] as const) {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      flushSync();
+      expect([name, select.value, button("Apply").disabled]).toEqual([name, value, !changed]);
+    }
+  };
+  press("For Me", document.querySelector(`[data-key="${RULES}"]`)!);
+  for (const name of [UNUSED, RULE, "prefix.unused"]) there(name);
+  inProject();
+  for (const name of [UNUSED, RULE, "prefix.unused"]) there(name);
+});
+
 const EMPTY_PREFIX = "diagnostics.allow_unused_empty_prefix";
 
 it("a_changed_option_of_a_rule_can_be_given_up_once_its_file_is_locked", async () => {

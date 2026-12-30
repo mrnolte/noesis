@@ -76,7 +76,12 @@ function set(draft: SettingsDraft, { key, name }: EntryOf, layer: EditedLayer, v
   draft.setEntry(key, layer, name, layer === "User" && isDefault ? null : value);
 }
 
+/** Sets `rule` on `layer` to `to`. What its field shows of the file leaves the entry as it stands there, be it one that
+ *  does not count. */
 export function setRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer, to: Choice | typeof UNSET) {
+  const saved = draft.saved(RULES, layer, rule.id);
+  const shown = layer === "Project" && saved === null ? UNSET : choice(rule, saved ?? before(draft, ofRule(rule), layer));
+  if (to === shown) return draft.discard(RULES, layer, rule.id);
   if (to === UNSET) return draft.setEntry(RULES, layer, rule.id, null);
   set(draft, ofRule(rule), layer, to === "Off" ? { type: "Bool", value: false } : { type: "Text", value: to }, to === rule.severity);
 }
