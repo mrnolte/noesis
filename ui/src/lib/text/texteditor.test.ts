@@ -119,6 +119,8 @@ describe("text editor", () => {
     ws.steppers.get("t")?.(true);
     await until(() => pinned.length === 1);
     expect(pinned).toEqual(["empty"]);
+    pressAt(document.querySelector<HTMLElement>(".cm-content")!, { key: "Enter", code: "Enter", altKey: true });
+    expect(pinned).toEqual(["empty", "empty"]);
   });
 
   it("a_late_problem_answer_cannot_mark_another_file_with_identical_text", async () => {

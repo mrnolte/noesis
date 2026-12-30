@@ -7,7 +7,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { type AxiomIdDto, commands, type Message, type ModelChanged, type NestedAnnotation, type Row, type ViewRef } from "../api/bindings";
 import type { coreActions } from "./context";
 import { call, messageOf } from "../api/core";
-import { Requests } from "../async/requests";
+import { Requests, type Ticket } from "../async/requests";
 import type VirtualList from "../list/VirtualList.svelte";
 import { openFile } from "../popup/links";
 import { TabProblems } from "../problems/problems.svelte";
@@ -354,6 +354,8 @@ export class ViewState {
 
   /** The loads of the view: an older one brings nothing new to a view as late as its answer. */
   private readonly loads = new Requests();
+  /** A newer jump or a manual focus change supersedes a pending problem jump. */
+  readonly jumps = new Requests();
 
   readonly load = async () => {
     if (this.closed || this.held()) return;
@@ -640,6 +642,7 @@ export class ViewState {
   /** The tab closed: nothing it waited for acts any more. */
   readonly dispose = () => {
     this.closed = true;
+    this.jumps.end();
     this.release?.();
     if (this.filling) clearTimeout(this.filling);
     if (this.overdueTimer) clearTimeout(this.overdueTimer);
@@ -655,18 +658,20 @@ export class ViewState {
   };
 
   /** The focus is on the item `key`: a selection it leaves ends, unless the pointer is about to add to it. */
-  readonly focusOn = (key: string) => {
+  readonly focusOn = (key: string, jump?: Ticket) => {
+    if (!jump && key !== this.current.focus) this.jumps.drop();
     if (key !== this.current.focus && !this.adding && !this.selection.has(key)) this.selection.clear();
     this.current.focus = key;
   };
 
   /** Focuses the item at `index`, scrolled into sight. */
-  readonly focusAt = async (index: number) => {
+  readonly focusAt = async (index: number, jump?: Ticket) => {
     const item = this.items[index];
     if (!item) return;
-    this.focusOn(item.key);
+    this.focusOn(item.key, jump);
     this.list?.scrollToIndex(index);
     await tick();
+    if (this.closed || (jump && !jump.current)) return;
     const node = this.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(item.key)}"]`);
     node?.focus();
   };

@@ -10,9 +10,9 @@ import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "../source/SourceEditor.svelte";
 import TextEditor from "../text/TextEditor.svelte";
 import { cleanUp, emitCore, mountTest, stubRangeLayout, until } from "../../test/helpers";
-import { anchorKey, nextProblem, openLocation } from "./navigate";
+import { nextProblem, openLocation } from "./navigate";
 import { PROBLEM_GONE } from "./quickfix";
-import { stripeMarks } from "./stripe";
+import { stripeKey, stripeMarks } from "./stripe";
 
 let ws: Workspace | null = null;
 beforeAll(stubRangeLayout);
@@ -369,12 +369,21 @@ describe("the way to a problem", () => {
 });
 
 describe("stripe", () => {
+  it("two_annotation_marks_on_one_axiom_have_distinct_targets", () => {
+    const list = [problem("a", 1, { value_type_path: [0] }), problem("a", 1, { value_type_path: [1] })];
+    const marks = stripeMarks(list, (p) => p.value_type_path![0], (i) => i * 10, 100);
+    expect(marks).toHaveLength(2);
+    expect(marks[1].key).not.toBe(marks[0].key);
+    expect(marks[1].key).toBe(stripeKey(list[1]));
+    expect(marks[1].key).not.toBe(stripeKey({ ...list[1], id: "other" }));
+  });
+
   it("stripe_marks_join_in_a_bucket_and_skip_info", () => {
     const list = [problem("a", 1), problem("b", 1, { severity: "Error" }), problem("c", 9), problem("i", 5, { severity: "Info", counted: false })];
     const itemOf = (p: ViewProblem) => (p.anchor.type === "Row" ? p.anchor.axiom.key : null);
     const marks = stripeMarks(list, itemOf, (i) => i * 10, 100, 400);
     expect(marks.map((m) => m.severity)).toEqual(["Error", "Warning"]);
-    expect(marks[0].key).toBe(anchorKey(row(1)));
+    expect(marks[0].key).toBe(stripeKey(list[0]));
     expect(marks[0].at).toBeCloseTo(0.1);
     expect(stripeMarks(list, () => null, (i) => i, 100)).toEqual([]);
   });

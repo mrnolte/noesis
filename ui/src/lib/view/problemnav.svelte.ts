@@ -6,7 +6,8 @@ import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
 import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, showFixesAt } from "../problems/quickfix";
-import { stripeMarks } from "../problems/stripe";
+import { stripeKey, stripeMarks } from "../problems/stripe";
+import type { Ticket } from "../async/requests";
 import type { RailMark } from "../scroll/overlay";
 import { everything, filters } from "../shell/scope";
 import { touch } from "./flatten";
@@ -61,10 +62,10 @@ export class ProblemNav {
   }
 
   /** The item index of the place of `problem`, with the folds that hide it opened; -1 if it is not in the view. */
-  private async reveal(problem: ViewProblem): Promise<number> {
+  private async reveal(problem: ViewProblem, jump: Ticket): Promise<number> {
     const s = this.s;
     if (problem.anchor.type === "Row" && problem.value_type_path?.length && !(await s.loadForJump(problem.anchor.axiom))) return -1;
-    if (!s.view) return -1;
+    if (!jump.current || !s.view) return -1;
     const place = locateInView(s.view, problem.anchor, problem.value_type_path);
     if (place === null) return -1;
     let opened = false;
@@ -79,6 +80,7 @@ export class ProblemNav {
       touch(s.current.folding);
       s.foldVersion++;
       await tick();
+      if (!jump.current) return -1;
     }
     const index = s.indexOf(place.key);
     // The axiom filter hides the row: the filter goes, a place asked for is never swallowed.
@@ -93,18 +95,22 @@ export class ProblemNav {
   /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. */
   readonly show = async (problem: ViewProblem, position: { n: number; of: number } | null) => {
     const s = this.s;
-    if ((await this.reveal(problem)) < 0) return;
+    const jump = s.jumps.next();
+    if ((await this.reveal(problem, jump)) < 0 || !jump.current) return;
     // The view can change at each step: the row is where its place is then.
     let index = this.itemOf(problem);
     if (index === null || !s.list) return;
-    await s.focusAt(index);
+    await s.focusAt(index, jump);
+    if (!jump.current) return;
     index = this.itemOf(problem);
     if (index === null || !s.list) return this.s.ws.notify({ kind: "info", text: PROBLEM_GONE });
     const { key } = s.items[index];
-    if (s.current.focus !== key) await s.focusAt(index);
+    if (s.current.focus !== key) await s.focusAt(index, jump);
+    if (!jump.current || !s.list) return;
     const element = s.list.element();
     if (element) s.list.scrollTo(Math.max(0, s.list.offset(index) - element.clientHeight / 3));
     await tick();
+    if (!jump.current) return;
     const cell = s.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`);
     const marked = [...(cell?.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
     const at = marked.find((m) => m.dataset.problems?.split(" ").includes(problem.id));
@@ -173,7 +179,7 @@ export class ProblemNav {
 
   /** Shows the counted problem at the place `key`. */
   readonly jumpToKey = async (key: string) => {
-    const problem = this.s.problems.counted.find((p) => problemKey(p.anchor) === key);
+    const problem = this.s.problems.counted.find((p) => stripeKey(p) === key);
     if (problem) await this.show(problem, null);
   };
 

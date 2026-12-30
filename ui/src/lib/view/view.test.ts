@@ -2081,7 +2081,10 @@ describe("entity tab", () => {
   const withProblems = (list: object[]) => (cmd: string) =>
     cmd === "view_problems" ? { revision: 4, partial: false, problems: list } : undefined;
 
-  it("a_jump_loads_the_row_before_opening_its_annotation", async () => {
+  async function mountPagedProblems(delay: boolean) {
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    let requested = false;
     const view = mfgView();
     const axiom = { doc: 3, key: 1690 };
     const anchor = { type: "Row" as const, axiom, iri: null, literal: "nested" };
@@ -2095,11 +2098,19 @@ describe("entity tab", () => {
       if (cmd === "view_ontology") return view;
       if (cmd === "view_problems") return {
         revision: view.revision, partial: false,
-        problems: [problem("missing", 1690, { rule: "literal.no-language", anchor, value_type_path: [0] })],
+        problems: [
+          problem("missing", 1690, { rule: "literal.no-language", anchor, value_type_path: [0] }),
+          ...(delay ? [problem("near", 1001)] : []),
+        ],
       };
       if (cmd === "view_rows") {
         const { ids } = args as { ids: { key: number }[] };
-        return { revision: view.revision, rows: ids.map(({ key }) => gca(key)) };
+        const answer = { revision: view.revision, rows: ids.map(({ key }) => gca(key)) };
+        if (delay && ids.some(({ key }) => key === 1690)) {
+          requested = true;
+          return waiting.then(() => answer);
+        }
+        return answer;
       }
       return null;
     }, { shouldMockEvents: true });
@@ -2111,7 +2122,36 @@ describe("entity tab", () => {
     const tab = ws.tab(ws.active)!;
     mountTest(ViewTab, { target: document.body, props: { ws, tab } });
     await until(() => document.querySelector(".pp .pill.w") !== null);
-    ws.stepProblem(true);
+    return { tab, release, requested: () => requested };
+  }
+
+  it("a_late_annotation_jump_cannot_take_focus_back", async () => {
+    const { tab, release, requested } = await mountPagedProblems(true);
+    ws!.stepProblem(true);
+    await until(requested);
+    ws!.stepProblem(false);
+    await until(() => tab.focus === "r:3:1001");
+    release();
+    await sleep(0);
+    expect(tab.focus).toBe("r:3:1001");
+  });
+
+  it("moving_by_arrow_cancels_a_pending_annotation_jump", async () => {
+    const { tab, release, requested } = await mountPagedProblems(true);
+    ws!.stepProblem(true);
+    await until(requested);
+    const start = document.querySelector<HTMLElement>('[data-focus="r:3:1000"]')!;
+    start.focus();
+    key(start, "ArrowDown");
+    await until(() => tab.focus === "r:3:1001");
+    release();
+    await sleep(0);
+    expect(tab.focus).toBe("r:3:1001");
+  });
+
+  it("a_jump_loads_the_row_before_opening_its_annotation", async () => {
+    await mountPagedProblems(false);
+    ws!.stepProblem(true);
     await until(() => document.querySelector('[data-row="r:3:1690"]') !== null);
     await tick();
     expect(document.querySelector('[data-row^="n:3:1690:"] .tag[data-problems="missing"]')).not.toBeNull();
