@@ -341,6 +341,23 @@ describe("problem area of a pinned popup", () => {
     expect(fixes()).toEqual(["a", "b"]);
   });
 
+  it("fixes_asked_for_stay_when_their_option_cannot_be_saved", async () => {
+    uiSettings.current = uiSettingsOf({ problemFixes: false });
+    const { space } = area([fixed("d1", ["a"])], {
+      asked: true,
+      answer: (cmd) => {
+        if (cmd === "change_ui_setting") throw new Error("Settings Are Read-Only");
+      },
+    });
+    await settle();
+    document.querySelector<HTMLElement>(".dots")!.click();
+    flushSync();
+    entry("Show Quick Fixes")!.click();
+    await settle();
+    expect(space.error).toBe("Settings Are Read-Only");
+    expect(fixes()).toEqual(["a"]);
+  });
+
   it("the_explanation_is_the_tooltip_of_the_title", async () => {
     uiSettings.current = uiSettingsOf({ problemExplanation: false });
     area([{ ...diagnostic("d1"), detail: foreign("why one") }]);

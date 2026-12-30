@@ -162,20 +162,17 @@ export const problemMenu = (ws: Workspace, diagnostics: Diagnostic[], inSource =
 /** What to do about the rule of the problem `d`, after `before`; nothing without settings of a project. */
 export const ruleMenu = (ws: Workspace, d: Diagnostic, before: () => void) => menuOfEach(RULE_MENU, ws, [d], { before });
 
-/** What the popups of all problems show, settings of the user; `onfixes` hears that the quick fixes are to show or not.
- *  The menu stays open. */
+/** What the popups of all problems show, settings of the user; `onfixes` hears once it is saved that the quick
+ *  fixes are to show or not. The menu stays open. */
 export function shownMenu(ws: Workspace, onfixes: () => void): MenuEntry[] {
   const { problemTitle = true, problemExplanation = true, problemFixes = true } = uiSettings.current ?? {};
-  const option = (label: string, on: boolean, change: UiSettingChange, before?: () => void): MenuEntry => ({
+  const option = (label: string, on: boolean, change: UiSettingChange, after?: () => void): MenuEntry => ({
     kind: "item",
     label,
     checked: on ? "✓" : "",
     toggle: true,
     keepOpen: true,
-    run: () => {
-      before?.();
-      void changeUiSetting(change).catch((err) => ws.report(err));
-    },
+    run: () => void changeUiSetting(change).then(after, (err) => ws.report(err)),
   });
   return [
     option(t("problems-show-title"), problemTitle, { problemTitle: !problemTitle }),
