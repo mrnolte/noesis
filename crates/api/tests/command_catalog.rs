@@ -124,7 +124,7 @@ fn execute(open: &Open, label: &'static str, commands: Vec<CommandDto>) {
 fn set_current(open: &Open, doc: Option<DocId>) {
     execute(
         open,
-        "Set Current Ontology",
+        "Set Working Ontology",
         vec![CommandDto::SetCurrentOntology {
             doc: doc.map(DocIdDto::from),
         }],

@@ -1002,6 +1002,33 @@ expression: schema
     "applies": "recheck"
   },
   {
+    "key": "diagnostics.allow_unused_empty_prefix",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "title": {
+      "id": "option-diagnostics-allow-unused-empty-prefix-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-diagnostics-allow-unused-empty-prefix",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User",
+      "Project"
+    ],
+    "when": null,
+    "applies": "recheck"
+  },
+  {
     "key": "diagnostics.exclude",
     "kind": "files",
     "range": null,

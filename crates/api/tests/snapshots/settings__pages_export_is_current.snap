@@ -276,6 +276,7 @@ expression: pages
           "diagnostics.user_rules",
           "diagnostics.groups",
           "diagnostics.rules",
+          "diagnostics.allow_unused_empty_prefix",
           "diagnostics.exclude"
         ]
       }

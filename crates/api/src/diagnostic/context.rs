@@ -27,6 +27,7 @@ pub(crate) fn context(state: &ProjectState, snapshot: &Snapshot) -> analysis::Co
             .collect(),
         languages: state.project_languages.to_vec(),
         labels: label_properties(&all),
+        unused_empty_prefix: all.get(&settings::options::DIAGNOSTICS_ALLOW_UNUSED_EMPTY_PREFIX),
         ..analysis::Context::default()
     };
     let graph = state.imports.graph(snapshot);

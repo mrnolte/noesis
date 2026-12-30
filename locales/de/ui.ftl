@@ -89,7 +89,7 @@ action-change-property = Eigenschaft ändern …
 action-change-name = Namen ändern …
 action-copy = Kopieren
 action-copy-value = Wert kopieren
-action-copy-to-current = In die aktuelle Ontologie kopieren
+action-copy-to-current = In die Arbeitsontologie kopieren
 action-move-up = Nach oben verschieben
 action-move-down = Nach unten verschieben
 action-delete = Löschen
@@ -116,8 +116,8 @@ action-pin-iri = Anheften / Lösen
 action-pin = Anheften
 action-unpin = Lösen
 tip-pin-iri = Die IRI-Zeile oben festhalten
-action-make-current = Zur aktuellen Ontologie machen
-why-current-already = Ist schon die aktuelle Ontologie
+action-make-current = Zur Arbeitsontologie machen
+why-current-already = Ist schon die Arbeitsontologie
 action-add = Hinzufügen
 action-add-something = { $what } hinzufügen
 action-fold = Aufklappen / Zuklappen
@@ -190,7 +190,7 @@ action-restore-default-layout = Standardlayout wiederherstellen
 action-compact-empty = Leere Abschnitte kompakt
 tip-compact-empty = Abschnitte ohne Zeilen nehmen eine Zeile ein
 action-mark-declared = Deklarierte Entitäten hervorheben
-tip-mark-declared = Fett: in der aktuellen Ontologie deklariert; kursiv: nirgends in ihrer Importhülle
+tip-mark-declared = Fett: in der Arbeitsontologie deklariert; kursiv: nirgends in ihrer Importhülle
 action-filter-by-ontology = Nach Ontologie filtern
 heading-all-views = Taxonomien und Axiome aller Ansichten
 heading-choose-all-views = Entitäten und Axiome anzeigen von
@@ -275,7 +275,7 @@ time-yesterday = gestern
 
 ## Ontologien und Dateien, wo immer sie stehen
 
-ontology-current = Aktuelle Ontologie
+ontology-current = Arbeitsontologie
 ontology-target = Zielontologie
 ontology-iri = Ontologie-IRI
 version-iri = Versions-IRI
@@ -430,7 +430,7 @@ lock-ontology = Schreibgeschützte Ontologie
 ## Zeilen einer Ansicht
 
 characteristic-inherited = In einer schreibgeschützten Ontologie ausgesagt
-characteristic-read-only = Die aktuelle Ontologie ist schreibgeschützt
+characteristic-read-only = Die Arbeitsontologie ist schreibgeschützt
 characteristic-remove = { $name } entfernen
 characteristic-make = { $name } setzen
 declarations-of = Deklarierende Ontologien
@@ -544,7 +544,7 @@ language-item-gone = Den Eintrag gibt es nicht mehr
 language-count-of = Axiome zählen von
 language-show-of = Sprache anzeigen von
 language-foreground = Die Ontologie des Tabs im Vordergrund
-language-foreground-choice-tip = Die Ontologie des Tabs im Vordergrund, sonst die aktuelle Ontologie
+language-foreground-choice-tip = Die Ontologie des Tabs im Vordergrund, sonst die Arbeitsontologie
 
 ## Werkzeugfenster
 
@@ -590,10 +590,10 @@ notifications-none = Keine Benachrichtigungen
 ## Filter
 
 scope-everything-tip = Alles, was irgendwo vorkommt
-scope-closure = Importhülle der aktuellen Ontologie
-scope-closure-tip = Nur, was die aktuelle Ontologie und ihre Importe deklarieren
-scope-current = Nur aktuelle Ontologie
-scope-current-tip = Nur, was die aktuelle Ontologie selbst deklariert
+scope-closure = Importhülle der Arbeitsontologie
+scope-closure-tip = Nur, was die Arbeitsontologie und ihre Importe deklarieren
+scope-current = Nur Arbeitsontologie
+scope-current-tip = Nur, was die Arbeitsontologie selbst deklariert
 scope-choose = Ontologien wählen …
 scope-choose-tip = Nur, was die gewählten Ontologien deklarieren
 scope-is-closure = Importhülle
@@ -667,13 +667,13 @@ new-name-hint = z. B. Schneidwerkzeug
 new-generate = IRI erzeugen
 new-in = In
 new-choose = Ontologie wählen
-new-current = (aktuelle Ontologie)
-new-no-current = Keine aktuelle Ontologie
+new-current = (Arbeitsontologie)
+new-no-current = Keine Arbeitsontologie
 new-create-in = Anlegen in
 new-folder-hint = z. B. module
 new-file-hint = z. B. werkzeuge
 new-format = Format
-new-set-current = Zur aktuellen Ontologie machen
+new-set-current = Zur Arbeitsontologie machen
 new-creates = Legt an
 new-ontology = Neue Ontologie
 new-folder = Neuer Ordner
@@ -803,7 +803,7 @@ action-move-rows = { $noun ->
         }
     } in Ontologie verschieben …
 action-copy-selected = Auswahl kopieren ({ rows-count })
-action-copy-selected-to-current = Auswahl in die aktuelle Ontologie kopieren ({ rows-count })
+action-copy-selected-to-current = Auswahl in die Arbeitsontologie kopieren ({ rows-count })
 action-delete-selected = Auswahl löschen ({ rows-count })
 action-open-count = { $count ->
     [one] Öffnen
@@ -892,7 +892,7 @@ import-via = über
 project-via = · über { $name }
 read-only-named = { $name } (schreibgeschützt)
 read-only-of = Schreibgeschützt ({ $name })
-row-outside = { $name } (außerhalb der Importhülle der aktuellen Ontologie)
+row-outside = { $name } (außerhalb der Importhülle der Arbeitsontologie)
 row-pill-tip = { $name } · Klicken zum Verschieben in eine andere Ontologie
 row-new-of = Neu: { $title }
 characteristics = Merkmale

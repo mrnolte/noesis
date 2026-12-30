@@ -499,7 +499,7 @@ describe("entity tab", () => {
     ws.tabScopes[tab.id] = { mode: "Current", chosen: [] };
     await until(() => document.querySelector(".vtools .fchip") !== null);
     const chip = document.querySelector(".vtools .fchip");
-    expect(chip?.textContent).toContain("Current Ontology");
+    expect(chip?.textContent).toContain("Working Ontology");
     expect(chip?.textContent).toMatch(/[1-9]\d* Hidden/);
     // Only the tag of the current ontology is left.
     expect([...document.querySelectorAll(".decl .ont")].map((t) => t.textContent?.trim())).toEqual(["mfg"]);

@@ -498,7 +498,7 @@ describe("workspace", () => {
     mockWindows("main");
     ws = opened();
     await ws.listen();
-    await emitCore("ModelChanged", { ...externalChange(7, { current_ontology: true, current: 1 }), label: foreign("Set Current Ontology") });
+    await emitCore("ModelChanged", { ...externalChange(7, { current_ontology: true, current: 1 }), label: foreign("Set Working Ontology") });
     const w = ws;
     await until(() => w.current === 1 && requested.includes(1));
     expect(requested).not.toContain(0);
@@ -519,7 +519,7 @@ describe("workspace", () => {
     await ws.listen();
     const choosing = ws.setCurrent(0);
     // Another window chose document 1 meanwhile; its event comes before this answer.
-    await emitCore("ModelChanged", { ...externalChange(8, { current_ontology: true, current: 1 }), label: foreign("Set Current Ontology") });
+    await emitCore("ModelChanged", { ...externalChange(8, { current_ontology: true, current: 1 }), label: foreign("Set Working Ontology") });
     const w = ws;
     await until(() => w.current === 1);
     answer({ revision: 7 });

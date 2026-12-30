@@ -26,6 +26,8 @@ pub struct Context {
     pub languages: Vec<String>,
     /// The annotation properties whose values count as labels.
     pub labels: crate::names::LabelProperties,
+    /// Whether the empty prefix may be unused, whatever its namespace.
+    pub unused_empty_prefix: bool,
 }
 
 impl Context {

@@ -946,6 +946,8 @@ export interface Messages {
   "option-cache-offline-title": never;
   "option-cache-timeout": never;
   "option-cache-timeout-title": never;
+  "option-diagnostics-allow-unused-empty-prefix": never;
+  "option-diagnostics-allow-unused-empty-prefix-title": never;
   "option-diagnostics-exclude": never;
   "option-diagnostics-exclude-title": never;
   "option-diagnostics-groups": never;

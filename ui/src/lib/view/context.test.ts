@@ -164,7 +164,7 @@ describe("context menus", () => {
     expect(of({ type: "row", key: "r", info, order: null, noun: "axiom" })).toEqual(["Edit", "Change Property…", "Add Annotation", "Change Value Type…", "—", "Copy", "Copy Value", "—", "Delete"]);
     expect(
       of({ type: "row", key: "r", info: { ...info, value: null, canEdit: false, canAnnotate: false, canDelete: false, canCopyTo: true }, order: null, noun: "axiom" }),
-    ).toEqual(["(Edit: Read-Only)", "—", "Copy", "Copy to Current Ontology"]);
+    ).toEqual(["(Edit: Read-Only)", "—", "Copy", "Copy to Working Ontology"]);
     expect(
       of({ type: "import", key: "i", iri: "http://e/a", doc: 2, catalog: "/p/catalog-v001.xml", web: false, cached: false, editable: true, order: null }),
     ).toEqual(["Open Ontology", "Open Resolving Catalog", "Open in Browser", "—", "Edit", "Copy Import IRI", "—", "Remove Import"]);
@@ -229,7 +229,7 @@ describe("context menus", () => {
       "Copy IRI",
       "Copy Short Name",
     ]);
-    expect(of({ type: "pill", doc: 3, current: true })).toEqual(["Open Ontology", "(Make Current Ontology: It Is the Current Ontology)"]);
+    expect(of({ type: "pill", doc: 3, current: true })).toEqual(["Open Ontology", "(Make Working Ontology: It Is the Working Ontology)"]);
     expect(of({ type: "empty" })).toEqual(["Expand All", "Collapse All", "—", "Wide Tables"]);
     // Building menus runs nothing.
     expect(acts).toEqual([]);

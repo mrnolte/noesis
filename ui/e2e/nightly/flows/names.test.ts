@@ -75,7 +75,7 @@ test("the_dialog_for_a_new_entity_says_what_each_part_is", async () => {
   await mainMenu(b, "File", "file.new", "file.newEntity");
   await b.$('[role="dialog"]').waitForDisplayed({ timeout: 10_000 });
   // The driver of WebKitGTK passes over `aria-labelledby`.
-  const target = process.platform === "win32" ? "Target Ontology mfg-de (Current Ontology)" : "Target Ontology";
+  const target = process.platform === "win32" ? "Target Ontology mfg-de (Working Ontology)" : "Target Ontology";
   expect(await stops(b)).toEqual([
     "textbox: Name",
     "checkbox: Generate IRI",

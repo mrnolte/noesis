@@ -109,6 +109,37 @@ fn prefixes_unused_duplicate_and_unresolved() {
     );
 }
 
+/// The prefixes a fix removes at once are those reported, so an allowed empty prefix stays. Another prefix of its
+/// namespace is reported all the same.
+#[test]
+fn an_allowed_empty_prefix_is_neither_reported_nor_removed() {
+    let f = fixture(&[(
+        true,
+        "Prefix(same:=<http://e/>)\nPrefix(prov:=<http://www.w3.org/ns/prov#>)\nOntology(<http://other/o>)",
+    )]);
+    let mut analysis = f.analysis();
+    for (allowed, expected) in [
+        (false, &["", "dcterms", "prov", "same"][..]),
+        (true, &["dcterms", "prov", "same"]),
+        (false, &["", "dcterms", "prov", "same"]),
+    ] {
+        // As when the setting changes: only the context is another one.
+        let mut context = f.context();
+        context.unused_empty_prefix = allowed;
+        analysis.reconcile(context, &f.snapshot(), &f.snapshot());
+        let mut reported = Vec::new();
+        for finding in of(&analysis, ids::PREFIX_UNUSED) {
+            let FindingKind::UnusedPrefix { name, unused, .. } = &finding.kind else {
+                panic!("{finding:?}")
+            };
+            assert_eq!(unused, expected, "allowed: {allowed}");
+            reported.push(name.clone());
+        }
+        reported.sort();
+        assert_eq!(reported, expected, "allowed: {allowed}");
+    }
+}
+
 #[test]
 fn owl_undeclared_entity_with_similar_name() {
     let analysis = single(

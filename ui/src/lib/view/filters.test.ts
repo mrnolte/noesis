@@ -46,7 +46,7 @@ describe("filter by ontology", () => {
     let opened = 0;
     const entries = () => scopeMenu("Filter", setting, (next) => (setting = next), () => opened++);
     const items = () => entries().flatMap((e) => (e.kind === "item" ? [e] : []));
-    expect(items().map((e) => e.label)).toEqual(["Show Everything", "Import Closure of Current Ontology", "Current Ontology Only", "Choose Ontologies…"]);
+    expect(items().map((e) => e.label)).toEqual(["Show Everything", "Import Closure of Working Ontology", "Working Ontology Only", "Choose Ontologies…"]);
     const choose = items()[3];
     // The menu stays open beside the popup.
     expect(choose.keepOpen).toBe(true);

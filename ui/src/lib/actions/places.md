@@ -82,7 +82,7 @@
 | Change Value Type… | `row.valueType` | – | Row | yes |
 | Copy | `row.copy` | Ctrl+C | Row, IRI, Selected Rows, Selected Prefixes | yes |
 | Copy Value | `row.copyValue` | – | Row | yes |
-| Copy to Current Ontology | `row.copyToCurrent` | – | Row, Selected Rows | yes |
+| Copy to Working Ontology | `row.copyToCurrent` | – | Row, Selected Rows | yes |
 | Move Up | `row.moveUp` | Alt+↑ | Row, Import, Prefix | yes |
 | Move Down | `row.moveDown` | Alt+↓ | Row, Import, Prefix | yes |
 | Delete | `row.delete` | Del | Row, Import, Prefix, Selected Rows, Selected Prefixes | yes |
@@ -103,7 +103,7 @@
 | Open | `reference.open` | – | Reference | yes |
 | Open to the Right | `entity.openRight` | – | Entity, Reference | yes |
 | Copy Short Name | `reference.copyShortName` | – | Reference | yes |
-| Make Current Ontology | `ontology.makeCurrent` | – | Ontology of a Row | yes |
+| Make Working Ontology | `ontology.makeCurrent` | – | Ontology of a Row | yes |
 | Open | `tree.open` | – | Entity, File | yes |
 | Copy IRI | `tree.copyIris` | – | Entity | yes |
 | Delete… | `tree.delete` | Del | Entity, File | yes |

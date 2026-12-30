@@ -200,6 +200,7 @@ const PAGES: &[Page] = &[
             options::DIAGNOSTICS_USER_RULES.key(),
             options::DIAGNOSTICS_GROUPS.key(),
             options::DIAGNOSTICS_RULES.key(),
+            options::DIAGNOSTICS_ALLOW_UNUSED_EMPTY_PREFIX.key(),
             options::DIAGNOSTICS_EXCLUDE.key(),
         ])],
     },

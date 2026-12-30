@@ -67,7 +67,7 @@ describe("tool windows", () => {
     ws.toolScopes.entities = { mode: "Current", chosen: [] };
     flushSync();
     const chip = document.querySelector(".fchip");
-    expect(chip?.textContent).toContain("Current Ontology");
+    expect(chip?.textContent).toContain("Working Ontology");
     // In the line below the head, which has the search field too; not in the head.
     expect(chip?.closest(".findbar")).not.toBeNull();
     expect(chip?.closest(".pane-h")).toBeNull();
@@ -75,7 +75,7 @@ describe("tool windows", () => {
     document.querySelector<HTMLButtonElement>(".fchip .fmain")?.click();
     flushSync();
     const options = [...document.querySelectorAll(".menu-pop .mi")].map((e) => e.textContent?.trim());
-    expect(options).toContain("●Current Ontology Only");
+    expect(options).toContain("●Working Ontology Only");
     expect(options).toContain("Choose Ontologies…");
     document.querySelector<HTMLButtonElement>('.fchip [aria-label="Show Everything"]')?.click();
     flushSync();
@@ -114,8 +114,8 @@ describe("tool windows", () => {
     expect(items).toEqual([
       "Filter Entities by Ontology",
       "●Show Everything",
-      "Import Closure of Current Ontology",
-      "Current Ontology Only",
+      "Import Closure of Working Ontology",
+      "Working Ontology Only",
       "Choose Ontologies…",
       "View Mode",
       "●Dock Pinned",

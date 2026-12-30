@@ -89,7 +89,7 @@ action-change-property = Change Property…
 action-change-name = Change Name…
 action-copy = Copy
 action-copy-value = Copy Value
-action-copy-to-current = Copy to Current Ontology
+action-copy-to-current = Copy to Working Ontology
 action-move-up = Move Up
 action-move-down = Move Down
 action-delete = Delete
@@ -116,8 +116,8 @@ action-pin-iri = Pin / Unpin
 action-pin = Pin
 action-unpin = Unpin
 tip-pin-iri = Keep the IRI Line at the Top
-action-make-current = Make Current Ontology
-why-current-already = It Is the Current Ontology
+action-make-current = Make Working Ontology
+why-current-already = It Is the Working Ontology
 action-add = Add
 action-add-something = Add { $what }
 action-fold = Expand / Collapse
@@ -190,7 +190,7 @@ action-restore-default-layout = Restore Default Layout
 action-compact-empty = Compact Empty Sections
 tip-compact-empty = Sections without rows take one line
 action-mark-declared = Mark Declared Entities
-tip-mark-declared = Bold: declared in the current ontology; italic: in none of its import closure
+tip-mark-declared = Bold: declared in the working ontology; italic: in none of its import closure
 action-filter-by-ontology = Filter by Ontology
 heading-all-views = Taxonomies and Axioms of All Views
 heading-choose-all-views = Show Entities and Axioms of
@@ -275,7 +275,7 @@ time-yesterday = Yesterday
 
 ## Ontologies and files, wherever they show
 
-ontology-current = Current Ontology
+ontology-current = Working Ontology
 ontology-target = Target Ontology
 ontology-iri = Ontology IRI
 version-iri = Version IRI
@@ -430,7 +430,7 @@ lock-ontology = Read-Only Ontology
 ## Rows of a view
 
 characteristic-inherited = Asserted in a Read-Only Ontology
-characteristic-read-only = The Current Ontology Is Read-Only
+characteristic-read-only = The Working Ontology Is Read-Only
 characteristic-remove = Remove { $name }
 characteristic-make = Make { $name }
 declarations-of = Declaring Ontologies
@@ -544,7 +544,7 @@ language-item-gone = Item No Longer Exists
 language-count-of = Count Axioms of
 language-show-of = Show the Language of
 language-foreground = The Ontology of the Foreground Tab
-language-foreground-choice-tip = The ontology of the tab in the foreground, else the current ontology
+language-foreground-choice-tip = The ontology of the tab in the foreground, else the working ontology
 
 ## Tool windows
 
@@ -590,10 +590,10 @@ notifications-none = No Notifications
 ## Filters
 
 scope-everything-tip = Everything that occurs anywhere
-scope-closure = Import Closure of Current Ontology
-scope-closure-tip = Only what the current ontology and its imports declare
-scope-current = Current Ontology Only
-scope-current-tip = Only what the current ontology declares itself
+scope-closure = Import Closure of Working Ontology
+scope-closure-tip = Only what the working ontology and its imports declare
+scope-current = Working Ontology Only
+scope-current-tip = Only what the working ontology declares itself
 scope-choose = Choose Ontologies…
 scope-choose-tip = Only what the ontologies you choose declare
 scope-is-closure = Import Closure
@@ -667,13 +667,13 @@ new-name-hint = e.g. cutting tool
 new-generate = Generate IRI
 new-in = In
 new-choose = Choose the Ontology
-new-current = (Current Ontology)
-new-no-current = No Current Ontology
+new-current = (Working Ontology)
+new-no-current = No Working Ontology
 new-create-in = Create In
 new-folder-hint = e.g. modules
 new-file-hint = e.g. tools
 new-format = Format
-new-set-current = Set as Current Ontology
+new-set-current = Set as Working Ontology
 new-creates = Creates
 new-ontology = New Ontology
 new-folder = New Folder
@@ -791,7 +791,7 @@ action-move-rows = { $count ->
    *[other] Move { rows-count } to Ontology…
     }
 action-copy-selected = Copy Selected { rows-count }
-action-copy-selected-to-current = Copy Selected { rows-count } to Current Ontology
+action-copy-selected-to-current = Copy Selected { rows-count } to Working Ontology
 action-delete-selected = Delete Selected { rows-count }
 action-open-count = { $count ->
     [one] Open
@@ -869,7 +869,7 @@ import-via = via
 project-via = · via { $name }
 read-only-named = { $name } (read-only)
 read-only-of = Read-Only ({ $name })
-row-outside = { $name } (Outside the Import Closure of the Current Ontology)
+row-outside = { $name } (Outside the Import Closure of the Working Ontology)
 row-pill-tip = { $name } · Click to Move to Another Ontology
 row-new-of = New { $title }
 characteristics = Characteristics

@@ -424,6 +424,14 @@ options! {
         applies: Applies::Recheck,
     };
 
+    /// Whether the empty prefix may be unused, whatever its namespace.
+    pub const DIAGNOSTICS_ALLOW_UNUSED_EMPTY_PREFIX: bool = false => {
+        key: "diagnostics.allow_unused_empty_prefix",
+        kind: Kind::Bool,
+        levels: USER_AND_PROJECT,
+        applies: Applies::Recheck,
+    };
+
     /// Folders whose files are not checked.
     pub const DIAGNOSTICS_EXCLUDE: Vec<String> = Vec::new() => {
         key: "diagnostics.exclude",

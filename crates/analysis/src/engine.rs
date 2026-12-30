@@ -363,7 +363,8 @@ impl Analysis {
                         .flatten()
                         .filter_map(|import| import.doc)
                         .any(|target| !same_closure(&target))
-                    || (self.context.languages != context.languages
+                    || ((self.context.languages != context.languages
+                        || self.context.unused_empty_prefix != context.unused_empty_prefix)
                         && (self.context.project.contains(doc) || context.project.contains(doc)))
             })
             .collect();
