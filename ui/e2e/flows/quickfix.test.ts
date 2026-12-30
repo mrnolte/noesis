@@ -21,6 +21,11 @@ const NO_INVERSE = "controls has no inverse";
 
 // The list is long and draws only the rows in sight: the tool window's filter (Ctrl+F) narrows it to `text` first.
 const problemRow = (b: WebdriverIO.Browser, filter: string, text: string) => treeRow(b, "Problems", filter, text);
+/** Escape, and no popup of a problem left that a later step could take for its own. */
+async function unpinned(b: WebdriverIO.Browser) {
+  await shortcut(b, [Key.Escape]);
+  await until(b, async () => !(await b.$(".pinned").isExisting()), "no pinned popup", 10_000);
+}
 const gone = (b: WebdriverIO.Browser, text: string) =>
   until(b, async () => !(await b.$$(PROBLEM).map((row) => textOf(row))).some((shown) => shown.includes(text)), `"${text}" is gone from Problems`);
 
@@ -80,10 +85,10 @@ test("the_menu_and_the_bulb_of_a_problem_lead_to_its_source_its_rule_and_its_fix
   // The bulb of its line shows the fixes.
   const inText = b.$(".cm-lineNumbers .fix-bulb");
   await inText.waitForDisplayed({ timeout: 10_000, timeoutMsg: "no bulb at the line" });
-  await shortcut(b, [Key.Escape]);
+  await unpinned(b);
   await inText.click();
-  await byText(b, "button.fix", "Add Domain");
-  await shortcut(b, [Key.Escape]);
+  await byText(b, ".pinned button.fix", "Add Domain");
+  await unpinned(b);
   await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
   await until(b, async () => !(await b.$(".cm-content").isExisting()), "the view again");
 
@@ -100,12 +105,12 @@ test("the_menu_and_the_bulb_of_a_problem_lead_to_its_source_its_rule_and_its_fix
   await (await byText(b, '[role="tab"]', "mfg")).click();
   await shortcut(b, [Key.F2]);
   await b.$(".pinned").waitForDisplayed({ timeout: 10_000 });
-  await shortcut(b, [Key.Escape]);
+  await unpinned(b);
   const inView = b.$(".cell.focused > .fix-bulb");
   await inView.waitForDisplayed({ timeout: 10_000, timeoutMsg: "no bulb at the row" });
   await inView.click();
-  await b.$("button.fix").waitForDisplayed({ timeout: 10_000 });
-  await shortcut(b, [Key.Escape]);
+  await b.$(".pinned button.fix").waitForDisplayed({ timeout: 10_000 });
+  await unpinned(b);
 });
 
 test("a_double_click_on_a_broken_statement_selects_it_in_the_source", async () => {

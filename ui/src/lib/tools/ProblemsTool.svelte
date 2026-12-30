@@ -16,6 +16,7 @@
     type SeverityCounts,
     type ViewRef, type Message as MessageText } from "../api/bindings";
   import { call, messageOf, newer } from "../api/core";
+  import { untilGoingOn } from "../async/goingon.svelte";
   import { Requests, type Ticket } from "../async/requests";
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
@@ -448,7 +449,11 @@
           // Without its group, those of the tabs are still on their way, or no tab in the foreground has it.
           else if (ws.problemsUi.foreground && ready) miss([t("problems-part-tabs")]);
         } else if (spot.type === "Hidden") {
-          miss(spot.by.map((part) => t(PART[part])));
+          // The groups of views in the foreground do not follow the choice of ontologies, those of texts do.
+          const scoped = !ws.problemsUi.foreground || foreground.some((tab) => viewOf(tab) === null);
+          const by = spot.by.filter((part) => part !== "Scope" || scoped);
+          if (by.length > 0) miss(by.map((part) => t(PART[part])));
+          else if (ready) miss([t("problems-part-tabs")]);
         } else if (!now.partial || now.failed) {
           drop();
           missed = worded(PROBLEM_GONE);
@@ -479,8 +484,7 @@
     if (at === null) return;
     const row = rows.find((r) => r.type === "problem" && r.d.id === at.id && keyOf(r.group.key) === at.group);
     if (!row) return;
-    untrack(drop);
-    selected = row.key;
+    untrack(() => pick(row.key));
     void tick().then(() => {
       if (selected !== row.key) return;
       show(row.key);
@@ -489,7 +493,7 @@
     });
   });
 
-  /** The user goes to the row `key`. */
+  /** The row `key` is the one chosen, by the user or for them. */
   function pick(key: string) {
     drop();
     // A menu still on its way was of the row before.
@@ -697,9 +701,10 @@
   /** The menu of the problem of `row`, at `point` (the pointer) or below `anchor` (the keys). */
   async function menuFor(row: Extract<Row, { type: "problem" }>, point: { x: number; y: number } | null, anchor: HTMLElement) {
     pick(row.key);
-    const ticket = menus.next();
-    const d = await current(row);
-    if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, rowElement(row.key) ?? anchor), label: t("problems-problem") };
+    await untilGoingOn(async (ticket) => {
+      const d = await current(row);
+      if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, rowElement(row.key) ?? anchor), label: t("problems-problem") };
+    }, menus);
   }
 
   /** The point below `element`, for its menu. */

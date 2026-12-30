@@ -2,7 +2,7 @@
 
 import { tick } from "svelte";
 import type { Message, ViewProblem } from "../api/bindings";
-import { MODIFIERS } from "../actions/action";
+import { untilGoingOn } from "../async/goingon.svelte";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem, walked } from "../problems/navigate";
@@ -95,22 +95,8 @@ export class ProblemNav {
 
   /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. A click or key meanwhile,
    *  anywhere in the window, ends the jump: it must not take the focus from where the user went on. */
-  readonly show = async (problem: ViewProblem, position: { n: number; of: number } | null) => {
-    const { jumps } = this.s;
-    const jump = jumps.next();
-    const onpointerdown = () => jumps.drop();
-    const onkeydown = (event: KeyboardEvent) => {
-      if (!MODIFIERS.has(event.key)) jumps.drop();
-    };
-    window.addEventListener("pointerdown", onpointerdown, true);
-    window.addEventListener("keydown", onkeydown, true);
-    try {
-      await this.go(problem, position, jump);
-    } finally {
-      window.removeEventListener("pointerdown", onpointerdown, true);
-      window.removeEventListener("keydown", onkeydown, true);
-    }
-  };
+  readonly show = (problem: ViewProblem, position: { n: number; of: number } | null) =>
+    untilGoingOn((jump) => this.go(problem, position, jump), this.s.jumps);
 
   private async go(problem: ViewProblem, position: { n: number; of: number } | null, jump: Ticket) {
     const s = this.s;

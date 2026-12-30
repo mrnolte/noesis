@@ -246,6 +246,51 @@ describe("problem area of a pinned popup", () => {
     expect(closed).toBe(0);
   });
 
+  it("suppressing_names_each_problem_and_acts_on_the_one_chosen", async () => {
+    const calls: [string, unknown][] = [];
+    const found = [diagnostic("d1"), { ...diagnostic("d2"), rule: "r2" }];
+    const space = setup((cmd, args) => {
+      calls.push([cmd, args]);
+      return cmd === "diagnostics_by_id" ? found : null;
+    });
+    space.project = { revision: 4, root: "/p", documents: [], current: null, name: "p", has_settings: true };
+    let closed = 0;
+    const props = reactive({ ws: space, ids: ["d1", "d2"], revision: 4, pinned: true, onclose: () => closed++ });
+    mountTest(ProblemArea, { target: document.body, props });
+    await vi.waitFor(() => expect(document.querySelector(".sbtn")).not.toBeNull());
+    const open = () => {
+      document.querySelector<HTMLElement>(".sbtn")!.click();
+      flushSync();
+    };
+    const texts = (selector: string) => [...document.querySelectorAll(`.menu-pop ${selector}`)].map((e) => e.textContent?.trim());
+    open();
+    expect(texts(".mlab")).toEqual(["d1", "d2"]);
+    expect(texts(".mi").filter((text) => text?.includes("Disable"))).toEqual(["Disable Rule r", "Disable Rule r2"]);
+    [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].filter((e) => e.textContent?.includes("Suppress Here"))[1].click();
+    await settle();
+    expect(calls.filter(([cmd]) => cmd === "suppress_diagnostic").map(([, args]) => args)).toEqual([{ id: "d2", scope: "Here" }]);
+    expect(closed).toBe(1);
+    // One problem needs no heading.
+    found.pop();
+    props.revision = 5;
+    await settle();
+    open();
+    expect(texts(".mlab")).toEqual([]);
+  });
+
+  it("a_problem_with_a_fix_is_not_left_behind_more", async () => {
+    const without = (id: string) => ({ ...diagnostic(id), fixes: [] });
+    const space = setup((cmd) => (cmd === "diagnostics_by_id" ? [without("d1"), without("d2"), without("d3"), diagnostic("d4")] : null));
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1", "d2", "d3", "d4"], revision: 4, pinned: true } });
+    await settle();
+    const shown = () => [...document.querySelectorAll(".pd .ph")].map((e) => e.textContent?.match(/d\d/)?.[0]);
+    // The first is the one the popup was asked for at.
+    expect(shown()).toEqual(["d1", "d4", "d2"]);
+    document.querySelector<HTMLElement>(".more")!.click();
+    flushSync();
+    expect(shown()).toEqual(["d1", "d4", "d2", "d3"]);
+  });
+
   it("leaves_the_focus_where_the_user_went_while_its_diagnostics_came", async () => {
     const found = deferred<Diagnostic[]>();
     const space = setup((cmd) => (cmd === "diagnostics_by_id" ? found.promise : null));

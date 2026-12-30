@@ -2199,6 +2199,23 @@ describe("entity tab", () => {
     expect(noteAt(0)?.querySelector(".tag")?.getAttribute("data-problems")).toBe("missing");
   });
 
+  it("a_place_waiting_for_the_view_leaves_the_focus_where_the_user_went", async () => {
+    let answer!: (result: object) => void;
+    const pending = new Promise<object>((resolve) => { answer = resolve; });
+    const anchor = { type: "Row" as const, axiom: { doc: 3, key: 86 }, iri: null, literal: "same" };
+    await mountMachine({ current: noted(4, "same", ["same", "de"]) }, (cmd) => cmd === "view_problems" ? pending : undefined);
+    const field = document.body.appendChild(document.createElement("input"));
+    ws?.revealProblem({ view: { type: "Entity", iri: MACHINE }, anchor, ids: ["missing"], file: null, text: null });
+    await tick();
+    field.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    field.focus();
+    answer({ revision: 4, partial: false, problems: [problem("missing", 86, { rule: "literal.no-language", anchor, value_type_path: [0] })] });
+    await until(() => document.querySelector(".pp .pill .w") !== null);
+    await sleep(20);
+    expect(document.activeElement).toBe(field);
+    expect(noteAt(0)).toBeUndefined();
+  });
+
   it("text_without_a_language_is_marked_at_its_type", async () => {
     await mountMachine({ current: noted(4, "same", ["same", "de"]) }, withProblems([problem("missing", 86, {
       rule: "literal.no-language",
@@ -2238,6 +2255,8 @@ describe("entity tab", () => {
     await until(() => row.querySelector(".fix-bulb") !== null);
     // For the pointer only: the keys have Alt+Enter.
     expect(row.querySelector(".fix-bulb")?.getAttribute("tabindex")).toBeNull();
+    // Its tooltip is no part of the name of the row.
+    expect(row.querySelector(".fix-bulb")?.getAttribute("aria-hidden")).toBe("true");
     const other = [...document.querySelectorAll<HTMLElement>("[data-focus]")].find((cell) => cell !== row && !cell.querySelector("[data-problems]"))!;
     other.focus();
     await until(() => document.querySelector(".fix-bulb") === null);

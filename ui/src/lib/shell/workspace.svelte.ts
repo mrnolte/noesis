@@ -320,17 +320,17 @@ export class Workspace {
   }
   /** A place of a problem to show in its tab, see the session. */
   get pendingReveal(): Pending<Reveal> | null {
-    return this.session.pendingReveal;
+    return this.session.pendingReveal.value;
   }
   set pendingReveal(reveal: Pending<Reveal> | null) {
-    this.session.pendingReveal = reveal;
+    this.session.pendingReveal.value = reveal;
   }
   /** A line to show in a text tab, see the session. */
   get pendingLine(): Pending<{ path: string; line: number }> | null {
-    return this.session.pendingLine;
+    return this.session.pendingLine.value;
   }
   set pendingLine(line: Pending<{ path: string; line: number }> | null) {
-    this.session.pendingLine = line;
+    this.session.pendingLine.value = line;
   }
   /** A new destination cancels lookups and places waiting for their editor. */
   dropPlaces() {

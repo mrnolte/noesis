@@ -3,6 +3,7 @@
 
 import { commands, type Diagnostic, type Message, type QuickFixPreview } from "../api/bindings";
 import { call, previewChanged } from "../api/core";
+import { untilGoingOn } from "../async/goingon.svelte";
 import { msg, sameMessage } from "../i18n/i18n.svelte";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
@@ -232,22 +233,40 @@ export function showFixesAt(marked: HTMLElement[], pin: (element: HTMLElement, i
 /** The problems `ids` a light bulb stood for, pinned with their fixes at the first of the marks `marked` that carries
  *  one of them; says so if they are gone, and shows nothing where the user has moved on. */
 export async function showFixesOf(ws: Workspace, ids: string[], marked: () => HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {
-  const found = await problemsNow(ws, ids);
-  if (found === null) return;
-  if (found.length === 0) return ws.notify({ kind: "info", text: PROBLEM_GONE });
-  const at = marked().find((mark) => problemIds([mark]).some((id) => ids.includes(id)));
+  await untilGoingOn(async (ticket) => {
+    const found = await problemsNow(ws, ids);
+    if (found === null || !ticket.current) return;
+    if (found.length === 0) return ws.notify({ kind: "info", text: PROBLEM_GONE });
+    pinAt(marked(), ids, pin);
+  });
+}
+
+/** Pins the problems `ids` at the first of the marks `marked` that carries one of them. */
+function pinAt(marked: HTMLElement[], ids: string[], pin: (element: HTMLElement, ids: string[]) => void): void {
+  const at = marked.find((mark) => problemIds([mark]).some((id) => ids.includes(id)));
   if (at) pin(at, ids);
 }
 
 /** Ask for the current fixes at the marks before deciding whether to show the choices, at the mark there then: they can
- *  be drawn anew meanwhile. */
-export async function applyFirstFixAt(ws: Workspace, marked: () => HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {
+ *  be drawn anew meanwhile. Without a fix at `marked`, those at the marks `around` show, if there are any: none of them
+ *  runs unseen. */
+export async function applyFirstFixAt(
+  ws: Workspace,
+  marked: () => HTMLElement[],
+  pin: (element: HTMLElement, ids: string[]) => void,
+  around: () => HTMLElement[] = marked,
+): Promise<void> {
   const ids = problemIds(marked());
   if (ids.length === 0) return;
-  const found = await problemsNow(ws, ids);
-  if (found?.length === 0) ws.notify({ kind: "info", text: PROBLEM_GONE });
-  else if (found) await applyFirstFixOf(ws, found, () => {
-    const at = marked().find((mark) => problemIds([mark]).some((id) => ids.includes(id)));
-    if (at) pin(at, ids);
+  await untilGoingOn(async (ticket) => {
+    const all = problemIds(around());
+    const found = await problemsNow(ws, all);
+    if (found === null) return;
+    const here = found.filter((d) => ids.includes(d.id));
+    if (here.length === 0) return ws.notify({ kind: "info", text: PROBLEM_GONE });
+    const show = (shown: string[]) => ticket.current && pinAt(around(), shown, pin);
+    const fixable = (d: Diagnostic) => d.fixes.length > 0;
+    if (!here.some(fixable) && found.some(fixable)) show(all);
+    else await applyFirstFixOf(ws, here, () => show(ids));
   });
 }

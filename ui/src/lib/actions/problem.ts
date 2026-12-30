@@ -1,7 +1,6 @@
 // The actions on a problem: its fixes, its place in the source text, suppressing it, disabling its rule or changing its
 // settings, the page of its rule, and copying its message, as the menu of a problem in the Problems tool window and in
-// the source text lists them. The pinned popup of a view or the source shows the same fixes and suppressions in its own
-// form.
+// a text lists them. The popup of a problem shows the fixes in its own form, and what to do about the rules as here.
 
 import { commands, type Diagnostic } from "../api/bindings";
 import { call } from "../api/core";
@@ -137,15 +136,25 @@ export const PROBLEM_MENU: MenuLayout<ProblemContext> = {
   items: [{ inline: fixesList }, "-", goToSource, configureRule, "-", learnMore, copyMessage],
 };
 
-/** The context menu of problems `diagnostics`: the menu of each, under a heading of its message where there are
- *  several. Its entries do nothing once the project has left the window. */
-export function problemMenu(ws: Workspace, diagnostics: Diagnostic[], inSource = false): MenuEntry[] {
+/** The entries of `layout` for each of `diagnostics`, under a heading of its message where there are several. They do
+ *  nothing once the project has left the window. */
+function menuOfEach(layout: MenuLayout<ProblemContext>, ws: Workspace, diagnostics: Diagnostic[], { inSource = false, before }: { inSource?: boolean; before?: () => void } = {}): MenuEntry[] {
   const session = ws.session;
   const guarded = (entry: MenuEntry): MenuEntry => {
     if (entry.kind === "submenu") return { ...entry, items: entry.items.map(guarded) };
     if (entry.kind !== "item") return entry;
     const { run } = entry;
-    return { ...entry, run: () => { if (session.alive) run(); } };
+    return { ...entry, run: () => { before?.(); if (session.alive) run(); } };
   };
-  return sectionsOf(diagnostics.map((d) => ({ heading: worded(d.message), entries: entries(PROBLEM_MENU, { ws, d, inSource }).map(guarded) })));
+  return sectionsOf(
+    diagnostics
+      .map((d) => ({ heading: worded(d.message), entries: entries(layout, { ws, d, inSource }).map(guarded) }))
+      .filter((section) => section.entries.length > 0),
+  );
 }
+
+/** The context menu of the problems `diagnostics`. */
+export const problemMenu = (ws: Workspace, diagnostics: Diagnostic[], inSource = false) => menuOfEach(PROBLEM_MENU, ws, diagnostics, { inSource });
+
+/** What to do about the rules of the problems `diagnostics`, after `before`; nothing without settings of a project. */
+export const ruleMenu = (ws: Workspace, diagnostics: Diagnostic[], before: () => void) => menuOfEach(RULE_MENU, ws, diagnostics, { before });

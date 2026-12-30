@@ -175,15 +175,26 @@ describe("source editor", () => {
     expect(document.querySelector(".cm-content")?.getAttribute("contenteditable")).toBe("true");
   });
 
+  /** The editor below popups that `pin` takes. */
+  const withPopups = (pin: (element: HTMLElement, ids: string[] | null) => void) =>
+    ((anchor: never, props: never) => {
+      setPopupContext({ revision: () => 0, tagClass: () => "", showAt: () => undefined, pin });
+      return (SourceEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
+    }) as unknown as typeof SourceEditor;
+
   /** The source of the tab with `:A` in line 2 marked by the problem d1 (with a fix); `lookUp` answers its
    *  lookup. */
-  async function markedSource(lookUp: () => unknown, other: (cmd: string, args: unknown) => unknown = () => null) {
+  async function markedSource(
+    lookUp: () => unknown,
+    other: (cmd: string, args: unknown) => unknown = () => null,
+    { pinned = [], more = [] }: { pinned?: (string[] | null)[]; more?: { from: number; to: number; severity: string; ids: string[] }[] } = {},
+  ) {
     const from = TEXT.indexOf(":A a");
     mockIPC(
       (cmd, args) => {
         if (cmd === "open_source") return { editor: 1, view: source(false) };
         if (cmd === "source_decorations") {
-          return { version: 5, highlights: [], folds: [], broken: [], problems: [{ from, to: from + 2, severity: "Warning", ids: ["d1"] }] };
+          return { version: 5, highlights: [], folds: [], broken: [], problems: [{ from, to: from + 2, severity: "Warning", ids: ["d1"] }, ...more] };
         }
         if (cmd === "diagnostics_by_id") return lookUp();
         return other(cmd, args);
@@ -198,7 +209,7 @@ describe("source editor", () => {
     const tab = ws.tab(ws.active);
     if (!tab) throw new Error("no tab");
     tab.mode = "source";
-    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    mountTest(withPopups((_, ids) => void pinned.push(ids)), { target: document.body, props: { ws, tab }, context: new Map() });
     await until(() => document.querySelector("[data-problems]") !== null);
     return document.querySelector<HTMLElement>("[data-problems]")!;
   }
@@ -260,7 +271,8 @@ describe("source editor", () => {
   it("the_line_of_the_caret_shows_the_bulb_of_its_fix", async () => {
     stubRangeLayout();
     let fix = true;
-    await markedSource(() => [{ ...declare("Declare A"), ...(fix ? {} : { fixes: [] }) }]);
+    const pinned: (string[] | null)[] = [];
+    await markedSource(() => [{ ...declare("Declare A"), ...(fix ? {} : { fixes: [] }) }], undefined, { pinned });
     const editor = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-content")!)!;
     const bulb = () => document.querySelector<HTMLElement>(".cm-lineNumbers .fix-bulb");
     expect(bulb()).toBeNull();
@@ -269,6 +281,8 @@ describe("source editor", () => {
     await until(() => bulb() !== null);
     expect(bulb()!.closest(".cm-gutterElement")?.textContent).toBe("");
     bulb()!.click();
+    await until(() => pinned.length === 1);
+    expect(pinned).toEqual([["d1"]]);
     editor.dispatch({ selection: { anchor: 0 } });
     expect(bulb()).toBeNull();
     // Input takes it away until the core knows the text.
@@ -280,6 +294,110 @@ describe("source editor", () => {
     editor.dispatch({ selection: { anchor: TEXT.indexOf(":A a") + 3 } });
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(bulb()).toBeNull();
+  });
+
+  it("the_bulb_stands_for_the_whole_line_and_its_popup_begins_at_the_caret", async () => {
+    stubRangeLayout();
+    const pinned: (string[] | null)[] = [];
+    // The problem at the caret has no fix, the one before it in the line has.
+    const at = TEXT.indexOf("Class> .");
+    await markedSource(
+      () => [{ ...declare("None"), id: "d2", fixes: [] }, declare("Declare A")],
+      undefined,
+      { pinned, more: [{ from: at, to: at + 5, severity: "Warning", ids: ["d2"] }] },
+    );
+    const editor = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-content")!)!;
+    editor.dispatch({ selection: { anchor: at + 1 } });
+    await until(() => document.querySelector(".fix-bulb") !== null);
+    pressAt(editor.contentDOM, { key: "Enter", code: "Enter", altKey: true });
+    expect(pinned).toEqual([["d2", "d1"]]);
+    applyFirstFix.run?.(null);
+    await until(() => pinned.length === 2);
+    expect(pinned[1]).toEqual(["d2", "d1"]);
+  });
+
+  it.each(["pointerdown", "keydown", "wheel"])("a_menu_on_its_way_does_not_open_once_the_user_went_on: %s", async (type) => {
+    let answer!: (value: unknown) => void;
+    const mark = await markedSource(() => new Promise((resolve) => (answer = resolve)));
+    rightClick(mark);
+    await until(() => answer !== undefined);
+    const content = document.querySelector<HTMLElement>(".cm-content")!;
+    content.dispatchEvent(type === "keydown" ? new KeyboardEvent(type, { key: "x", bubbles: true }) : new Event(type, { bubbles: true }));
+    answer([declare("Declare A")]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.querySelector(".menu-pop")).toBeNull();
+  });
+
+  /** The source editor with a field beside it, and an answer of `cmd` that waits for `answer`. */
+  async function waitingJump(cmd: string) {
+    stubRangeLayout();
+    let answer!: (value: unknown) => void;
+    await markedSource(() => [], (asked) => (asked === cmd ? new Promise((resolve) => (answer = resolve)) : null));
+    const field = document.body.appendChild(document.createElement("input"));
+    return {
+      field,
+      asked: () => answer !== undefined,
+      answer: async (value: unknown) => {
+        answer(value);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      },
+      goOn: () => {
+        field.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        field.focus();
+      },
+    };
+  }
+
+  it("a_late_answer_to_f2_leaves_the_focus_where_the_user_went", async () => {
+    const jump = await waitingJump("source_next_problem");
+    pressAt(document.querySelector(".cm-content"), { key: "F2", code: "F2", keyCode: 113 });
+    await until(jump.asked);
+    jump.goOn();
+    await jump.answer({ from: 1, to: 4, severity: "Error", ids: ["d1"] });
+    expect(document.activeElement).toBe(jump.field);
+  });
+
+  it("a_late_place_in_the_source_leaves_the_focus_where_the_user_went", async () => {
+    const jump = await waitingJump("source_place");
+    ws!.revealProblem({ view: { type: "Ontology", doc: 3 }, anchor: null, ids: ["d1"], file: null, text: { id: "d1", related: null } });
+    await until(jump.asked);
+    // A modifier alone is no way on.
+    pressAt(jump.field, { key: "Shift" });
+    expect(ws!.pendingReveal).not.toBeNull();
+    jump.goOn();
+    await jump.answer({ type: "At", from: 1, to: 4, version: 5 });
+    expect(document.activeElement).toBe(jump.field);
+    expect(ws!.pendingReveal).toBeNull();
+  });
+
+  it("the_popup_of_a_jump_does_not_follow_a_click_outside_the_text", async () => {
+    stubRangeLayout();
+    const pinned: (string[] | null)[] = [];
+    let hold = false;
+    let release: (() => void) | undefined;
+    const from = TEXT.indexOf(":A a");
+    const mark = { from, to: from + 2, severity: "Warning", ids: ["d1"] };
+    mockIPC((cmd) => {
+      if (cmd === "open_source") return { editor: 1, view: source(false) };
+      if (cmd === "source_next_problem") return (hold = true), mark;
+      const part = { version: 5, highlights: [], folds: [], broken: [], problems: [mark] };
+      if (cmd === "source_decorations") return hold ? new Promise((resolve) => (release = () => resolve(part))) : part;
+      return null;
+    }, { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    mountTest(withPopups((_, ids) => void pinned.push(ids)), { target: document.body, props: { ws, tab }, context: new Map() });
+    await until(() => document.querySelector("[data-problems]") !== null);
+    pressAt(document.querySelector(".cm-content"), { key: "F2", code: "F2", keyCode: 113 });
+    await until(() => release !== undefined);
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    release!();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pinned).toEqual([]);
   });
 
   it("the_menu_of_a_mark_asked_for_last_wins", async () => {
@@ -384,11 +502,7 @@ describe("source editor", () => {
     const tab = ws.tab(ws.active)!;
     tab.mode = "source";
     const pinned: string[] = [];
-    const editor = ((anchor: never, props: never) => {
-      setPopupContext({ revision: () => 0, tagClass: () => "", showAt: () => undefined, pin: (element) => void pinned.push(element.dataset.problems ?? "") });
-      return (SourceEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
-    }) as unknown as typeof SourceEditor;
-    mountTest(editor, { target: document.body, props: { ws, tab }, context: new Map() });
+    mountTest(withPopups((element) => void pinned.push(element.dataset.problems ?? "")), { target: document.body, props: { ws, tab }, context: new Map() });
     await until(() => document.querySelector(".cm-content") !== null);
     const content = document.querySelector(".cm-content")!;
     content.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", keyCode: 113, bubbles: true, cancelable: true }));

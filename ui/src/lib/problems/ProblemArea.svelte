@@ -7,22 +7,21 @@
   import { commands, type Diagnostic, type QuickFixPreview } from "../api/bindings";
   import { call } from "../api/core";
   import { Requests } from "../async/requests";
-  import { hasProjectSettings } from "../actions/context";
   import { applyFirstFix, quickFixes } from "../actions/edit";
   import { actionKey } from "../actions/menus";
+  import { ruleMenu } from "../actions/problem";
   import { nextProblem } from "../actions/view";
   import { rulePage } from "../docs";
   import { icons } from "../icons";
   import LearnMore from "../LearnMore.svelte";
   import Tokens from "../row/Tokens.svelte";
-  import type { MenuEntry } from "../shell/menu";
   import Note from "../shell/Note.svelte";
   import Popup from "../shell/Popup.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
   import { relatedLabel, relatedPlaces } from "./place";
   import { openLocation } from "./navigate";
   import Message from "./Message.svelte";
-  import { NO_QUICK_FIXES, switchRuleOff, runFix, suppress } from "./quickfix";
+  import { NO_QUICK_FIXES, runFix } from "./quickfix";
   import { oneOf, t, worded } from "../i18n/i18n.svelte";
 
   let {
@@ -53,7 +52,14 @@
   let side: QuickFixPreview | null = $state(null);
   let box: HTMLDivElement | undefined = $state();
 
-  const shown = $derived(all ? diagnostics : diagnostics.slice(0, MAX));
+  /** As asked for; where not all show at once, those with a fix come right after the first, at whose place the popup is:
+   *  „More“ hides no fix behind problems without one. */
+  const ordered = $derived.by(() => {
+    if (diagnostics.length <= MAX) return diagnostics;
+    const [at, ...rest] = diagnostics;
+    return [at, ...rest.filter((d) => d.fixes.length > 0), ...rest.filter((d) => d.fixes.length === 0)];
+  });
+  const shown = $derived(all ? ordered : ordered.slice(0, MAX));
   /** What the fix `fi` of `d` is called whatever stands before it: the problem and its title, and which of that title. */
   const nameOf = (d: Diagnostic, fi: number): string => {
     const title = JSON.stringify(d.fixes[fi].title);
@@ -159,25 +165,8 @@
     }
   }
 
-  const first = $derived(diagnostics[0]);
-
-  const suppressing = $derived.by<MenuEntry[]>(() => {
-    if (!first) return [];
-    const entry = (label: string, run: () => void): MenuEntry => ({
-      kind: "item",
-      label,
-      run: () => {
-        onclose?.();
-        run();
-      },
-    });
-    return [
-      ...(first.suppressible ? [entry(t("action-suppress-here"), () => void suppress(ws, first, "Here"))] : []),
-      entry(t("action-suppress-in-file"), () => void suppress(ws, first, "File")),
-      entry(t("action-disable-this-rule", { rule: first.rule }), () => void switchRuleOff(ws, first)),
-      entry(t("action-edit-rule"), () => ws.editRule(first.rule)),
-    ];
-  });
+  /** What to do about the rules of the problems shown. */
+  const suppressing = $derived(ruleMenu(ws, shown, () => onclose?.()));
 </script>
 
 {#if diagnostics.length > 0}
@@ -229,7 +218,7 @@
     {/if}
     <div class="pf">
       <!-- Suppressions and rules live in the project settings; a single file has none. -->
-      {#if hasProjectSettings(ws)}
+      {#if suppressing.length > 0}
         <Popup entries={suppressing} label={t("problems-suppress")}>
           {#snippet button({ trigger })}
             <button type="button" class="sbtn" {...trigger}>{t("problems-suppress")}</button>

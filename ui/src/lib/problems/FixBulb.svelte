@@ -1,4 +1,5 @@
-<!-- The light bulb of a selected row, for the pointer: the keys show the same fixes with Show Quick Fixes. -->
+<!-- The light bulb of a selected row, for the pointer: the keys show the same fixes with Show Quick Fixes. Hidden from
+     screen readers, as its tooltip would become part of the name of the row. -->
 <script lang="ts">
   import { quickFixes } from "../actions/edit";
   import { actionTip } from "../actions/menus";
@@ -11,6 +12,7 @@
 <span
   class={bulbClass(error)}
   role="presentation"
+  aria-hidden="true"
   title={actionTip(quickFixes)}
   onclick={(event) => {
     event.stopPropagation();

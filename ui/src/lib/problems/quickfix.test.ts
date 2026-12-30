@@ -519,6 +519,24 @@ describe("quick fixes at marks", () => {
     expect(noticeText(ws)).toBe("Problem No Longer Exists");
   });
 
+  it("the_bulbs_popup_does_not_open_once_the_user_went_on", async () => {
+    let answer!: (value: Diagnostic[]) => void;
+    setup((cmd) => (cmd === "diagnostics_by_id" ? new Promise((resolve) => (answer = resolve)) : undefined));
+    const running = showFixesOf(ws!, ["d1"], () => [mark("d1")], unexpected);
+    await until(() => answer !== undefined);
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    answer([withFix("d1")]);
+    await running;
+  });
+
+  it("the_choices_around_show_when_the_problems_here_have_no_fix", async () => {
+    setup((cmd) => (cmd === "diagnostics_by_id" ? [withoutFix("d1"), withFix("d2")] : undefined));
+    const marks = [mark("d1"), mark("d2")];
+    const shown: [HTMLElement, string[]][] = [];
+    await applyFirstFixAt(ws!, () => [marks[0]], (element, ids) => void shown.push([element, ids]), () => marks);
+    expect(shown).toEqual([[marks[0], ["d1", "d2"]]]);
+  });
+
   it("a_failing_lookup_is_reported", async () => {
     setup((cmd) => {
       if (cmd === "diagnostics_by_id") throw new Error("Problem Gone");

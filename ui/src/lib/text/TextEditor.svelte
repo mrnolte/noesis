@@ -19,6 +19,7 @@
   import { editorFixes } from "../source/editorFixes";
   import ProblemPills from "../problems/ProblemPills.svelte";
   import { marksOf } from "./textProblems";
+  import ContextMenu, { type OpenMenu } from "../shell/ContextMenu.svelte";
   import { leaveNumbers } from "../shell/keys";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import Skeleton from "../view/Skeleton.svelte";
@@ -40,7 +41,9 @@
 
   const path = $derived(tab.target.type === "file" ? tab.target.path : "");
   const popups = popupContext();
-  const fixes = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null));
+  /** The context menu on a marked range. */
+  let menu: OpenMenu | null = $state(null);
+  const fixes = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null), (open) => (menu = open));
   const loads = new Requests();
   let diagnostics = $state.raw<TextProblems | null>(null);
   let marks: ProblemMark[] = [];
@@ -147,7 +150,7 @@
           ]),
           editorTheme,
           decorationField,
-          fixes.bulb,
+          fixes.problems,
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": fileName(file) }),
           // Without its buffer (the tab points elsewhere, whose text is not there yet or cannot be read) nothing typed
@@ -273,6 +276,7 @@
     {#if shown === null && !error}<div class="wait"><Skeleton shape="text" /></div>{/if}
   </div>
 </div>
+{#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
 
 <style>
   .text {

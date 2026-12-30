@@ -388,6 +388,22 @@ describe("a problem asked for from an editor", () => {
     await until(() => note() === null);
   });
 
+  it("the_ontologies_hide_nothing_from_the_views_in_the_foreground", async () => {
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    ws.problemsUi.foreground = true;
+    await until(() => document.querySelectorAll(".pr > .msg").length === 2);
+    spot = { type: "Hidden", by: ["Severities", "Scope"] };
+    ws.showProblems(["d1"]);
+    await until(() => note() !== null);
+    expect(note()).toBe("Hidden by the filter: severities");
+    // Nothing else hides it: no tab in the foreground shows it.
+    spot = { type: "Hidden", by: ["Scope"] };
+    ws.showProblems(["d1"]);
+    await until(() => note() === "Hidden by the filter: foreground tabs");
+  });
+
   it("a_catalog_problem_outside_the_foreground_tabs_says_so_and_is_forgotten", async () => {
     // Its problems belong to the project, which is no group of a tab.
     spot = { type: "Listed", id: "d3", group: { type: "Project" }, index: 0 };
@@ -1014,6 +1030,37 @@ describe("pages of the problems as the content changes", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(document.querySelector(".menu-pop")).toBeNull();
     expect(second.classList.contains("sel")).toBe(true);
+  });
+
+  it.each(["another problem was asked for", "a click elsewhere"])("a_menu_on_its_way_does_not_open_after: %s", async (way) => {
+    const found = deferred<unknown>();
+    const items = [problem("d1", "first"), problem("d2", "second")];
+    const later = deferred<unknown>();
+    const core = {
+      revision: 4,
+      text: null,
+      page: (_: string | null): unknown => ({ revision: 4, stand: 1, total: 2, items }),
+      byId: () => found.promise,
+      total: 2,
+      stand: 1,
+      spot: { revision: 5, stand: 1, spot: { type: "Listed", id: "d2", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 1 } },
+    };
+    mountPages(core);
+    await until(() => shown().length === 2);
+    core.revision = 5;
+    core.page = () => later.promise;
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await sleep(300);
+    const row = (n: number) => document.querySelectorAll<HTMLElement>('[data-tool="problems"] .pr')[n];
+    row(0).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    if (way.includes("click")) document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    else {
+      ws!.showProblems(["d2"]);
+      await until(() => row(1).classList.contains("sel"));
+    }
+    found.resolve([problem("d1", "first")]);
+    await sleep(20);
+    expect(document.querySelector(".menu-pop")).toBeNull();
   });
 
   it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {
