@@ -4,11 +4,12 @@
   groups and severities belong to the workspace UI state.
 -->
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import {
     commands,
     type Diagnostic,
     type Location,
+    type ProblemFilterPart,
     type ProblemGroupKey,
     type ProblemSummary,
     type Severity,
@@ -18,7 +19,7 @@
   import { Requests, type Ticket } from "../async/requests";
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
-  import { severityName } from "../problems/severity";
+  import { SEVERITY_ICON, severityName } from "../problems/severity";
   import { placesOf, rowId, treeItem } from "../list/treeitem";
   import VirtualList from "../list/VirtualList.svelte";
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
@@ -152,9 +153,12 @@
   }
   /** The groups of the tabs in the foreground, as last asked. */
   let tabGroups = $state.raw<Group[]>([]);
+  /** Whether `tabGroups` holds what the tabs in the foreground have, by the latest summary. */
+  let tabsReady = $state.raw(false);
   const tabLoads = new Requests();
   async function loadTabs() {
     const ticket = tabLoads.next();
+    tabsReady = false;
     const out: Group[] = [];
     for (const tab of foreground) {
       const view = viewOf(tab);
@@ -173,7 +177,9 @@
         // The view is gone or not there yet: its group comes with the next answer.
       }
     }
-    if (ticket.current) tabGroups = out;
+    if (!ticket.current) return;
+    tabGroups = out;
+    tabsReady = true;
   }
   const groups = $derived<Group[]>(ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
   const count = $derived(groups.reduce((n, g) => n + total(g), 0));
@@ -240,7 +246,10 @@
         // What was asked for the list before does not count for this one: pages it dropped can be asked for again.
         asked.clear();
         for (const [id, page] of filled) if (page.state === latest) asked.set(id, `${asks}#${latest}`);
-        if (ws.problemsUi.foreground) tabGroups = groupsOf(made);
+        if (ws.problemsUi.foreground) {
+          tabGroups = groupsOf(made);
+          tabsReady = false;
+        }
         summary = made;
       }
       turned = false;
@@ -312,6 +321,7 @@
       if (timer !== null) clearTimeout(timer);
       loads.end();
       tabLoads.end();
+      goals.end();
       menus.end();
     };
   });
@@ -382,6 +392,118 @@
     const row = rows.find((r) => r.type === "problem" && rowKey.pending(keyOf(r.group.key), r.index) === at);
     if (row) selected = row.key;
   });
+
+  /** The problems an editor asked for, until the list goes to one of them. */
+  let goal = $state.raw<{ ids: string[]; root: string | null } | null>(null);
+  /** The one of them the list has, by the latest answer: its group and its index there. */
+  let target = $state.raw<{ id: string; group: string; index: number } | null>(null);
+  /** Why the list does not show what was asked for. */
+  let missed = $state.raw<string | null>(null);
+  const goals = new Requests();
+
+  /** What was asked for is found, missing, or no longer wanted: the user went on. */
+  function drop() {
+    goals.drop();
+    goal = null;
+    target = null;
+    missed = null;
+  }
+
+  $effect(() => {
+    if (ws.problemGoal === null) return;
+    untrack(drop);
+    goal = ws.problemGoal;
+    ws.problemGoal = null;
+  });
+  // What was said holds for these lists only.
+  const stand = $derived(summary?.stand);
+  $effect(() => {
+    void query;
+    void ws.problemsUi.foreground;
+    void stand;
+    void ws.project?.root;
+    missed = null;
+  });
+  // Looked for again whenever the list changes, until it is found or known to be missing.
+  $effect(() => {
+    if (goal !== null) seek(goal, summary, groups, query, tabsReady);
+  });
+
+  function seek(wanted: NonNullable<typeof goal>, now: Summary | null, groups: Group[], query: string, ready: boolean) {
+    const ticket = goals.next();
+    target = null;
+    if (wanted.root !== (ws.project?.root ?? null)) return drop();
+    if (now === null || now.query !== query) return;
+    // The groups of tabs that are views are all there.
+    for (const id of wanted.ids) {
+      for (const group of groups) {
+        const index = group.items?.findIndex((d) => d.id === id) ?? -1;
+        if (index >= 0) return aim(group, index, id);
+      }
+    }
+    const miss = (parts: string[]) => {
+      drop();
+      missed = t("problems-hidden-by", { parts: parts.join(", ") });
+    };
+    void call(commands.problemSpot(wanted.ids, JSON.parse(now.query))).then(
+      (answer) => {
+        // No answer at all: a window without a core behind it.
+        if (answer === null || !ticket.current || goal !== wanted || wanted.root !== (ws.project?.root ?? null)) return;
+        const { stand, spot } = answer;
+        // Of other lists than those shown: the new ones come first.
+        if (stand !== now.stand) return void load();
+        if (spot.type === "Listed") {
+          const group = groups.find((g) => keyOf(g.key) === keyOf(spot.group));
+          if (group) aim(group, spot.index, spot.id);
+          // Without its group, those of the tabs are still on their way, or no tab in the foreground has it.
+          else if (ws.problemsUi.foreground && ready) miss([t("problems-part-tabs")]);
+        } else if (spot.type === "Hidden") {
+          miss(spot.by.map((part) => t(PART[part])));
+        } else if (!now.partial || now.failed) {
+          drop();
+          missed = worded(PROBLEM_GONE);
+        }
+      },
+      () => {
+        if (ticket.current && goal === wanted) drop();
+      },
+    );
+  }
+  const PART = { Severities: "problems-part-severities", Scope: "problems-part-ontologies", Text: "problems-part-search" } as const satisfies Record<ProblemFilterPart, string>;
+
+  /** Brings the place of the problem `id` into sight, so that its page comes if it is not there or of an older check. */
+  function aim(group: Group, index: number, id: string) {
+    const key = keyOf(group.key);
+    if (ws.problemsUi.collapsed.includes(key)) toggle(group);
+    target = { id, group: key, index };
+    void tick().then(() => {
+      if (target?.id !== id) return;
+      const row = rows.find((r) => (r.type === "problem" || r.type === "pending") && r.index === index && keyOf(r.group.key) === key);
+      if (row) show(row.key);
+    });
+  }
+
+  // Selected by its id once its row is there: until then another problem can stand at its place.
+  $effect(() => {
+    const at = target;
+    if (at === null) return;
+    const row = rows.find((r) => r.type === "problem" && r.d.id === at.id && keyOf(r.group.key) === at.group);
+    if (!row) return;
+    untrack(drop);
+    selected = row.key;
+    void tick().then(() => {
+      if (selected !== row.key) return;
+      show(row.key);
+      // The window got the focus before it had a list.
+      if (document.activeElement?.matches('[data-tool="problems"]')) list?.element()?.focus({ preventScroll: true });
+    });
+  });
+
+  /** The user goes to the row `key`. */
+  function pick(key: string) {
+    drop();
+    selected = key;
+  }
 
   /** The items in the DOM, as the list last said. */
   let sight = { start: 0, end: 30 };
@@ -515,7 +637,7 @@
 
   /** The menu of the problem of `row`, at `point` (the pointer) or below `anchor` (the keys). */
   async function menuFor(row: Extract<Row, { type: "problem" }>, point: { x: number; y: number } | null, anchor: HTMLElement) {
-    selected = row.key;
+    pick(row.key);
     const ticket = menus.next();
     const d = await current(row);
     if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, rowElement(row.key) ?? anchor), label: t("problems-problem") };
@@ -568,9 +690,10 @@
     const intent = treeKey(event, keyRows, keyRows.findIndex((r) => r.key === selected));
     if (!intent) return;
     event.preventDefault();
+    drop();
     const target = keyRows[intent.index].row;
     if (intent.type === "select") {
-      selected = target.key;
+      pick(target.key);
       list?.scrollToIndex(rows.indexOf(target));
       return;
     }
@@ -579,8 +702,6 @@
     else if (intent.type === "activate" && target.type === "problem") void openRow(target);
     else if (intent.type === "menu" && target.type === "problem") void menuFor(target, null, rowElement(target.key) ?? (event.currentTarget as HTMLElement));
   }
-
-  const SEVERITY_ICON: Record<Severity, string> = { Error: icons.xCircle, Warning: icons.warning, WeakWarning: icons.info, Info: icons.info };
 
   /** The severities in the counts of a group. */
   const COUNT_OF: Record<Severity, keyof SeverityCounts> = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" };
@@ -626,6 +747,7 @@
   {#if busy}
     <div class="chk"><ProgressBar value={checking?.progress ?? null} label={t("problems-check-project")} track={false} /></div>
   {/if}
+  {#if missed}<div class="hides" role="status" title={missed}>{missed}</div>{/if}
   {#if summary?.failed}
     <!-- The check stopped: what it says, and a way to try again. -->
     <div class="empty failed" role="alert">
@@ -641,7 +763,7 @@
       {#if ws.problemsUi.foreground && foreground.length === 0}{t("problems-no-tabs")}{:else if busy}{t("problems-check-rules")}{:else if search !== ""}{t("problems-none-found")}{:else if ws.problemsUi.foreground}{t("problems-none-foreground")}{:else}{t("problems-none")}{/if}
     </div>
   {:else}
-    <div class="tree">
+    <div class="tree" class:noted={missed} onwheel={drop}>
       <VirtualList
         bind:this={list}
         items={rows}
@@ -663,7 +785,7 @@
               class:sel={selected === r.key}
               {...told(r)}
               onclick={() => {
-                selected = r.key;
+                pick(r.key);
                 toggle(r.group);
               }}
             >
@@ -685,7 +807,7 @@
               class="pr"
               class:sel={selected === r.key}
               {...told(r)}
-              onclick={() => (selected = r.key)}
+              onclick={() => pick(r.key)}
               ondblclick={() => void openRow(r)}
               oncontextmenu={(e) => {
                 e.preventDefault();
@@ -715,6 +837,16 @@
 {#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
 
 <style>
+  /* A line above the tree, which fills the rest. */
+  .hides {
+    height: 26px;
+    padding: 5px 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+    font-size: var(--size-small);
+  }
   .empty {
     padding: 16px;
     color: var(--text-faint);
@@ -749,6 +881,9 @@
     inset: 0;
     display: flex;
     flex-direction: column;
+  }
+  .tree.noted {
+    top: 26px;
   }
   .tree :global(.viewport) {
     flex: 1;

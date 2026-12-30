@@ -59,6 +59,21 @@ pub async fn problem_page(
     .await
 }
 
+/// Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them.
+#[tauri::command]
+#[specta::specta]
+pub async fn problem_spot(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    ids: Vec<String>,
+    filter: api::ProblemFilter,
+) -> Result<api::ProblemPlace, ErrorDto> {
+    blocking("problem_spot", &windows, &window, move |core| {
+        core.problem_spot(&ids, &filter)
+    })
+    .await
+}
+
 /// The problems of the project (the checker of `noesis check`).
 #[tauri::command]
 #[specta::specta]

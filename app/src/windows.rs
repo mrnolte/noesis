@@ -16,7 +16,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::editors::TabDropAnswer;
-use crate::tools::ToolTarget;
+use crate::tools::{ProblemGoal, ToolTarget};
 
 /// The label of the window the app starts with.
 pub const MAIN: &str = "main";
@@ -247,6 +247,8 @@ struct Entry {
     origin: WindowOrigin,
     /// What its active tab shows, for tool windows that start later.
     active: Option<ToolTarget>,
+    /// The problems its Problems window goes to next, until that window takes them.
+    problem_goal: Option<ProblemGoal>,
 }
 
 impl Entry {
@@ -370,6 +372,7 @@ impl Windows {
             startup,
             origin,
             active: None,
+            problem_goal: None,
         };
         let add = |inner: &mut Inner| {
             inner.windows.insert(label.to_owned(), entry);
@@ -823,6 +826,18 @@ impl Windows {
             .and_then(|entry| entry.active.clone())
     }
 
+    /// Records the problems the Problems window of the project window `label` goes to next.
+    pub(crate) fn set_problem_goal(&self, label: &str, goal: ProblemGoal) {
+        if let Some(entry) = self.lock().windows.get_mut(label) {
+            entry.problem_goal = Some(goal);
+        }
+    }
+
+    /// The problems the Problems window of the project window `label` goes to next; once.
+    pub(crate) fn take_problem_goal(&self, label: &str) -> Option<ProblemGoal> {
+        self.lock().windows.get_mut(label)?.problem_goal.take()
+    }
+
     /// The tool window shown in the window `label`, if it is one.
     pub fn tool(&self, label: &str) -> Option<Tool> {
         self.lock().tools.get(label).map(|entry| entry.tool.clone())
@@ -1238,6 +1253,22 @@ mod tests {
         assert_eq!(shown, Some(false));
         assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         assert_eq!(windows.close_tool(MAIN, "classes"), None);
+    }
+
+    #[test]
+    fn the_problems_asked_for_are_taken_once_and_the_last_ones_count() {
+        let windows = Windows::default();
+        add(&windows, MAIN, WindowOrigin::CommandLine);
+        let goal = |id: &str| ProblemGoal {
+            project: "/p".to_owned(),
+            ids: vec![id.to_owned()],
+        };
+        assert_eq!(windows.take_problem_goal(MAIN), None);
+        windows.set_problem_goal(MAIN, goal("a"));
+        windows.set_problem_goal(MAIN, goal("b"));
+        assert_eq!(windows.take_problem_goal("project-9"), None);
+        assert_eq!(windows.take_problem_goal(MAIN), Some(goal("b")));
+        assert_eq!(windows.take_problem_goal(MAIN), None);
     }
 
     #[test]

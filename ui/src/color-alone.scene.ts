@@ -34,9 +34,7 @@ test("severities_have_signs_of_their_own", async () => {
   await mounted(ProblemsTool, { ws, layout: new ToolLayout() }, async () => {
     const counts = () => [...document.querySelectorAll(".grp .cnts [role=img]")];
     await until(() => counts().length === 4, "the counts");
-    await knownGap("the same: expected [ 'WeakWarning = Info' ]", () => {
-      expect(same(counts().map((sign, at) => [SEVERITIES[at], sign.innerHTML] as const)), "the same").toEqual([]);
-    });
+    expect(same(counts().map((sign, at) => [SEVERITIES[at], sign.innerHTML] as const)), "the same").toEqual([]);
   });
   ws.stop();
 });

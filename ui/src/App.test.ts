@@ -143,9 +143,11 @@ describe("App", () => {
 
   it("showing_the_problems_window_focuses_it", async () => {
     // More problems than the list of a pill shows: its last line opens the Problems window.
+    const goals: unknown[] = [];
     const problems = Array.from({ length: 51 }, (_, i) => ({ id: `d${i}`, rule: "r", severity: "Warning", anchor: { type: "Document", doc: 3 }, counted: true }));
     mockIPC(
       (cmd, args) => {
+        if (cmd === "set_problem_goal") goals.push((args as { goal: unknown }).goal);
         switch (cmd) {
           case "startup":
             return { path: "/p", data_view_bench: false };
@@ -188,13 +190,21 @@ describe("App", () => {
     );
     mockWindows("main");
     mountTest(App, { target: document.body });
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     document.querySelector(".pp .wrap")?.dispatchEvent(new Event("pointerenter"));
     await until(() => document.querySelector(".pp .more") !== null);
     const inProblems = () => document.activeElement?.closest("[data-tool]")?.getAttribute("data-tool") === "problems";
     expect(inProblems()).toBe(false);
     document.querySelector<HTMLButtonElement>(".pp .more")?.click();
     await until(inProblems);
+    // In a window of its own, hidden: that window opens and is told, none docked later.
+    const change = (change: unknown) => emit("tool-change-event", { id: "problems", change });
+    await change({ type: "Mode", mode: "window" });
+    await change({ type: "Hide" });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".pp .pill")?.click();
+    await until(() => goals.length === 1);
+    expect(goals[0]).toMatchObject({ project: "/p", ids: expect.arrayContaining(["d0", "d50"]) });
   });
 
   it("status bar shows the format the core read", async () => {

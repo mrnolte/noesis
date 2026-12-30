@@ -2121,7 +2121,7 @@ describe("entity tab", () => {
     ws.openTab({ type: "ontology", doc: 3 });
     const tab = ws.tab(ws.active)!;
     mountTest(ViewTab, { target: document.body, props: { ws, tab } });
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     return { tab, release, requested: () => requested };
   }
 
@@ -2194,7 +2194,7 @@ describe("entity tab", () => {
     answer({ revision: 4, partial: false, problems: [problem("missing", 86, {
       rule: "literal.no-language", anchor, value_type_path: [0],
     })] });
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     await tick();
     expect(noteAt(0)?.querySelector(".tag")?.getAttribute("data-problems")).toBe("missing");
   });
@@ -2205,7 +2205,7 @@ describe("entity tab", () => {
       anchor: { type: "Row", axiom: { doc: 3, key: 86 }, iri: null, literal: "same" },
       value_type_path: [0],
     })]));
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     ws?.stepProblem(true);
     await until(() => noteAt(0) !== undefined);
     expect(noteAt(0)?.querySelector(".tag")?.getAttribute("data-problems")).toBe("missing");
@@ -2215,15 +2215,16 @@ describe("entity tab", () => {
   });
 
   it("pills_sit_left_of_folding", async () => {
-    await mountMachine({ current: machineView(4) }, withProblems([problem("a", 86), problem("b", 86, { severity: "Info", counted: false })]));
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await mountMachine({ current: machineView(4) }, withProblems([problem("a", 86), problem("b", 86, { severity: "Info" })]));
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     const toolbar = document.querySelector('[role="toolbar"]');
     const parts = [...(toolbar?.children ?? [])].map((c) => c.getAttribute("aria-label") ?? c.className);
     expect(parts.indexOf("Problems")).toBeGreaterThanOrEqual(0);
     expect(parts.indexOf("Problems")).toBeLessThan(parts.indexOf("Folding"));
-    // Information never counts: one warning, no info pill.
-    expect(document.querySelector(".pp .pill.w")?.textContent?.trim()).toBe("1");
-    expect(document.querySelector(".pp .pill.i")).toBeNull();
+    // One pill for all, information too.
+    expect(document.querySelectorAll(".pp .pill")).toHaveLength(1);
+    expect(document.querySelector(".pp .pill .w")?.textContent?.trim()).toBe("1");
+    expect(document.querySelector(".pp .pill .h")?.textContent?.trim()).toBe("1");
   });
 
   it("no_buttons_without_problems", async () => {
@@ -2246,7 +2247,7 @@ describe("entity tab", () => {
 
   it("jump_to_entity_problem_moves_keyboard_focus_to_the_iri", async () => {
     await mountMachine({ current: machineView() }, withProblems([problem("iri", 86, { anchor: { type: "Entity", iri: MACHINE, doc: 3 } })]));
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     const row = document.querySelector<HTMLElement>('[data-focus="r:3:86"]');
     const head = document.querySelector<HTMLElement>('.cell[data-key="head"]');
     if (!row || !head) throw new Error("missing view");
@@ -2274,7 +2275,7 @@ describe("entity tab", () => {
     ws!.tabScopes[tab.id] = { mode: "Closure", chosen: [] };
     await until(() => document.querySelector('[data-row="r:3:86"]') === null);
     expect(document.querySelector(".fchip")?.textContent).toContain("1 Hidden");
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     ws?.stepProblem(true);
     await until(() => document.querySelector('[data-focus="r:3:86"]')?.classList.contains("focused") === true);
     expect(ws!.axiomsScope(tab.id).mode).toBe("All");
@@ -2283,7 +2284,7 @@ describe("entity tab", () => {
   it("alt_shift_enter_looks_up_the_first_fix_of_the_row_in_focus", async () => {
     const calls = await mountMachine({ current: machineView(4) }, (cmd) => (cmd === "diagnostics_by_id" ? [] : withProblems([problem("a", 86)])(cmd)));
     windowKeys(ws!);
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     // Without a row in focus the key stays with the page.
     const early = pressAt(document.querySelector(".pp"), { key: "Enter", code: "Enter", altKey: true, shiftKey: true });
     expect(early.defaultPrevented).toBe(false);
@@ -2299,14 +2300,14 @@ describe("entity tab", () => {
       return withProblems([problem("a", 86)])(cmd);
     });
     windowKeys(ws!);
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     pressAt(document.querySelector('[data-focus="r:3:86"]'), { key: "Enter", code: "Enter", altKey: true, shiftKey: true });
     await until(() => ws!.error === "Problem Gone");
   });
 
   it("f2_jumps_to_the_next_problem", async () => {
     await mountMachine({ current: machineView(4) }, withProblems([problem("a", 86)]));
-    await until(() => document.querySelector(".pp .pill.w") !== null);
+    await until(() => document.querySelector(".pp .pill .w") !== null);
     ws?.stepProblem(true);
     await until(() => document.querySelector('[data-focus="r:3:86"]')?.classList.contains("focused") === true);
   });

@@ -958,8 +958,13 @@ export class Workspace {
     this.openTool?.("language");
   }
 
-  /** Leads to the Problems tool window. */
-  showProblems() {
+  /** Problems the Problems window goes to once, the first it lists; it takes them. */
+  problemGoal = $state.raw<{ ids: string[]; root: string | null } | null>(null);
+
+  /** Leads to the Problems tool window, there to the first of the problems `ids` it lists. */
+  showProblems(ids: string[] = []) {
+    if (!this.openTool) return;
+    this.problemGoal = ids.length > 0 ? { ids, root: this.project?.root ?? null } : null;
     this.openTool?.("problems");
   }
 

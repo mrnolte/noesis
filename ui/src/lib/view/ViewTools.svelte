@@ -36,7 +36,8 @@
       onclear={() => ws.setTabScope(tab.id, everything())}
     />
   {/if}
-  <ProblemPills {problems} {onjump} {onstep} onmore={() => ws.showProblems()} />
+  <ProblemPills {problems} {onjump} {onstep} leads={ws.openTool !== null}
+    onopen={(ids) => (ws.openTool ? ws.showProblems(ids) : onjump(ids[0]))} />
   <span class="part" role="group" aria-label={t("view-folding")}>
     <button type="button" class="ib sm" title={t("action-expand-all")} aria-label={t("action-expand-all")} onclick={() => ws.views.get(tab.id)?.foldAll(true)}
       >{@html icons.expandAll}</button

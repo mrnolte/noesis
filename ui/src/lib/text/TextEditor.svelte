@@ -245,6 +245,13 @@
       view = null;
     };
   });
+
+  /** Goes to the problem `id` in the text; information has no mark there and shows in the Problems window. */
+  function goTo(id: string) {
+    const mark = marks.find((m) => m.ids.includes(id));
+    if (mark) jump(mark);
+    else ws.showProblems([id]);
+  }
 </script>
 
 <div class="text" role="presentation" onfocusin={(event) => enterPlace(fixes.place, event.currentTarget)}>
@@ -253,9 +260,10 @@
     <div class="problems">
       <ProblemPills
         problems={{ counted: diagnostics.problems, revision: diagnostics.revision, pending: false, checking: diagnostics.partial }}
-        onjump={(id) => jump(marks.find((m) => m.ids.includes(id)))}
+        leads={ws.openTool !== null}
+        onjump={goTo}
         onstep={step}
-        onmore={() => ws.showProblems()}
+        onopen={(ids) => (ws.openTool ? ws.showProblems(ids) : goTo(ids[0]))}
       />
     </div>
   {/if}

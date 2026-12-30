@@ -82,7 +82,7 @@ async function tabProblems(counted: ViewProblem[]) {
 
 describe("problem pills", () => {
   /** Pills of a tab whose problems the core answers with `problems.answer()`, lists with `lists`. */
-  async function pills(counted: ViewProblem[], lists: (ids: string[]) => unknown) {
+  async function pills(counted: ViewProblem[], lists: (ids: string[]) => unknown, onopen: (ids: string[]) => void = () => {}) {
     let problems: Awaited<ReturnType<typeof tabProblems>> | null = null;
     setup((cmd, args) => {
       if (cmd === "view_problems") return problems?.answer();
@@ -91,7 +91,7 @@ describe("problem pills", () => {
     });
     problems = await tabProblems(counted);
     await problems.set(counted, 4);
-    mountTest(ProblemPills, { target: document.body, props: { problems: problems.tab, onjump: () => {}, onstep: () => {}, onmore: () => {} } });
+    mountTest(ProblemPills, { target: document.body, props: { problems: problems.tab, onjump: () => {}, onstep: () => {}, onopen } });
     flushSync();
     await settle();
     return problems;
@@ -132,21 +132,23 @@ describe("problem pills", () => {
     expect(document.querySelector(".pill")?.textContent?.trim()).toBe("2");
   });
 
-  it("the_list_of_one_pill_never_shows_under_another", async () => {
-    const warnings = deferred<Diagnostic[]>();
-    await pills([problem("e", "Error"), problem("w")], (ids) => (ids[0] === "w" ? warnings.promise : [diagnostic("e", "Error")]));
-    const [errors, warningsPill] = [...document.querySelectorAll(".wrap")];
-    errors.dispatchEvent(new Event("pointerenter", { bubbles: true }));
-    await settle();
-    expect(document.querySelector(".pop")?.textContent).toContain("e");
-    errors.dispatchEvent(new Event("pointerleave", { bubbles: true }));
-    warningsPill.dispatchEvent(new Event("pointerenter", { bubbles: true }));
-    await settle();
-    // The warnings are still on their way: nothing shows, not the errors' list.
-    expect(document.querySelector(".pop")).toBeNull();
-    warnings.resolve([diagnostic("w")]);
-    await settle();
-    expect(document.querySelector(".pop")?.textContent).toContain("w");
+  it("one_pill_counts_every_severity_and_opens_its_problems", async () => {
+    const opened: string[][] = [];
+    await pills([problem("i", "Info"), problem("w1"), problem("w2"), problem("e", "Error")], (ids) => ids.map((id) => diagnostic(id)), (ids) => opened.push(ids));
+    const [pill, ...others] = [...document.querySelectorAll<HTMLButtonElement>(".pill")];
+    expect(others).toHaveLength(0);
+    expect([...pill.querySelectorAll(".n")].map((n) => n.textContent?.trim())).toEqual(["1", "2", "1"]);
+    expect(pill.getAttribute("aria-label")).toBe("1 Error, 2 Warnings, 1 Information");
+    pill.click();
+    // The most severe first: the window goes to the first it can show.
+    expect(opened).toEqual([["e", "w1", "w2", "i"]]);
+  });
+
+  it("information_alone_shows_but_there_is_nothing_to_step_to", async () => {
+    await pills([problem("i", "Info")], () => []);
+    expect(document.querySelector(".pill")?.textContent?.trim()).toBe("1");
+    const steps = [...document.querySelectorAll<HTMLButtonElement>(".pp > button")];
+    expect(steps.map((b) => b.disabled)).toEqual([true, true]);
   });
 
   it("a_failed_older_list_does_not_empty_the_newer_one", async () => {

@@ -142,6 +142,25 @@ for (const { name, tool, title, level } of [
   });
 }
 
+test("what_hides_a_problem_stands_above_the_list", async () => {
+  mockApp(LOOKS[0], (cmd, args) => (cmd === "problem_spot" ? { revision: 4, stand: 1, spot: { type: "Hidden", by: ["Severities"] } } : core(cmd, args)));
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.openTool = () => {};
+  await mounted(ProblemsTool, { ws, layout: new ToolLayout() }, async () => {
+    (document.getElementById("app") as HTMLElement).style.cssText = "width: 760px; height: 260px";
+    await until(() => document.querySelector(".grp") !== null, "the groups");
+    ws.showProblems(["d9"]);
+    await until(() => document.querySelector(".hides") !== null, "what hides it");
+    await settled();
+    const note = document.querySelector(".hides")!.getBoundingClientRect();
+    expect(note.height).toBeGreaterThan(10);
+    expect(document.querySelector(".grp")!.getBoundingClientRect().top).toBeGreaterThanOrEqual(note.bottom);
+  });
+  ws.stop();
+});
+
 test("a_message_breaks_between_its_words_not_in_a_name", async () => {
   const PROBLEM = problem("d1", "Error", "project.duplicate-ontology-iri", msg("problem-duplicate-ontology-iri", { file: { type: "File", value: FILE }, iris: named("http://example.org/bfo.owl") }), [12]);
   mockApp(LOOKS[0], (cmd, args) => (cmd === "problem_page" ? { revision: 4, stand: 1, total: 1, items: [PROBLEM] } : core(cmd, args)));

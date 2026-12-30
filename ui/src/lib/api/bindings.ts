@@ -151,6 +151,18 @@ doc: DocIdDto } |
 { type: "File"; 
 /**  The file: relative to the project folder with `/`, or absolute outside it. */
 path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_target", { target })),
+	/**  The Problems window of this project window, in a window of its own, goes to `goal`, also one that still starts. */
+	setProblemGoal: (goal: ProblemGoal) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_problem_goal", { goal })),
+	/**
+	 *  The problems the Problems window goes to next, once: asked by that window, or by its project window after it did not
+	 *  start.
+	 */
+	takeProblemGoal: () => __TAURI_INVOKE<{
+	/**  The root of the project they are of. */
+	project: string,
+	/**  Their ids; the window goes to the first it lists. */
+	ids: string[],
+} | null>("take_problem_goal"),
 	/**  Opens `tabs` of this window's project in a new editor window, at `at` on the screen if given (logical px). */
 	openEditorWindow: (tabs: TabTransfer[], at: {
 	/**  From the left. */
@@ -443,6 +455,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
+	/**  Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them. */
+	problemSpot: (ids: string[], filter: ProblemFilter) => typedError<ProblemPlace, ErrorDto>(__TAURI_INVOKE("problem_spot", { ids, filter })),
 	/**  The marks of the scroll bar of a source text. */
 	sourceProblemMarks: (doc: DocIdDto) => typedError<StripeMark[], ErrorDto>(__TAURI_INVOKE("source_problem_marks", { doc })),
 	/**  The place of the problem `id` in the source text of `doc`: its own, or the `related` one it names. */
@@ -619,6 +633,7 @@ export const events = {
 	activeTargetEvent: makeEvent<ActiveTargetEvent>("active-target-event"),
 	closeRequestedEvent: makeEvent<CloseRequestedEvent>("close-requested-event"),
 	coreEvent: makeEvent<CoreEvent>("core-event"),
+	problemGoalEvent: makeEvent<ProblemGoalEvent>("problem-goal-event"),
 	recentChangedEvent: makeEvent<RecentChangedEvent>("recent-changed-event"),
 	settleRequestedEvent: makeEvent<SettleRequestedEvent>("settle-requested-event"),
 	splashEvent: makeEvent<SplashEvent>("splash-event"),
@@ -2963,6 +2978,26 @@ export type ProblemFilter = {
 	language?: Language,
 };
 
+/**  A part of [`ProblemFilter`]. */
+export type ProblemFilterPart = 
+/**  The severities. */
+"Severities" | 
+/**  The ontologies. */
+"Scope" | 
+/**  The search text. */
+"Text";
+
+/**  The problems a project window leads to in its Problems window. */
+export type ProblemGoal = {
+	/**  The root of the project they are of. */
+	project: string,
+	/**  Their ids; the window goes to the first it lists. */
+	ids: string[],
+};
+
+/**  To the tool windows of a project window: there is a [`ProblemGoal`] to take ([`take_problem_goal`]). */
+export type ProblemGoalEvent = null;
+
 /**  A group of the Problems window with its counts. */
 export type ProblemGroup = {
 	/**  What it is. */
@@ -3011,6 +3046,33 @@ export type ProblemPage = {
 	 */
 	stand: number,
 };
+
+/**  The answer to where a problem is in the Problems window. */
+export type ProblemPlace = {
+	/**  The latest revision. */
+	revision: RevisionDto,
+	/**  As [`ProblemPage::stand`]: the index counts in these lists. */
+	stand: number,
+	/**  Where it is. */
+	spot: ProblemSpot,
+};
+
+/**  Where the Problems window has a problem. */
+export type ProblemSpot = 
+/**  It lists the problem. */
+{ type: "Listed"; 
+/**  The problem. */
+id: string; 
+/**  Its group. */
+group: ProblemGroupKey; 
+/**  Its index among the problems of the group under the filter, as the pages count them. */
+index: number } | 
+/**  The filter leaves the problem out. */
+{ type: "Hidden"; 
+/**  The parts of the filter that do so. */
+by: ProblemFilterPart[] } | 
+/**  There is no such problem any more. */
+{ type: "Gone" };
 
 /**  The groups of the Problems window. */
 export type ProblemSummary = {

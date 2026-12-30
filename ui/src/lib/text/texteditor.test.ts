@@ -3,6 +3,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, describe, expect, it } from "vitest";
+import { foreign } from "../i18n/i18n.svelte";
 import TextEditor from "./TextEditor.svelte";
 import { setPopupContext } from "../popup/side.svelte";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -35,12 +36,16 @@ describe("text editor", () => {
     stubRangeLayout();
     const file = reactive({ text: "header\r\nWrong name", hash: "saved", edited: false });
     const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" }, preview: false }) as unknown as Tab;
+    const asked: string[][] = [];
     const ws = {
       texts: { open: async () => true, get: () => file },
       steppers: new Map(),
       onDiagnostics: () => () => {},
+      openTool: () => {},
+      showProblems: (ids: string[]) => void asked.push(ids),
     } as unknown as Workspace;
-    mockIPC((cmd) => cmd === "text_problems" ? {
+    const listed = { id: "catalog", rule: "r", severity: "Error", locations: [], message: foreign("Wrong Name"), detail: null, related: [], fixes: [], suppressible: true };
+    mockIPC((cmd) => cmd === "diagnostics_by_id" ? [listed] : cmd === "text_problems" ? {
       hash: "saved", revision: 1, partial: false,
       problems: [
         { id: "catalog", rule: "project.catalog-iri-mismatch", severity: "Error", line: 2, range: { from: 7, to: 12 } },
@@ -60,7 +65,12 @@ describe("text editor", () => {
     expect(document.querySelector('[data-problems="warning"]')?.textContent).toBe("header");
     expect(document.querySelector(".pp .e")?.textContent?.trim()).toBe("1");
     await until(() => document.querySelectorAll(".ovs-mark").length === 3);
-    document.querySelector<HTMLButtonElement>(".pp .e")?.click();
+    // The pill leads to the Problems window, an entry of its list to the place.
+    document.querySelector<HTMLButtonElement>(".pp .pill")?.click();
+    expect(asked).toEqual([["catalog", "warning"]]);
+    document.querySelector(".pp .wrap")?.dispatchEvent(new Event("pointerenter"));
+    await until(() => document.querySelector(".pop .item") !== null);
+    document.querySelector<HTMLButtonElement>(".pop .item")?.click();
     const view = EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement);
     expect(view?.state.selection.main).toMatchObject({ from: 7, to: 12 });
     await until(() => pinned.length === 1);

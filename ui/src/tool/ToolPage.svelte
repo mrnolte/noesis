@@ -5,7 +5,7 @@
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
-  import { commands, events, type ToolStartup, type ToolTarget } from "../lib/api/bindings";
+  import { commands, events, type ProblemGoal, type ToolStartup, type ToolTarget } from "../lib/api/bindings";
   import { call } from "../lib/api/core";
   import { logError } from "../lib/shell/errors";
   import { targetOf, toolTargetOf } from "../lib/shell/transfer";
@@ -38,6 +38,14 @@
   ws.redirectSelect = ({ target, title, kind }) =>
     void call(commands.selectFromTool(root(), toolTargetOf(target, title, kind))).catch((err) => ws.report(err));
 
+  /** Problems the project window leads to, until this window shows their project. */
+  let waiting = $state.raw<ProblemGoal | null>(null);
+  $effect(() => {
+    if (waiting === null || waiting.project !== ws.project?.root) return;
+    ws.problemGoal = { ids: waiting.ids, root: waiting.project };
+    waiting = null;
+  });
+
   onMount(() => {
     const window = getCurrentWebviewWindow();
     const mirror = (target: ToolTarget | null) => ws.mirrorActive(target === null ? null : targetOf(target).target);
@@ -47,15 +55,23 @@
       heard = true;
       mirror(payload.target);
     });
+    /** Takes the problems the project window leads to; the Problems window goes to them. */
+    const takeGoal = async () => {
+      const goal = await commands.takeProblemGoal().catch(() => null);
+      if (goal) waiting = goal;
+    };
+    const goals = events.problemGoalEvent(window).listen(() => void takeGoal());
     void (async () => {
       // Its first questions only after it hears the events of the core, from the state it starts with.
-      await Promise.all([ws.listen(), active]);
+      await Promise.all([ws.listen(), active, goals]);
       const started = await commands.toolStartup();
       if (!started || !isTool(started.id)) throw new Error(`no tool window ${started?.id ?? ""}`);
       ws.adopt(await call(commands.projectInfo()));
       if (!heard) mirror(started.active);
       layout = new RemoteLayout(started.id, RemoteLayout.slot(started.slot), (change) => void call(commands.changeTool(change)).catch(() => {}));
       startup = started;
+      // Asked for before this window could hear it.
+      void takeGoal();
       await tick();
       await commands.ready();
     })().catch((err) => {
@@ -65,6 +81,7 @@
     });
     return () => {
       void active.then((stop) => stop()).catch(() => {});
+      void goals.then((stop) => stop()).catch(() => {});
       ws.stop();
     };
   });

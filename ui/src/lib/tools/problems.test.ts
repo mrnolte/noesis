@@ -10,6 +10,8 @@ import { ToolLayout } from "./layout.svelte";
 import ProblemsTool from "./ProblemsTool.svelte";
 import { cleanUp, emitCore, mountTest, noticeText, pressAt, uiSettingsOf, until, windowKeys } from "../../test/helpers";
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 let ws: Workspace | null = null;
 
 afterEach(() => cleanUp({ afterUnmount: () => {
@@ -28,12 +30,17 @@ function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Di
 /** Groups beyond the one of a.ttl: file, document, warnings. */
 let extraGroups: [string, number | null, number][] = [];
 
+/** Where the core says a problem is, and how often it was asked. */
+let spot: unknown = { type: "Gone" };
+let spots = 0;
+
 /** The filters the window asked the core with. */
 const asked: { text?: string | null }[] = [];
 /** The filters the groups of the foreground tabs were asked with. */
 const tabAsked: { text?: string | null }[] = [];
 
-async function mountTool(partial: boolean, calls: string[] = [], counts: Partial<SeverityCounts> = {}, lookup = diagnostic) {
+async function mountTool(partial: boolean, calls: string[] = [], counts: Partial<SeverityCounts> = {}, lookup = diagnostic, before: (space: Workspace) => void = () => {}) {
+  spots = 0;
   asked.length = 0;
   tabAsked.length = 0;
   mockIPC(
@@ -65,6 +72,10 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         });
         return { revision: 4, stand: 1, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
+      if (cmd === "problem_spot") {
+        spots++;
+        return Promise.resolve(spot).then((at) => ({ revision: 4, stand: 1, spot: at }));
+      }
       if (cmd === "problem_group_of") {
         // The core knows the place: here a file system with case.
         const path = (args as { path: string }).path;
@@ -82,8 +93,10 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
   );
   mockWindows("main");
   ws = new Workspace();
+  ws.openTool = () => {};
   ws.listen();
   ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+  before(ws);
   mountTest(ProblemsTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
   windowKeys(ws);
   await until(() => document.querySelector(".grp") !== null);
@@ -238,6 +251,103 @@ describe("problems tool", () => {
   });
 });
 
+describe("a problem asked for from an editor", () => {
+  const selected = () => document.querySelector(".pr.sel > .msg")?.textContent ?? null;
+  const note = () => document.querySelector(".hides")?.textContent?.trim() ?? null;
+
+  it("its_row_is_selected_once_and_a_closed_group_opens", async () => {
+    spot = { type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 };
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.problemsUi.collapsed = ["/p/a.ttl"];
+    ws.showProblems(["d3"]);
+    await until(() => selected() === "Problem 3");
+    expect(ws.problemsUi.collapsed).toEqual([]);
+    // Once: what the user selects next stays, also as the list comes anew.
+    document.querySelector<HTMLElement>(".pr")?.click();
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await sleep(250);
+    expect(selected()).toBe("Problem 1");
+  });
+
+  it("the_window_opened_for_it_goes_there", async () => {
+    spot = { type: "Listed", id: "d2", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 1 };
+    await mountTool(false, [], {}, diagnostic, (space) => space.showProblems(["d2"]));
+    await until(() => selected() === "Problem 2");
+  });
+
+  it("in_the_foreground_filter_it_is_found_in_its_tab", async () => {
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    ws.problemsUi.foreground = true;
+    ws.showProblems(["d5"]);
+    await until(() => selected() === "Problem 5");
+    expect(ws.problemsUi.foreground).toBe(true);
+  });
+
+  it("filters_stay_and_what_they_hide_is_told", async () => {
+    spot = { type: "Hidden", by: ["Severities", "Scope"] };
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.problemsUi.severities = ["Error"];
+    ws.showProblems(["d1"]);
+    await until(() => note() !== null);
+    expect(note()).toBe("Hidden by the filter: severities, ontologies");
+    expect(ws.problemsUi.severities).toEqual(["Error"]);
+    expect(selected()).toBeNull();
+    // Another filter: what was said no longer holds.
+    ws.problemsUi.severities = [];
+    await until(() => note() === null);
+  });
+
+  it("a_catalog_problem_outside_the_foreground_tabs_says_so_and_is_forgotten", async () => {
+    // Its problems belong to the project, which is no group of a tab.
+    spot = { type: "Listed", id: "d3", group: { type: "Project" }, index: 0 };
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.openTab({ type: "file", path: "a.ttl" }, "a.ttl", "File");
+    ws.problemsUi.foreground = true;
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    ws.showProblems(["d3"]);
+    await until(() => note() !== null);
+    expect(note()).toBe("Hidden by the filter: foreground tabs");
+    // What the user does next takes the note away.
+    document.querySelector<HTMLElement>(".pr")?.click();
+    await until(() => note() === null);
+  });
+
+  it("closing_a_group_by_key_ends_the_search_for_it", async () => {
+    let answer: (value: unknown) => void = () => {};
+    spot = new Promise((resolve) => (answer = resolve));
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    document.querySelector<HTMLElement>(".grp")?.click();
+    document.querySelector<HTMLElement>(".grp")?.click();
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    ws.showProblems(["d3"]);
+    await until(() => spots > 0);
+    pressAt(document.querySelector('[role="tree"]'), { key: "ArrowLeft" });
+    await until(() => document.querySelector(".pr") === null);
+    answer({ type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 });
+    await sleep(50);
+    expect(document.querySelector(".pr")).toBeNull();
+  });
+
+  it("another_project_forgets_it", async () => {
+    let answer: (value: unknown) => void = () => {};
+    spot = new Promise((resolve) => (answer = resolve));
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.showProblems(["d3"]);
+    await until(() => spots > 0);
+    ws.project = { revision: 4, root: "/other", documents: [], current: 3, name: "o", has_settings: true };
+    answer({ type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 });
+    await sleep(50);
+    expect(selected()).toBeNull();
+  });
+});
+
 describe("keys of the tree", () => {
   const press = (list: HTMLElement, key: string, shiftKey = false) => list.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));
   const chosen = () => document.querySelector(".tree .sel")?.textContent?.trim() ?? null;
@@ -378,6 +488,7 @@ describe("pages of the problems as the content changes", () => {
     stand?: number;
     summaries?: number;
     fails?: boolean;
+    spot?: unknown;
   }) {
     mockIPC(
       (cmd, args) => {
@@ -395,6 +506,7 @@ describe("pages of the problems as the content changes", () => {
           };
         }
         if (cmd === "problem_page") return core.page(a.filter.text ?? null, (args as { offset: number }).offset);
+        if (cmd === "problem_spot") return core.spot;
         if (cmd === "diagnostics_by_id") return core.byId?.((args as { ids: string[] }).ids) ?? [];
         if (cmd === "read_file") return { path: (args as { path: string }).path, text: "", hash: "h" };
         // As the core: no document at the place, a text tab by the path in the project.
@@ -405,6 +517,7 @@ describe("pages of the problems as the content changes", () => {
     );
     mockWindows("main");
     ws = new Workspace();
+    ws.openTool = () => {};
     ws.listen();
     ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
     mountTest(ProblemsTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
@@ -540,6 +653,27 @@ describe("pages of the problems as the content changes", () => {
     await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: ["d200"], changed: [], all: false });
     await until(() => document.querySelector('[data-tool="problems"] .grp .cnts')?.textContent?.trim() === "200");
     expect(first()).not.toContain(":1");
+  });
+
+  it("a_problem_asked_for_is_selected_by_its_id_while_its_page_is_of_an_older_check", async () => {
+    const old = [problem("d1", "first"), problem("d2", "second")];
+    const fresh = [problem("d0", "new"), ...old];
+    const later = deferred<unknown>();
+    const core = { revision: 4, text: null, total: 2, stand: 1, page: (): unknown => ({ revision: 4, stand: 1, total: 2, items: old }), spot: { revision: 5, stand: 2, spot: { type: "Listed", id: "d1", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 1 } } };
+    mountPages(core);
+    await until(() => shown().length === 2);
+    // The new lists are known, their page fails at first: the old rows stay.
+    Object.assign(core, { revision: 5, total: 3, stand: 2 });
+    let pages = 0;
+    core.page = () => (++pages === 1 ? Promise.reject(new Error("not now")) : later.promise);
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await until(() => pages >= 2);
+    ws!.showProblems(["d1"]);
+    await sleep(50);
+    expect(document.querySelector(".pr.sel > .msg")?.textContent ?? null).not.toBe("second");
+    later.resolve({ revision: 5, stand: 2, total: 3, items: fresh });
+    await until(() => shown().length === 3);
+    await until(() => document.querySelector(".pr.sel > .msg")?.textContent === "first");
   });
 
   it("a_fixed_problem_leaves_the_others_until_the_new_page_comes", async () => {

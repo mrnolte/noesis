@@ -1211,6 +1211,7 @@ export interface Messages {
   "problems-foreground-tabs": never;
   "problems-foreground-tip": never;
   "problems-gone": never;
+  "problems-hidden-by": "parts";
   "problems-hide": "name";
   "problems-information": never;
   "problems-keys": "fixes" | "next";
@@ -1223,6 +1224,11 @@ export interface Messages {
   "problems-none-selected": never;
   "problems-of-the-project": never;
   "problems-only-files": "what";
+  "problems-open": "counts";
+  "problems-part-ontologies": never;
+  "problems-part-search": never;
+  "problems-part-severities": never;
+  "problems-part-tabs": never;
   "problems-problem": never;
   "problems-rule-off": "rule";
   "problems-severities": never;

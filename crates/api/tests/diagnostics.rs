@@ -4310,3 +4310,84 @@ fn targets_outside_the_project_can_only_be_removed() {
     change(&core, vec![entry("language.target", &key, None)], &[]);
     assert_eq!(entries(), [("a.ttl".to_owned(), false)]);
 }
+
+#[test]
+fn a_problem_is_found_where_the_pages_list_it_or_with_what_hides_it() {
+    use api::view::{EntityScope, ScopeMode};
+    use api::{ProblemFilter, ProblemFilterPart, ProblemSpot};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let spot = |ids: &[String], filter: &ProblemFilter| {
+        core.problem_spot(ids, filter)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .spot
+    };
+    let warnings = ProblemFilter {
+        severities: vec![Severity::Warning],
+        ..ProblemFilter::default()
+    };
+    // Under every filter each problem listed is at the index its page has it.
+    let mut listed = 0;
+    for filter in [ProblemFilter::default(), warnings.clone()] {
+        let summary = summary_of(&core, &filter).unwrap_or_else(|e| panic!("{e}"));
+        for group in summary.groups {
+            let page = core
+                .problem_page(&group.key, &filter, 0, 1000)
+                .unwrap_or_else(|e| panic!("{e}"));
+            for (index, d) in page.items.iter().enumerate() {
+                listed += 1;
+                let expected = ProblemSpot::Listed {
+                    id: d.id.clone(),
+                    group: group.key.clone(),
+                    index,
+                };
+                assert_eq!(spot(std::slice::from_ref(&d.id), &filter), expected);
+            }
+        }
+    }
+    assert!(listed > 3);
+
+    let all = check(&core);
+    let of = |severity: Severity| {
+        all.iter()
+            .find(|d| d.severity == severity && d.location().is_some_and(|l| l.doc.is_some()))
+            .unwrap_or_else(|| panic!("no {severity:?}"))
+            .id
+            .clone()
+    };
+    let (weak, warning) = (of(Severity::WeakWarning), of(Severity::Warning));
+    // The first one the filter lets through is taken, though another comes before it.
+    assert!(matches!(
+        spot(&[weak.clone(), warning.clone()], &warnings),
+        ProblemSpot::Listed { id, .. } if id == warning
+    ));
+    // What hides it is told, all of it.
+    let hidden = |by: Vec<ProblemFilterPart>| ProblemSpot::Hidden { by };
+    assert_eq!(
+        spot(std::slice::from_ref(&weak), &warnings),
+        hidden(vec![ProblemFilterPart::Severities])
+    );
+    let nothing = ProblemFilter {
+        severities: vec![Severity::Warning],
+        scope: Some(EntityScope {
+            mode: ScopeMode::Chosen,
+            current: None,
+            chosen: Vec::new(),
+        }),
+        text: Some("no problem says this".to_owned()),
+        ..ProblemFilter::default()
+    };
+    assert_eq!(
+        spot(&["gone".to_owned(), weak], &nothing),
+        hidden(vec![
+            ProblemFilterPart::Severities,
+            ProblemFilterPart::Scope,
+            ProblemFilterPart::Text
+        ])
+    );
+    assert_eq!(
+        spot(&["gone".to_owned()], &ProblemFilter::default()),
+        ProblemSpot::Gone
+    );
+}

@@ -181,6 +181,22 @@ impl Core {
         })
     }
 
+    /// Where the Problems window lists the first of the problems `ids` that `filter` lets through, or what of the
+    /// filter hides them.
+    pub fn problem_spot(
+        &self,
+        ids: &[String],
+        filter: &ProblemFilter,
+    ) -> Result<ProblemPlace, ApiError> {
+        let (revision, _, index) = self.diagnostic_index_soon()?;
+        let docs = self.problem_docs(filter)?;
+        Ok(ProblemPlace {
+            revision,
+            stand: index.stand(),
+            spot: index.spot(ids, filter, docs.as_ref()),
+        })
+    }
+
     /// The problems of the project, from the same checker as `noesis check` ([`Project::check`](crate::Project)):
     /// the findings are followed from the changes and built on a task when they are stale.
     pub fn check(&self) -> Result<Diagnostics, ApiError> {

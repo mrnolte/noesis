@@ -248,6 +248,50 @@ pub struct ViewProblemGroup {
     pub items: Vec<Diagnostic>,
 }
 
+/// A part of [`ProblemFilter`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub enum ProblemFilterPart {
+    /// The severities.
+    Severities,
+    /// The ontologies.
+    Scope,
+    /// The search text.
+    Text,
+}
+
+/// Where the Problems window has a problem.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type")]
+pub enum ProblemSpot {
+    /// It lists the problem.
+    Listed {
+        /// The problem.
+        id: String,
+        /// Its group.
+        group: ProblemGroupKey,
+        /// Its index among the problems of the group under the filter, as the pages count them.
+        index: usize,
+    },
+    /// The filter leaves the problem out.
+    Hidden {
+        /// The parts of the filter that do so.
+        by: Vec<ProblemFilterPart>,
+    },
+    /// There is no such problem any more.
+    Gone,
+}
+
+/// The answer to where a problem is in the Problems window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ProblemPlace {
+    /// The latest revision.
+    pub revision: RevisionDto,
+    /// As [`ProblemPage::stand`]: the index counts in these lists.
+    pub stand: u64,
+    /// Where it is.
+    pub spot: ProblemSpot,
+}
+
 /// One page of a group.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct ProblemPage {
@@ -679,6 +723,69 @@ impl DiagnosticIndex {
             all.len(),
             items.map(|i| self.diagnostics[*i].clone()).collect(),
         )
+    }
+
+    /// Where the first of the problems `ids` that `filter` lets through is listed; without one, what hides the first
+    /// there is.
+    pub(crate) fn spot(
+        &self,
+        ids: &[String],
+        filter: &ProblemFilter,
+        docs: Option<&HashSet<DocId>>,
+    ) -> ProblemSpot {
+        let needle = filter.needle();
+        // Once for all ids: a text can have ten thousands of problems.
+        let mut group_of: Vec<Option<&Group>> = vec![None; self.diagnostics.len()];
+        for group in &self.groups {
+            for i in &group.items {
+                group_of[*i] = Some(group);
+            }
+        }
+        let mut hidden: Option<ProblemSpot> = None;
+        for id in ids {
+            let Some(&i) = self.by_id.get(id) else {
+                continue;
+            };
+            let passes = self.passes(i, filter, needle.as_deref());
+            if !passes && hidden.is_some() {
+                continue;
+            }
+            let Some(group) = group_of.get(i).copied().flatten() else {
+                continue;
+            };
+            let inside = group_in(&group.key, docs);
+            if inside && passes {
+                let index = group
+                    .items
+                    .iter()
+                    .take_while(|other| **other != i)
+                    .filter(|other| self.passes(**other, filter, needle.as_deref()))
+                    .count();
+                return ProblemSpot::Listed {
+                    id: id.clone(),
+                    group: group.key.clone(),
+                    index,
+                };
+            }
+            hidden.get_or_insert_with(|| {
+                let mut by = Vec::new();
+                if !filter.allows(self.diagnostics[i].severity) {
+                    by.push(ProblemFilterPart::Severities);
+                }
+                if !inside {
+                    by.push(ProblemFilterPart::Scope);
+                }
+                let text_only = ProblemFilter {
+                    severities: Vec::new(),
+                    ..filter.clone()
+                };
+                if !self.passes(i, &text_only, needle.as_deref()) {
+                    by.push(ProblemFilterPart::Text);
+                }
+                ProblemSpot::Hidden { by }
+            });
+        }
+        hidden.unwrap_or(ProblemSpot::Gone)
     }
 
     /// The ranges of `doc` with problems overlapping `within` (all if `None`), places with the same range joined,
