@@ -96,6 +96,8 @@ pub struct RuleDto {
     pub description: Message,
     /// Why a finding is a problem, where the title and the description do not say it.
     pub why: Option<Message>,
+    /// A part of a file with such a finding, the same in every language; `None` for what is in no file.
+    pub example: Option<String>,
     /// The pitfall of the OOPS! catalog, e.g. `P06`.
     pub pitfall: Option<String>,
     /// The severity without settings.
@@ -118,6 +120,7 @@ pub fn rule_catalog() -> Vec<RuleGroupDto> {
                     title: super::rule_words::title(rule.id),
                     description: super::rule_words::description(rule.id),
                     why: super::rule_words::why(rule),
+                    example: analysis::example(rule.id).map(str::to_owned),
                     pitfall: rule.pitfall.map(str::to_owned),
                     severity: rule.severity.into(),
                 })

@@ -45,6 +45,7 @@ const suppressed = (rule: string, file: string, more: Partial<SuppressionDto> = 
 
 /** What the files of the user and the project say of rules. */
 class Files {
+  project = "/p";
   entries: Entry[] = [];
   problems: { layer: SettingLayer; key: string; entry: string | null }[] = [];
   /** The values of options as a whole. */
@@ -60,7 +61,7 @@ class Files {
   state(): SettingsStateDto {
     const file = (layer: SettingLayer) => ({ layer, path: "/s.toml", locked: this.locked.includes(layer) ? foreign("broken") : null });
     return {
-      project: "/p",
+      project: this.project,
       files: [file("User"), file("Project"), file("ProjectLocal")],
       options: core.SCHEMA.map(({ key, default: value }) => {
         const personal = key === "diagnostics.user_rules" && !this.userRules ? bool(false) : null;
@@ -92,6 +93,14 @@ class Files {
   }
 }
 
+function speak(language: "English" | "German") {
+  uiSettings.current = uiSettingsOf({ language });
+  flushSync();
+}
+
+/** How often the dialog asked to close. */
+let closed = 0;
+
 /** The dialog open on the page of the rules. */
 async function opened(files = new Files(), prepare: (ws: Workspace) => void = (w) => (w.settingsPage = "inspections")) {
   mockIPC(
@@ -110,6 +119,7 @@ async function opened(files = new Files(), prepare: (ws: Workspace) => void = (w
     },
     { shouldMockEvents: true },
   );
+  closed = 0;
   mockWindows("main");
   uiSettings.current ??= uiSettingsOf();
   const w = new Workspace();
@@ -117,17 +127,36 @@ async function opened(files = new Files(), prepare: (ws: Workspace) => void = (w
   w.project = { revision: 1, root: "/p", documents: [], current: null, name: "p", has_settings: true };
   prepare(w);
   await w.listen();
-  mountTest(SettingsDialog, { target: document.body, props: { ws: w, onclose: () => {} } });
-  await until(() => document.querySelector(`[data-rule="${UNUSED}"]`) !== null && !document.querySelector("[inert]"));
+  mountTest(SettingsDialog, { target: document.body, props: { ws: w, onclose: () => closed++ } });
+  await until(() => item(UNUSED) !== null && !document.querySelector("[inert]"));
   return { files, ws: w };
 }
 
 const words = (element: Element | null) => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
-const row = (name: string) => document.querySelector<HTMLElement>(`[data-entry="${name}"]`);
+/** The row of a rule or a group in the tree. */
+const item = (name: string) => document.querySelector<HTMLElement>(`[role="treeitem"]:is([data-key="rule:${name}"], [data-key="group:${name}"])`);
+/** What the dialog says of a rule or a group, chosen in the tree, or of an entry of the files that names neither. */
+function row(name: string): HTMLElement | null {
+  if (item(name)?.getAttribute("aria-selected") === "false") click(item(name)!.querySelector<HTMLElement>(".name")!);
+  return document.querySelector<HTMLElement>(`[data-entry="${name}"]`);
+}
 const select = (rule: string) => row(rule)!.querySelector("select")!;
 /** The words of what a rule is set to. */
 const shown = (rule: string) => words(select(rule).selectedOptions[0]);
-const box = (group: string) => row(group)!.querySelector<HTMLInputElement>("input")!;
+const box = (name: string) => item(name)!.querySelector<HTMLInputElement>("input")!;
+/** The rules in the tree. */
+const listed = () => [...document.querySelectorAll<HTMLElement>('[role="treeitem"][data-key^="rule:"]')].map((e) => e.dataset.key!.slice(5));
+/** Presses the filter for the severity `name`. */
+const severity = (name: string) => click(document.querySelector<HTMLElement>(`.rules .filter button[aria-label="${name}"]`)!);
+/** The one row of the tree that is chosen. */
+const chosen = () => [...document.querySelectorAll<HTMLElement>('[role="treeitem"][aria-selected="true"]')].map((e) => e.dataset.key).join(" ");
+const tree = () => document.querySelector<HTMLElement>('[role="tree"]')!;
+function filter(text: string) {
+  const field = document.querySelector<HTMLInputElement>(".rules .filter input")!;
+  field.value = text;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+}
 const said = (name: string) => words(row(name));
 
 function choose(rule: string, value: string) {
@@ -258,14 +287,17 @@ it("a_project_without_personal_rules_ignores_the_empty_prefix_of_the_user", asyn
   const files = new Files();
   files.sets = [{ layer: "User", key: EMPTY, value: bool(true) }];
   await opened(files);
-  const row = () => document.querySelector<HTMLElement>(`[data-key="${EMPTY}"]`)!;
-  const tick = () => row().querySelector<HTMLInputElement>("input")!;
-  expect(words(row())).not.toContain("does not use personal rule settings");
+  row(UNUSED);
+  const option = () => document.querySelector<HTMLElement>(`[data-key="${EMPTY}"]`)!;
+  const tick = () => option().querySelector<HTMLInputElement>("input")!;
+  expect(words(option())).not.toContain("does not use personal rule settings");
   click(document.querySelector<HTMLElement>('[data-key="diagnostics.user_rules"] input')!);
-  expect(words(row())).toContain("This project does not use personal rule settings");
-  press("This Project", row());
+  expect(words(option())).toContain("This project does not use personal rule settings");
+  // The layer of the rules is that of their options.
+  expect(option().querySelector(".layers")).toBeNull();
+  inProject();
   expect(tick().checked).toBe(false);
-  expect(words(row())).not.toContain("From your settings");
+  expect(words(option())).not.toContain("From your settings");
   // Turned on here it is the project's own value, not the one of the user again.
   click(tick());
   expect((await apply(files)).changes).toContainEqual({ layer: "Project", key: EMPTY, entry: null, value: bool(true) });
@@ -291,7 +323,7 @@ it("learn_more_opens_the_page_of_a_rule_from_the_dialog", async () => {
     if (cmd === "open_link") hrefs.push((args as { href: string }).href);
     return null;
   });
-  const link = document.querySelector<HTMLElement>(`[data-rule="${UNUSED}"] [role=link]`)!;
+  const link = row(UNUSED)!.querySelector<HTMLElement>("[role=link]")!;
   expect(link.getAttribute("aria-label")).toBe("Learn More: Unused prefix");
   click(link);
   await until(() => hrefs.length === 1);
@@ -380,7 +412,7 @@ it("the_search_finds_rules_by_id_and_title", async () => {
     search.value = query;
     search.dispatchEvent(new Event("input", { bubbles: true }));
     flushSync();
-    return [...document.querySelectorAll<HTMLElement>("[data-rule]")].map((e) => e.dataset.rule);
+    return listed();
   };
   const all = core.CATALOG.filter((group) => group.switchable).flatMap((group) => group.rules).length;
   expect(find("")).toHaveLength(all);
@@ -407,6 +439,251 @@ it("the_dialog_opens_at_a_rule_once", async () => {
 });
 
 const entries = () => [...document.querySelectorAll<HTMLElement>("[data-suppressed]")];
+
+it("choosing_a_rule_does_not_switch_it_nor_switching_choose_it", async () => {
+  const { files } = await opened();
+  click(item(UNUSED)!.querySelector<HTMLElement>(".name")!);
+  expect(chosen()).toBe(`rule:${UNUSED}`);
+  expect(box(UNUSED).checked).toBe(true);
+  expect(button("Apply").disabled).toBe(true);
+  click(box("import.unused"));
+  expect(chosen()).toBe(`rule:${UNUSED}`);
+  expect([item("import.unused")!.getAttribute("aria-checked"), item(UNUSED)!.getAttribute("aria-checked")]).toEqual(["false", "true"]);
+  expect((await apply(files)).changes).toEqual([changeOf("User", RULES, "import.unused", bool(false))]);
+});
+
+it("a_rule_switched_on_again_has_its_severity_back", async () => {
+  const files = new Files();
+  files.entries = [at("User", RULES, UNUSED, text("Error")), at("User", RULES, "import.unused", bool(false))];
+  await opened(files);
+  click(box(UNUSED));
+  expect(shown(UNUSED)).toBe("Off");
+  click(box(UNUSED));
+  expect(shown(UNUSED)).toBe("Error");
+  expect(button("Apply").disabled).toBe(true);
+  click(box("import.unused"));
+  expect(shown("import.unused")).toBe("Warning (Default)");
+  // In the project, without an entry before: none again. One the user turned off gets a severity there.
+  click(box("import.unused"));
+  inProject();
+  click(box(UNUSED));
+  click(box(UNUSED));
+  expect(shown(UNUSED)).toBe("Not Set (Error)");
+  expect(button("Apply").disabled).toBe(true);
+  click(box("import.unused"));
+  expect((await apply(files)).changes).toEqual([changeOf("Project", RULES, "import.unused", text("Warning"))]);
+});
+
+it("a_rule_shows_its_reason_an_example_and_its_options", async () => {
+  await opened();
+  expect(said("modeling.class-cycle")).toContain("Classes that are subclasses of each other are equivalent");
+  expect(row("modeling.class-cycle")!.querySelector("pre")!.textContent).toContain(":Device a owl:Class ;\n    rdfs:subClassOf :Machine .");
+  expect(document.querySelector('[data-key="diagnostics.allow_unused_empty_prefix"]')).toBeNull();
+  expect(row(UNUSED)!.querySelector('[data-key="diagnostics.allow_unused_empty_prefix"] input')).not.toBeNull();
+  // The search finds the rule by its option.
+  const search = document.querySelector<HTMLInputElement>("input[placeholder]")!;
+  search.value = "allow_unused_empty";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  expect(listed()).toEqual([UNUSED]);
+});
+
+it("the_tree_of_rules_goes_by_keys", async () => {
+  const { files } = await opened();
+  const key = (name: string) => pressAt(tree(), { key: name });
+  tree().focus();
+  key("Home");
+  expect(chosen()).toBe("group:syntax");
+  key("ArrowDown");
+  expect(chosen()).toBe("rule:syntax.parse-error");
+  expect(tree().getAttribute("aria-activedescendant")).toBe(item("syntax.parse-error")!.id);
+  key("ArrowLeft");
+  key("ArrowLeft");
+  expect(item("syntax.parse-error")).toBeNull();
+  expect(item("syntax")!.getAttribute("aria-expanded")).toBe("false");
+  key(" ");
+  expect(box("syntax").checked).toBe(false);
+  key("ArrowDown");
+  expect(chosen()).toBe("group:imports");
+  key("ArrowRight");
+  expect(chosen()).toBe("rule:import.unresolved");
+  key(" ");
+  expect(box("import.unresolved").checked).toBe(false);
+  expect(document.activeElement).toBe(tree());
+  key("Enter");
+  expect(document.activeElement).toBe(select("import.unresolved"));
+  tree().focus();
+  key("End");
+  expect(chosen()).toBe(`rule:${listed().at(-1)}`);
+  expect((await apply(files)).changes).toEqual([changeOf("User", GROUPS, "syntax", bool(false)), changeOf("User", RULES, "import.unresolved", bool(false))]);
+});
+
+it("the_chosen_group_takes_the_place_of_its_folded_rule", async () => {
+  await opened();
+  row(UNUSED);
+  click(item("prefixes")!.querySelector<HTMLElement>(".fold")!);
+  expect(chosen()).toBe("group:prefixes");
+  expect(listed()).not.toContain(UNUSED);
+  // What is found shows, folded or not.
+  filter("unused prefix");
+  expect(listed()).toEqual([UNUSED]);
+});
+
+it("the_filter_finds_rules_by_words_and_severity", async () => {
+  const files = new Files();
+  files.entries = [at("User", RULES, UNUSED, text("Error")), at("User", RULES, "import.unused", bool(false))];
+  files.userRules = false;
+  await opened(files);
+  press("For Me", document.querySelector(`[data-key="${RULES}"]`)!);
+  filter(".unused");
+  expect(listed()).toEqual(["import.unused", UNUSED]);
+  severity("Error");
+  expect(listed()).toEqual([UNUSED]);
+  severity("Off");
+  expect(listed()).toEqual(["import.unused", UNUSED]);
+  severity("Error");
+  expect(listed()).toEqual(["import.unused"]);
+  // In the project, which leaves out what the user says, they have other severities.
+  severity("Error");
+  inProject();
+  expect(listed()).toEqual([]);
+});
+
+it("a_rule_switched_stays_under_the_severity_filter", async () => {
+  await opened();
+  severity("Warning");
+  const before = listed();
+  expect(before).toContain(UNUSED);
+  click(box(UNUSED));
+  expect(listed()).toEqual(before);
+  severity("Warning");
+  severity("Warning");
+  expect(listed()).toEqual(before.filter((rule) => rule !== UNUSED));
+});
+
+it("a_filter_without_rules_says_so_and_can_be_cleared", async () => {
+  await opened();
+  row(UNUSED);
+  filter("no such rule");
+  expect(listed()).toEqual([]);
+  expect(words(document.querySelector(".rules"))).toContain("No Rule Matches the Filter");
+  expect(document.querySelector("[data-rule]")).toBeNull();
+  press("Show Everything", document.querySelector(".rules")!);
+  expect(chosen()).toBe(`rule:${UNUSED}`);
+  expect(document.activeElement).toBe(document.querySelector(".rules .filter input"));
+});
+
+it("escape_clears_the_filter_of_the_rules_before_it_closes", async () => {
+  await opened();
+  filter("unused");
+  const field = document.querySelector<HTMLInputElement>(".rules .filter input")!;
+  field.focus();
+  pressAt(field, { key: "Escape" });
+  expect(field.value).toBe("");
+  expect(closed).toBe(0);
+  // Enter goes on to what was found; it does not save.
+  filter("unused prefix");
+  pressAt(field, { key: "Enter" });
+  expect(document.activeElement).toBe(tree());
+  expect(closed).toBe(0);
+  field.focus();
+  pressAt(field, { key: "Escape" });
+  pressAt(field, { key: "Escape" });
+  expect(closed).toBe(1);
+});
+
+it("the_filter_of_the_rules_looks_in_the_words_shown", async () => {
+  await opened();
+  speak("German");
+  filter("unbenutztes präfix");
+  expect(listed()).toEqual([UNUSED]);
+  filter("unused prefix");
+  expect(listed()).toEqual([]);
+});
+
+it("a_change_elsewhere_keeps_the_chosen_rule_and_the_filter", async () => {
+  const { files } = await opened();
+  click(item("imports")!.querySelector<HTMLElement>(".fold")!);
+  row(UNUSED);
+  files.entries = [at("User", RULES, UNUSED, bool(false))];
+  await emitCore("SettingsChanged", { keys: [RULES], layers: [RULES] });
+  await until(() => !box(UNUSED).checked);
+  expect([chosen(), item("import.unused")]).toEqual([`rule:${UNUSED}`, null]);
+  filter("prefix");
+  severity("Warning");
+  const before = listed();
+  files.entries = [at("User", RULES, before[0], bool(false))];
+  await emitCore("SettingsChanged", { keys: [RULES], layers: [RULES] });
+  await until(() => !box(before[0]).checked);
+  expect(listed()).toEqual(before);
+});
+
+it("a_locked_file_shows_its_rules_and_switches_none", async () => {
+  const files = new Files();
+  files.locked = ["User"];
+  await opened(files);
+  filter("unused prefix");
+  expect(words(document.querySelector(`[data-key="${RULES}"] > .about`))).toContain("broken");
+  expect([box(UNUSED).disabled, box("prefixes").disabled, select(UNUSED).disabled]).toEqual([true, true, true]);
+  expect(item(UNUSED)!.getAttribute("aria-disabled")).toBe("true");
+  tree().focus();
+  pressAt(tree(), { key: " " });
+  expect(box(UNUSED).checked).toBe(true);
+  expect(button("Apply").disabled).toBe(true);
+});
+
+it("a_rule_changed_elsewhere_too_is_marked_in_the_tree", async () => {
+  const { files } = await opened();
+  click(box(UNUSED));
+  row("import.unused");
+  expect(item(UNUSED)!.querySelector(".mark")).toBeNull();
+  files.entries = [at("User", RULES, UNUSED, text("Info"))];
+  await emitCore("SettingsChanged", { keys: [RULES], layers: [RULES] });
+  await until(() => item(UNUSED)!.querySelector(".mark") !== null);
+  expect(item(UNUSED)!.querySelector(".mark")!.getAttribute("aria-label")).toBe("Changed elsewhere: Info");
+  press("Use That Value", row(UNUSED)!);
+  expect(item(UNUSED)!.querySelector(".mark")).toBeNull();
+  expect(box(UNUSED).checked).toBe(true);
+});
+
+it("a_wrong_entry_of_a_rule_is_marked_in_the_tree", async () => {
+  const files = new Files();
+  files.entries = [at("ProjectLocal", RULES, "import.unused", bool(false))];
+  files.problems = [
+    { layer: "Project", key: RULES, entry: UNUSED },
+    { layer: "User", key: GROUPS, entry: "modeling" },
+  ];
+  await opened(files);
+  const mark = (name: string) => item(name)!.querySelector(".mark")?.getAttribute("aria-label");
+  expect(mark(UNUSED)).toBe("In the project: does not fit");
+  expect(mark("modeling")).toBe("In your settings: does not fit");
+  expect(mark("import.unused")).toBe("Only on this computer: Off");
+  expect(mark("import.unresolved")).toBeUndefined();
+});
+
+it("rule_changes_of_a_closed_project_do_not_reach_the_next", async () => {
+  const { files, ws: w } = await opened();
+  click(box("import.unused"));
+  inProject();
+  click(box(UNUSED));
+  row(UNUSED);
+  files.project = "/q";
+  w.project = { ...w.project!, root: "/q" };
+  await until(() => box(UNUSED).checked);
+  expect(chosen()).toBe(`rule:${UNUSED}`);
+  expect((await apply(files)).changes).toEqual([changeOf("User", RULES, "import.unused", bool(false))]);
+});
+
+it("a_rule_of_a_group_turned_off_offers_to_turn_it_on", async () => {
+  const files = new Files();
+  files.entries = [at("User", GROUPS, "prefixes", bool(false))];
+  await opened(files, (w) => w.editRule(UNUSED));
+  const on = () => button("Turn On the Group", row(UNUSED)!);
+  await until(() => document.activeElement === on());
+  click(on());
+  await until(() => document.activeElement === select(UNUSED));
+  expect(box("prefixes").checked).toBe(true);
+});
 
 it("suppressions_are_marked_and_kept_until_apply", async () => {
   const files = new Files();

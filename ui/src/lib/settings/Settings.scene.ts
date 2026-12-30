@@ -97,6 +97,13 @@ function ofProject(): SettingsStateDto {
   return state;
 }
 
+/** Chooses the rule `id` in the tree, with all of the tree and the rule in sight. */
+async function chooseRule(id: string) {
+  document.querySelector<HTMLElement>(`[role="treeitem"][data-key="rule:${id}"]`)?.click();
+  await until(() => document.querySelector(`[data-rule="${id}"]`) !== null, "the rule");
+  document.querySelector(".rules .panes")?.scrollIntoView({ block: "end" });
+}
+
 /** Waits until the excluded files say that they are not there: that moves what follows. */
 const withoutFile = () => until(() => document.querySelectorAll('[data-key="project.exclude"] .told').length === 2, "the entries without a file");
 
@@ -297,19 +304,16 @@ for (const look of LOOKS) {
     });
   });
 
-  // Rules of the project over those of the user, one with a value of this computer, and a group turned off.
+  // Rules of the project over those of the user, one with a value of this computer.
   test(`scene_settings_rules_${look.name}`, async () => {
     await screen.viewport(1000, 700);
-    await scene(look, "inspections", "rules", ofRules(), async () => {
-      document.querySelector('[data-entry="imports"]')?.scrollIntoView({ block: "start" });
-    });
+    await scene(look, "inspections", "rules", ofRules(), () => chooseRule("import.unresolved"));
   });
 
+  // A rule with an option of its own, in a group turned off, and a wrong value.
   test(`scene_settings_rules_off_${look.name}`, async () => {
     await screen.viewport(1000, 700);
-    await scene(look, "inspections", "rules-off", ofRules(), async () => {
-      document.querySelector('[data-entry="prefixes"]')?.scrollIntoView({ block: "start" });
-    });
+    await scene(look, "inspections", "rules-off", ofRules(), () => chooseRule("prefix.unused"));
   });
 
   // The user's rules in a project that leaves them out.

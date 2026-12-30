@@ -139,7 +139,9 @@
         {#if spec.unit}<span class="unit">{worded(spec.unit)}</span>{/if}
       </span>
     {/if}
-    {#if layers.length > 1}
+    {#if draft.isOfRule(spec)}
+      <!-- Set on the layer of the rules. -->
+    {:else if layers.length > 1}
       <LayerSwitch {draft} title={spec.title} {layer} edited={(of) => draft.edited(spec.key, of)} onchoose={(of) => draft.chooseLayer(spec, of)} />
     {:else if layer === "Project"}
       <span class="only" title={t("settings-for-project-tip")}>{t("settings-project-only")}</span>

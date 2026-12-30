@@ -827,3 +827,100 @@ fn label_values_are_compared_apart_from_space_and_by_datatype() {
         vec![2, 1]
     );
 }
+
+/// Each example is found by its rule. Paragraphs are files; what the rule needs beside them comes with it.
+#[test]
+fn every_example_shows_its_rule() {
+    const USUAL: &str = "@prefix : <https://example.org/factory#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+        @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+        @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n";
+    // Found in the text, a catalog, the settings, on the web or by the check of the language, not in the model.
+    const ELSEWHERE: &[&str] = &[
+        ids::SYNTAX_PARSE_ERROR,
+        ids::SYNTAX_DUPLICATE_STATEMENT,
+        ids::IMPORT_UNRESOLVED,
+        ids::CATALOG_TARGET_MISSING,
+        ids::CATALOG_REWRITE_TARGET_MISSING,
+        ids::CATALOG_NO_LOCAL_COPY,
+        ids::CATALOG_SHADOWED,
+        ids::PROJECT_CATALOG_DUPLICATE,
+        ids::PROJECT_CATALOG_REPEATED,
+        ids::PROJECT_CATALOG_CONFLICT,
+        ids::PROJECT_CATALOG_IRI_MISMATCH,
+        ids::PROJECT_UNREADABLE,
+        ids::PROJECT_PROFILE_EXCEEDED,
+        ids::OWL_PROFILE_VIOLATION,
+        ids::PROJECT_TARGET_UNUSABLE,
+        ids::SETTINGS_INVALID,
+        ids::SETTINGS_UNKNOWN,
+        ids::MODELING_NOT_ON_WEB,
+    ];
+    let mut wrong = Vec::new();
+    for rule in analysis::RULES {
+        let Some(example) = analysis::example(rule.id) else {
+            // A rejected change is in no file, nor is a check that failed.
+            let none = rule.group == analysis::Group::Commands
+                || rule.id == ids::PROJECT_LANGUAGE_CHECK_FAILED;
+            assert!(none, "{} has no example", rule.id);
+            continue;
+        };
+        let beside = match rule.id {
+            ids::IMPORT_UNUSED => "<http://www.w3.org/ns/prov-o> a owl:Ontology .",
+            ids::MODELING_NAMESPACE_HIJACKING => {
+                "<http://xmlns.com/foaf/0.1/> a owl:Ontology .\n<http://xmlns.com/foaf/0.1/Person> a owl:Class ."
+            }
+            _ => "",
+        };
+        if ELSEWHERE.contains(&rule.id) {
+            continue;
+        }
+        let mut texts: Vec<String> = example.split("\n\n").map(str::to_owned).collect();
+        if rule.id == ids::PROJECT_DUPLICATE_ANNOTATION {
+            let imports = "<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/base> .";
+            texts[0] = format!("{imports}\n{}", texts[0]);
+            texts[1] = format!("<https://example.org/base> a owl:Ontology .\n{}", texts[1]);
+        }
+        let mut ws = model::Workspace::new();
+        let mut project = Vec::new();
+        let mut change = ws.change();
+        let mut count = 0;
+        let mut add = |text: &str| {
+            let header = if text.contains("owl:Ontology ") {
+                ""
+            } else {
+                "<https://example.org/factory> a owl:Ontology .\n"
+            };
+            let options = model::LoadOptions {
+                extension: Some("ttl"),
+                ..model::LoadOptions::default()
+            };
+            let text = format!("{USUAL}{header}{text}");
+            let mut parsed = model::load(text.as_bytes(), &options)
+                .unwrap_or_else(|e| panic!("{}: {e:?}\n{text}", rule.id));
+            // In the app they come from the syntax tree.
+            parsed.prefixes = Some(
+                text.lines()
+                    .filter_map(|line| line.strip_prefix("@prefix ")?.split_once(": <"))
+                    .map(|(name, iri)| (name.to_owned(), iri.trim_end_matches("> .").to_owned()))
+                    .collect(),
+            );
+            count += 1;
+            let path = format!("/p/doc{count}.ttl");
+            change.add_document(path.into(), model::Editable::default(), parsed)
+        };
+        for text in &texts {
+            project.push(add(text));
+        }
+        if !beside.is_empty() {
+            add(beside);
+        }
+        change.commit();
+        let mut context = common::context(&ws.snapshot(), &project);
+        context.languages = vec!["en".into(), "de".into()];
+        let analysis = analysis::Analysis::new(context, &ws.snapshot());
+        if of(&analysis, rule.id).is_empty() {
+            wrong.push(rule.id);
+        }
+    }
+    assert_eq!(wrong, Vec::<&str>::new(), "not found in their examples");
+}

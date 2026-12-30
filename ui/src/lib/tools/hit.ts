@@ -19,3 +19,6 @@ export function hitRange(text: string, query: string): { from: number; to: numbe
   }
   return from === null ? null : { from, to: index };
 }
+
+/** Whether `query` is in one of `texts`; nothing asked for is in all. */
+export const foundIn = (texts: string[], query: string): boolean => query.trim() === "" || texts.some((text) => hitRange(text, query) !== null);

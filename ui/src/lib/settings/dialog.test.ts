@@ -709,6 +709,8 @@ it("every_control_has_its_title_and_what_is_said_about_it", async () => {
   for (const id of pages()) {
     show(id!);
     for (const control of document.querySelectorAll<HTMLElement>("[data-key] :is(input, select, [role=radio])")) {
+      // The rows of the tree of rules say themselves what they are; its filter sets nothing.
+      if (control.closest("[role=tree], .filter")) continue;
       const group = control.closest('[role="radiogroup"]');
       if (group?.hasAttribute("aria-label")) {
         expect(described(group)).not.toBe("");
@@ -758,7 +760,7 @@ it("every_option_has_a_link_to_its_place_only_with_a_website", async () => {
   const missing = () =>
     pages().flatMap((id) => {
       show(id!);
-      return [...document.querySelectorAll<HTMLElement>("[data-key]")].filter((option) => option.querySelector("[role=link]") === null).map((option) => option.dataset.key);
+      return [...document.querySelectorAll<HTMLElement>("[data-key]:not([role=treeitem])")].filter((option) => option.querySelector("[role=link]") === null).map((option) => option.dataset.key);
     });
   const all = missing();
   expect(all.length).toBeGreaterThan(40);

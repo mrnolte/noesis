@@ -3450,6 +3450,8 @@ export type RuleDto = {
 	description: Message,
 	/**  Why a finding is a problem, where the title and the description do not say it. */
 	why: Message | null,
+	/**  A part of a file with such a finding, the same in every language; `None` for what is in no file. */
+	example: string | null,
 	/**  The pitfall of the OOPS! catalog, e.g. `P06`. */
 	pitfall: string | null,
 	/**  The severity without settings. */

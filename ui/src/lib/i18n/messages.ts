@@ -1592,6 +1592,7 @@ export interface Messages {
   "settings-group-off": never;
   "settings-group-ontologies": never;
   "settings-group-tools": never;
+  "settings-group-turn-on": never;
   "settings-here-goes": "value";
   "settings-here-only": never;
   "settings-hits": "count";
@@ -1639,10 +1640,17 @@ export interface Messages {
   "settings-restart": never;
   "settings-rule-choice": "choice";
   "settings-rule-default": never;
+  "settings-rule-example": never;
   "settings-rule-is-default": "severity";
+  "settings-rule-severity": never;
   "settings-rule-unset": "severity";
+  "settings-rules-filter": never;
+  "settings-rules-none": never;
   "settings-rules-not-used": never;
+  "settings-rules-only": "severity";
   "settings-rules-other": never;
+  "settings-rules-severities": never;
+  "settings-rules-tree": never;
   "settings-search": never;
   "settings-section-annotations": never;
   "settings-section-editing": never;

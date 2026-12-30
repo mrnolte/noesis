@@ -169,7 +169,7 @@
         <h2>{#if page.group}<span class="crumb">{worded(page.group)}</span><span class="crumb" aria-hidden="true">›</span>{/if}<span>{worded(page.title)}</span></h2>
         {#each rows as { spec, heading, waits, groups } (spec.key)}
           {#if heading}<h3><Hit text={worded(heading)} query={draft.query} /></h3>{/if}
-          {#if groups}<RulesSetting {draft} {spec} {groups} {takeRule} />{:else}<SettingRow {draft} {spec} {waits} {files} {documents} />{/if}
+          {#if groups}<RulesSetting {draft} {spec} {takeRule} />{:else}<SettingRow {draft} {spec} {waits} {files} {documents} />{/if}
         {/each}
         {#if suppressed}<SuppressedSetting {draft} {ws} />{/if}
       {:else if draft.state !== null}

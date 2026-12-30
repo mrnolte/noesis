@@ -1,7 +1,7 @@
 // What the settings dialog says of single rules and groups of rules: an entry of its own for each, on each layer.
 
-import type { Message, RuleDto, RuleGroupDto, SettingLayer, SettingValueDto, Severity } from "../api/bindings";
-import { oneOf, t } from "../i18n/i18n.svelte";
+import type { Message, RuleDto, RuleGroupDto, SettingLayer, SettingSpecDto, SettingValueDto, Severity } from "../api/bindings";
+import { oneOf, t, worded } from "../i18n/i18n.svelte";
 import type { EditedLayer, SettingsDraft } from "./draft.svelte";
 
 export const RULES = "diagnostics.rules";
@@ -23,8 +23,23 @@ export interface EntryOf {
 export const ofRule = (rule: RuleDto): EntryOf => ({ key: RULES, name: rule.id });
 export const ofGroup = (group: RuleGroupDto): EntryOf => ({ key: GROUPS, name: group.id });
 
+/** The options of single rules, shown with their rule and set on the layer of the rules. */
+export const OPTIONS_OF: Record<string, string[]> = { "prefix.unused": ["diagnostics.allow_unused_empty_prefix"] };
+
 /** The options that count for a user only while the project uses personal rule settings. */
-export const OF_RULES = [RULES, GROUPS, "diagnostics.allow_unused_empty_prefix"];
+export const OF_RULES = [RULES, GROUPS, ...Object.values(OPTIONS_OF).flat()];
+
+/** The groups with the rules `finds` finds by title, description, id, pitfall or their options; `all` of them, and those
+ *  of a group it finds. */
+export function matching(groups: RuleGroupDto[], finds: (texts: string[]) => boolean, specOf: (key: string) => SettingSpecDto | undefined, all = false): RuleGroupDto[] {
+  const options = (rule: RuleDto) => (OPTIONS_OF[rule.id] ?? []).flatMap((key) => [key, ...[specOf(key)].flatMap((spec) => (spec ? [worded(spec.title), worded(spec.description)] : []))]);
+  return groups
+    .map((group) => {
+      const whole = all || finds([worded(group.title)]);
+      return { ...group, rules: group.rules.filter((rule) => whole || finds([worded(rule.title), worded(rule.description), rule.id, rule.pitfall ?? "", ...options(rule)])) };
+    })
+    .filter((group) => group.rules.length > 0);
+}
 
 /** Whether what the user sets of rules counts in the project. */
 export const personal = (draft: SettingsDraft) => draft.inEffect(USER_RULES)?.value !== false;
@@ -64,6 +79,16 @@ function set(draft: SettingsDraft, { key, name }: EntryOf, layer: EditedLayer, v
 export function setRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer, to: Choice | typeof UNSET) {
   if (to === UNSET) return draft.setEntry(RULES, layer, rule.id, null);
   set(draft, ofRule(rule), layer, to === "Off" ? { type: "Bool", value: false } : { type: "Text", value: to }, to === rule.severity);
+}
+
+/** Turns `rule` on or off on `layer`. On again, it is what the files say, else what it is by itself. */
+export function switchRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer, on: boolean) {
+  if (!on) return setRule(draft, rule, layer, "Off");
+  const saved = draft.saved(RULES, layer, rule.id);
+  const kept = choice(rule, saved ?? before(draft, ofRule(rule), layer));
+  if (kept === "Off") setRule(draft, rule, layer, rule.severity);
+  else if (saved === null) draft.setEntry(RULES, layer, rule.id, null);
+  else setRule(draft, rule, layer, kept);
 }
 
 export function setGroup(draft: SettingsDraft, group: RuleGroupDto, layer: EditedLayer, on: boolean) {
