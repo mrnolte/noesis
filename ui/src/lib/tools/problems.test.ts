@@ -192,6 +192,22 @@ describe("problems tool", () => {
     expect(document.querySelector('button[aria-label="Show in Problems"]')?.classList.contains("on")).toBe(false);
   });
 
+  it.each(["the last severity switched on again", "the button of the chip"])("a_chip_that_goes_hands_the_focus_on: %s", async (way) => {
+    await mountTool(false);
+    ws!.problemsUi.severities = ["Error", "WeakWarning", "Info"];
+    await until(() => document.querySelector(".fchip") !== null);
+    const button = document.querySelector<HTMLButtonElement>(way.includes("button") ? ".fchip .fx" : ".fchip .fmain")!;
+    button.focus();
+    button.click();
+    if (!way.includes("button")) {
+      await until(() => document.querySelector(".menu-pop")?.contains(document.activeElement) ?? false);
+      [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].find((e) => e.textContent?.includes("Warnings"))!.click();
+    }
+    await until(() => document.querySelector(".fchip") === null);
+    await tick();
+    expect(document.querySelector('[data-tool="problems"]')?.contains(document.activeElement)).toBe(true);
+  });
+
   it("rules_show_their_ids_when_their_names_cannot_be_had", async () => {
     noRules = true;
     await mountTool(false);
