@@ -2149,6 +2149,33 @@ describe("entity tab", () => {
     expect(tab.focus).toBe("r:3:1001");
   });
 
+  it("a_click_or_key_elsewhere_cancels_a_pending_annotation_jump", async () => {
+    const { release, requested } = await mountPagedProblems(true);
+    const field = document.body.appendChild(document.createElement("input"));
+    try {
+      ws!.stepProblem(true);
+      await until(requested);
+      field.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      field.focus();
+      release();
+      await sleep(0);
+      await tick();
+      expect(document.activeElement).toBe(field);
+      expect(document.querySelector('[data-row="r:3:1690"]')).toBeNull();
+    } finally {
+      field.remove();
+    }
+  });
+
+  it("a_modifier_key_keeps_a_pending_annotation_jump", async () => {
+    const { release, requested } = await mountPagedProblems(true);
+    ws!.stepProblem(true);
+    await until(requested);
+    key(document.body, "Shift");
+    release();
+    await until(() => document.querySelector('[data-row="r:3:1690"]') !== null);
+  });
+
   it("a_jump_loads_the_row_before_opening_its_annotation", async () => {
     await mountPagedProblems(false);
     ws!.stepProblem(true);

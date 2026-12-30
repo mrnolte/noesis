@@ -354,7 +354,7 @@ export class ViewState {
 
   /** The loads of the view: an older one brings nothing new to a view as late as its answer. */
   private readonly loads = new Requests();
-  /** A newer jump or a manual focus change supersedes a pending problem jump. */
+  /** The jumps to problems: a newer one, or what the user does meanwhile, ends one that still waits. */
   readonly jumps = new Requests();
 
   readonly load = async () => {
@@ -658,8 +658,7 @@ export class ViewState {
   };
 
   /** The focus is on the item `key`: a selection it leaves ends, unless the pointer is about to add to it. */
-  readonly focusOn = (key: string, jump?: Ticket) => {
-    if (!jump && key !== this.current.focus) this.jumps.drop();
+  readonly focusOn = (key: string) => {
     if (key !== this.current.focus && !this.adding && !this.selection.has(key)) this.selection.clear();
     this.current.focus = key;
   };
@@ -668,7 +667,7 @@ export class ViewState {
   readonly focusAt = async (index: number, jump?: Ticket) => {
     const item = this.items[index];
     if (!item) return;
-    this.focusOn(item.key, jump);
+    this.focusOn(item.key);
     this.list?.scrollToIndex(index);
     await tick();
     if (this.closed || (jump && !jump.current)) return;

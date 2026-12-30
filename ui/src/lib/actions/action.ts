@@ -121,7 +121,8 @@ export function normalKey(text: string): string {
   return keyName(parseKey(text));
 }
 
-const MODIFIERS = new Set(["Control", "Shift", "Alt", "AltGraph", "Meta"]);
+/** Keys that do nothing on their own. */
+export const MODIFIERS: ReadonlySet<string> = new Set(["Control", "Shift", "Alt", "AltGraph", "Meta"]);
 
 /** The key `event` presses, or `null` for one no shortcut can be: a modifier alone, and a character typed with AltGr,
  *  by its number or in an input method. A letter is the one the key types where it types a Latin letter, else the one at its place;

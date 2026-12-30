@@ -2,6 +2,7 @@
 
 import { tick } from "svelte";
 import type { Message, ViewProblem } from "../api/bindings";
+import { MODIFIERS } from "../actions/action";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
@@ -92,10 +93,27 @@ export class ProblemNav {
     return index;
   }
 
-  /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. */
+  /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. A click or key meanwhile,
+   *  anywhere in the window, ends the jump: it must not take the focus from where the user went on. */
   readonly show = async (problem: ViewProblem, position: { n: number; of: number } | null) => {
+    const { jumps } = this.s;
+    const jump = jumps.next();
+    const onpointerdown = () => jumps.drop();
+    const onkeydown = (event: KeyboardEvent) => {
+      if (!MODIFIERS.has(event.key)) jumps.drop();
+    };
+    window.addEventListener("pointerdown", onpointerdown, true);
+    window.addEventListener("keydown", onkeydown, true);
+    try {
+      await this.go(problem, position, jump);
+    } finally {
+      window.removeEventListener("pointerdown", onpointerdown, true);
+      window.removeEventListener("keydown", onkeydown, true);
+    }
+  };
+
+  private async go(problem: ViewProblem, position: { n: number; of: number } | null, jump: Ticket) {
     const s = this.s;
-    const jump = s.jumps.next();
     if ((await this.reveal(problem, jump)) < 0 || !jump.current) return;
     // The view can change at each step: the row is where its place is then.
     let index = this.itemOf(problem);
@@ -115,7 +133,7 @@ export class ProblemNav {
     const marked = [...(cell?.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
     const at = marked.find((m) => m.dataset.problems?.split(" ").includes(problem.id));
     if (at) this.popups.pin(at, null, position);
-  };
+  }
 
   /** A place asked for from elsewhere (a Navigate fix, the Problems window), once this tab shows its view. */
   readonly revealPending = () => {
