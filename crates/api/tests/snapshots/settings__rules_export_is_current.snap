@@ -379,7 +379,7 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<!-- An earlier catalog maps this IRI already. -->\n<uri name=\"https://example.org/units\"\n     uri=\"units.ttl\"/>",
+        "example": "<!-- An earlier catalog maps this IRI to the same file already. -->\n<uri name=\"https://example.org/units\"\n     uri=\"units.ttl\"/>",
         "pitfall": null,
         "severity": "WeakWarning"
       }

@@ -828,9 +828,10 @@ fn label_values_are_compared_apart_from_space_and_by_datatype() {
     );
 }
 
-/// Each example is found by its rule. Paragraphs are files; what the rule needs beside them comes with it.
+/// Paragraphs of an example are files; what the rule needs beside them comes with it. For the rules that do not read the
+/// model, only that there is an example.
 #[test]
-fn every_example_shows_its_rule() {
+fn every_example_that_the_model_shows_is_found_by_its_rule() {
     const USUAL: &str = "@prefix : <https://example.org/factory#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
         @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
         @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n";

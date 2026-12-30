@@ -61,7 +61,7 @@ pub fn example(rule: &str) -> Option<&'static str> {
             "# No catalog entry leads to a file of the project.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://www.w3.org/2006/time> ."
         }
         ids::CATALOG_SHADOWED => {
-            "<!-- An earlier catalog maps this IRI already. -->\n<uri name=\"https://example.org/units\"\n     uri=\"units.ttl\"/>"
+            "<!-- An earlier catalog maps this IRI to the same file already. -->\n<uri name=\"https://example.org/units\"\n     uri=\"units.ttl\"/>"
         }
         ids::PROJECT_DUPLICATE_ONTOLOGY_IRI => {
             "# machines.ttl\n<https://example.org/factory> a owl:Ontology .\n\n# machines-old.ttl\n<https://example.org/factory> a owl:Ontology ."
