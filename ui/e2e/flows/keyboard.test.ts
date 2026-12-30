@@ -61,11 +61,16 @@ test("source_text_is_typed_undone_and_saved_with_the_keyboard", async () => {
   const before = text("ontologies/mfg-de.ttl");
   await sourceOf(b, "mfg-de.ttl", "mfg-de");
   await shortcut(b, [Key.Ctrl, Key.End]);
+  const untyped = await shown(b);
   await type(b, "# typed");
   await shortcut(b, [Key.Ctrl, "s"]);
   await until(b, async () => text("ontologies/mfg-de.ttl").includes("# typed"), "the comment in the file", 10_000);
-  await shortcut(b, [Key.Ctrl, "z"]);
-  await until(b, async () => !(await shown(b)).includes("# typed"), "the comment taken back");
+  // One step or several: a pause between two keys begins another.
+  for (let now = await shown(b); now !== untyped; ) {
+    const last = now;
+    await shortcut(b, [Key.Ctrl, "z"]);
+    await until(b, async () => (now = await shown(b)) !== last, "a step taken back");
+  }
   await shortcut(b, [Key.Ctrl, "s"]);
   await until(b, async () => text("ontologies/mfg-de.ttl") === before, "the file as before", 10_000);
   // Tab does not indent: it leads on, and Shift+Tab back.

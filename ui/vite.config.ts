@@ -12,6 +12,12 @@ const references = (root: string) => resolve(root, "e2e/references", os, "compon
 /** Where the current and the difference image of a failed scene go. */
 const diffs = (root: string) => resolve(root, "../target/ui-scenes", os, "components");
 
+// Vitest lets this variable win over `fileParallelism: false`: a run with a limit drove that many apps at once, which take
+// the focus and the cores from each other until they miss their time limits. As the option of the whole run it holds for
+// the unit tests alone.
+const workers = process.env.VITEST_MAX_WORKERS;
+delete process.env.VITEST_MAX_WORKERS;
+
 export default defineConfig(({ mode }) => ({
   // `buildInputs`: the files the build read, for `scripts/build-if-changed.mjs`.
   plugins: [svelte(), buildInputs()],
@@ -32,6 +38,7 @@ export default defineConfig(({ mode }) => ({
   // in Chromium and compares them with reference images; `flows` drives the built app over WebDriver
   // (`just ui-flows`), in Node, one file at a time, with long time limits.
   test: {
+    maxWorkers: workers ? Number(workers) : undefined,
     projects: [
       // The unit tests, and the self-test of the image comparison of the app scenes (`e2e/support/compare.test.ts`).
       {
