@@ -212,7 +212,8 @@
     align-items: center;
     gap: 6px;
     min-height: var(--tree-row);
-    padding: 2px 12px 2px 26px;
+    /* Under the name of its group, right of the group's box. */
+    padding: 2px 12px 2px 46px;
     font-size: var(--size-ui);
     cursor: default;
   }

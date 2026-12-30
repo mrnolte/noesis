@@ -363,6 +363,25 @@ for (const look of LOOKS) {
   });
 }
 
+test.each([[1000, 700], [640, 420]])("rules_begin_right_of_the_box_of_their_group: %i × %i", async (width, height) => {
+  await screen.viewport(width, height);
+  for (const look of LOOKS.filter(({ theme }) => theme === "light")) {
+    await dialogOn(look, "inspections", ofRules(), PAGES, [], async () => {
+      await settled();
+      const tree = document.querySelector<HTMLElement>("[role=dialog] [role=tree]")!;
+      const box = (row: Element) => row.querySelector("input")!.getBoundingClientRect();
+      const rows = [...tree.querySelectorAll('[role="treeitem"]')];
+      const group = rows.find((row) => row.getAttribute("aria-level") === "1")!;
+      const rules = rows.filter((row) => row.getAttribute("aria-level") === "2");
+      expect(rules.length).toBeGreaterThan(3);
+      for (const rule of rules) expect(box(rule).left, rule.textContent!).toBeGreaterThanOrEqual(box(group).right);
+      expect(tree.scrollWidth - tree.clientWidth, "wider than its room").toBe(0);
+      const names = rules.map((rule) => rule.querySelector(".name")!.getBoundingClientRect().width);
+      expect(Math.min(...names), "room for the names").toBeGreaterThan(80);
+    });
+  }
+});
+
 test("the_switch_of_an_option_does_not_cover_its_choices_in_a_small_dialog", async () => {
   await screen.viewport(660, 440);
   const look = LOOKS.find(({ name }) => name === "light-de")!;
