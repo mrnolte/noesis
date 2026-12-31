@@ -114,7 +114,7 @@
   const { step, jumpTo, jumpToKey } = nav;
   const stripe = $derived(nav.stripe);
   const { onpress, onkeydown } = keys;
-  const { orderFor, grip, dragRow, pickPill } = moves;
+  const { grip, dragRow, pickPill } = moves;
   const pill = $derived(moves.pillShown);
 
   /** The height of the bar above the content, with its line. */
@@ -505,6 +505,11 @@
     const stopIndex = ws.onIndexReady(() => void s.renamed(), id);
     // Every row can hold a name.
     const stopNames = ws.onNames(() => void s.load(), id);
+    const stopOrder = ws.onOrder(() => {
+      // The gap a row is dragged to is one of the order that showed.
+      moves.stopDrag();
+      s.reorder();
+    }, id);
     // An ontology says how old the copies of its imports are.
     const stopImports = ws.onImportsAsked(() => {
       if (current.target.type === "ontology") void s.load();
@@ -521,6 +526,7 @@
       stop();
       stopIndex();
       stopNames();
+      stopOrder();
       stopImports();
       stopProblems();
       ws.steppers.delete(id);
@@ -532,6 +538,10 @@
 
   $effect(() => {
     if (list && current.scrollTop > 0) list.scrollTo(current.scrollTop);
+  });
+
+  $effect(() => {
+    if (s.reordered && editing.row === null) untrack(s.reorder);
   });
 
   // The field whose row a change on disk took is left, for no field or for another one: the view shows what is on disk
@@ -636,7 +646,6 @@
           onclickcapture={(e) => onpress(e, it)}
           data-owner={owner(it) ?? undefined}
           data-key={it.key}
-          data-tip={it.type === "entry" && it.group.id !== "imports.direct" ? (orderFor(it)?.reason || undefined) : undefined}
           style={"group" in it ? columnStyle(it.group) : undefined}
           data-focus={reachable(it) ? it.key : undefined}
           tabindex={reachable(it) ? 0 : undefined}

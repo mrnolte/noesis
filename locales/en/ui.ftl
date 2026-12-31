@@ -212,6 +212,11 @@ wide-tables-wrap = Wrap to View Width
 wide-tables-wrap-tip = Cells wrap; tables are as wide as the view
 wide-tables-whole = Scroll Whole View
 wide-tables-whole-tip = The view is as wide as its widest table and scrolls as a whole
+action-row-order = Order of Rows
+row-order-custom = Custom
+row-order-custom-tip = Annotations by the properties in the settings, everything else by name
+row-order-document = As in the Document
+row-order-document-tip = Rows stand as in their files; there they can be moved
 
 ## Problems and drafts
 
@@ -648,7 +653,6 @@ column-referenced = Referenced
 column-imported-via = Imported Via
 move-cannot-plan = Cannot Be Planned
 move-needs-import = Needs an Import ({ $imports }): Opens Move Axioms
-reorder-format = Reordering Needs Turtle or RDF/XML: { $format } Writes in Canonical Order
 name-shared =
     { $name }
     Shared Name: { $shared }

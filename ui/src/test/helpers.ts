@@ -131,6 +131,7 @@ export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDt
     infoMs: 10000,
     previewOnSelect: false,
     wideTables: "Scroll",
+    rowOrder: "Custom",
     compactEmptySections: true,
     markDeclared: true,
     problemTitle: true,

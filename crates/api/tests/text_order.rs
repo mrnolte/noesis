@@ -278,27 +278,24 @@ fn gca_text_order_on_chebi_within_limits() {
 }
 
 #[test]
-fn rows_move_only_where_the_text_keeps_an_order_and_the_view_says_why() {
-    use api::view::Reorder;
+fn rows_move_only_where_the_text_keeps_an_order() {
     let rdf_xml = r#"<?xml version="1.0"?>
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#">
   <owl:Ontology rdf:about="http://example.org/x"/>
 </rdf:RDF>
 "#;
     let cases = [
-        ("o.ttl", TURTLE, Reorder::Keeps),
-        ("x.owl", rdf_xml, Reorder::Keeps),
+        ("o.ttl", TURTLE, true),
+        ("x.owl", rdf_xml, true),
         (
             "n.nt",
             "<http://example.org/n> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Ontology> .\n",
-            Reorder::Keeps,
+            true,
         ),
         (
             "f.ofn",
             "Ontology(<http://example.org/f>\nAnnotation(<http://www.w3.org/2000/01/rdf-schema#label> \"B\")\nAnnotation(<http://www.w3.org/2000/01/rdf-schema#label> \"A\")\n)\n",
-            Reorder::Canonical {
-                format: "Functional Syntax".to_owned(),
-            },
+            false,
         ),
     ];
     for (file, text, reorder) in cases {
@@ -313,7 +310,7 @@ fn rows_move_only_where_the_text_keeps_an_order_and_the_view_says_why() {
             .view_ontology_patch(id, &[])
             .unwrap_or_else(|e| panic!("patch: {e}"));
         assert_eq!(patch.reorder, reorder, "{file}");
-        if let Reorder::Canonical { format } = &reorder {
+        if !reorder {
             let [first, second, ..] = &v.header.annotations[..] else {
                 panic!("two annotations in {file}")
             };
@@ -328,9 +325,9 @@ fn rows_move_only_where_the_text_keeps_an_order_and_the_view_says_why() {
                 .err()
                 .unwrap_or_else(|| panic!("{file} moved"));
             assert!(
-                err.to_string().contains(&format!(
-                    "reordering needs Turtle or RDF/XML: {format} writes in canonical order"
-                )),
+                err.to_string().contains(
+                    "reordering needs Turtle or RDF/XML: Functional Syntax writes in canonical order"
+                ),
                 "{err}"
             );
         }
@@ -903,4 +900,121 @@ AnnotationAssertion(rdfs:label :A "other")
             .unwrap_or_else(|e| panic!("{file}: {e}"));
         assert_eq!(now(), text, "{file}");
     }
+}
+
+/// The items of each group whose rows move, as `view` shows them.
+fn movable(view: &OntologyView) -> [(&'static str, Vec<TextItemDto>); 4] {
+    let rows = |rows: Vec<api::dto::AxiomIdDto>| {
+        rows.into_iter()
+            .map(|id| TextItemDto::Component { id })
+            .collect()
+    };
+    let annotations = view.header.annotations.iter().map(|r| r.id).collect();
+    let imports = view.imports.iter().map(|i| i.row.id).collect();
+    let prefixes = prefixes(view)
+        .into_iter()
+        .map(|name| TextItemDto::Prefix { name })
+        .collect();
+    [
+        ("annotations", rows(annotations)),
+        ("imports", rows(imports)),
+        ("prefixes", prefixes),
+        (
+            "general class axioms",
+            rows(view.general_class_axiom_ids.clone()),
+        ),
+    ]
+}
+
+#[test]
+fn rows_move_only_in_the_order_of_the_document() {
+    let main = TURTLE.replace(
+        "a owl:Ontology ;",
+        "a owl:Ontology ;\n    owl:imports <http://example.org/z> , <http://example.org/b> ;",
+    );
+    let (_dir, project) = project_of(&[("o.ttl", &main)]);
+    let o = doc(&project, "o.ttl");
+    let text = || {
+        let (_, sources) = project.core.snapshots().latest_with_sources();
+        let source = sources.get(o).unwrap_or_else(|| panic!("no text"));
+        source.text().to_string()
+    };
+    let patched = || {
+        let patch = project.core.view_ontology_patch(o, &[]);
+        patch.unwrap_or_else(|e| panic!("patch: {e}")).reorder
+    };
+    let mut moved = 0;
+    for order in ["custom", "document"] {
+        show(&project, order);
+        let follows = order == "document";
+        assert_eq!((view(&project, o).reorder, patched()), (follows, follows));
+        for at in 0..4 {
+            let shown = view(&project, o);
+            let (group, items) = &movable(&shown)[at];
+            let [first, .., last] = &items[..] else {
+                panic!("one row alone in {group}")
+            };
+            let answer = project
+                .core
+                .move_in_text(o, last, Some(first), shown.revision);
+            if follows {
+                answer.unwrap_or_else(|e| panic!("{group}: {e}"));
+                assert_ne!(text(), main, "{group}");
+                moved += 1;
+                // Undone in either order, every byte is as before.
+                if at % 2 == 0 {
+                    show(&project, "custom");
+                }
+                project
+                    .core
+                    .undo()
+                    .unwrap_or_else(|e| panic!("{group}: {e}"));
+                show(&project, "document");
+            } else {
+                let refused = answer.err().unwrap_or_else(|| panic!("{group} moved"));
+                assert_eq!(
+                    refused.message().id.to_string(),
+                    "error-rows-in-own-order",
+                    "{group}"
+                );
+            }
+            assert_eq!(text(), main, "{group}");
+        }
+    }
+    assert_eq!(moved, 4);
+}
+
+#[test]
+fn a_change_of_the_order_is_told_once_and_only_then() {
+    let (_dir, project) = project_of(&[("n.ttl", NOTES_TTL)]);
+    let events = project.core.subscribe();
+    let told = || {
+        let mut told = 0;
+        // Every change of the settings ends with its own event.
+        while let Ok(event) = events.recv_timeout(std::time::Duration::from_secs(20)) {
+            match event {
+                api::Event::OrderChanged(_) => told += 1,
+                api::Event::SettingsChanged(_) => break,
+                _ => {}
+            }
+        }
+        told
+    };
+    show(&project, "document");
+    assert_eq!(told(), 1);
+    // It counts only in the user's own order, but the settings name another one all the same.
+    first(&project, &["skos:definition"]);
+    assert_eq!(told(), 1);
+    // The same property in other words.
+    first(
+        &project,
+        &["http://www.w3.org/2004/02/skos/core#definition"],
+    );
+    assert_eq!(told(), 0);
+    set(
+        &project,
+        "editor.wide_tables",
+        SettingValueDto::Text("wrap".to_owned()),
+    );
+    assert_eq!(told(), 0);
 }

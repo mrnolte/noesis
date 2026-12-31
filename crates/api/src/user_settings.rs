@@ -220,6 +220,9 @@ impl UserSettings {
             crate::UiSettingChange::WideTables(mode) => {
                 self.set(&options::EDITOR_WIDE_TABLES, Some(&mode.setting()))
             }
+            crate::UiSettingChange::RowOrder(order) => {
+                self.set(&options::EDITOR_ROW_ORDER, Some(&order.setting()))
+            }
             crate::UiSettingChange::CompactEmptySections(on) => {
                 self.set(&options::EDITOR_COMPACT_EMPTY_SECTIONS, Some(&on))
             }

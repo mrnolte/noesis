@@ -38,6 +38,8 @@ pub enum Event {
     EntityIndexReady(EntityIndexReady),
     /// The settings name entities in another way: trees and views show their names again.
     NamesChanged(NamesChanged),
+    /// The settings order the rows of the views in another way.
+    OrderChanged(OrderChanged),
     /// The servers of web imports were asked: views that say how old their copies are ask again.
     ImportsAsked(ImportsAsked),
     /// The diagnostics changed: views fetch the diagnostics of their documents again.
@@ -128,6 +130,13 @@ pub struct EntityIndexReady {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct NamesChanged {
     /// The latest revision; the change of the rules made none.
+    pub revision: RevisionDto,
+}
+
+/// The order in which the views show rows is another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct OrderChanged {
+    /// The latest revision; the change of the order made none.
     pub revision: RevisionDto,
 }
 

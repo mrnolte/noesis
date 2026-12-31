@@ -17,6 +17,7 @@ import list from "@phosphor-icons/core/assets/regular/list.svg?raw";
 import lock from "@phosphor-icons/core/assets/regular/lock-simple.svg?raw";
 import magnifyingGlass from "@phosphor-icons/core/assets/regular/magnifying-glass.svg?raw";
 import minus from "@phosphor-icons/core/assets/regular/minus.svg?raw";
+import sortAscending from "@phosphor-icons/core/assets/regular/sort-ascending.svg?raw";
 import plus from "@phosphor-icons/core/assets/regular/plus.svg?raw";
 import restore from "@phosphor-icons/core/assets/regular/copy-simple.svg?raw";
 import rows from "@phosphor-icons/core/assets/regular/rows.svg?raw";
@@ -104,6 +105,7 @@ export const icons = {
   plus,
   restore,
   rows,
+  sortAscending,
   funnel,
   square,
   textBold,

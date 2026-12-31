@@ -59,7 +59,7 @@ pub mod workspace {
 pub use logging;
 
 pub use app_settings::{
-    ExternalDrop, LanguageChoice, Theme, UiSettingChange, UiSettingsDto, WideTables,
+    ExternalDrop, LanguageChoice, RowOrder, Theme, UiSettingChange, UiSettingsDto, WideTables,
     unsaved_on_close,
 };
 pub use core::{
@@ -79,8 +79,8 @@ pub use diff::{ChangedComponent, DiffReport, DiffVerdict, UnreadRegion, diff};
 pub use error::{ApiError, Refused};
 pub use event::{
     AxiomChanges, DiagnosticsChanged, EntityIndexReady, EntriesFollowed, Event, ExternallyChanged,
-    FilesChanged, ImportsAsked, LanguageChanged, ModelChanged, MovedFile, NamesChanged, PrefixRef,
-    ProjectRenamed, ProvisionalColors, SettingsChanged,
+    FilesChanged, ImportsAsked, LanguageChanged, ModelChanged, MovedFile, NamesChanged,
+    OrderChanged, PrefixRef, ProjectRenamed, ProvisionalColors, SettingsChanged,
 };
 pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]

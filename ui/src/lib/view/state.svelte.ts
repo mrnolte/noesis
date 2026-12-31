@@ -357,6 +357,16 @@ export class ViewState {
   /** The jumps to problems: a newer one, or what the user does meanwhile, ends one that still waits. */
   readonly jumps = new Requests();
 
+  /** Whether the view waits for the end of an edit to show its rows in their new order. */
+  reordered = $state(false);
+
+  /** The settings order rows in another way: the view comes again, but not under a field being edited, whose row would
+   *  jump away from the user. */
+  readonly reorder = () => {
+    this.reordered = this.editing.row !== null;
+    if (!this.reordered) void this.load();
+  };
+
   readonly load = async () => {
     if (this.closed || this.held()) return;
     const ticket = this.loads.next();

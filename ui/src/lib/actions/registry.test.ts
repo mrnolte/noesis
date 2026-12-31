@@ -353,7 +353,7 @@ describe("one register for every place", () => {
       ["layout of the window", ["window.maximizeEditor", "tab.toggleSource", "window.hideAllTools", "view.restoreLayout", "view.focusMode"]],
       ["tool windows", ["view.tool.entities", "view.tool.project", "view.tool.problems", "tool.viewMode", "tool.moveTo", "tool.hide", "edit.find"]],
       ["rows of a view", ["row.edit", "row.annotate", "row.valueType", "row.copy", "row.copyValue", "row.copyToCurrent", "axioms.move", "row.moveUp", "row.moveDown", "row.delete"]],
-      ["sections and tables", ["section.add", "section.fold", "view.expandAll", "view.collapseAll", "view.wideTables", "view.compactEmptySections", "view.markDeclared", "view.filterByOntology"]],
+      ["sections and tables", ["section.add", "section.fold", "view.expandAll", "view.collapseAll", "view.rowOrder", "view.wideTables", "view.compactEmptySections", "view.markDeclared", "view.filterByOntology"]],
       ["references and IRIs", ["reference.open", "entity.openRight", "iri.copy", "reference.copyShortName", "iri.pin", "iri.openInBrowser"]],
       ["imports and ontologies", ["ontology.open", "catalog.open", "import.showPaths", "import.refresh", "ontology.makeCurrent", "file.reveal"]],
       ["entities", ["file.newEntity", "entity.newBelow", "entity.newOfKind", "tree.open", "tree.copyIris", "tree.delete"]],
@@ -766,6 +766,31 @@ describe("settings, help and tools", () => {
     }
     if (fromTab.kind === "submenu") item(fromTab.items, "Scroll Whole View").run();
     await vi.waitFor(() => expect(calls).toContainEqual(["change_ui_setting", { change: { wideTables: "Whole" } }]));
+  });
+
+  it("the_order_of_rows_in_any_menu_changes_the_one_setting", async () => {
+    const { ws, own } = setup();
+    const calls: unknown[] = [];
+    mockIPC((cmd, args) => void calls.push([cmd, args]));
+    const menus = () => [
+      menu(ws, own, "View"),
+      entries(TAB_MENU, { ...barContext(ws, ws.tab("doc:1")), tabs: [], group: ws.editors.focused }),
+      entries(FOCUS_MENU, barContext(ws, ws.tab("doc:1"))),
+    ];
+    for (const [now, label, next] of [
+      ["Custom", "Custom", "Document"],
+      ["Document", "As in the Document", "Custom"],
+    ] as const) {
+      uiSettings.current = uiSettingsOf({ rowOrder: now });
+      for (const all of menus()) {
+        const sub = find(all, "Order of Rows");
+        if (sub.kind !== "submenu") throw new Error("not a submenu");
+        expect(sub.items.flatMap((e) => (e.kind === "item" && e.checked ? [e.label] : []))).toEqual([label]);
+        calls.length = 0;
+        item(sub.items, next === "Custom" ? "Custom" : "As in the Document").run();
+        await vi.waitFor(() => expect(calls).toContainEqual(["change_ui_setting", { change: { rowOrder: next } }]));
+      }
+    }
   });
 
   it("settings_opens_the_settings_dialog", () => {

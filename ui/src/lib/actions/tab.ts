@@ -5,7 +5,7 @@ import type { Message } from "../api/bindings";
 import { icons, placeIcons } from "../icons";
 import { isAbsolute } from "../paths";
 import { changeUiSetting } from "../settings.svelte";
-import { wideTablesMenu } from "../shell/menu";
+import { rowOrderMenu, wideTablesMenu } from "../shell/menu";
 import { type BarTab, type CloseWhich, tabsToClose } from "../shell/tabbar";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
 import { focusMode } from "./view";
@@ -323,10 +323,18 @@ export const wideTables = defineAction<{ ws: Workspace; tables?: boolean }>({
   group: msg("menu-view"),
   scope: "app",
   shown: (c) => c.tables !== false,
-  items: (c) => {
-    const menu = wideTablesMenu(c.ws.wideTables, (mode) => void changeUiSetting({ wideTables: mode }).catch((err) => c.ws.report(err)));
-    return menu.kind === "submenu" ? menu.items : [];
-  },
+  items: (c) => wideTablesMenu(c.ws.wideTables, (mode) => void changeUiSetting({ wideTables: mode }).catch((err) => c.ws.report(err))),
+});
+
+/** The order in which the views show rows, for every window and offered where `wideTables` is. */
+export const rowOrder = defineAction<{ ws: Workspace; tables?: boolean }>({
+  id: "view.rowOrder",
+  name: msg("action-row-order"),
+  icon: icons.sortAscending,
+  group: msg("menu-view"),
+  scope: "app",
+  shown: (c) => c.tables !== false,
+  items: (c) => rowOrderMenu(c.ws.rowOrder, (order) => void changeUiSetting({ rowOrder: order }).catch((err) => c.ws.report(err))),
 });
 
 /** The ⋮ and context menu of a tab. */
@@ -356,6 +364,7 @@ export const TAB_MENU: MenuLayout<TabMenuContext> = {
     selectInProject,
     selectInEntities,
     "-",
+    rowOrder,
     wideTables,
     "-",
     maximizeEditor,
@@ -366,5 +375,5 @@ export const TAB_MENU: MenuLayout<TabMenuContext> = {
 /** The ⋮ menu of the focus mode: what the tab shows, no tab commands. */
 export const FOCUS_MENU: MenuLayout<BarContext> = {
   keys: ["app"],
-  items: [copyTabIri, copyPath, selectInProject, selectInEntities, "-", wideTables, "-", maximizeEditor, focusMode],
+  items: [copyTabIri, copyPath, selectInProject, selectInEntities, "-", rowOrder, wideTables, "-", maximizeEditor, focusMode],
 };

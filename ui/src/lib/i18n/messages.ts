@@ -115,6 +115,7 @@ export interface Messages {
   "action-restore-default-layout": never;
   "action-restore-layout": never;
   "action-reveal": "manager";
+  "action-row-order": never;
   "action-save": never;
   "action-save-all": never;
   "action-select-in-entities": never;
@@ -456,6 +457,7 @@ export interface Messages {
   "error-read-only": "file";
   "error-reload": "why";
   "error-rollback": "files" | "why";
+  "error-rows-in-own-order": never;
   "error-rule-set-here": "file" | "rule";
   "error-setting-layer": "key";
   "error-setting-value": "key";
@@ -965,6 +967,8 @@ export interface Messages {
   "option-diagnostics-rules-title": never;
   "option-diagnostics-user-rules": never;
   "option-diagnostics-user-rules-title": never;
+  "option-editor-annotation-order": never;
+  "option-editor-annotation-order-title": never;
   "option-editor-compact-empty-sections": never;
   "option-editor-compact-empty-sections-title": never;
   "option-editor-external-drop": never;
@@ -976,6 +980,10 @@ export interface Messages {
   "option-editor-mark-declared-title": never;
   "option-editor-preview-on-select": never;
   "option-editor-preview-on-select-title": never;
+  "option-editor-row-order": never;
+  "option-editor-row-order-title": never;
+  "option-editor-row-order-value-custom": never;
+  "option-editor-row-order-value-document": never;
   "option-editor-undo-depth": never;
   "option-editor-undo-depth-title": never;
   "option-editor-undo-depth-unit": never;
@@ -1296,7 +1304,6 @@ export interface Messages {
   "rename-project": never;
   "rename-project-name": never;
   "rename-saved": "file";
-  "reorder-format": "format";
   "resize-area": "name";
   "resize-split": "name";
   "resolved-catalog": never;
@@ -1317,6 +1324,10 @@ export interface Messages {
   "row-manchester": never;
   "row-new": never;
   "row-new-of": "title";
+  "row-order-custom": never;
+  "row-order-custom-tip": never;
+  "row-order-document": never;
+  "row-order-document-tip": never;
   "row-outside": "name";
   "row-pill-tip": "name";
   "row-property": never;
@@ -1573,6 +1584,7 @@ export interface Messages {
   "setting-form": "form" | "key";
   "setting-language-missing": never;
   "setting-level": "key" | "layer";
+  "setting-names-no-property": "key" | "property";
   "setting-newer": "version";
   "setting-no-file": "key";
   "setting-no-first-id": "key" | "text";
@@ -1677,6 +1689,7 @@ export interface Messages {
   "settings-section-editing": never;
   "settings-section-iris": never;
   "settings-section-numbers": never;
+  "settings-section-order": never;
   "settings-section-popups": never;
   "settings-section-saving": never;
   "settings-section-target": never;

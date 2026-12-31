@@ -1,18 +1,12 @@
 // Pure text-reordering helpers for ontology groups. The view owns dragging and command dispatch; the core
 // validates and applies the resulting TextItemDto move.
 
-import type { Message, Reorder, TextItemDto } from "../api/bindings";
+import type { TextItemDto } from "../api/bindings";
 import type { Order } from "./menus";
 import type { Entry, VGroup } from "./model";
-import { msg } from "../i18n/i18n.svelte";
 
 /** The groups whose rows move in the text: ontology annotations, direct imports, prefixes, general class axioms. */
 export const ORDERED_GROUPS = new Set(["header.annotations", "imports.direct", "prefixes", "gca"]);
-
-/** Why rows do not move, as the core says it of the document; `null` if they do. */
-export function reorderReason(reorder: Reorder): Message | null {
-  return reorder.type === "Keeps" ? null : msg("reorder-format", { format: reorder.format });
-}
 
 /** What the core calls the row of `entry`; `null` for rows that do not move (built-in prefixes, other kinds). */
 export function textItem(entry: Entry): TextItemDto | null {
@@ -38,16 +32,14 @@ function movable(group: VGroup): { index: number; item: TextItemDto }[] {
   return out;
 }
 
-/** Whether the row `index` of `group` can move up or down; `null` if the group does not move or the document cannot
- *  change. `reason`: why not in the format of the document. */
-export function orderOf(group: VGroup, index: number, reorder: Reorder, editable: boolean): Order | null {
-  if (!ORDERED_GROUPS.has(group.id) || !editable) return null;
+/** Whether the row `index` of `group` can move up or down; `null` if the rows of the group do not move at all: other
+ *  groups, a document that cannot change, or, without `reorder`, one whose text has no order or shows in another. */
+export function orderOf(group: VGroup, index: number, reorder: boolean, editable: boolean): Order | null {
+  if (!ORDERED_GROUPS.has(group.id) || !reorder || !editable) return null;
   const rows = movable(group);
   const at = rows.findIndex((r) => r.index === index);
   if (at < 0) return null;
-  const reason = reorderReason(reorder);
-  if (reason !== null) return { up: false, down: false, reason };
-  return { up: at > 0, down: at < rows.length - 1, reason: null };
+  return { up: at > 0, down: at < rows.length - 1 };
 }
 
 /** The move of row `index` of `group` to the gap `gap` among its movable rows (0: before the first, n: after the

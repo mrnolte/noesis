@@ -67,3 +67,25 @@ test("menu_toggles_follow_settings_in_all_windows", async () => {
   await switchTo(b, "main");
   await until(b, async () => (await madeWideTables(b, () => viewMenu(b))) === "Scroll Whole View", "the project window follows");
 });
+
+test("the_order_of_rows_follows_in_all_windows", async () => {
+  const b = app.browser;
+  const rows = () => b.execute((tree: string) => [...document.querySelectorAll<HTMLElement>(`${tree} [data-row]`)].map((row) => row.dataset.row).join(" "), MACHINE);
+  await switchToShowing(b, "editor", MACHINE);
+  const custom = await rows();
+  expect(custom).not.toBe("");
+
+  // The window that shows the rows is another one than that of the menu.
+  await switchTo(b, "main");
+  await viewMenu(b);
+  await choose(b, "view.rowOrder");
+  await chooseIn(b, "view.rowOrder", "As in the Document");
+  await fileHolds(b, SETTINGS(), (text) => /row_order\s*=\s*"document"/.test(text), "kept as a setting");
+  await switchToShowing(b, "editor", MACHINE);
+  await until(b, async () => (await rows()) !== custom, "the rows follow");
+
+  await tabActions(b);
+  await choose(b, "view.rowOrder");
+  await chooseIn(b, "view.rowOrder", "Custom");
+  await until(b, async () => (await rows()) === custom, "the rows are back in the order of the user");
+});

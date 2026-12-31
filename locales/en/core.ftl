@@ -850,6 +850,7 @@ error-syntax = { $file } has a syntax error in line { $line }; fix it first
 error-not-writable = { $file } cannot be written as { $format }: { $why }
 error-encoding = { $file } is stored as { $encoding }; Noesis only writes UTF-8 and US-ASCII
 error-read-only = { $file } is read-only
+error-rows-in-own-order = Rows move only while they show in the order of the document.
 error-io = { $file }: { $why }
 system-not-found = it does not exist
 system-denied = access is denied

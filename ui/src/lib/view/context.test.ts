@@ -3,8 +3,9 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { OntologyView, ReferenceView } from "../api/bindings";
+import type { OntologyView, ReferenceView, Row } from "../api/bindings";
 import { mfgView, shownAt } from "../fixtures";
+import { dragging } from "../drag/drag.svelte";
 import { clearAnswers } from "../popup/answers";
 import ValueTypeTag from "../row/ValueTypeTag.svelte";
 import OriginLine from "../row/OriginLine.svelte";
@@ -18,10 +19,12 @@ import { arrangeOntology, TYPE_MIN } from "./model";
 import { gapAt, moveStep, moveTo, orderOf, textItem } from "./reorder";
 import { COLUMN_MIN, columnKey, gridColumns, minWidth } from "./tables.svelte";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, projectShell, stubClipboard, uiSettingsOf, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, projectShell, stubClipboard, uiSettingsOf, until } from "../../test/helpers";
 import { app } from "../actions/platform.svelte";
 import { uiSettings } from "../settings.svelte";
-import { foreign, worded } from "../i18n/i18n.svelte";
+import { foreign } from "../i18n/i18n.svelte";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The user's settings of these tests, with times of their own. */
 const OPEN_DELAY = 300;
@@ -230,17 +233,17 @@ describe("context menus", () => {
       "Copy Short Name",
     ]);
     expect(of({ type: "pill", doc: 3, current: true })).toEqual(["Open Ontology", "(Make Working Ontology: It Is the Working Ontology)"]);
-    expect(of({ type: "empty" })).toEqual(["Expand All", "Collapse All", "—", "Wide Tables"]);
+    expect(of({ type: "empty" })).toEqual(["Expand All", "Collapse All", "—", "Order of Rows", "Wide Tables"]);
     // Building menus runs nothing.
     expect(acts).toEqual([]);
   });
 
   it("disabled_entry_reason", () => {
     const acts: MenuAction[] = [];
-    const entries = viewMenu({ type: "row", key: "r", info, order: { up: false, down: true, reason: foreign("Reordering Needs Turtle or RDF/XML") }, noun: "axiom" }, (a) => acts.push(a));
+    const entries = viewMenu({ type: "row", key: "r", info, order: { up: false, down: true }, noun: "axiom" }, (a) => acts.push(a));
     const up = entries.find((e) => e.kind === "item" && e.label === "Move Up");
     const down = entries.find((e) => e.kind === "item" && e.label === "Move Down");
-    expect(up).toMatchObject({ disabled: true, title: "Reordering Needs Turtle or RDF/XML", shortcut: "Alt+↑" });
+    expect(up).toMatchObject({ disabled: true, title: "Already at the Top", shortcut: "Alt+↑" });
     expect(down).toMatchObject({ disabled: false });
     if (down?.kind === "item") down.run();
     expect(acts).toEqual([{ type: "move", key: "r", step: 1 }]);
@@ -337,7 +340,7 @@ describe("context menus in the view", () => {
     expect(asked.at(-1)).toBe("/p/ontologies/mfg.ttl");
     // Empty room below the content.
     rightClick(document.querySelector(".editor"));
-    expect(menuLabels()).toEqual(["Expand All", "Collapse All", "—", "Wide Tables"]);
+    expect(menuLabels()).toEqual(["Expand All", "Collapse All", "—", "Order of Rows", "Wide Tables"]);
   });
 
   it("path_menu_offers_project_entries_only_for_a_file_the_core_places_in_the_project", async () => {
@@ -491,23 +494,20 @@ describe("reordering in the text", () => {
     // A step: up before the one above, down before the one after the next.
     expect(moveStep(g, 1, -1)).toEqual({ item: { type: "Prefix", name: name(1) }, before: { type: "Prefix", name: name(0) } });
     expect(moveStep(g, 0, -1)).toBeNull();
-    expect(orderOf(g, 0, { type: "Keeps" }, true)).toEqual({ up: false, down: true, reason: null });
-    expect(orderOf(g, n - 1, { type: "Keeps" }, true)).toEqual({ up: true, down: false, reason: null });
-    expect(orderOf(g, 0, { type: "Keeps" }, false)).toBeNull();
+    expect(orderOf(g, 0, true, true)).toEqual({ up: false, down: true });
+    expect(orderOf(g, n - 1, true, true)).toEqual({ up: true, down: false });
+    expect(orderOf(g, 0, true, false)).toBeNull();
   });
 
   it("no_drag_other_formats", () => {
     const g = group("Manchester Syntax");
-    const order = orderOf(g, 1, { type: "Canonical", format: "Manchester Syntax" }, true);
-    expect(order).toMatchObject({ up: false, down: false });
-    expect(order?.reason && worded(order.reason)).toBe("Reordering Needs Turtle or RDF/XML: Manchester Syntax Writes in Canonical Order");
-    // The menu greys Move Up / Move Down out and says why.
+    const order = orderOf(g, 1, false, true);
+    expect(order).toBeNull();
+    // The menu has no entries for it.
     const entries = viewMenu({ type: "prefix", key: "p", name: "x", namespace: "http://x#", editable: true, builtIn: false, order }, () => {});
-    const up = entries.find((e) => e.kind === "item" && e.label === "Move Up");
-    expect(up?.kind === "item" && up.disabled).toBe(true);
-    expect(up?.kind === "item" ? up.title : undefined).toBe(order?.reason && worded(order.reason));
+    expect(entries.flatMap((e) => (e.kind === "item" ? [e.label] : [])).filter((label) => label.startsWith("Move"))).toEqual([]);
     // Other groups and built-in prefixes do not move.
-    expect(orderOf({ ...g, id: "imports.indirect" }, 0, { type: "Keeps" }, true)).toBeNull();
+    expect(orderOf({ ...g, id: "imports.indirect" }, 0, true, true)).toBeNull();
     expect(textItem({ type: "prefix", prefix: { name: "xsd", namespace: "x", usages: 0, built_in: true } })).toBeNull();
   });
 
@@ -516,8 +516,8 @@ describe("reordering in the text", () => {
     const grips = () =>
       [...document.querySelectorAll<HTMLElement>(".cell")].filter((c) => c.querySelector('.tr[data-table="prefixes"]') && c.querySelector(".rgrip")).length;
     for (const [format, reorder, moves] of [
-      ["Functional Syntax", { type: "Keeps" }, true],
-      ["Turtle", { type: "Canonical", format: "OWL/XML" }, false],
+      ["Functional Syntax", true, true],
+      ["Turtle", false, false],
     ] as const) {
       document.body.innerHTML = "";
       const view = mfgView();
@@ -528,7 +528,7 @@ describe("reordering in the text", () => {
   });
 
   it("an_import_that_cannot_move_has_no_grip", async () => {
-    await mountMfg({ ...mfgView(), reorder: { type: "Canonical", format: "OWL/XML" } });
+    await mountMfg({ ...mfgView(), reorder: false });
     const direct = document.querySelector('.tr[data-table="imports.direct"]:not(.th)')!;
     expect(direct.closest(".cell")?.querySelector(".rgrip")).toBeNull();
   });
@@ -565,6 +565,68 @@ describe("reordering in the text", () => {
     await until(() => document.querySelector('.tr[data-table="imports.indirect"]:not(.th)') !== null);
     expect(document.querySelectorAll('.tr[data-table="imports.direct"]:not(.th) .rgrip')).toHaveLength(2);
     expect(document.querySelector('.tr[data-table="imports.indirect"]:not(.th)')!.closest(".cell")!.querySelector(".rgrip")).toBeNull();
+  });
+
+  /** The ontology with two rows in each group whose rows move. */
+  function pairs(): OntologyView {
+    const view = mfgView();
+    const again = (r: Row, key: number): Row => ({ ...r, id: { doc: 3, key } });
+    const [imp] = view.imports;
+    view.imports.push({ ...imp, iri: "http://example.org/other", row: again(imp.row, 709) });
+    view.header.annotations.push(again(view.header.annotations[0], 710));
+    view.general_class_axioms = [view.general_class_axioms[0], again(view.general_class_axioms[0], 711)];
+    view.general_class_axiom_ids = view.general_class_axioms.map((r) => r.id);
+    return view;
+  }
+
+  it.each([
+    ["as_in_the_document", true, true],
+    ["in_the_order_of_the_user", false, true],
+    ["read_only", true, false],
+  ])("rows_move_only_in_the_order_of_the_document: %s", async (_name, reorder, editable) => {
+    const view = { ...pairs(), reorder };
+    view.documents.find((d) => d.id === 3)!.editable = editable;
+    const asked = await mountMfg(view);
+    await until(() => document.querySelector('[data-focus="r:3:711"]') !== null);
+    const moves = reorder && editable;
+    const last = view.prefixes.filter((p) => !p.built_in).at(-1)!;
+    const rows = ["r:3:710", "r:3:711", `p:${last.name}`, document.querySelectorAll('.tr[data-table="imports.direct"]:not(.th)')[1].closest<HTMLElement>("[data-focus]")!.dataset.focus!];
+    let sent = 0;
+    for (const at of rows) {
+      const cell = document.querySelector<HTMLElement>(`[data-focus="${at}"]`)!;
+      expect(cell.querySelector(".rgrip") !== null, at).toBe(moves);
+      rightClick(cell);
+      expect(menuLabels().includes("Move Up"), at).toBe(moves);
+      document.querySelector(".back")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      flushSync();
+      cell.focus();
+      cell.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }));
+      await sleep(5);
+      if (moves) sent++;
+      expect(asked.filter((cmd) => cmd === "move_in_text"), at).toHaveLength(sent);
+    }
+    expect(ws!.notifications.list).toEqual([]);
+  });
+
+  it.each([
+    ["alone", false],
+    ["while_the_order_changes", true],
+  ])("switching_the_order_while_dragging_moves_nothing: %s", async (_name, switched) => {
+    const view = pairs();
+    const asked = await mountMfg(view);
+    const first = `r:3:${view.header.annotations[0].id.key}`;
+    const at = (type: string, clientY: number, buttons: number) => new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, pointerId: 1, clientX: 0, clientY });
+    // Every row is at 0, 0 here: a release there is below the last one.
+    document.querySelector<HTMLElement>(`[data-focus="${first}"] .rgrip`)!.dispatchEvent(at("pointerdown", 20, 1));
+    window.dispatchEvent(at("pointermove", 0, 1));
+    expect(dragging.active).toBe(true);
+    if (switched) {
+      await emitCore("OrderChanged", { revision: 4 });
+      expect(dragging.active).toBe(false);
+    }
+    window.dispatchEvent(at("pointerup", 0, 0));
+    await sleep(20);
+    expect(asked.includes("move_in_text")).toBe(!switched);
   });
 
   it("move_keyboard_sends_move", async () => {

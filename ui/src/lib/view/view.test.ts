@@ -1998,6 +1998,55 @@ describe("entity tab", () => {
     expect(document.querySelector('[data-row="r:3:86"]')?.textContent).toContain("gear");
   });
 
+  const rowsShown = () => [...document.querySelectorAll<HTMLElement>('[data-row^="r:3:"]')].map((r) => r.dataset.row);
+  /** The machine with a second superclass, before the first one or after it. */
+  const twoSupers = (revision: number, first: boolean): EntityView => {
+    const view = noted(revision, "first", "second");
+    const group = view.sections.flatMap((s) => s.groups).find((g) => g.id === "class.subClassOf")!;
+    const other = expr(row(990, [entity("Tool", "https://w3id.org/acme/mfg#Tool")]));
+    group.rows = first ? [other, ...group.rows] : [...group.rows, other];
+    return withIds(view);
+  };
+
+  it.each([
+    ["switched", "OrderChanged"],
+    ["the_text_arrives", "ModelChanged"],
+  ] as const)("another_order_keeps_the_focus_and_the_open_rows: %s", async (_name, told) => {
+    const views = { current: twoSupers(4, false) };
+    await mountMachine(views);
+    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => noteAt(1) !== undefined);
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')!.focus();
+    const before = rowsShown();
+    expect(before.indexOf("r:3:990")).toBeGreaterThan(before.indexOf("r:3:86"));
+    views.current = twoSupers(told === "ModelChanged" ? 5 : 4, true);
+    if (told === "OrderChanged") await emitCore("OrderChanged", { revision: 4 });
+    else await emitCore("ModelChanged", { ...changed(5, []), rerender: true });
+    await until(() => rowsShown().indexOf("r:3:990") < rowsShown().indexOf("r:3:86"));
+    await sleep(20);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("r:3:86");
+    expect(noteAt(1)).toBeDefined();
+  });
+
+  it("another_order_waits_for_the_end_of_an_edit", async () => {
+    const views = { current: twoSupers(4, false) };
+    await mountMachine(views);
+    const before = rowsShown();
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')?.focus();
+    key(document.activeElement!, "Enter");
+    await until(() => document.activeElement?.getAttribute("contenteditable") === "plaintext-only");
+    editor().textContent = "typed";
+    views.current = twoSupers(4, true);
+    await emitCore("OrderChanged", { revision: 4 });
+    await sleep(20);
+    expect(rowsShown()).toEqual(before);
+    expect(editor().textContent).toBe("typed");
+    key(editor(), "Escape");
+    await until(() => rowsShown().indexOf("r:3:990") < rowsShown().indexOf("r:3:86"));
+    await sleep(20);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("r:3:86");
+  });
+
   it("an_older_load_of_the_same_revision_does_not_bring_the_names_before", async () => {
     const answers: ((view: EntityView) => void)[] = [];
     mockIPC((cmd) => (cmd === "view_entity" ? new Promise((resolve) => answers.push(resolve)) : null));

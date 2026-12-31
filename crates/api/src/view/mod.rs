@@ -45,7 +45,7 @@ pub use name::{Languages, NameDto, NameLang, NameSource, Rendering};
 pub(crate) use name::{Names, keep_spelling, name_of};
 pub use ontology::{
     CachedCopy, FIRST, ImportInfo, ImportRow, ImportSource, IndirectImport, LONG, MAX_PATHS,
-    Metric, OntologyHeader, OntologyView, PrefixRow, Reorder, RowsView,
+    Metric, OntologyHeader, OntologyView, PrefixRow, RowsView,
 };
 pub(crate) use ontology::{attempt, general_class_axiom_rows, view_ontology};
 pub(crate) use order::{Order, property as ordered_property};

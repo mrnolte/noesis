@@ -132,7 +132,8 @@ export function followPress(event: PointerEvent, move: (e: PointerEvent) => void
  * follows it and `find` says the target under it; releasing asks `find` at the release, with the keys held then, and
  * calls `drop` with that target, Esc cancels. The click after a drag is swallowed; a press without a drag stays a
  * click. `ended` hears the end and whether it was dropped on a target: not after Esc, nor released where there is
- * none, nor when the press ended otherwise (see `track`), so the caller can restore the source.
+ * none, nor when the press ended otherwise (see `track`), so the caller can restore the source. Returns what ends the
+ * press like Esc.
  */
 export function startDrag<T>(
   event: PointerEvent,
@@ -141,8 +142,8 @@ export function startDrag<T>(
   drop: (target: DropTarget<T>, point: Point) => void,
   state: DragState = dragging,
   ended?: (dropped: boolean) => void,
-): void {
-  if (event.button !== 0) return;
+): () => void {
+  if (event.button !== 0) return () => {};
   const source = event.currentTarget as HTMLElement | null;
   const start = { x: event.clientX, y: event.clientY };
   let active = false;
@@ -202,6 +203,7 @@ export function startDrag<T>(
     stop();
   };
   window.addEventListener("keydown", key, true);
+  return stop;
 }
 
 /** The click that follows the release of a drag does nothing. */

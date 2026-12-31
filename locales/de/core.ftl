@@ -851,6 +851,7 @@ error-syntax = { $file } hat einen Syntaxfehler in Zeile { $line }; erst beheben
 error-not-writable = { $file } lässt sich nicht als { $format } schreiben: { $why }
 error-encoding = { $file } ist als { $encoding } gespeichert; Noesis schreibt nur UTF-8 und US-ASCII
 error-read-only = { $file } ist schreibgeschützt
+error-rows-in-own-order = Zeilen lassen sich nur verschieben, solange sie wie im Dokument stehen.
 error-io = { $file }: { $why }
 system-not-found = das gibt es nicht
 system-denied = der Zugriff ist verweigert

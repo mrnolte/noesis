@@ -2582,9 +2582,7 @@ expression: json(&view)
       "usages": 4
     }
   ],
-  "reorder": {
-    "type": "Keeps"
-  },
+  "reorder": false,
   "revision": 9,
   "source": {
     "catalog": {

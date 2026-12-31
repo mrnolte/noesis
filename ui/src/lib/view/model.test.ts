@@ -264,7 +264,7 @@ describe("items after a patch", () => {
     const current = group(after, item.group.id);
     expect(item.group).toBe(current);
     // First now: it moves down only.
-    expect(orderOf(item.group, item.group.entries.indexOf(item.entry), { type: "Keeps" }, true)).toEqual({ up: false, down: true, reason: null });
+    expect(orderOf(item.group, item.group.entries.indexOf(item.entry), true, true)).toEqual({ up: false, down: true });
   });
 });
 

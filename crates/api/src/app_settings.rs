@@ -111,6 +111,34 @@ impl WideTables {
     }
 }
 
+/// The order in which the views show rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum RowOrder {
+    /// The user's own: annotations by property, everything else by its text.
+    #[default]
+    Custom,
+    /// As the rows stand in the documents.
+    Document,
+}
+
+impl RowOrder {
+    /// The order the setting `editor.row_order` names.
+    pub fn of(setting: options::RowOrder) -> RowOrder {
+        match setting {
+            options::RowOrder::Custom => RowOrder::Custom,
+            options::RowOrder::Document => RowOrder::Document,
+        }
+    }
+
+    /// The setting that names this order.
+    pub fn setting(self) -> options::RowOrder {
+        match self {
+            RowOrder::Custom => options::RowOrder::Custom,
+            RowOrder::Document => options::RowOrder::Document,
+        }
+    }
+}
+
 /// What an ontology or catalog from outside the project does when dropped on the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum ExternalDrop {
@@ -155,6 +183,8 @@ pub enum UiSettingChange {
     Offline(bool),
     /// How tables wider than the view show.
     WideTables(WideTables),
+    /// The order in which the views show rows.
+    RowOrder(RowOrder),
     /// Whether empty sections of the editor take less room.
     CompactEmptySections(bool),
     /// Whether the entity trees mark where an entity is declared.
@@ -196,6 +226,8 @@ pub struct UiSettingsDto {
     pub preview_on_select: bool,
     /// How tables wider than the view show.
     pub wide_tables: WideTables,
+    /// The order in which the views show rows.
+    pub row_order: RowOrder,
     /// Whether empty sections of the editor take less room.
     pub compact_empty_sections: bool,
     /// Whether the entity trees mark where an entity is declared.
@@ -225,6 +257,7 @@ impl UiSettingsDto {
             info_ms: millis(settings.get(&options::NOTIFICATIONS_INFO_DURATION)),
             preview_on_select: settings.get(&options::EDITOR_PREVIEW_ON_SELECT),
             wide_tables: WideTables::of(settings.get(&options::EDITOR_WIDE_TABLES)),
+            row_order: RowOrder::of(settings.get(&options::EDITOR_ROW_ORDER)),
             compact_empty_sections: settings.get(&options::EDITOR_COMPACT_EMPTY_SECTIONS),
             mark_declared: settings.get(&options::EDITOR_MARK_DECLARED),
             problem_title: settings.get(&options::POPUPS_PROBLEM_TITLE),
@@ -249,6 +282,9 @@ mod tests {
             LanguageChoice::German,
         ] {
             assert_eq!(LanguageChoice::of(language.setting()), language);
+        }
+        for order in [RowOrder::Custom, RowOrder::Document] {
+            assert_eq!(RowOrder::of(order.setting()), order);
         }
         for mode in [WideTables::Scroll, WideTables::Wrap, WideTables::Whole] {
             assert_eq!(WideTables::of(mode.setting()), mode);
