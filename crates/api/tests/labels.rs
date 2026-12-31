@@ -523,6 +523,30 @@ fn names_come_before_the_index_and_settle_after_it() {
     assert_eq!(events.try_iter().filter(ready).count(), 1);
 }
 
+/// Other settings during a build of the index throw it away: names asked for meanwhile have another one built, and
+/// nobody has to ask again for that.
+#[test]
+fn names_settle_after_settings_changed_during_a_build() {
+    let f = folder_with(STATES_TTL, None);
+    let core = open(&f.path, &[]);
+    let events = core.subscribe();
+    let iris = ["http://e/soma#State", "http://e/dul#State"];
+    let hold = tasks::pause::hold("entity_index.reserved");
+    assert!(!names(&core, &iris).settled);
+    assert!(hold.reached(Duration::from_secs(20)));
+    change_setting(
+        &core,
+        "rendering.show_ambiguous",
+        SettingValueDto::Bool(false),
+    );
+    assert!(!names(&core, &iris).settled);
+    hold.release();
+    index_ready(&events);
+    let now = names(&core, &iris);
+    assert!(now.settled);
+    assert_eq!(texts(&now), some(&["soma:State", "dul:State"]));
+}
+
 /// What no document declares and no label names has no name of its own: what shows it keeps its short form, and a
 /// message, which is written in none, shows the one the answer has.
 #[test]

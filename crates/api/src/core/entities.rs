@@ -9,8 +9,6 @@ use crate::message::msg;
 pub(super) struct EntityIndexCache {
     state: Mutex<IndexState>,
     built: Condvar,
-    /// Whether a thread waits for the full index because names were asked for.
-    soon: AtomicBool,
     /// Held while an index over some documents is built.
     scoped_build: Mutex<()>,
     /// How often an index over some documents was built, for tests.
@@ -22,9 +20,24 @@ pub(super) struct EntityIndexCache {
 struct IndexState {
     index: Option<Arc<EntityIndex>>,
     building: bool,
+    /// Whether a thread has the index built because names were asked for.
+    soon: Soon,
     /// The index of the latest revision over some documents only: its revision, the documents, the index. Like the
     /// one above it holds for the names it was built with.
     scoped: Option<(Revision, Vec<DocId>, Arc<EntityIndex>)>,
+}
+
+/// The thread that has the index built for names.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Soon {
+    /// There is none.
+    #[default]
+    Idle,
+    /// It waits for the index.
+    Waiting,
+    /// It waits, and names found no index that fits since it began: the one it waits for may be of other settings or an
+    /// older revision.
+    Again,
 }
 
 /// The index over all documents that `state` has for `snapshot` with the names of the settings.
@@ -57,6 +70,10 @@ impl Drop for IndexBuild<'_> {
 }
 
 impl EntityIndexCache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, IndexState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The writer changed `before` into `after` with `set`: an index of `before` that the change leaves as it is
     /// holds for `after` too.
     pub(super) fn follow(
@@ -222,24 +239,56 @@ impl Core {
         Naming::new(snapshot.clone(), Arc::clone(&state.names), index)
     }
 
-    /// Has the entity index of the latest revision built, on a thread that waits for it; at most one such thread.
+    /// Has the entity index of the latest revision built, on a thread that waits for it; at most one such thread. It has
+    /// it built again if names found none that fits meanwhile.
     fn entity_index_soon(&self, state: &ProjectState) {
-        struct Done(Arc<EntityIndexCache>);
-        impl Drop for Done {
+        /// However the thread ends, the next question starts another one.
+        struct Waiting {
+            cache: Arc<EntityIndexCache>,
+            over: bool,
+        }
+        impl Waiting {
+            /// Whether names were asked for in vain since the last build; if not, the thread is over: whoever asks
+            /// from now on starts the next one.
+            fn again(&mut self) -> bool {
+                let mut state = self.cache.lock();
+                let again = state.soon == Soon::Again;
+                state.soon = if again { Soon::Waiting } else { Soon::Idle };
+                self.over = !again;
+                again
+            }
+        }
+        impl Drop for Waiting {
             fn drop(&mut self) {
-                self.0.soon.store(false, Ordering::SeqCst);
+                if !self.over {
+                    self.cache.lock().soon = Soon::Idle;
+                }
             }
         }
         let cache = &state.session.entities;
-        if cache.soon.swap(true, Ordering::SeqCst) {
-            return;
+        {
+            let mut state = cache.lock();
+            if state.soon != Soon::Idle {
+                state.soon = Soon::Again;
+                return;
+            }
+            state.soon = Soon::Waiting;
         }
-        let done = Done(Arc::clone(cache));
+        let mut waiting = Waiting {
+            cache: Arc::clone(cache),
+            over: false,
+        };
         let core = self.clone();
         thread::spawn(move || {
-            let _done = done;
-            if let Err(err) = core.entity_index() {
-                logging::debug!("no index names the entities", why = err);
+            loop {
+                // One that fits is there at once.
+                if let Err(err) = core.entity_index() {
+                    logging::debug!("no index names the entities", why = err);
+                    return;
+                }
+                if !waiting.again() {
+                    return;
+                }
             }
         });
     }
