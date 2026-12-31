@@ -95,21 +95,20 @@
     const { from, to } = mark;
     editor.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
     editor.focus();
-    // CodeMirror draws a newly visible line after measuring the scroller.
-    editor.requestMeasure({
-      read: () => {
-        if (view !== editor || !marks.includes(mark)) return null;
-        // An empty line has no text to decorate. Its line box still anchors the popup.
-        if (from === to) {
-          const { node } = editor.domAtPos(from);
-          return (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".cm-line");
-        }
-        return [...editor.dom.querySelectorAll<HTMLElement>("[data-problems]")].find((el) =>
-          el.dataset.problems?.split(" ").includes(mark.ids[0]) && editor.posAtDOM(el, 0) === from);
-      },
-      write: (el) => {
-        if (el?.isConnected && view === editor && marks.includes(mark) && editor.state.selection.main.from === from) popups.pin(el, mark.ids, null);
-      },
+    // The editor scrolls in its next frame, after everything that asked it to measure: a popup placed before would stand
+    // where the text was.
+    requestAnimationFrame(() => {
+      if (view !== editor || !marks.includes(mark) || editor.state.selection.main.from !== from) return;
+      let el: HTMLElement | null | undefined;
+      // An empty line has no text to decorate. Its line box still anchors the popup.
+      if (from === to) {
+        const { node } = editor.domAtPos(from);
+        el = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".cm-line");
+      } else {
+        el = [...editor.dom.querySelectorAll<HTMLElement>("[data-problems]")].find((it) =>
+          it.dataset.problems?.split(" ").includes(mark.ids[0]) && editor.posAtDOM(it, 0) === from);
+      }
+      if (el) popups.pin(el, mark.ids, null);
     });
   }
 

@@ -45,10 +45,12 @@ export function widths(area: Box, limits: Limits = CONTEXT): { minWidth: number;
   return { minWidth: Math.min(limits.minWidth, room), maxWidth: Math.min(limits.maxWidth, room) };
 }
 
-/** A popup of `width` × `height` (its natural size) at the reference `rect` in `area`: below or above it, on the
+/** A popup of `width` × `height` (its natural size) at `reference` in `area`: below or above it, on the
  *  preferred side while it fits there, else on the side with more room; never over the reference, never out of
- *  `area`; higher content scrolls. */
-export function place(rect: Box, area: Box, width: number, height: number, limits: Limits = CONTEXT): Placed {
+ *  `area`, at its edge for a reference scrolled out of it; higher content scrolls. */
+export function place(reference: Box, area: Box, width: number, height: number, limits: Limits = CONTEXT): Placed {
+  const within = (y: number) => Math.max(area.top, Math.min(y, area.bottom));
+  const rect = { left: reference.left, right: reference.right, top: within(reference.top), bottom: within(reference.bottom) };
   const { minWidth, maxWidth } = widths(area, limits);
   const below = Math.max(0, area.bottom - (rect.bottom + GAP));
   const above = Math.max(0, rect.top - GAP - area.top);

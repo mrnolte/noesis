@@ -45,6 +45,18 @@ describe("size and place of context popups", () => {
     }
   });
 
+  it("a_popup_of_an_element_out_of_sight_stays_in_the_area", () => {
+    const area = inside(box(300, 70, 600, 200), 640, 420);
+    for (const rect of [box(420, 318, 470, 335), box(420, 10, 470, 27), box(900, 100, 960, 118), box(100, 100, 160, 118)]) {
+      const placed = place(rect, area, 278, 130);
+      expect(placed.maxHeight, JSON.stringify(rect)).toBeGreaterThan(30);
+      expect(placed.top, JSON.stringify(rect)).toBeGreaterThanOrEqual(area.top);
+      expect(placed.top + Math.min(130, placed.maxHeight), JSON.stringify(rect)).toBeLessThanOrEqual(area.bottom);
+      expect(placed.left, JSON.stringify(rect)).toBeGreaterThanOrEqual(area.left);
+      expect(placed.left + 278, JSON.stringify(rect)).toBeLessThanOrEqual(area.right);
+    }
+  });
+
   it("the_pointer_stays_inside_a_popup_whose_content_changed", () => {
     const area = inside(null, 1200, 800);
     const anchor = box(100, 100, 160, 118);
