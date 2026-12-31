@@ -395,6 +395,31 @@ fn modeling_naming_convention_hijacking_file_extension() {
     assert_eq!(of(&analysis, ids::MODELING_IRI_FILE_EXTENSION).len(), 1);
 }
 
+/// The IRI of an ontology may lie in its own namespace or in that of another: it is no term of theirs.
+#[test]
+fn importing_an_ontology_hijacks_no_namespace() {
+    for import in ["http://lib/o/", "http://lib/o/1.0", "http://lib/o/part"] {
+        let f = fixture(&[
+            (
+                true,
+                &format!(
+                    "Ontology(<http://e/o>\nImport(<{import}>)\nImport(<http://lib/o/>)\n\
+                     Declaration(Class(:A))\nSubClassOf(:A <http://lib/o/Defined>))"
+                ),
+            ),
+            (
+                false,
+                "Ontology(<http://lib/o/> <http://lib/o/1.0>\nDeclaration(Class(<http://lib/o/Defined>)))",
+            ),
+        ]);
+        let analysis = f.analysis();
+        assert!(
+            of(&analysis, ids::MODELING_NAMESPACE_HIJACKING).is_empty(),
+            "{import}"
+        );
+    }
+}
+
 #[test]
 fn imports_outside_the_project_are_not_checked() {
     let f = fixture(&[

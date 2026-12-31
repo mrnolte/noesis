@@ -75,6 +75,20 @@ impl Mention<'_> {
             .map(|(_, kind, _)| *kind)
     }
 
+    /// Whether the document imports the IRI, or an ontology of its closure has it as its own or as that of its version.
+    fn names_ontology(&self) -> bool {
+        let imported = self.analysis.context().imports.get(&self.doc);
+        let mut documents = self
+            .closure
+            .iter()
+            .filter_map(|d| self.snapshot.document(*d));
+        imported.is_some_and(|imports| imports.iter().any(|import| import.iri == **self.iri))
+            || documents.any(|document| {
+                let mut ids = document.store().ontology_ids();
+                ids.any(|(_, id)| [&id.iri, &id.viri].contains(&&Some(self.iri.clone())))
+            })
+    }
+
     fn at(&self) -> Vec<Target> {
         vec![Target::Entity {
             doc: self.doc,
@@ -159,7 +173,7 @@ fn punned(m: &Mention<'_>, rule: &'static str, out: &mut Vec<Finding>) {
     }
 }
 
-/// In the namespace of an imported ontology that does not declare it (P40).
+/// In the namespace of an imported ontology that does not declare it (P40). What names an ontology is no term.
 fn hijacked(m: &Mention<'_>, rule: &'static str, out: &mut Vec<Finding>) {
     let Some(owner) = m.analysis.owners.get(names::namespace(m.iri)) else {
         return;
@@ -169,6 +183,7 @@ fn hijacked(m: &Mention<'_>, rule: &'static str, out: &mut Vec<Finding>) {
         && m.snapshot
             .document(*owner)
             .is_some_and(|d| d.store().declarations(m.iri).next().is_none())
+        && !m.names_ontology()
     {
         let mut f = finding(
             rule,
