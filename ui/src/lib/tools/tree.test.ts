@@ -754,6 +754,22 @@ describe("selection of rows that show", () => {
     expect(tree.selection.keys).toEqual([]);
   });
 
+  it("a_selected_row_that_is_gone_leaves_only_the_focus_to_the_one_above", async () => {
+    const kids: Record<string, string[]> = { ...KIDS, A: ["B", "C"] };
+    const tree = new TreeModel(source(kids));
+    await tree.load();
+    await open(tree, "top", "A");
+    tree.press("top\u0000A\u0000B", { ctrl: false, shift: false });
+    kids.A = ["C"];
+    await tree.refresh();
+    expect(tree.selected).toBe("top\u0000A");
+    expect(tree.selection.keys).toEqual([]);
+    // Undone: it is not selected again, and nothing else is.
+    kids.A = ["B", "C"];
+    await tree.refresh();
+    expect(tree.selection.keys).toEqual([]);
+  });
+
   it("a_selected_match_stays_selected_when_the_matches_change_order", async () => {
     let matches = ["A", "B"];
     const tree = new TreeModel({ ...source(), filter: async () => ({ nodes: matches, total: matches.length }) });

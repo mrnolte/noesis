@@ -559,6 +559,31 @@ describe("tool windows", () => {
     await until(() => note() === null);
   });
 
+  it("deleting_the_selected_entity_selects_no_other", async () => {
+    let classes = ["Drill", "Machine"];
+    mockClasses(() => classes);
+    const { ws } = mountEntities();
+    ws.listen();
+    const deleted: string[][] = [];
+    vi.spyOn(ws, "requestDelete").mockImplementation((iris) => void deleted.push(iris));
+    await until(() => rows().length === 1);
+    document.querySelector<HTMLButtonElement>('[data-tool="entities"] .tchev')?.click();
+    await until(() => rows().includes("CDrill"));
+    const tree = document.querySelector<HTMLElement>('[data-tool="entities"] [role="tree"]')!;
+    [...document.querySelectorAll('[data-tool="entities"] [role="treeitem"]')][1].querySelector(".tmain")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    flushSync();
+    key(tree, "Delete");
+    expect(deleted).toEqual([["http://e/Drill"]]);
+    classes = ["Machine"];
+    await changed(2);
+    await until(() => !rows().includes("CDrill"));
+    // The keys go on from the row above, which is not selected.
+    expect(chosen()).toEqual([]);
+    expect(tree.getAttribute("aria-activedescendant")).toBe(document.querySelector('[data-tool="entities"] [role="treeitem"]')?.id);
+    key(tree, "Delete");
+    expect(deleted).toHaveLength(1);
+  });
+
   it("tree_expansion_survives_mode_change", async () => {
     mockEntities();
     const { ws } = mountEntities();

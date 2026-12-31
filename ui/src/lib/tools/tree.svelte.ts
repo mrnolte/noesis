@@ -389,7 +389,7 @@ export class TreeModel<N> {
     }
     if (fresh.size === 0) return false;
     this.followLoaded();
-    this.settle();
+    this.settle(false);
     return true;
   }
 
@@ -415,9 +415,10 @@ export class TreeModel<N> {
     return this.find(key);
   }
 
-  /** The selection and the focus keep to the rows that show: a row folded or filtered away leaves them; the focus goes
-   *  to the nearest row above it that shows, and the selection with it where nothing else is selected. */
-  private settle() {
+  /** The selection and the focus keep to the rows that show: a row that is folded or filtered away or gone leaves them;
+   *  the focus goes to the nearest row above it that shows, and the selection with it where nothing else is selected.
+   *  Without `select` it does not: after the selected row was deleted, a second Delete must not mean another. */
+  private settle(select = true) {
     // A row still loading shows too.
     const keys = this.rows.map((r) => r.key);
     const { size } = this.selection;
@@ -429,7 +430,7 @@ export class TreeModel<N> {
         .reverse()
         .find((key) => there.has(key));
       this.selected = above ?? null;
-      if (above !== undefined && size > 0 && this.selection.size === 0) this.selection.only(above);
+      if (select && above !== undefined && size > 0 && this.selection.size === 0) this.selection.only(above);
     }
     if (this.selection.focus !== null && !there.has(this.selection.focus)) this.selection.focus = this.selected;
   }
