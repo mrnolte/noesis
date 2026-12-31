@@ -115,6 +115,13 @@ struct PendingTabDrop {
 }
 
 impl Inner {
+    /// Forgets what the tool window `id` of the project window `owner` was asked.
+    fn drop_goal(&mut self, owner: &str, id: &str) {
+        if let Some(entry) = self.windows.get_mut(owner) {
+            entry.goals.remove(id);
+        }
+    }
+
     fn tab_window_owner<'a>(&'a self, label: &'a str) -> Option<&'a str> {
         if let Some(editor) = self.editors.get(label) {
             return Some(&editor.owner);
@@ -796,9 +803,11 @@ impl Windows {
             .is_none_or(|starting| starting.send(ToolStart::Ready).is_ok())
     }
 
-    /// Forgets the window of tool window `id` of `owner`, which its project window closes, and returns its label.
+    /// Forgets the window of tool window `id` of `owner`, which its project window closes, and returns its label. What
+    /// it was asked and did not take goes too, also if it has no window yet.
     pub(crate) fn close_tool(&self, owner: &str, id: &str) -> Option<String> {
         let mut inner = self.lock();
+        inner.drop_goal(owner, id);
         let label = inner
             .tools
             .iter()
@@ -857,10 +866,15 @@ impl Windows {
     }
 
     /// Forgets the tool window in the window `label`, which is gone; it was there if `Some`. `true`: it had shown,
-    /// else its opening fails and answers for it.
+    /// else its opening fails and answers for it, and its project window takes what it was asked.
     pub(crate) fn remove_tool(&self, label: &str) -> Option<(Tool, bool)> {
-        let entry = self.lock().tools.remove(label)?;
-        Some((entry.tool, entry.starting.is_none()))
+        let mut inner = self.lock();
+        let entry = inner.tools.remove(label)?;
+        let shown = entry.starting.is_none();
+        if shown {
+            inner.drop_goal(&entry.tool.owner, &entry.tool.id);
+        }
+        Some((entry.tool, shown))
     }
 
     /// The project the window `label` opens when it starts.
@@ -1285,6 +1299,43 @@ mod tests {
         assert_eq!(windows.take_goal(MAIN, "problems"), None);
         assert_eq!(windows.take_goal(MAIN, "entities"), Some(entity));
         assert_eq!(windows.take_goal(MAIN, "project"), Some(file));
+    }
+
+    #[test]
+    fn what_is_asked_of_a_list_goes_with_its_window() {
+        let windows = Windows::default();
+        add(&windows, MAIN, WindowOrigin::CommandLine);
+        let asked = || ToolGoal {
+            project: "/p".to_owned(),
+            goal: Goal::Entity {
+                iri: "http://e/A".to_owned(),
+            },
+        };
+        let problems = ToolGoal {
+            project: "/p".to_owned(),
+            goal: Goal::Problems { ids: Vec::new() },
+        };
+        windows.set_goal(MAIN, problems.clone());
+        // Hidden before the window opened, and while it started.
+        windows.set_goal(MAIN, asked());
+        assert_eq!(windows.close_tool(MAIN, "entities"), None);
+        assert_eq!(windows.take_goal(MAIN, "entities"), None);
+        let (label, _reply) = new_tool(&windows, MAIN, "entities");
+        windows.set_goal(MAIN, asked());
+        assert_eq!(windows.close_tool(MAIN, "entities"), Some(label));
+        assert_eq!(windows.take_goal(MAIN, "entities"), None);
+        // One that did not start leaves it to the project window, where it is docked.
+        let (label, _reply) = new_tool(&windows, MAIN, "entities");
+        windows.set_goal(MAIN, asked());
+        assert!(windows.remove_tool(&label).is_some());
+        assert_eq!(windows.take_goal(MAIN, "entities"), Some(asked()));
+        // One that shows and is closed does not.
+        let (label, _reply) = new_tool(&windows, MAIN, "entities");
+        assert!(windows.tool_ready(&label));
+        windows.set_goal(MAIN, asked());
+        assert!(windows.remove_tool(&label).is_some());
+        assert_eq!(windows.take_goal(MAIN, "entities"), None);
+        assert_eq!(windows.take_goal(MAIN, "problems"), Some(problems));
     }
 
     #[test]
