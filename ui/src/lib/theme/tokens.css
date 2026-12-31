@@ -585,6 +585,8 @@ button {
    background: the color and the context popup say enough. No padding either: the text of a field must
    not move when it turns into its plain text for editing. */
 .ref {
+  /* A name with marks of the other writing direction turns itself around, not the rest of the sentence. */
+  unicode-bidi: isolate;
   display: inline;
   white-space: pre-wrap;
 }
