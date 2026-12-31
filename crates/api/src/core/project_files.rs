@@ -555,6 +555,15 @@ pub(super) struct Refreshed {
     pub(super) fetched: (resolver::CacheEntry, resolver::WebSource),
 }
 
+/// The address a task titled `title` fetches a web import at; `None` if it does something else. From the title of
+/// [`Refreshing`], which the task has from its first event on.
+pub(crate) fn fetched_address(title: &crate::message::Message) -> Option<&str> {
+    match title.args.get("address") {
+        Some(crate::message::Arg::Text(address)) if title.id == "task-refresh" => Some(address),
+        _ => None,
+    }
+}
+
 /// Fetching a web import anew into the cache.
 struct Refreshing {
     address: String,

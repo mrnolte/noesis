@@ -14,6 +14,7 @@
   import { call } from "../api/core";
   import { Requests } from "../async/requests";
   import { icons } from "../icons";
+  import RefreshButton from "../row/RefreshButton.svelte";
   import Avatar from "../shell/Avatar.svelte";
   import { parentOf } from "../paths";
   import { ago } from "../time";
@@ -46,17 +47,11 @@
   } = $props();
   /** The project folder shows: the tree can open down to a file. */
   let loaded = $state(false);
-  let refreshing: string[] = $state([]);
   async function refreshWeb(address: string) {
-    if (refreshing.includes(address)) return;
-    refreshing = [...refreshing, address];
     try {
-      await call(commands.refreshImport(address));
-      await model.refresh();
+      if (await ws.webFetches.refresh(address)) await model.refresh();
     } catch (err) {
       ws.report(err);
-    } finally {
-      refreshing = refreshing.filter((item) => item !== address);
     }
   }
 
@@ -352,8 +347,7 @@
         >
         {#if item.web && e.address && e.fetched !== null}
           {@const address = e.address}
-          <button type="button" class="ib sm" aria-label={t("refresh-something", { name: e.iri ?? address })} title={t("refresh-web")}
-            disabled={refreshing.includes(address)} onclick={(event) => { event.stopPropagation(); void refreshWeb(address); }}>{@html icons.refresh}</button>
+          <RefreshButton name={e.iri ?? address} fetching={ws.webFetches.has(address)} onrefresh={() => void refreshWeb(address)} />
         {/if}
         <span class="tright"><span class="lk" title={t("read-only")} role="img" aria-label={t("read-only")}>{@html icons.lock}</span></span>
       {:else}

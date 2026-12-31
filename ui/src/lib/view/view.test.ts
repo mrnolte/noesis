@@ -1636,6 +1636,7 @@ describe("entity tab", () => {
       step: null,
       eta_ms: null,
       docs,
+      fetches: null,
     });
     // The group tells its progress, its task does not; a task of another document does not count.
     ws.tasks = [task(1, null, [3, 7], 0.4), task(2, 1, [3], null), task(3, null, [9], 0.9)];

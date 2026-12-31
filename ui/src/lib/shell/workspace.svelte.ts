@@ -26,6 +26,7 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { logError, sendLog } from "./errors";
 import { call, type Caught, CoreError, Refused, messageOf, newer } from "../api/core";
 import { EventStream } from "../api/stream";
+import { WebFetches } from "./webfetches.svelte";
 import { copyFolding, folding, withIdentity, type Folding } from "../view/flatten";
 import type { AxiomIdDto, EntityKindDto, Message, TabTransfer, WideTables } from "../api/bindings";
 import type { EditorGroups, Side } from "./groups.svelte";
@@ -276,6 +277,8 @@ export class Workspace {
   set tasks(tasks: TaskStatusDto[]) {
     this.#tasks = [...tasks].sort((a, b) => RANK[b.priority] - RANK[a.priority] || a.id - b.id);
   }
+  /** The web imports being fetched anew. */
+  readonly webFetches = new WebFetches(() => this.#tasks);
   get undoState(): UndoStateDto | null {
     return this.session.undoState;
   }

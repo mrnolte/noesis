@@ -1047,6 +1047,15 @@ fn a_late_refresh_does_not_reach_the_next_project() {
     arrival
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("the refresh asks the server");
+    // Every window sees what is fetched.
+    let fetched: Vec<Option<String>> = project
+        .core
+        .tasks()
+        .tasks
+        .into_iter()
+        .map(|task| task.fetches)
+        .collect();
+    assert_eq!(fetched, [Some(iri.clone())]);
     let second = folder();
     write_import(&second.path, "o.ttl", "http://example.org/none", None);
     project

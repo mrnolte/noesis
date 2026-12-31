@@ -4297,6 +4297,11 @@ export type TaskStatusDto = {
 	 *  view.
 	 */
 	docs: DocIdDto[],
+	/**
+	 *  For the fetching of a web import the address it is fetched at, as
+	 *  [`Core::refresh_import`](crate::Core::refresh_import) takes it: wherever the import shows, it says so.
+	 */
+	fetches: string | null,
 };
 
 /**

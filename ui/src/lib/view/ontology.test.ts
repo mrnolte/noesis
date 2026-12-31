@@ -5,10 +5,14 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, mount, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
-import type { FieldEditDto, ModelChanged, OntologyView, Row } from "../api/bindings";
+import type { FieldEditDto, ModelChanged, OntologyView, Row, TaskStatusDto } from "../api/bindings";
 import { mfgView, row, shownAt } from "../fixtures";
+import ContextPopup from "../popup/ContextPopup.svelte";
+import { Hover } from "../popup/hover.svelte";
 import IriLine from "../row/IriLine.svelte";
 import { Workspace } from "../shell/workspace.svelte";
+import { ToolLayout } from "../tools/layout.svelte";
+import ProjectTool from "../tools/ProjectTool.svelte";
 import { flatten, folding } from "./flatten";
 import { arrangeOntology, typeColumn } from "./model";
 import ViewTab from "./ViewTab.svelte";
@@ -534,6 +538,54 @@ describe("ontology view polish", () => {
     expect(rows[0].querySelector(".from .mono")?.textContent).toBe("imports/bfo-2020.owl");
     expect(rows[2].querySelector("button.chip")).toBeNull();
     expect(rows[2].querySelector(".from .why")?.textContent).toBe("Offline and not in the cache");
+  });
+
+  it("a_web_ontology_being_fetched_turns_everywhere", async () => {
+    const address = "https://mapped.example/web";
+    const view = mfgView();
+    const source = { type: "Web" as const, file: shownAt("/c/web.ttl"), iri: "https://mapped.example/v2", address };
+    const web = { ...view.imports[0], row: row(2, []), iri: "https://example.org/web", resolved: null, source, info: { ...view.imports[0].info, cached_ms: Date.now() - 86_400_000, path: "/c/web.ttl" } };
+    let load!: () => void;
+    const loaded = new Promise<number>((done) => (load = () => done(view.revision)));
+    let asked = 0;
+    await mountMfg({ ...view, imports: [web] }, undefined, (cmd) => {
+      if (cmd === "refresh_import") return asked++, loaded;
+      if (cmd === "project_files") return { revision: view.revision, folder: "", entries: [] };
+      if (cmd === "project_external") return { revision: view.revision, files: [], web: [{ name: address, path: "/c/web.ttl", doc: 6, iri: "https://mapped.example/v2", via: null, fetched: Date.now() - 86_400_000, address }] };
+      if (cmd === "view_import_paths") return { revision: view.revision, iri: web.iri, doc: null, source, info: web.info, paths: [], cycle: false };
+      return undefined;
+    });
+    const w = ws!;
+    mountTest(ProjectTool, { target: document.body, props: { ws: w, layout: new ToolLayout() } });
+    const hover = new Hover(() => {});
+    mountTest(ContextPopup, { target: document.body, props: { hover, ws: w, revision: view.revision, tagClass: () => "" } });
+    hover.showAt(document.body, { type: "import", doc: 3, iri: web.iri });
+    await until(() => document.querySelector('[data-tool="project"] .tchev') !== null);
+    [...document.querySelectorAll<HTMLElement>('[data-tool="project"] .tchev')].at(-1)?.click();
+    const button = (area: string) => document.querySelector<HTMLButtonElement>(`${area} button.refresh`);
+    const AREAS = ['.tr[data-table="imports.direct"]', '[data-tool="project"]', ".gpop"];
+    await until(() => AREAS.every((area) => button(area) !== null));
+    const turning = () => AREAS.map((area) => ({ turns: button(area)?.classList.contains("turning"), off: button(area)?.disabled }));
+    const all = (going: boolean) => AREAS.map(() => ({ turns: going, off: going }));
+    expect(turning()).toEqual(all(false));
+    // Another window or the core itself fetches it.
+    const status: TaskStatusDto = { id: 9, parent: 8, title: foreign("Refresh"), kind: "Load", priority: "Medium", cancellable: true, state: "Running", progress: null, step: null, eta_ms: null, docs: [], fetches: address };
+    await emitCore("TaskProgress", { type: "Queued", status });
+    await until(() => button(AREAS[0])?.disabled === true);
+    expect(turning()).toEqual(all(true));
+    // It ends, cancelled or not.
+    await emitCore("TaskProgress", { type: "Finished", id: 9, end: { type: "Cancelled" } });
+    await until(() => button(AREAS[0])?.disabled === false);
+    expect(turning()).toEqual(all(false));
+    // Asked for in one place of this window: until it is loaded.
+    button(AREAS[1])?.click();
+    await until(() => button(AREAS[0])?.disabled === true);
+    expect(turning()).toEqual(all(true));
+    button(AREAS[2])?.click();
+    load();
+    await until(() => button(AREAS[0])?.disabled === false);
+    expect(turning()).toEqual(all(false));
+    expect(asked).toBe(1);
   });
 
   it("via_leads_to_via", async () => {

@@ -675,14 +675,19 @@ pub struct TaskStatusDto {
     /// The documents it works on; a view that reads one of them shows its progress. Empty: it concerns no
     /// view.
     pub docs: Vec<DocIdDto>,
+    /// For the fetching of a web import the address it is fetched at, as
+    /// [`Core::refresh_import`](crate::Core::refresh_import) takes it: wherever the import shows, it says so.
+    pub fetches: Option<String>,
 }
 
 impl From<&TaskStatus> for TaskStatusDto {
     fn from(status: &TaskStatus) -> TaskStatusDto {
+        let title: Message = (&status.title).into();
         TaskStatusDto {
             id: status.id.into(),
             parent: status.parent.map(Into::into),
-            title: (&status.title).into(),
+            fetches: crate::core::fetched_address(&title).map(str::to_owned),
+            title,
             kind: status.kind.into(),
             priority: status.priority.into(),
             cancellable: status.cancellable,

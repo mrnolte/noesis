@@ -13,10 +13,10 @@
   import type { PathStep, ReferenceAnnotation } from "../api/bindings";
   import type { Answer } from "./answers";
   import { annotationLines, MANY } from "./layout";
-  import { icons } from "../icons";
+  import RefreshButton from "../row/RefreshButton.svelte";
   import { t, worded } from "../i18n/i18n.svelte";
 
-  let { answer, tagClass, onrefresh, refreshing = false }: { answer: Answer; tagClass: (doc: number) => string; onrefresh?: (address: string) => void; refreshing?: boolean } = $props();
+  let { answer, tagClass, onrefresh, fetching = () => false }: { answer: Answer; tagClass: (doc: number) => string; onrefresh?: (address: string) => void; fetching?: (address: string) => boolean } = $props();
 
   /** The lines whose values all show. */
   let all: Set<string> = $state(new Set());
@@ -139,7 +139,7 @@
     <!-- Where it comes from, as one sentence with the file below. -->
     <div class="pl"><OriginLine origin={originOf(view.source, view.cached_ms, view.doc.path)} />
       {#if onrefresh && view.source?.type === "Web" && view.cached_ms !== null}
-        {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label={t("refresh-something", { name: address })} title={t("refresh-web")} onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
+        {@const address = view.source.address}<RefreshButton name={address} fetching={fetching(address)} onrefresh={() => onrefresh?.(address)} />
       {/if}
     </div>
   </div>
@@ -171,7 +171,7 @@
   <div class="pop-lines">
     <div class="pl"><OriginLine origin={originOf(view.source, view.info.cached_ms, null, view.info.reason && worded(view.info.reason))} />
       {#if onrefresh && view.source.type === "Web" && view.info.cached_ms !== null}
-        {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label={t("refresh-something", { name: view.iri })} title={t("refresh-web")} onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
+        {@const address = view.source.address}<RefreshButton name={view.iri} fetching={fetching(address)} onrefresh={() => onrefresh?.(address)} />
       {/if}
     </div>
     {@render importPaths(view.paths, t("popup-import-path"), t("popup-import-paths"))}

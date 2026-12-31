@@ -90,7 +90,7 @@ test("a_task_that_begins_is_told", async () => {
   mockIPC(() => null, { shouldMockEvents: true });
   const ws = workspace();
   mountTest(StatusBar, { target: document.body, props: { ws, format: null } });
-  const task: TaskStatusDto = { id: 1, parent: null, title: foreign("Load go.owl"), kind: "Load", priority: "High", cancellable: true, state: "Running", progress: null, step: null, eta_ms: null, docs: [] };
+  const task: TaskStatusDto = { id: 1, parent: null, title: foreign("Load go.owl"), kind: "Load", priority: "High", cancellable: true, state: "Running", progress: null, step: null, eta_ms: null, docs: [], fetches: null };
   ws.tasks = [task];
   flushSync();
   expect(showing("Load go.owl")).toBeDefined();

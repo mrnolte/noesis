@@ -96,6 +96,7 @@ mod entities;
 mod language;
 mod lifecycle;
 mod project_files;
+pub(crate) use project_files::fetched_address;
 mod quick_fix;
 mod reloading;
 mod saving;
