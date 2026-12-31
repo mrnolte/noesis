@@ -764,8 +764,8 @@ fn a_label_of_a_property_that_names_nothing_is_another_label() {
 fn a_label_that_spells_an_escaped_name_is_no_description() {
     for (name, label) in [
         (
-            "This%20class%20is%20for%20all%20that%20is%20left",
-            "This class is for all that is left.\n\n",
+            "This%20class%20is%20for%20all%20that%20is%20left%20over%20here",
+            "This class is for all that is left over here.",
         ),
         (
             "Ger%C3%A4te_die_%C3%BCbrig_bleiben_wenn_alles_andere_fertig_ist",
@@ -780,6 +780,9 @@ fn a_label_that_spells_an_escaped_name_is_no_description() {
             of(&single(&text), ids::MODELING_MISUSED_ANNOTATION).is_empty(),
             "{name}"
         );
+        // Of another entity the same text describes.
+        let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{label}\"@en)");
+        assert_eq!(misused("Class", &label), 1, "{name}");
     }
 }
 

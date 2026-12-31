@@ -765,14 +765,19 @@ pub(super) fn label_of(iri: &str, language: Option<&str>) -> String {
         .join(" ")
 }
 
-/// [`label_of`] `iri` if its name says something; `None` for one of numbers or a code, or an IRI without a name of its
-/// own.
+/// [`label_of`] `iri`, unless its name keeps escapes, which are nothing for a reader.
+pub(super) fn label_without_escapes(iri: &str, language: Option<&str>) -> Option<String> {
+    (!names::has_escapes(&names::readable_name(iri))).then(|| label_of(iri, language))
+}
+
+/// [`label_without_escapes`] `iri` if its name says something; `None` for one of numbers or a code, or an IRI without a
+/// name of its own.
 pub(super) fn label_in_words(iri: &str, language: Option<&str>) -> Option<String> {
     let name = names::readable_name(iri);
     let named = !names::namespace(iri).is_empty()
         && !names::is_code(&name)
         && label_words(&name).into_iter().any(is_word);
-    named.then(|| label_of(iri, language))
+    named.then(|| label_without_escapes(iri, language))?
 }
 
 /// The language of the tag `tag` without its region and script, in small letters.

@@ -2100,8 +2100,7 @@ fn a_label_made_of_an_iri_has_no_escapes() {
         ("Milling%20Machine", "Milling machine"),
         ("gro%C3%9Fe_Fr%c3%a4se", "große fräse"),
         ("Input%2FOutput", "Input/Output"),
-        ("Half%ffmade", "Half%ffmade"),
-        ("Bell%07sound", "Bell%07sound"),
+        ("Half%25", "Half%"),
     ];
     let (_folder, core) = described(&names.map(|(name, _)| name), "@en");
     for (name, label) in names {
@@ -2129,6 +2128,60 @@ fn a_label_made_of_an_iri_has_no_escapes() {
         labels.len() == 1 && labels[0].0.contains("\"Milling machine\""),
         "{labels:#?}"
     );
+}
+
+/// Escapes that stand for no text, or are left after decoding, are nothing for a reader: no label is proposed.
+#[test]
+fn a_name_that_keeps_escapes_offers_no_label() {
+    let names = [
+        "Half%ffmade",
+        "Bell%07sound",
+        "Left%E2%80%AEright",
+        "Left%E2%81%A6right",
+        "Escaped%2520twice",
+    ];
+    let (_folder, core) = described(&names, "@en");
+    for name in names {
+        assert_eq!(renaming(&core, name), None, "{name}");
+        let (_folder, core) = project(&[
+            (
+                "main.ofn",
+                &format!(
+                    "Ontology(<http://e/o>\nDeclaration(Class(<http://e/{name}>))\n\
+                     Declaration(Class(:Mill))\nAnnotationAssertion(rdfs:label :Mill \"mill\"@en)\n\
+                     AnnotationAssertion(rdfs:label <http://e/{name}> \"Mühle\"@de)\n)"
+                ),
+            ),
+            (
+                ".noesis/settings.toml",
+                "[project]\nlanguages = [\"en\", \"de\"]\n",
+            ),
+        ]);
+        let found = core.check().expect("check");
+        let told = (found.diagnostics.iter())
+            .find(|d| {
+                d.rule == "label.missing-language" && d.message.english().contains(&name[..4])
+            })
+            .unwrap_or_else(|| panic!("{name}: {:#?}", found.diagnostics));
+        // The value is asked for, without one to start from.
+        assert!(
+            told.fixes.iter().any(|fix| matches!(
+                &fix.kind,
+                api::QuickFixKind::Input { initial, .. } if initial.is_empty()
+            )),
+            "{name}: {:#?}",
+            told.fixes
+        );
+        let (_folder, core) = project(&[(
+            "main.ofn",
+            &format!("Ontology(<http://e/o>\nDeclaration(Class(<http://e/{name}>))\n)"),
+        )]);
+        let fixes = problem(&core, "annotation.missing-label").fixes;
+        assert!(
+            (fixes.iter()).all(|fix| !fix.title.english().contains("Add Label")),
+            "{name}: {fixes:#?}"
+        );
+    }
 }
 
 /// The title tells the language the label gets; German keeps its capitals.

@@ -121,13 +121,25 @@ pub fn readable_name(iri: &str) -> Cow<'_, str> {
     if !name.contains('%') {
         return Cow::Borrowed(name);
     }
-    // No file can hold a label with such characters in every format.
-    let text =
-        |c: char| c.is_whitespace() || !c.is_control() && !matches!(c, '\u{FFFE}' | '\u{FFFF}');
+    // No file can hold a label with the first in every format, and the others turn the direction of text around it.
+    let text = |c: char| {
+        c.is_whitespace()
+            || !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{FFFE}' | '\u{FFFF}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                )
+    };
     match model::names::percent_decode(name) {
         Some(decoded) if decoded.chars().all(text) => Cow::Owned(decoded),
         _ => Cow::Borrowed(name),
     }
+}
+
+/// Whether `name` has percent escapes (`%2F`).
+pub fn has_escapes(name: &str) -> bool {
+    (name.as_bytes().windows(3))
+        .any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
 }
 
 /// A naming convention (P22).
@@ -508,6 +520,12 @@ mod tests {
             ("http://e/%C3", "%C3"),
             ("http://e/a%00b", "a%00b"),
             ("http://e/a%EF%BF%BFb", "a%EF%BF%BFb"),
+            // Characters that turn the direction of what follows them.
+            ("http://e/a%E2%80%AAb", "a%E2%80%AAb"),
+            ("http://e/a%E2%80%AEb", "a%E2%80%AEb"),
+            ("http://e/a%E2%81%A6b", "a%E2%81%A6b"),
+            ("http://e/a%E2%81%A9b", "a%E2%81%A9b"),
+            ("http://e/a%E2%80%93b", "a–b"),
             ("http://e/Plain", "Plain"),
         ] {
             assert_eq!(readable_name(iri), name, "{iri}");

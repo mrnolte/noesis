@@ -9,7 +9,8 @@ use model::{AxiomId, Comp, Component, DocId, Iri, annotation};
 use super::{Telling, components, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{
-    Action, Fix, FixContext, Then, add, label_in_words, label_of, remove, replace, same_statements,
+    Action, Fix, FixContext, Then, add, label_in_words, label_without_escapes, remove, replace,
+    same_statements,
 };
 use crate::message::{Arg, kind_case, msg};
 
@@ -375,7 +376,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                     msg!("fix-add-label-in", language = text(lang.clone())),
                     Action::Input {
                         input: InputKind::Text,
-                        initial: label_of(iri, Some(lang)),
+                        initial: label_without_escapes(iri, Some(lang)).unwrap_or_default(),
                         prompt: msg!("prompt-label", language = text(lang.clone())),
                         then: Then::Annotation {
                             doc,
@@ -411,7 +412,9 @@ pub(super) const TELLINGS: &[Telling] = &[
                 return;
             };
             let lang = cx.languages().into_iter().next().unwrap_or_default();
-            let label = label_of(iri, Some(&lang));
+            let Some(label) = label_without_escapes(iri, Some(&lang)) else {
+                return;
+            };
             out.push((
                 msg!(
                     "fix-add-label",
