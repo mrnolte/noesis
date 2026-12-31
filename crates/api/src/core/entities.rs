@@ -14,6 +14,11 @@ pub(super) struct EntityIndexCache {
     /// How often an index over some documents was built, for tests.
     #[cfg(test)]
     pub(super) scoped_builds: std::sync::atomic::AtomicUsize,
+    /// How often a build of the index over all documents began, for tests, and how many of the next ones fail.
+    #[cfg(test)]
+    pub(super) builds: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(super) failing: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Default)]
@@ -240,7 +245,8 @@ impl Core {
     }
 
     /// Has the entity index of the latest revision built, on a thread that waits for it; at most one such thread. It has
-    /// it built again if names found none that fits meanwhile.
+    /// it built again if names found none that fits meanwhile, also after a build that failed; after a second failure in
+    /// a row the next question starts anew.
     fn entity_index_soon(&self, state: &ProjectState) {
         /// However the thread ends, the next question starts another one.
         struct Waiting {
@@ -280,13 +286,17 @@ impl Core {
         };
         let core = self.clone();
         thread::spawn(move || {
+            let mut failures = 0;
             loop {
                 // One that fits is there at once.
-                if let Err(err) = core.entity_index() {
-                    logging::debug!("no index names the entities", why = err);
-                    return;
+                match core.entity_index() {
+                    Ok(_) => failures = 0,
+                    Err(err) => {
+                        logging::debug!("no index names the entities", why = err);
+                        failures += 1;
+                    }
                 }
-                if !waiting.again() {
+                if failures == 2 || !waiting.again() {
                     return;
                 }
             }
@@ -329,6 +339,18 @@ impl Core {
         drop(state);
         let reservation = IndexBuild(cache);
         tasks::pause::point("entity_index.reserved");
+        #[cfg(test)]
+        {
+            cache.builds.fetch_add(1, Ordering::SeqCst);
+            let fails = |left: usize| left.checked_sub(1);
+            if cache
+                .failing
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, fails)
+                .is_ok()
+            {
+                return Err(ApiError::Cancelled);
+            }
+        }
         let names = Arc::clone(&project.names);
         let outcome = self
             .inner

@@ -484,6 +484,61 @@ fn a_second_request_during_a_build_of_a_scoped_entity_index_takes_its_result() {
     assert_eq!(session.entities.scoped_builds.load(Ordering::SeqCst), 1);
 }
 
+/// The names of a class with the first `failing` builds of the entity index failing: asked for once, and again while the
+/// first build runs.
+fn names_asked_for_during_a_build(
+    failing: usize,
+) -> (tempfile::TempDir, Core, Arc<Session>, Receiver<Event>) {
+    let (dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let session = Arc::clone(&core.project().unwrap_or_else(|e| panic!("{e}")).session);
+    session.entities.failing.store(failing, Ordering::SeqCst);
+    let events = core.subscribe();
+    let building = tasks::pause::hold("entity_index.reserved");
+    ask_for_a_name(&core);
+    assert!(building.reached(GUARD));
+    ask_for_a_name(&core);
+    building.release();
+    (dir, core, session, events)
+}
+
+fn ask_for_a_name(core: &Core) {
+    core.entity_names(&["http://example.org/a#A".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Whether the entity index is told to be there within `wait`.
+fn index_told(events: &Receiver<Event>, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    while let Ok(event) = events.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        if matches!(event, Event::EntityIndexReady(_)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn names_asked_for_during_a_build_that_fails_have_the_index_built_again() {
+    let (_dir, _core, session, events) = names_asked_for_during_a_build(1);
+    assert!(index_told(&events, GUARD));
+    assert_eq!(session.entities.builds.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn an_index_that_cannot_be_built_is_not_built_without_end() {
+    let (_dir, core, session, events) = names_asked_for_during_a_build(usize::MAX);
+    assert!(!index_told(&events, Duration::from_millis(300)));
+    assert_eq!(session.entities.builds.load(Ordering::SeqCst), 2);
+    // Whoever asks from now on has it tried again.
+    session.entities.failing.store(0, Ordering::SeqCst);
+    ask_for_a_name(&core);
+    assert!(index_told(&events, GUARD));
+}
+
 #[test]
 fn an_early_result_after_the_whole_one_is_not_kept() {
     // Neither for the model checked nor for another one: the whole result stands until a whole one replaces it.
