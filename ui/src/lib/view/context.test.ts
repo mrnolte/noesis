@@ -543,6 +543,30 @@ describe("reordering in the text", () => {
     expect(direct.style.gridTemplateColumns).toMatch(/^34px /);
   });
 
+  it("an_import_with_nowhere_to_go_has_no_grip", async () => {
+    // Alone, or in an ontology that cannot change.
+    await mountMfg();
+    const rows = (table: string) => [...document.querySelectorAll<HTMLElement>(`.tr[data-table="${table}"]:not(.th)`)];
+    expect(rows("imports.direct")).toHaveLength(1);
+    expect(document.querySelector(".mk .rgrip")).toBeNull();
+    document.body.innerHTML = "";
+    const view = mfgView();
+    view.imports.push({ ...view.imports[0], iri: "http://example.org/other", row: { ...view.imports[0].row, id: { doc: 3, key: 709 } } });
+    view.documents.find((d) => d.id === 3)!.editable = false;
+    await mountMfg(view);
+    expect(rows("imports.direct")).toHaveLength(2);
+    expect(document.querySelector(".mk .rgrip")).toBeNull();
+  });
+
+  it("an_indirect_import_has_no_grip_beside_ones_that_move", async () => {
+    const view = mfgView();
+    view.imports.push({ ...view.imports[0], iri: "http://example.org/other", row: { ...view.imports[0].row, id: { doc: 3, key: 709 } } });
+    await mountMfg(view);
+    await until(() => document.querySelector('.tr[data-table="imports.indirect"]:not(.th)') !== null);
+    expect(document.querySelectorAll('.tr[data-table="imports.direct"]:not(.th) .rgrip')).toHaveLength(2);
+    expect(document.querySelector('.tr[data-table="imports.indirect"]:not(.th)')!.closest(".cell")!.querySelector(".rgrip")).toBeNull();
+  });
+
   it("move_keyboard_sends_move", async () => {
     const view = mfgView();
     const moved: unknown[] = [];
