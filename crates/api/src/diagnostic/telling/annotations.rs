@@ -650,7 +650,11 @@ pub(super) const TELLINGS: &[Telling] = &[
                     &values[*at][0],
                     msg!(
                         "fix-keep-value",
-                        language = case(if lang.is_empty() { "untagged" } else { lang.as_str() }),
+                        language = case(if lang.is_empty() {
+                            "untagged".to_owned()
+                        } else {
+                            lang.clone()
+                        }),
                         value = same(title.clone())
                     ),
                     Action::Commands(

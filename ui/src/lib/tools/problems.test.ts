@@ -342,6 +342,22 @@ describe("a problem asked for from an editor", () => {
   const selected = () => document.querySelector(".pr.sel > .msg")?.textContent ?? null;
   const note = () => document.querySelector(".note")?.textContent?.trim() ?? null;
 
+  it("grouping_keeps_every_problem_including_those_without_an_entity", async () => {
+    await mountTool(false, [], {}, (n) => {
+      const d = diagnostic(n, n === 1 ? "Error" : "Warning");
+      d.locations[0].view = n === 3 ? null : { type: "Entity", iri: "http://e/Machine" };
+      return d;
+    });
+    const titles = () => [...document.querySelectorAll(".gt")].map((e) => e.textContent);
+    ws!.problemGrouping = "severity";
+    await until(() => titles().includes("Errors") && titles().includes("Warnings"));
+    ws!.problemGrouping = "entity";
+    await until(() => titles().includes("Machine") && titles().includes("No Entity"));
+    expect(document.querySelectorAll(".pr > .msg")).toHaveLength(3);
+    ws!.problemGrouping = "file";
+    await until(() => titles().includes("a.ttl"));
+  });
+
   it("the_pill_limits_the_list_to_its_ids_until_cleared", async () => {
     await mountTool(false);
     ws!.showCountedProblems(["d3", "d1", "d3"], "Machine");

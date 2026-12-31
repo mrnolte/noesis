@@ -104,10 +104,12 @@ pub(crate) fn diagnostics(
             locations[0].clone(),
             match rule {
                 rules::COMMAND_READ_ONLY => msg!("problem-command-read-only"),
-                rules::COMMAND_CONFLICT => msg!("problem-command-conflict", why = message(detail.clone())),
+                rules::COMMAND_CONFLICT => {
+                    msg!("problem-command-conflict", why = message(detail.clone()))
+                }
                 _ => msg!("problem-command-invalid"),
             },
-            Some(detail),
+            (rule != rules::COMMAND_CONFLICT).then_some(detail),
         );
         d.id = format!("{:016x}", analysis::FindingId::of(rule, &key).0);
         d.locations = locations;

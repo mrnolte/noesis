@@ -1214,6 +1214,9 @@ export interface Messages {
   "problem-wrong-symmetric": "entity" | "kind";
   "problem-wrong-transitive": "entity" | "kind";
   "problems-at": "at" | "count" | "key";
+  "problems-by-entity": never;
+  "problems-by-file": never;
+  "problems-by-severity": never;
   "problems-check-project": never;
   "problems-check-rules": never;
   "problems-check-stopped": "why";
@@ -1226,10 +1229,12 @@ export interface Messages {
   "problems-foreground-tabs": never;
   "problems-foreground-tip": never;
   "problems-gone": never;
+  "problems-group-by": never;
   "problems-hidden-by": "parts";
   "problems-information": never;
   "problems-keys": "fixes" | "next";
   "problems-more-fixes": "count";
+  "problems-no-entity": never;
   "problems-no-fixes": never;
   "problems-no-tabs": never;
   "problems-none": never;

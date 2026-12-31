@@ -4126,6 +4126,8 @@ fn a_header_conflict_of_both_iris_points_at_the_ontology() {
     core.execute(set("x")).expect("change");
     let err = core.execute(set("y")).expect_err("conflict");
     let d = &ErrorDto::from(&err).diagnostics[0];
+    assert!(d.message.english().contains("based on"));
+    assert!(d.message.english().contains("now at"));
     assert_eq!(d.locations.len(), 1, "{:?}", d.locations);
     assert!(
         matches!(d.locations[0].anchor, Some(api::Anchor::Document { .. })),

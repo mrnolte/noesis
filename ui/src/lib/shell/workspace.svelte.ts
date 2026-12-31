@@ -392,6 +392,8 @@ export class Workspace {
   get compactEmptySections(): boolean {
     return uiSettings.current?.compactEmptySections ?? true;
   }
+  /** What the Problems tool window groups by. */
+  problemGrouping = $state<"file" | "severity" | "entity">("file");
   /** The Problems tool window: the groups the user closed, the severities shown, empty: all, and whether problems name
    *  their rules. */
   problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean; rules: boolean }>({

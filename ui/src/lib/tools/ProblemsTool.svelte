@@ -200,7 +200,73 @@
     }).catch(() => { if (live) ws.pillFilter = null; });
     return () => { live = false; };
   });
-  const groups = $derived<Group[]>(ws.pillFilter ? pillGroups : ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
+  const sourceGroups = $derived<Group[]>(ws.pillFilter ? pillGroups : ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
+  let grouped = $state.raw<Group[] | null>(null);
+  const groups = $derived(ws.problemGrouping === "file" ? sourceGroups : grouped ?? sourceGroups);
+
+  // The default file tree stays paged. Other orders need every page, including collapsed files.
+  $effect(() => {
+    const order = ws.problemGrouping;
+    const source = sourceGroups;
+    const state = summary?.stand;
+    const asks = summary?.query;
+    grouped = null;
+    if (order === "file" || state === undefined || !asks) return;
+    let live = true;
+    const labels = SEVERITIES.map(({ severity, label }) => ({ severity, title: worded(label) }));
+    const unnamed = t("problems-no-entity");
+    async function collect() {
+      const byKey = new Map<string, Group>();
+      const seen = new Set<string>();
+      function add(item: Diagnostic) {
+        if (seen.has(item.id)) return;
+        seen.add(item.id);
+        const view = item.locations[0]?.view;
+        const iri = view?.type === "Entity" ? view.iri : null;
+        const id = order === "severity" ? item.severity : iri ?? "";
+        let group = byKey.get(id);
+        if (!group) {
+          const title = order === "severity" ? labels.find((s) => s.severity === item.severity)!.title
+            : iri ? iri.replace(/[#/]+$/, "").split(/[#/]/).pop() || iri : unnamed;
+          group = { key: { type: "Tab", tab: order + ":" + id }, title, counts: { error: 0, warning: 0, weak_warning: 0, info: 0 }, items: [] };
+          byKey.set(id, group);
+        }
+        group.items!.push(item);
+        const field = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" } as const;
+        group.counts[field[item.severity]]++;
+      }
+      for (const group of source) {
+        if (group.items) {
+          group.items.forEach(add);
+        } else if (group.key.type !== "Tab") {
+          for (let offset = 0; offset < total(group);) {
+            const page = await call(commands.problemPage(group.key, JSON.parse(asks!), offset, PAGE));
+            if (!live) return;
+            if (page.stand !== state) return later();
+            if (!page.items.length) break;
+            page.items.forEach(add);
+            offset += page.items.length;
+            if (offset >= page.total) break;
+          }
+        }
+      }
+      if (!live) return;
+      if (order === "severity") {
+        grouped = labels.flatMap(({ severity }) => byKey.get(severity) ?? []);
+      } else {
+        const titles = new Set<string>();
+        const repeated = new Set<string>();
+        for (const g of byKey.values()) {
+          if (titles.has(g.title)) repeated.add(g.title);
+          titles.add(g.title);
+        }
+        for (const [iri, g] of byKey) if (iri && repeated.has(g.title)) g.title = iri;
+        grouped = [...byKey.values()].sort((a, b) => a.title.localeCompare(b.title));
+      }
+    }
+    void collect().catch((err) => { if (live) ws.report(err); });
+    return () => { live = false; };
+  });
   const count = $derived(groups.reduce((n, g) => n + total(g), 0));
   /** The check of the project while it runs: its fraction, `null` if it cannot tell yet. */
   const checking = $derived(ws.tasks.find((t) => t.title.id === "task-check-problems") ?? null);
@@ -617,6 +683,18 @@
 
   /** What the eye shows and hides; its menu stays open for the next one. */
   const eyeEntries = $derived<MenuEntry[]>([
+    {
+      kind: "submenu",
+      label: t("problems-group-by"),
+      items: (["file", "severity", "entity"] as const).map((order): MenuEntry => ({
+        kind: "item",
+        label: t(`problems-by-${order}`),
+        checked: ws.problemGrouping === order ? "✓" : "",
+        toggle: true,
+        run: () => { ws.problemGrouping = order; },
+      })),
+    },
+    { kind: "separator" },
     ...SEVERITIES.map(({ severity, label }): MenuEntry => ({
       kind: "item",
       label: worded(label),

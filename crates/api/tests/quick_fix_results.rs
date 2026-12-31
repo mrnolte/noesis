@@ -529,7 +529,11 @@ fn the_label_that_spells_the_name_is_kept_first() {
     ] {
         let titles = label_fixes(name, values);
         assert_eq!(titles.len(), values.len(), "{titles:?}");
-        assert_eq!(titles[0], format!("Delete all English labels except “{first}”"), "{name}: {titles:?}");
+        assert_eq!(
+            titles[0],
+            format!("Delete all English labels except “{first}”"),
+            "{name}: {titles:?}"
+        );
     }
 }
 
@@ -549,7 +553,8 @@ fn a_long_label_offers_to_become_a_comment() {
         [
             format!("Make “{relates}” a Comment"),
             "Delete all English labels except “has preference”".to_owned(),
-            "Delete all English labels except “Relates an agent to its preference quality.”".to_owned(),
+            "Delete all English labels except “Relates an agent to its preference quality.”"
+                .to_owned(),
         ]
     );
     // Several lines are no name, however short.
@@ -660,7 +665,9 @@ fn fixes_for_long_labels_that_begin_alike_have_titles_of_their_own() {
         "{titles:#?}"
     );
     assert!(
-        titles.contains(&"Delete all English labels except “Relates an agent to the… the agent.”".to_owned()),
+        titles.contains(
+            &"Delete all English labels except “Relates an agent to the… the agent.”".to_owned()
+        ),
         "{titles:#?}"
     );
     // One long word, as in an address, is cut within.
