@@ -19,6 +19,7 @@ import {
   type ScreenPoint,
   type PriorityDto,
   type TaskStatusDto,
+  type ToolGoal,
   type UndoStateDto,
 } from "../api/bindings";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -989,14 +990,43 @@ export class Workspace {
   /** Problems the Problems window goes to once, the first it lists; it takes them. */
   problemGoal = $state.raw<{ ids: string[]; root: string | null } | null>(null);
 
-  /** A removable snapshot of the IDs counted by the clicked editor pill. */
-  pillFilter = $state.raw<{ ids: string[]; root: string | null; title: string } | null>(null);
+  /** The filter of the Problems window by the pill the user clicked. */
+  get pillFilter() {
+    return this.session.pillFilter;
+  }
+  set pillFilter(filter) {
+    this.session.pillFilter = filter;
+  }
 
+  /** Has the Problems window list exactly the problems `ids`, which the editor of `title` counts. */
   showCountedProblems(ids: string[], title: string) {
     if (!this.openTool || !ids.length) return;
     this.problemGoal = null;
-    this.pillFilter = { ids: [...new Set(ids)], root: this.project?.root ?? null, title };
+    this.pillFilter = { ids: [...new Set(ids)], title };
     this.openTool("problems");
+  }
+
+  /** What the Problems window is to show, for one in a window of its own; it is no longer this window's to show. */
+  takeProblems(): ToolGoal | null {
+    const pill = this.pillFilter;
+    const wanted = this.problemGoal;
+    this.pillFilter = null;
+    this.problemGoal = null;
+    const root = this.project?.root;
+    if (pill && root !== undefined) return { project: root, goal: { type: "Counted", ...pill } };
+    return wanted && wanted.root !== null ? { project: wanted.root, goal: { type: "Problems", ids: wanted.ids } } : null;
+  }
+
+  /** The Problems window of this window shows what another one took (`takeProblems`); nothing of another project. */
+  leadProblems({ project, goal }: ToolGoal) {
+    if (project !== this.project?.root) return;
+    if (goal.type === "Counted") {
+      this.problemGoal = null;
+      this.pillFilter = { ids: goal.ids, title: goal.title };
+    } else if (goal.type === "Problems") {
+      this.pillFilter = null;
+      this.problemGoal = { ids: goal.ids, root: project };
+    }
   }
 
   /** Leads to the Problems tool window, there to the first of the problems `ids` it lists. */

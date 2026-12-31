@@ -180,10 +180,6 @@
   $effect(() => {
     const pill = ws.pillFilter;
     if (!pill) return;
-    if (pill.root !== (ws.project?.root ?? null)) {
-      ws.pillFilter = null;
-      return;
-    }
     void summary?.stand;
     let live = true;
     pillGroups = [];

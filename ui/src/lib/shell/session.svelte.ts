@@ -81,6 +81,9 @@ export class ProjectSession {
   /** A line (from 1) to show in the text tab of `path` once its text is there; dropped as `pendingReveal`. */
   readonly pendingLine = new OnItsWay<Pending<{ path: string; line: number }>>();
   readonly filters = new ScopeFilters();
+  /** The problems counted by the pill the user clicked, which the Problems window lists alone until the user removes
+   *  this filter; `title` names what the editor shows. */
+  pillFilter: { ids: string[]; title: string } | null = $state.raw(null);
   /** The stable keys of the axioms of the kept UI state. */
   readonly axiomKeys = new AxiomKeys();
   /** The widths of table columns the user dragged, by table kind and column. */

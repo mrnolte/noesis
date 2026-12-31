@@ -14,7 +14,7 @@
   import { Workspace } from "../lib/shell/workspace.svelte";
   import { worded } from "../lib/i18n/i18n.svelte";
   import { TOOLS, type ToolId } from "../lib/tools/layout.svelte";
-  import { isTool, ListGoals, RemoteLayout } from "../lib/tools/windowed.svelte";
+  import { isTool, ListGoals, RemoteLayout, toolOf } from "../lib/tools/windowed.svelte";
   import ToolView from "../lib/tools/ToolView.svelte";
 
   const ws = new Workspace();
@@ -41,15 +41,15 @@
   /** What the project window leads to in the Entities or the Project window. */
   const goals = new ListGoals(() => ws.project?.root ?? null);
   /** Problems the project window leads to, until this window shows their project. */
-  let waiting = $state.raw<{ project: string; ids: string[] } | null>(null);
+  let waiting = $state.raw<ToolGoal | null>(null);
   $effect(() => {
     if (waiting === null || waiting.project !== ws.project?.root) return;
-    ws.problemGoal = { ids: waiting.ids, root: waiting.project };
+    ws.leadProblems(waiting);
     waiting = null;
   });
-  function lead({ project, goal }: ToolGoal) {
-    if (goal.type === "Problems") waiting = { project, ids: goal.ids };
-    else goals.ask({ project, goal });
+  function lead(asked: ToolGoal) {
+    if (toolOf(asked.goal) === "problems") waiting = asked;
+    else goals.ask(asked);
   }
 
   onMount(() => {

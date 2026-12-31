@@ -124,7 +124,7 @@ export class ToolWindows {
 
 /** The tool window whose list has `goal`. */
 export function toolOf(goal: Goal): ToolId {
-  if (goal.type === "Problems") return "problems";
+  if (goal.type === "Problems" || goal.type === "Counted") return "problems";
   return goal.type === "Entity" ? "entities" : "project";
 }
 

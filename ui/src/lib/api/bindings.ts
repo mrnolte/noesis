@@ -1940,6 +1940,12 @@ export type Goal =
 { type: "Problems"; 
 /**  Their ids. */
 ids: string[] } | 
+/**  Exactly these problems, as counted in an editor, until the user ends the filter. */
+{ type: "Counted"; 
+/**  Their ids. */
+ids: string[]; 
+/**  The name of what the editor shows. */
+title: string } | 
 /**  An entity. */
 { type: "Entity"; 
 /**  Its IRI. */

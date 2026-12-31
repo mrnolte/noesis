@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { commands, events, type Goal, type Message, type RecentProject, type Theme, type ViewRef } from "./lib/api/bindings";
   import { call, CoreError, messageOf } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
@@ -47,8 +47,9 @@
       ws.notify({ kind: "warning", reported: error instanceof CoreError, text: msg("notify-stays-in-window", { name: toolTitle(id), why: messageOf(error) }) });
       // Docked again, it goes where its window was to go.
       void commands.takeToolGoal(id).then((asked) => {
-        if (asked?.goal.type === "Problems") ws.problemGoal = { ids: asked.goal.ids, root: asked.project };
-        else if (asked) goals.ask(asked);
+        if (!asked) return;
+        if (toolOf(asked.goal) === "problems") ws.leadProblems(asked);
+        else goals.ask(asked);
       }, () => {});
     },
   });
@@ -159,13 +160,19 @@
     else if (front && windowed(id)) void toolWindows.show(id);
   }
 
+  /** What the Problems window is to show goes to its own window, if it has one. */
+  function sendProblems() {
+    const asked = layout.tools.problems.mode === "window" ? ws.takeProblems() : null;
+    if (asked) send(asked.project, asked.goal);
+  }
+  // Also as it leaves this window with the filter of a pill.
+  $effect(() => {
+    if (layout.tools.problems.mode === "window") untrack(sendProblems);
+  });
+
   /** Something in the editors leads to the tool window `id`: it shows with the focus. */
   function openTool(id: ToolId) {
-    const goal = id === "problems" && layout.tools[id].mode === "window" ? ws.problemGoal : null;
-    if (goal) {
-      ws.problemGoal = null;
-      if (goal.root !== null) send(goal.root, { type: "Problems", ids: goal.ids });
-    }
+    if (id === "problems") sendProblems();
     if (windowed(id)) void toolWindows.show(id);
     else void layout.open(id);
   }

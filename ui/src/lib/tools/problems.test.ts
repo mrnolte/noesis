@@ -76,6 +76,7 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         });
         return { revision: 4, stand: 1, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
+      if (cmd === "request_close") return true;
       if (cmd === "rule_catalog" && noRules) return Promise.reject({ code: "Internal", message: foreign("no rules") });
       if (cmd === "rule_catalog") return [{ id: "g", title: foreign("Group"), switchable: true, rules: [{ id: "r", title: foreign("Rule of the Test") }] }];
       if (cmd === "problem_spot") {
@@ -366,6 +367,16 @@ describe("a problem asked for from an editor", () => {
     expect(rows()).toEqual(["Problem 3", "Problem 1"]);
     ws!.pillFilter = null;
     await until(() => rows().length > 2);
+  });
+
+  it("the_filter_of_a_pill_ends_with_its_project", async () => {
+    await mountTool(false);
+    const project = ws!.project!;
+    ws!.showCountedProblems(["d1"], "Machine");
+    expect(ws!.pillFilter).not.toBeNull();
+    expect(await ws!.close()).toBe(true);
+    ws!.project = project;
+    expect(ws!.pillFilter).toBeNull();
   });
 
   it("its_row_is_selected_once_and_a_closed_group_opens", async () => {
