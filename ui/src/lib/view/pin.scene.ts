@@ -80,10 +80,12 @@ for (const kind of ["entity", "ontology"] as const) {
               const scrolled = seen[i - 1].at - now.at;
               expect(Math.abs(by - scrolled / 2), `${place}: from ${seen[i - 1].at} to ${now.at} by ${by}`).toBeLessThanOrEqual(Math.abs(scrolled) / 2 + 0.6);
             }
-            const bar = seen.filter((s) => s.bar).map((s) => s.top);
-            expect(Math.max(...bar) - Math.min(...bar), `${place}: still in the bar`).toBeLessThan(0.1);
-            // Clear of the buttons beside it.
+            const tops = seen.filter((s) => s.bar).map((s) => s.top);
+            expect(Math.max(...tops) - Math.min(...tops), `${place}: still in the bar`).toBeLessThan(0.1);
+            // On one row, whatever its length, and clear of the buttons beside it.
             await go(80);
+            const [bar, text] = [".float", ".float .ref"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+            expect(text.bottom, `${place}: within the bar`).toBeLessThanOrEqual(bar.bottom);
             expect(document.querySelector(".float .ftools")!.getBoundingClientRect().right, place).toBeLessThanOrEqual(document.querySelector(".vtools")!.getBoundingClientRect().left + 0.5);
           }
         }

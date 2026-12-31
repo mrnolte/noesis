@@ -167,4 +167,7 @@
     overflow-wrap: normal;
     text-overflow: ellipsis;
   }
+  .flat :global(.fb .ref) {
+    white-space: inherit;
+  }
 </style>
