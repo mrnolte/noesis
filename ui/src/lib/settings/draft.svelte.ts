@@ -7,10 +7,11 @@ import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
 import { SvelteMap } from "svelte/reactivity";
 import { foreign, msg, t, worded } from "../i18n/i18n.svelte";
-import { hitRange } from "../tools/hit";
+import { foundIn, hitRange } from "../tools/hit";
 import { alike } from "../row/targets";
 import { entriesText } from "./entries";
-import { type EntryOf, GROUPS, RULES } from "./rules";
+import { type EntryOf, GROUPS, matching, OF_RULES, personal, RULES, USER_RULES } from "./rules";
+import { RuleTree } from "./ruletree.svelte";
 import { Suppressed } from "./suppressed.svelte";
 import { changeOfSides, SIDES, sidesOf, type Targets, TARGETS, targetsWords } from "./targets";
 
@@ -71,6 +72,8 @@ export class SettingsDraft {
   private catalog = $state.raw<RuleGroupDto[]>([]);
   /** The suppressions of the project. */
   readonly suppressed = new Suppressed();
+  /** What shows of the rules: the row chosen, the filter and the groups folded. */
+  readonly ruleTree = new RuleTree(this);
   private edits = new SvelteMap<string, Edit>();
   /** The layer each row shows, from the first reading on: what the files say later moves no row to another. */
   private layers = new SvelteMap<string, EditedLayer>();
@@ -141,7 +144,7 @@ export class SettingsDraft {
     if (!first && !other) return;
     for (const spec of this.specs.values()) {
       // A row with a change of the user stays with it.
-      const keys = spec.kind === "rules" ? [RULES, GROUPS] : [spec.key];
+      const keys = spec.kind === "rules" ? OF_RULES : [spec.key];
       if (!this.editedAny(keys, "User")) this.layers.set(spec.key, this.firstLayer(spec));
     }
   }
@@ -282,7 +285,19 @@ export class SettingsDraft {
 
   /** The layer the row of `spec` shows. */
   layerOf(spec: SettingSpecDto): EditedLayer {
-    return this.layers.get(spec.key) ?? this.firstLayer(spec);
+    // The options of a rule go with the rules.
+    const of = this.isOfRule(spec) ? (this.specs.get(RULES) ?? spec) : spec;
+    return this.layers.get(of.key) ?? this.firstLayer(of);
+  }
+
+  /** Whether `spec` is an option of a single rule. */
+  isOfRule(spec: SettingSpecDto): boolean {
+    return spec.kind !== "rules" && spec.kind !== "flags" && OF_RULES.includes(spec.key);
+  }
+
+  /** The option `key`. */
+  spec(key: string): SettingSpecDto | undefined {
+    return this.specs.get(key);
   }
 
   /** The layer the row of `spec` starts with: the one its value comes from; for the rules, whose entries come from
@@ -290,7 +305,7 @@ export class SettingsDraft {
   private firstLayer(spec: SettingSpecDto): EditedLayer {
     const layers = this.layersOf(spec);
     if (spec.kind === "rules") {
-      const inProject = [RULES, GROUPS].some((key) => this.option(key)?.entries.some(({ layer }) => layer === "Project"));
+      const inProject = OF_RULES.some((key) => [...(this.option(key)?.entries ?? []), ...(this.option(key)?.set ?? [])].some(({ layer }) => layer === "Project"));
       return inProject ? "Project" : "User";
     }
     const origin = this.option(spec.key)?.origin;
@@ -320,7 +335,12 @@ export class SettingsDraft {
 
   /** The value the layers before `layer` give. */
   private below(spec: SettingSpecDto, layer: EditedLayer): SettingValueDto | null {
-    return layer === "Project" && spec.levels.includes("User") ? this.valueOn(spec, "User") : spec.default;
+    return layer === "Project" && spec.levels.includes("User") && this.ofUser(spec.key) ? this.valueOn(spec, "User") : spec.default;
+  }
+
+  /** Whether the value the user has of the option `key` counts in the project. */
+  ofUser(key: string): boolean {
+    return !OF_RULES.includes(key) || personal(this);
   }
 
   /** What the field of an option holds: as it was typed, else its value. */
@@ -381,7 +401,7 @@ export class SettingsDraft {
   resettable(key: string, layer: SettingLayer, entry: string | null = null): boolean {
     const edit = this.edit(key, layer, entry) ?? this.edit(key, layer);
     if (edit) return edit.value !== null || edit.wrong !== null;
-    return this.setAt(key, layer, entry) !== null || this.wrongAt(key, layer, entry).length > 0;
+    return entry === null ? this.setAt(key, layer) !== null || this.wrongAt(key, layer).length > 0 : this.written(key, layer, entry);
   }
 
   /** Whether the option is changed on `layer`. */
@@ -441,7 +461,7 @@ export class SettingsDraft {
 
   /** The entries of the files for rules and groups that cannot be set, with something of them left to remove. */
   otherEntries(): EntryOf[] {
-    const shown = this.switchable;
+    const shown = this.ruleGroups;
     const names = { [RULES]: shown.flatMap((group) => group.rules.map((rule) => rule.id)), [GROUPS]: shown.map((group) => group.id) };
     return ([GROUPS, RULES] as const).flatMap((key) => {
       const option = this.option(key);
@@ -459,7 +479,7 @@ export class SettingsDraft {
   }
 
   /** The groups whose rules can be set. */
-  private get switchable(): RuleGroupDto[] {
+  get ruleGroups(): RuleGroupDto[] {
     return this.catalog.filter((group) => group.switchable);
   }
 
@@ -480,12 +500,18 @@ export class SettingsDraft {
 
   /** The value of the files on `layer`, without the changes: the one that counts there. */
   savedOf(spec: SettingSpecDto, layer: EditedLayer): SettingValueDto | null {
-    return this.setAt(spec.key, layer) ?? (layer === "Project" && spec.levels.includes("User") ? this.setAt(spec.key, "User") : null) ?? spec.default;
+    const ofUser = !OF_RULES.includes(spec.key) || (this.setAt(USER_RULES, "ProjectLocal") ?? this.setAt(USER_RULES, "Project"))?.value !== false;
+    return this.setAt(spec.key, layer) ?? (layer === "Project" && ofUser && spec.levels.includes("User") ? this.setAt(spec.key, "User") : null) ?? spec.default;
   }
 
   /** The value the file of `layer` gives an entry; `null` without one. */
   saved(key: string, layer: SettingLayer, entry: string): SettingValueDto | null {
     return this.setAt(key, layer, entry);
+  }
+
+  /** Whether the file of `layer` has an entry `entry`, be it one that does not count. */
+  written(key: string, layer: SettingLayer, entry: string): boolean {
+    return this.setAt(key, layer, entry) !== null || this.wrongAt(key, layer, entry).length > 0;
   }
 
   /** The value the file of this computer gives the option; `null` without one. */
@@ -599,8 +625,8 @@ export class SettingsDraft {
       const rows = page.sections.flatMap((section) =>
         section.options
           .flatMap((key) => this.specs.get(key) ?? [])
-          // The groups show with their rules.
-          .filter((spec) => spec.kind !== "flags")
+          // The groups and the options of single rules show with their rules.
+          .filter((spec) => spec.kind !== "flags" && !this.isOfRule(spec))
           .filter((spec) => this.query.trim() !== "" || this.waits(spec) === null || this.pending.some((edit) => edit.key === spec.key))
           .flatMap((spec): Pick<Row, "spec" | "groups">[] => {
             if (spec.kind !== "rules") return found(section.title, spec) ? [{ spec, groups: null }] : [];
@@ -615,16 +641,9 @@ export class SettingsDraft {
     }),
   );
 
-  /** The groups with the rules the search finds by title, description, id or pitfall; `all` of them, and those of a
-   *  group it finds. */
+  /** The groups with the rules the search finds. */
   private rulesFound(all: boolean): RuleGroupDto[] {
-    return this.switchable
-      .map((group) => {
-        const whole = all || this.finds([group.title]);
-        const found = group.rules.filter((rule) => whole || this.finds([rule.title, rule.description]) || [rule.id, rule.pitfall ?? ""].some((text) => hitRange(text, this.query) !== null));
-        return { ...group, rules: found };
-      })
-      .filter((group) => group.rules.length > 0);
+    return matching(this.ruleGroups, (texts) => foundIn(texts, this.query), (key) => this.specs.get(key), all);
   }
 
   /** How many options and rules the search finds, the suppressions as one. */
@@ -636,7 +655,7 @@ export class SettingsDraft {
   );
 
   private finds(words: Message[]): boolean {
-    return this.query.trim() === "" || words.some((message) => hitRange(worded(message), this.query) !== null);
+    return foundIn(words.map((message) => worded(message)), this.query);
   }
 
   /** The page shown: the one chosen, or the first with hits if it has none. */

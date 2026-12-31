@@ -1,11 +1,12 @@
 // The source text of an ontology with every color of the highlighting, each on the active line too, and marks of problems;
 // and the source of an entity with read-only lines of another ontology.
 
-import { test } from "vitest";
-import { page } from "vitest/browser";
+import { expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import type { HighlightDto, LineOrigin, ProblemMark } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
+import { setPopupContext } from "../popup/side.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 
@@ -83,3 +84,41 @@ for (const look of LOOKS) {
     });
   }
 }
+
+test("a_jump_pins_its_popup_where_the_editor_scrolled_to", async () => {
+  // The line is drawn already, just beneath what shows.
+  const text = highlighted([...Array.from({ length: 14 }, (_, i) => `# line ${i}\n`), ["Wrong", null, "Error"], "\n", ...Array.from({ length: 60 }, () => "# more\n")]);
+  mockApp(LOOKS[0], (cmd, args) => {
+    if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text: text.text, editable: true, reason: null } };
+    if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: [], folds: [], broken: [], problems: text.problems, provisional: false };
+    if (cmd === "source_next_problem") return text.problems[0];
+    if (cmd === "diagnostics_by_id") return [];
+    return coreMock(cmd, args);
+  });
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.openTab({ type: "ontology", doc: 3 });
+  const tab = ws.tab(ws.active)!;
+  tab.mode = "source";
+  const pinned: number[] = [];
+  const editor = ((anchor: never, props: never) => {
+    setPopupContext({ revision: () => 4, tagClass: () => "", showAt: () => undefined, pin: (element) => void pinned.push(element.getBoundingClientRect().top) });
+    return (SourceEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
+  }) as unknown as typeof SourceEditor;
+  await mounted(editor, { ws, tab }, async () => {
+    const app = document.getElementById("app") as HTMLElement;
+    app.style.cssText = "width: 860px; height: 220px";
+    await until(() => document.querySelector("[data-problems]") !== null, "the mark");
+    await settled();
+    const mark = () => document.querySelector("[data-problems]")!.getBoundingClientRect().top;
+    expect(mark(), "out of sight").toBeGreaterThan(220);
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{F2}");
+    await until(() => pinned.length > 0, "the popup");
+    await settled();
+    expect(mark(), "in sight").toBeLessThan(200);
+    expect(pinned).toEqual([mark()]);
+  });
+  ws.stop();
+});

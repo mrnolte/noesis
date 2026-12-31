@@ -95,7 +95,7 @@ describe("context popup beside a list", () => {
     // No tooltip with the IRI any more.
     expect(options.every((o) => !o.hasAttribute("title"))).toBe(true);
     // Resting on one shows its popup beside the list after the delay.
-    options[1].dispatchEvent(new PointerEvent("pointerenter"));
+    options[1].dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 5 }));
     await new Promise((resolve) => setTimeout(resolve, OPEN_DELAY - 100));
     expect(document.querySelector(".spop")).toBeNull();
     await until(() => document.querySelector(".spop") !== null);
@@ -164,7 +164,7 @@ describe("context menus", () => {
     expect(of({ type: "row", key: "r", info, order: null, noun: "axiom" })).toEqual(["Edit", "Change Property…", "Add Annotation", "Change Value Type…", "—", "Copy", "Copy Value", "—", "Delete"]);
     expect(
       of({ type: "row", key: "r", info: { ...info, value: null, canEdit: false, canAnnotate: false, canDelete: false, canCopyTo: true }, order: null, noun: "axiom" }),
-    ).toEqual(["(Edit: Read-Only)", "—", "Copy", "Copy to Current Ontology"]);
+    ).toEqual(["(Edit: Read-Only)", "—", "Copy", "Copy to Working Ontology"]);
     expect(
       of({ type: "import", key: "i", iri: "http://e/a", doc: 2, catalog: "/p/catalog-v001.xml", web: false, cached: false, editable: true, order: null }),
     ).toEqual(["Open Ontology", "Open Resolving Catalog", "Open in Browser", "—", "Edit", "Copy Import IRI", "—", "Remove Import"]);
@@ -229,7 +229,7 @@ describe("context menus", () => {
       "Copy IRI",
       "Copy Short Name",
     ]);
-    expect(of({ type: "pill", doc: 3, current: true })).toEqual(["Open Ontology", "(Make Current Ontology: It Is the Current Ontology)"]);
+    expect(of({ type: "pill", doc: 3, current: true })).toEqual(["Open Ontology", "(Make Working Ontology: It Is the Working Ontology)"]);
     expect(of({ type: "empty" })).toEqual(["Expand All", "Collapse All", "—", "Wide Tables"]);
     // Building menus runs nothing.
     expect(acts).toEqual([]);
@@ -300,6 +300,15 @@ function menuItem(label: string): HTMLButtonElement | undefined {
 }
 
 describe("context menus in the view", () => {
+  it("open_in_browser_leaves_the_app_also_for_an_iri_of_the_project", async () => {
+    const asked = await mountMfg();
+    rightClick(document.querySelector('.tr[data-table="imports.direct"]:not(.th) .ref'));
+    menuItem("Open in Browser")?.click();
+    await until(() => asked.includes("open_link") || asked.includes("follow_link"));
+    expect(asked).toContain("open_link");
+    expect(asked).not.toContain("follow_link");
+  });
+
   it("context_menu_on_rows", async () => {
     const asked = await mountMfg();
     // An import row: its own menu, also on its IRI.
@@ -532,6 +541,30 @@ describe("reordering in the text", () => {
     const direct = document.querySelector<HTMLElement>('.tr[data-table="imports.direct"]:not(.th)')!;
     expect(direct.querySelector(".mk .rgrip + .ok")).not.toBeNull();
     expect(direct.style.gridTemplateColumns).toMatch(/^34px /);
+  });
+
+  it("an_import_with_nowhere_to_go_has_no_grip", async () => {
+    // Alone, or in an ontology that cannot change.
+    await mountMfg();
+    const rows = (table: string) => [...document.querySelectorAll<HTMLElement>(`.tr[data-table="${table}"]:not(.th)`)];
+    expect(rows("imports.direct")).toHaveLength(1);
+    expect(document.querySelector(".mk .rgrip")).toBeNull();
+    document.body.innerHTML = "";
+    const view = mfgView();
+    view.imports.push({ ...view.imports[0], iri: "http://example.org/other", row: { ...view.imports[0].row, id: { doc: 3, key: 709 } } });
+    view.documents.find((d) => d.id === 3)!.editable = false;
+    await mountMfg(view);
+    expect(rows("imports.direct")).toHaveLength(2);
+    expect(document.querySelector(".mk .rgrip")).toBeNull();
+  });
+
+  it("an_indirect_import_has_no_grip_beside_ones_that_move", async () => {
+    const view = mfgView();
+    view.imports.push({ ...view.imports[0], iri: "http://example.org/other", row: { ...view.imports[0].row, id: { doc: 3, key: 709 } } });
+    await mountMfg(view);
+    await until(() => document.querySelector('.tr[data-table="imports.indirect"]:not(.th)') !== null);
+    expect(document.querySelectorAll('.tr[data-table="imports.direct"]:not(.th) .rgrip')).toHaveLength(2);
+    expect(document.querySelector('.tr[data-table="imports.indirect"]:not(.th)')!.closest(".cell")!.querySelector(".rgrip")).toBeNull();
   });
 
   it("move_keyboard_sends_move", async () => {

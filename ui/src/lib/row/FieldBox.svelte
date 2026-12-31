@@ -480,7 +480,7 @@
   .ftools {
     position: absolute;
     top: 0;
-    right: 0;
+    right: var(--iri-tools-right, 0px);
     height: 22px;
     display: flex;
     align-items: center;

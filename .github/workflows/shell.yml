@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/shell.yml
       - ci/shell-screenshots.sh
+      - ci/crash-reports.sh
       - ui/**
       - app/**
 
@@ -58,6 +59,7 @@ jobs:
       - name: Build app
         run: cargo build --release -p app
       - name: Screenshots
+        id: screenshots
         timeout-minutes: 10
         shell: bash
         run: |
@@ -73,3 +75,13 @@ jobs:
         with:
           name: shell-${{ runner.os }}
           path: target/shell/*.png
+      # What macOS wrote about a crash of the app, which names the place.
+      - name: Crash reports
+        if: failure() && steps.screenshots.outcome == 'failure' && runner.os == 'macOS'
+        run: bash ci/crash-reports.sh app target/shell-crash
+      - uses: actions/upload-artifact@v7
+        if: failure() && steps.screenshots.outcome == 'failure' && runner.os == 'macOS'
+        with:
+          name: shell-crash-${{ runner.os }}
+          path: target/shell-crash
+          if-no-files-found: ignore

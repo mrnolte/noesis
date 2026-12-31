@@ -29,8 +29,8 @@ function refused(token: number): CoreError {
     detail: null,
     related: [],
     fixes: [
-      { title: foreign("Keep What RDF Reads"), kind: { type: "AcceptReadBack", token }, key: "keep" },
-      { title: foreign("Go to Command Target"), kind: { type: "Navigate", location }, key: "go" },
+      { title: foreign("Keep What RDF Reads"), kind: { type: "AcceptReadBack", token }, key: "keep", name: "keep" },
+      { title: foreign("Go to Command Target"), kind: { type: "Navigate", location }, key: "go", name: "go" },
     ],
     suppressible: false,
   };

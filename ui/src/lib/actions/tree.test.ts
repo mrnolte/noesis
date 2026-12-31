@@ -102,9 +102,9 @@ describe("keys of the trees and tool windows", () => {
     layout.show("project");
     const tool = { layout, id: "project" as const };
     const menu = entries(TOOL_MENU, tool);
-    expect(labels(menu)).toContain("# View Mode");
     expect(menu.find((e) => e.kind === "item" && e.label === "Hide")).toMatchObject({ shortcut: "Shift+Esc" });
-    expect(menu.filter((e) => e.kind === "item" && e.checked === "●").length).toBe(2);
+    const lists = menu.filter((e) => e.kind === "submenu");
+    expect(lists.map((e) => [e.label, e.items.filter((i) => i.kind === "item" && i.checked === "●").length])).toEqual([["View Mode", 1], ["Move To", 1]]);
     // Shift+Esc hides it, also from its filter field.
     const field = document.body.appendChild(document.createElement("input"));
     const event = new KeyboardEvent("keydown", { key: "Escape", shiftKey: true, bubbles: true, cancelable: true });

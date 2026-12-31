@@ -3,7 +3,7 @@
   import { icons } from "../icons";
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
   import { overlayScroll } from "../scroll/overlay";
-  import { composing } from "./keys";
+  import { composing, plainEnter } from "./keys";
   import type { MenuEntry } from "./menu";
   import { t } from "../i18n/i18n.svelte";
 
@@ -67,7 +67,7 @@
       if (usable.length === 0) return;
       active = (active + (event.key === "ArrowDown" ? 1 : -1) + usable.length) % usable.length;
       list?.querySelector<HTMLElement>(`[data-id="${usable[active].id}"]`)?.scrollIntoView({ block: "nearest" });
-    } else if (event.key === "Enter") pick(usable[active]);
+    } else if (plainEnter(event)) pick(usable[active]);
     else return;
     event.preventDefault();
   }

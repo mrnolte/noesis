@@ -1,31 +1,32 @@
 <!--
-  The rules of the diagnostics by their groups: a checkbox for each group, a severity or off for each rule. All of them
-  are set on the layer chosen above; each has its own value, reset and notes. Entries of the files that name no rule or
-  group follow at the end.
+  The rules of the diagnostics: on the left the tree of their groups, where they are turned on and off, on the right what
+  there is to say of the row chosen, with the severity, an example and the options of a rule. All of them are set on the
+  layer chosen above. Entries of the files that name no rule or group follow at the end.
 -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import type { Message, RuleDto, RuleGroupDto, SettingLayer, SettingSpecDto } from "../api/bindings";
+  import type { Message, RuleDto, SettingLayer, SettingSpecDto } from "../api/bindings";
   import { optionPage, rulePage } from "../docs";
   import { msg, oneOf, t, worded } from "../i18n/i18n.svelte";
   import LearnMore from "../LearnMore.svelte";
+  import { overlayScroll } from "../scroll/overlay";
   import Hit from "../tools/Hit.svelte";
   import type { SettingsDraft } from "./draft.svelte";
   import LayerSwitch from "./LayerSwitch.svelte";
   import Note from "../shell/Note.svelte";
   import Prose from "./Prose.svelte";
-  import { CHOICES, type Choice, type EntryOf, entryText, fromUser, groupOn, GROUPS, ofGroup, ofRule, personal, problemText, ruleBefore, ruleChosen, RULES, setGroup, setRule, UNSET } from "./rules";
+  import RuleExample from "./RuleExample.svelte";
+  import RulesTree from "./RulesTree.svelte";
+  import SettingRow from "./SettingRow.svelte";
+  import { CHOICES, type Choice, type EntryOf, entryText, fromUser, groupOn, GROUPS, ofGroup, ofRule, OF_RULES, OPTIONS_OF, personal, problemText, ruleBefore, ruleChosen, RULES, setGroup, setRule, UNSET } from "./rules";
 
   let {
     draft,
     spec,
-    groups,
     takeRule = () => null,
   }: {
     draft: SettingsDraft;
     spec: SettingSpecDto;
-    /** The groups and rules to show. */
-    groups: RuleGroupDto[];
     /** The rule to go to, once. */
     takeRule?: () => string | null;
   } = $props();
@@ -38,28 +39,33 @@
   /** What is wrong with a table as a whole. */
   const whole = $derived([RULES, GROUPS].flatMap((key) => draft.problemsOf(key, null).map(({ layer, message }) => ({ key, layer, message }))));
 
+  const tree = $derived(draft.ruleTree);
+  const chosen = $derived(tree.chosen);
+
   let root: HTMLElement | undefined = $state();
 
-  // The group and with it the rule may be off: what turns it on is next.
+  /** The first control of the rule chosen: its severity, or what turns its group on. */
+  const control = () => root?.querySelector<HTMLElement>(".detail :is(select, .on):not(:disabled)");
+
   $effect(() => {
     if (draft.state === null) return;
     const rule = untrack(takeRule);
     if (rule === null) return;
+    tree.reveal(rule);
     void tick().then(() => {
-      const row = root?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule)}"]`);
-      const control = row?.querySelector<HTMLElement>("select:not(:disabled)") ?? row?.closest(".group")?.querySelector<HTMLElement>("input:not(:disabled)");
-      row?.scrollIntoView({ block: "center" });
-      (control ?? root?.closest<HTMLElement>("[role=dialog]"))?.focus({ preventScroll: true });
+      root?.querySelector(".panes")?.scrollIntoView({ block: "center" });
+      (control() ?? root?.closest<HTMLElement>("[role=dialog]"))?.focus({ preventScroll: true });
     });
   });
 
-  /** Does what a button says. The button goes with it, so the focus moves to the control of its row. */
+  /** Does what a button says. The button goes with it, so the focus moves to the control of what it is about. */
   async function act(event: MouseEvent, what: () => void) {
     const row = (event.currentTarget as HTMLElement).closest("[data-entry]");
+    const inDetail = row?.closest(".detail") != null;
     what();
     await tick();
-    const control = row?.querySelector<HTMLElement>(":is(select, input):not(:disabled)");
-    (control ?? root?.closest<HTMLElement>("[role=dialog]"))?.focus();
+    const next = row?.querySelector<HTMLElement>(":is(select, input):not(:disabled)") ?? (inDetail ? root?.querySelector<HTMLElement>("[role=tree]") : null);
+    (next ?? root?.closest<HTMLElement>("[role=dialog]"))?.focus();
   }
 
   const choiceText = (rule: RuleDto, choice: Choice) => {
@@ -110,17 +116,16 @@
 
 <div class="rules" data-key={spec.key} bind:this={root}>
   <div class="head">
-    <span class="title" id="{id}-title"><Hit text={worded(spec.title)} query={draft.query} /></span>
-    <LayerSwitch {draft} title={spec.title} {layer} edited={(of) => draft.editedAny([RULES, GROUPS], of)} onchoose={(of) => draft.chooseLayer(spec, of)} />
+    <span class="title"><Hit text={worded(spec.title)} query={draft.query} /></span>
+    <LayerSwitch {draft} title={spec.title} {layer} edited={(of) => draft.editedAny(OF_RULES, of)} onchoose={(of) => draft.chooseLayer(spec, of)} />
   </div>
   <div class="about">
     <Prose text={worded(spec.description)} query={draft.query} />
-    <span id="{id}-groups"><Prose text={worded(draft.description(GROUPS))} query={draft.query} /></span>
     <LearnMore href={optionPage(spec.key)} topic={spec.title} onfail={(err) => draft.report(err)} />
     {#if locked}
       <Note>
         <Prose text={worded(draft.named(locked))} />
-        {#if draft.editedAny([RULES, GROUPS], layer)}<button type="button" class="act" onclick={(e) => act(e, () => draft.discardAny([RULES, GROUPS], layer))}>{t("settings-discard")}</button>{/if}
+        {#if draft.editedAny(OF_RULES, layer)}<button type="button" class="act" onclick={(e) => act(e, () => draft.discardAny(OF_RULES, layer))}>{t("settings-discard")}</button>{/if}
       </Note>
     {/if}
     {#if layer === "User" && !personal(draft)}<Note kind="warn">{t("settings-rules-not-used")}</Note>{/if}
@@ -131,54 +136,78 @@
       </Note>
     {/each}
   </div>
-  {#each groups as group (group.id)}
-    {@const on = groupOn(draft, group, layer)}
-    <div class="group" role="group" aria-label={worded(group.title)}>
-      <div class="group-head" data-entry={group.id}>
-        <label class="check">
-          <input type="checkbox" checked={on} disabled={locked !== null} aria-describedby="{id}-groups {id}-{group.id}-about" onchange={(e) => setGroup(draft, group, layer, e.currentTarget.checked)} />
-          <span><Hit text={worded(group.title)} query={draft.query} /></span>
-        </label>
-        <div class="about under" id="{id}-{group.id}-about">
-          {#if !on}<Note id="{id}-{group.id}-off">{t("settings-group-off")}</Note>{/if}
-          {@render notes(ofGroup(group), group.title, null)}
-        </div>
-      </div>
-      {#each group.rules as rule (rule.id)}
-        {@const field = `${id}-${rule.id}`}
-        <div class="rule" class:off={!on || locked !== null} data-entry={rule.id} data-rule={rule.id}>
-          <div class="line">
-            <label for={field}><Hit text={worded(rule.title)} query={draft.query} /></label>
-            <select
-              class="in"
-              id={field}
-              value={ruleChosen(draft, rule, layer)}
-              disabled={!on || locked !== null}
-              title={on ? undefined : t("settings-group-off")}
-              aria-describedby="{on ? '' : `${id}-${group.id}-off `}{field}-says {field}-about"
-              onchange={(e) => setRule(draft, rule, layer, e.currentTarget.value as Choice | typeof UNSET)}
-            >
-              {#if layer === "Project"}<option value={UNSET}>{t("settings-rule-unset", { severity: msg("settings-rule-choice", { choice: oneOf(ruleBefore(draft, rule)) }) })}</option>{/if}
-              {#each CHOICES as choice (choice)}<option value={choice}>{choiceText(rule, choice)}</option>{/each}
-            </select>
+  <div class="panes">
+    <RulesTree {draft} {layer} locked={locked !== null} onenter={() => control()?.focus()} />
+    <!-- Made anew for each row: another rule shows from its top. A stop of the keys, which scroll it. -->
+    {#key chosen?.key}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="detail" role={chosen ? "region" : undefined} aria-label={chosen ? worded((chosen.rule ?? chosen.group).title) : undefined} tabindex={chosen?.rule ? 0 : undefined} use:overlayScroll>
+        {#if chosen?.rule}
+          {@const { group, rule } = chosen}
+          {@const on = groupOn(draft, group, layer)}
+          {@const field = `${id}-field`}
+          <div data-entry={rule.id} data-rule={rule.id}>
+            <div class="name">{worded(rule.title)}</div>
+            {#if !on}
+              <Note>
+                <span id="{id}-off">{t("settings-group-off")}</span>
+                {#if locked === null}<button type="button" class="act on" onclick={(e) => act(e, () => setGroup(draft, group, layer, true))}>{t("settings-group-turn-on")}</button>{/if}
+              </Note>
+            {/if}
+            <div class="line">
+              <label for={field}>{t("settings-rule-severity")}</label>
+              <select
+                class="in"
+                id={field}
+                value={ruleChosen(draft, rule, layer)}
+                disabled={!on || locked !== null}
+                title={on ? undefined : t("settings-group-off")}
+                aria-describedby="{on ? '' : `${id}-off `}{field}-says {field}-about"
+                onchange={(e) => setRule(draft, rule, layer, e.currentTarget.value as Choice | typeof UNSET)}
+              >
+                {#if layer === "Project"}<option value={UNSET}>{t("settings-rule-unset", { severity: msg("settings-rule-choice", { choice: oneOf(ruleBefore(draft, rule)) }) })}</option>{/if}
+                {#each CHOICES as choice (choice)}<option value={choice}>{choiceText(rule, choice)}</option>{/each}
+              </select>
+            </div>
+            <div class="about">
+              <div id="{field}-about">{@render notes(ofRule(rule), rule.title, rule)}</div>
+              <p id="{field}-says"><Prose text={worded(rule.description)} query={draft.query} /></p>
+              {#if rule.why}<p><Prose text={worded(rule.why)} /></p>{/if}
+              <LearnMore href={rulePage(rule.id)} topic={rule.title} onfail={(err) => draft.report(err)} />
+            </div>
+            {#if rule.example}
+              <RuleExample example={rule.example} />
+            {/if}
+            {#each OPTIONS_OF[rule.id] ?? [] as key (key)}
+              {@const option = draft.spec(key)}
+              {#if option}<SettingRow {draft} spec={option} />{/if}
+            {/each}
+            <div class="key"><Hit text={rule.pitfall ? `${rule.id} · ${rule.pitfall}` : rule.id} query={draft.query} /></div>
           </div>
-          <div class="about">
-            <span id="{field}-says"><Prose text={worded(rule.description)} query={draft.query} /></span>
-            <LearnMore href={rulePage(rule.id)} topic={rule.title} onfail={(err) => draft.report(err)} />
-            <div id="{field}-about">
-              <div class="key"><Hit text={rule.pitfall ? `${rule.id} · ${rule.pitfall}` : rule.id} query={draft.query} /></div>
-              {@render notes(ofRule(rule), rule.title, rule)}
+        {:else if chosen}
+          {@const { group } = chosen}
+          <div data-entry={group.id}>
+            <div class="name">{worded(group.title)}</div>
+            <div class="about">
+              {#if !groupOn(draft, group, layer)}
+                <Note>
+                  <span>{t("settings-group-off")}</span>
+                  {#if locked === null}<button type="button" class="act on" onclick={(e) => act(e, () => setGroup(draft, group, layer, true))}>{t("settings-group-turn-on")}</button>{/if}
+                </Note>
+              {/if}
+              {@render notes(ofGroup(group), group.title, null)}
+              <p><Prose text={worded(draft.description(GROUPS))} query={draft.query} /></p>
             </div>
           </div>
-        </div>
-      {/each}
-    </div>
-  {/each}
+        {/if}
+      </div>
+    {/key}
+  </div>
   {#if others.length > 0}
-    <div class="group" role="group" aria-label={t("settings-rules-other")}>
-      <div class="group-head other">{t("settings-rules-other")}</div>
+    <div class="others" role="group" aria-label={t("settings-rules-other")}>
+      <div class="others-head">{t("settings-rules-other")}</div>
       {#each others as of (`${of.key} ${of.name}`)}
-        <div class="rule" data-entry={of.name}>
+        <div class="other" data-entry={of.name}>
           <code>{of.name}</code>
           <div class="about">
             {#each LAYERS.filter((of_) => draft.resettable(of.key, of_, of.name)) as at (at)}
@@ -217,52 +246,64 @@
     line-height: 1.4;
     color: var(--text-faint);
   }
-  .about.under {
-    padding-left: 22px;
+  /* Side by side, each scrolling by itself; one below the other in a narrow dialog. */
+  .panes {
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    overflow: hidden;
   }
-  .group {
+  .detail {
+    flex: 1 1 280px;
+    min-width: 0;
+    height: 380px;
+    overflow: auto;
+    overscroll-behavior: none;
+    padding: 8px 12px 12px;
+  }
+  .name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .detail .line {
+    align-items: center;
+    margin-top: 6px;
+  }
+  select.in {
+    flex: 0 1 210px;
+  }
+  p {
+    margin: 6px 0;
+  }
+  .detail:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  /* Notes above one another, each with its button. */
+  .detail :global(.act) {
+    min-height: 24px;
+  }
+  .others {
     margin-top: 14px;
   }
-  .group-head {
+  .others-head {
     padding-bottom: 4px;
     border-bottom: 1px solid var(--border);
     font-weight: 600;
   }
-  .group-head .about {
-    font-weight: normal;
-  }
-  .check {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .check input {
-    flex: none;
-    width: 14px;
-    height: 14px;
-    margin: 3px 0 0;
-    accent-color: var(--accent);
-  }
-  .rule {
+  .other {
     padding: 7px 0 7px 22px;
-  }
-  .line label {
-    flex: 1;
-    min-width: 0;
-    padding-top: 3px;
-    overflow-wrap: anywhere;
-    hyphens: auto;
-  }
-  .rule.off label {
-    color: var(--text-faint);
-  }
-  select.in {
-    flex: 0 0 210px;
   }
   .key,
   code {
     font-family: var(--font-mono);
     font-size: var(--size-small);
     overflow-wrap: anywhere;
+  }
+  .key {
+    margin-top: 8px;
+    color: var(--text-faint);
   }
 </style>

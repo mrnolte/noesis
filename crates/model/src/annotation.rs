@@ -123,6 +123,16 @@ pub fn with_row_annotations(comp: &Comp, annotations: Annotations) -> Option<Com
     }
 }
 
+/// What `component` states without the annotations of its row ([`row_annotations`]).
+pub fn without_row_annotations(component: &Component) -> Component {
+    match component {
+        Component::OntologyAnnotation(annotation) => Component::OntologyAnnotation(
+            OntologyAnnotation(with_nested(&annotation.0, Annotations::new())),
+        ),
+        other => other.clone(),
+    }
+}
+
 /// For an ontology annotation: property and value without the annotations inside it, which RDF writes as a
 /// reification beside the same triple.
 pub fn header_triple(

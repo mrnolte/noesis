@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { leaveFocusMode, openEntity, openFromProject, tabTitles, toolButton } from "../support/project";
-import { byLabel, byText, choose, chooseIn, contextMenu, drag, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
+import { byLabel, byText, choose, chooseBelow, contextMenu, drag, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -135,7 +135,7 @@ test("flow_tool_windows", async () => {
 
   // ⋮: View Mode „Window“ opens the tool window in a window of its own.
   await (await toolButton(b, "Project", "Project Options")).click();
-  await chooseIn(b, "tool.viewMode", "Window");
+  await chooseBelow(b, "tool.viewMode", "Window");
   await switchTo(b, "tool");
   await byText(b, '[role="tree"][aria-label="Project"] [role="treeitem"]', "ontologies");
   await switchTo(b, "main");

@@ -6,10 +6,15 @@ import { anchorKey } from "./navigate";
 
 const RANK: Record<Severity, number> = { Error: 0, Warning: 1, WeakWarning: 2, Info: 3 };
 
+/** A finding may mark several places, and several annotations may share an axiom. */
+export function stripeKey(problem: ViewProblem): string {
+  return JSON.stringify([problem.id, anchorKey(problem.anchor), problem.value_type_path]);
+}
+
 /**
  * The marks for `problems`: `at` of each is `offset(item) / total` for the item `itemOf` names; marks that fall into
  * the same `bucket` of the bar (the bar is `total` px high and `pixels` px tall on screen) join into one of the worst
- * severity. `key` is the anchor of the first problem there, for the jump.
+ * severity. The first problem there remains the jump target.
  */
 export function stripeMarks(
   problems: ViewProblem[],
@@ -28,7 +33,7 @@ export function stripeMarks(
     const bucket = Math.floor(at * pixels);
     const found = buckets.get(bucket);
     if (!found || RANK[problem.severity] < RANK[found.severity]) {
-      buckets.set(bucket, { severity: problem.severity, key: found?.key ?? anchorKey(problem.anchor), at: found?.at ?? at });
+      buckets.set(bucket, { severity: problem.severity, key: found?.key ?? stripeKey(problem), at: found?.at ?? at });
     }
   }
   return [...buckets.values()].sort((a, b) => a.at - b.at).map((b) => ({ at: b.at, severity: b.severity, key: b.key }));

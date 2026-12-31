@@ -151,6 +151,18 @@ doc: DocIdDto } |
 { type: "File"; 
 /**  The file: relative to the project folder with `/`, or absolute outside it. */
 path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_target", { target })),
+	/**  The Problems window of this project window, in a window of its own, goes to `goal`, also one that still starts. */
+	setProblemGoal: (goal: ProblemGoal) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_problem_goal", { goal })),
+	/**
+	 *  The problems the Problems window goes to next, once: asked by that window, or by its project window after it did not
+	 *  start.
+	 */
+	takeProblemGoal: () => __TAURI_INVOKE<{
+	/**  The root of the project they are of. */
+	project: string,
+	/**  Their ids; the window goes to the first it lists. */
+	ids: string[],
+} | null>("take_problem_goal"),
 	/**  Opens `tabs` of this window's project in a new editor window, at `at` on the screen if given (logical px). */
 	openEditorWindow: (tabs: TabTransfer[], at: {
 	/**  From the left. */
@@ -370,6 +382,8 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	viewImportPaths: (doc: DocIdDto, iri: string) => typedError<ImportPathsView, ErrorDto>(__TAURI_INVOKE("view_import_paths", { doc, iri })),
 	/**  Edits one field of a view. */
 	editField: (edit: FieldEditDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("edit_field", { edit })),
+	/**  Gives the values of several annotations one type, as one step. */
+	changeValueTypes: (ids: AxiomIdDto[], valueType: ValueTypeDto, expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("change_value_types", { ids, valueType, expected })),
 	/**  Copies read-only rows into the current ontology. */
 	copyToCurrent: (ids: AxiomIdDto[], expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("copy_to_current", { ids, expected })),
 	/**  What a new entity would be. */
@@ -441,6 +455,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
+	/**  Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them. */
+	problemSpot: (ids: string[], filter: ProblemFilter) => typedError<ProblemPlace, ErrorDto>(__TAURI_INVOKE("problem_spot", { ids, filter })),
 	/**  The marks of the scroll bar of a source text. */
 	sourceProblemMarks: (doc: DocIdDto) => typedError<StripeMark[], ErrorDto>(__TAURI_INVOKE("source_problem_marks", { doc })),
 	/**  The place of the problem `id` in the source text of `doc`: its own, or the `related` one it names. */
@@ -617,6 +633,7 @@ export const events = {
 	activeTargetEvent: makeEvent<ActiveTargetEvent>("active-target-event"),
 	closeRequestedEvent: makeEvent<CloseRequestedEvent>("close-requested-event"),
 	coreEvent: makeEvent<CoreEvent>("core-event"),
+	problemGoalEvent: makeEvent<ProblemGoalEvent>("problem-goal-event"),
 	recentChangedEvent: makeEvent<RecentChangedEvent>("recent-changed-event"),
 	settleRequestedEvent: makeEvent<SettleRequestedEvent>("settle-requested-event"),
 	splashEvent: makeEvent<SplashEvent>("splash-event"),
@@ -826,6 +843,17 @@ export type BrokenDto = {
 	region: RangeDto,
 	/**  What is wrong. */
 	message: Message,
+};
+
+/**  A row of a preview. */
+export type ChangeRow = {
+	/**  What it shows. */
+	tokens: TokenDto[],
+	/**
+	 *  How deep it lies below the statement shown before it: 0 for a statement, 1 for an annotation of it, 2 for an
+	 *  annotation of that one.
+	 */
+	depth: number,
 };
 
 /**
@@ -2961,6 +2989,26 @@ export type ProblemFilter = {
 	language?: Language,
 };
 
+/**  A part of [`ProblemFilter`]. */
+export type ProblemFilterPart = 
+/**  The severities. */
+"Severities" | 
+/**  The ontologies. */
+"Scope" | 
+/**  The search text. */
+"Text";
+
+/**  The problems a project window leads to in its Problems window. */
+export type ProblemGoal = {
+	/**  The root of the project they are of. */
+	project: string,
+	/**  Their ids; the window goes to the first it lists. */
+	ids: string[],
+};
+
+/**  To the tool windows of a project window: there is a [`ProblemGoal`] to take ([`take_problem_goal`]). */
+export type ProblemGoalEvent = null;
+
 /**  A group of the Problems window with its counts. */
 export type ProblemGroup = {
 	/**  What it is. */
@@ -3010,6 +3058,33 @@ export type ProblemPage = {
 	stand: number,
 };
 
+/**  The answer to where a problem is in the Problems window. */
+export type ProblemPlace = {
+	/**  The latest revision. */
+	revision: RevisionDto,
+	/**  As [`ProblemPage::stand`]: the index counts in these lists. */
+	stand: number,
+	/**  Where it is. */
+	spot: ProblemSpot,
+};
+
+/**  Where the Problems window has a problem. */
+export type ProblemSpot = 
+/**  It lists the problem. */
+{ type: "Listed"; 
+/**  The problem. */
+id: string; 
+/**  Its group. */
+group: ProblemGroupKey; 
+/**  Its index among the problems of the group under the filter, as the pages count them. */
+index: number } | 
+/**  The filter leaves the problem out. */
+{ type: "Hidden"; 
+/**  The parts of the filter that do so. */
+by: ProblemFilterPart[] } | 
+/**  There is no such problem any more. */
+{ type: "Gone" };
+
 /**  The groups of the Problems window. */
 export type ProblemSummary = {
 	/**  The latest revision. */
@@ -3039,6 +3114,8 @@ export type ProblemsPart = {
 	severities?: string[],
 	/**  Only the problems of the tabs in the foreground. */
 	foreground?: boolean,
+	/**  Whether each problem names its rule. */
+	rules?: boolean,
 };
 
 /**  An OWL 2 profile. */
@@ -3109,6 +3186,11 @@ export type QuickFix = {
 	 *  is not the one that was offered.
 	 */
 	key: string,
+	/**
+	 *  Which fix of the problem it is, whatever it does in detail and however its title words it now: the fix of the
+	 *  same name is offered in its place once this one is not planned any more.
+	 */
+	name: string,
 };
 
 /**  What a quick fix does. */
@@ -3145,10 +3227,10 @@ export type QuickFixPreview = {
 	files: string[],
 	/**  The label of the transaction (the undo menu). */
 	label: Message,
-	/**  Components it adds or that replace others, as the rows show them. */
-	added: TokenDto[][],
-	/**  Components it removes or replaces. */
-	removed: TokenDto[][],
+	/**  Components it adds or that replace others, as the rows show them, each with the annotations it gains. */
+	added: ChangeRow[],
+	/**  Components it removes or replaces, each with the annotations that go with it. */
+	removed: ChangeRow[],
 	/**  Other changes in words: prefixes, ontology and version IRI. */
 	other: Message[],
 	/**  What the user should know before applying it, such as another IRI than usual. */
@@ -3384,10 +3466,22 @@ export type RuleDto = {
 	description: Message,
 	/**  Why a finding is a problem, where the title and the description do not say it. */
 	why: Message | null,
+	/**  A part of a file with such a finding, and the same corrected; `None` for what is in no file. */
+	example: RuleExampleDto | null,
 	/**  The pitfall of the OOPS! catalog, e.g. `P06`. */
 	pitfall: string | null,
 	/**  The severity without settings. */
 	severity: Severity,
+};
+
+/**  An example of a rule: parts of files, the same in every language. */
+export type RuleExampleDto = {
+	/**  What the rule finds. */
+	found: string,
+	/**  The same as the rule asks for it; `None` where nothing in the file would change. */
+	corrected: string | null,
+	/**  Whether `found` is wrong; else it is only worth a look. */
+	wrong: boolean,
 };
 
 /**  A group of rules as the settings dialog and the website show it. */
@@ -4522,19 +4616,25 @@ export type UiFault = "Error" | "TypeError" | "ReferenceError" | "SyntaxError" |
  */
 export type UiSettingChange = 
 /**  The color theme. */
-({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; wideTables?: never } | 
+({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; wideTables?: never } | 
 /**  The language of the user interface. */
-({ language: LanguageChoice }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ language: LanguageChoice }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again. */
-({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; language?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  Whether web imports come from the cache only. */
-({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; theme?: never; wideTables?: never } | 
+({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  How tables wider than the view show. */
-({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; theme?: never } | 
+({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never } | 
 /**  Whether empty sections of the editor take less room. */
-({ compactEmptySections: boolean }) & { externalDrop?: never; language?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ compactEmptySections: boolean }) & { externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  Whether the entity trees mark where an entity is declared. */
-({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; offline?: never; theme?: never; wideTables?: never };
+({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+/**  Whether the popup of a problem says what is wrong. */
+({ problemTitle: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; theme?: never; wideTables?: never } | 
+/**  Whether the popup of a problem says why it is one. */
+({ problemExplanation: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+/**  Whether the popup of a problem offers its quick fixes without being asked for them. */
+({ problemFixes: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemTitle?: never; theme?: never; wideTables?: never };
 
 /**  What the windows follow of the user's settings changed; every window gets it anew. */
 export type UiSettingsChangedEvent = UiSettingsDto;
@@ -4572,6 +4672,12 @@ export type UiSettingsDto = {
 	compactEmptySections: boolean,
 	/**  Whether the entity trees mark where an entity is declared. */
 	markDeclared: boolean,
+	/**  Whether the popup of a problem says what is wrong. */
+	problemTitle: boolean,
+	/**  Whether the popup of a problem says why it is one. */
+	problemExplanation: boolean,
+	/**  Whether the popup of a problem offers its quick fixes without being asked for them. */
+	problemFixes: boolean,
 };
 
 /**  The part of a page that reported a fault. */
@@ -4655,7 +4761,7 @@ export type ViewProblem = {
 	anchor: Anchor,
 	/**  For a value type, the path from the axiom to the annotation. Empty for the axiom itself. */
 	value_type_path: number[] | null,
-	/**  Counted in the pills and visited by F2: false for information and in the usages of an entity. */
+	/**  Counted in the pill: false in the usages of an entity. F2 visits those counted, except information. */
 	counted: boolean,
 };
 

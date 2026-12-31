@@ -89,7 +89,7 @@ action-change-property = Change Property…
 action-change-name = Change Name…
 action-copy = Copy
 action-copy-value = Copy Value
-action-copy-to-current = Copy to Current Ontology
+action-copy-to-current = Copy to Working Ontology
 action-move-up = Move Up
 action-move-down = Move Down
 action-delete = Delete
@@ -116,8 +116,8 @@ action-pin-iri = Pin / Unpin
 action-pin = Pin
 action-unpin = Unpin
 tip-pin-iri = Keep the IRI Line at the Top
-action-make-current = Make Current Ontology
-why-current-already = It Is the Current Ontology
+action-make-current = Make Working Ontology
+why-current-already = It Is the Working Ontology
 action-add = Add
 action-add-something = Add { $what }
 action-fold = Expand / Collapse
@@ -126,6 +126,7 @@ action-collapse = Collapse
 why-not-here = Not Here
 read-only = Read-Only
 why-some-read-only = Some Rows Are Read-Only
+why-anonymous-value = An Anonymous Individual Has No Value Type
 why-some-editable = Some Rows Are Editable
 why-read-only-or-built-in = Read-Only or Built-In
 why-built-in = Built-In: Predefined by the Format
@@ -190,7 +191,7 @@ action-restore-default-layout = Restore Default Layout
 action-compact-empty = Compact Empty Sections
 tip-compact-empty = Sections without rows take one line
 action-mark-declared = Mark Declared Entities
-tip-mark-declared = Bold: declared in the current ontology; italic: in none of its import closure
+tip-mark-declared = Bold: declared in the working ontology; italic: in none of its import closure
 action-filter-by-ontology = Filter by Ontology
 heading-all-views = Taxonomies and Axioms of All Views
 heading-choose-all-views = Show Entities and Axioms of
@@ -215,6 +216,8 @@ wide-tables-whole-tip = The view is as wide as its widest table and scrolls as a
 ## Problems and drafts
 
 action-fixes-list = Fixes of the Problem
+action-go-to-source = Go to Source
+action-configure-rule = Configure Rule
 action-suppress-here = Suppress Here
 action-suppress-in-file = Suppress in File
 action-disable-rule = Disable Rule
@@ -225,6 +228,7 @@ learn-more-about = Learn More: { $topic }
 tip-learn-more = Opens the page about this kind of problem in the browser
 action-copy-message = Copy Message
 why-only-in-file = Can Only Be Suppressed in the Whole File
+why-no-place-in-text = No Place in the Source Text
 action-apply-again = Apply Again
 tip-apply-again = Types the draft into the text as it is now, in place of what it deleted where that is still there
 action-discard = Discard
@@ -275,7 +279,7 @@ time-yesterday = Yesterday
 
 ## Ontologies and files, wherever they show
 
-ontology-current = Current Ontology
+ontology-current = Working Ontology
 ontology-target = Target Ontology
 ontology-iri = Ontology IRI
 version-iri = Version IRI
@@ -388,7 +392,11 @@ refresh-something = Refresh { $name }
 
 ## Problems
 
-problems-suppress = Suppress ▸
+problems-options = Display Options
+problems-show-title = Show Title
+problems-show-explanation = Show Explanation
+problems-show-fixes = Show Quick Fixes
+problems-more-fixes = More Quick Fixes ({ $count })
 problems-checking = Checking
 problems-still-checking = Still Checking
 problems-still-checking-project = Still Checking the Project…
@@ -396,6 +404,12 @@ problems-none = No Problems
 problems-none-here = No Problems Here
 problems-none-selected = No Problem Selected
 problems-none-found = No Problems Found
+problems-open = { $counts } – Show in Problems
+problems-hidden-by = Hidden by the filter: { $parts }
+problems-part-severities = severities
+problems-part-ontologies = ontologies
+problems-part-search = search
+problems-part-tabs = foreground tabs
 problems-none-foreground = No Problems in the Foreground Tabs
 problems-no-tabs = No Tabs in the Foreground
 problems-no-fixes = No Quick Fixes
@@ -407,7 +421,9 @@ problems-check-rules = Checking the rules…
 problems-check-stopped = The check stopped: { $why }
 problems-waiting = Waiting for the project: { $task }
 problems-checking-dots = Checking…
+problems-view = Show in Problems
 problems-severities = Severities
+problems-rule-names = Show Rule Names
 problems-errors = Errors
 problems-warnings = Warnings
 problems-weak-warnings = Weak Warnings
@@ -430,7 +446,7 @@ lock-ontology = Read-Only Ontology
 ## Rows of a view
 
 characteristic-inherited = Asserted in a Read-Only Ontology
-characteristic-read-only = The Current Ontology Is Read-Only
+characteristic-read-only = The Working Ontology Is Read-Only
 characteristic-remove = Remove { $name }
 characteristic-make = Make { $name }
 declarations-of = Declaring Ontologies
@@ -544,7 +560,7 @@ language-item-gone = Item No Longer Exists
 language-count-of = Count Axioms of
 language-show-of = Show the Language of
 language-foreground = The Ontology of the Foreground Tab
-language-foreground-choice-tip = The ontology of the tab in the foreground, else the current ontology
+language-foreground-choice-tip = The ontology of the tab in the foreground, else the working ontology
 
 ## Tool windows
 
@@ -584,16 +600,15 @@ project-new = New…
 project-online = Online Resources
 project-external = External Files
 project-not-loaded = { $path } (Not Loaded)
-project-current = Current
 notifications-none = No Notifications
 
 ## Filters
 
 scope-everything-tip = Everything that occurs anywhere
-scope-closure = Import Closure of Current Ontology
-scope-closure-tip = Only what the current ontology and its imports declare
-scope-current = Current Ontology Only
-scope-current-tip = Only what the current ontology declares itself
+scope-closure = Import Closure of Working Ontology
+scope-closure-tip = Only what the working ontology and its imports declare
+scope-current = Working Ontology Only
+scope-current-tip = Only what the working ontology declares itself
 scope-choose = Choose Ontologies…
 scope-choose-tip = Only what the ontologies you choose declare
 scope-is-closure = Import Closure
@@ -667,13 +682,13 @@ new-name-hint = e.g. cutting tool
 new-generate = Generate IRI
 new-in = In
 new-choose = Choose the Ontology
-new-current = (Current Ontology)
-new-no-current = No Current Ontology
+new-current = (Working Ontology)
+new-no-current = No Working Ontology
 new-create-in = Create In
 new-folder-hint = e.g. modules
 new-file-hint = e.g. tools
 new-format = Format
-new-set-current = Set as Current Ontology
+new-set-current = Set as Working Ontology
 new-creates = Creates
 new-ontology = New Ontology
 new-folder = New Folder
@@ -791,7 +806,7 @@ action-move-rows = { $count ->
    *[other] Move { rows-count } to Ontology…
     }
 action-copy-selected = Copy Selected { rows-count }
-action-copy-selected-to-current = Copy Selected { rows-count } to Current Ontology
+action-copy-selected-to-current = Copy Selected { rows-count } to Working Ontology
 action-delete-selected = Delete Selected { rows-count }
 action-open-count = { $count ->
     [one] Open
@@ -869,7 +884,7 @@ import-via = via
 project-via = · via { $name }
 read-only-named = { $name } (read-only)
 read-only-of = Read-Only ({ $name })
-row-outside = { $name } (Outside the Import Closure of the Current Ontology)
+row-outside = { $name } (Outside the Import Closure of the Working Ontology)
 row-pill-tip = { $name } · Click to Move to Another Ontology
 row-new-of = New { $title }
 characteristics = Characteristics
@@ -903,7 +918,6 @@ problems-severity = { $severity ->
     }
 problems-at = Problem { $at } of { $count } · { $key } Next
 problems-keys = { $fixes } · { $next } Next Problem
-problems-show = Show { $name }
 language-targets-none = none
 language-targets-tip = { $side ->
     [Ontology] Profiles and a Description Logic Name the Ontology Should Stay Within — Click to Change
@@ -1029,7 +1043,6 @@ save-input-discard = { $action ->
 drop-unreadable = Unreadable
 drop-unreadable-why = Unreadable: { $why }
 drop-file-why = { $file } ({ $why })
-problems-hide = Hide { $name }
 problems-count = { $severity ->
     [Error] { $count ->
     [one] { $count } Error
@@ -1123,6 +1136,19 @@ settings-rule-choice = { $choice ->
 settings-rule-is-default = { $severity } (Default)
 settings-rule-default = Default
 settings-group-off = The group is turned off
+settings-group-none-on = Every rule of the group is turned off
+settings-rules-filter = Filter Rules
+settings-rules-severities = Show Only Rules by Severity
+settings-rules-only = Show Only: { $severity }
+settings-rules-tree = Rules by Group
+settings-rules-none = No Rule Matches the Filter
+settings-rule-severity = Severity
+settings-rule-example = Example
+settings-rule-example-wrong = Wrong
+settings-rule-example-right = Right
+settings-rule-example-reported = Reported
+settings-rule-example-better = Better
+settings-group-turn-on = Turn On the Group
 settings-rules-not-used = This project does not use personal rule settings
 settings-rules-other = Not Used by Noesis
 settings-suppressed = Suppressed Problems

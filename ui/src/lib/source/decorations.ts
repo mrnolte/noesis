@@ -125,6 +125,11 @@ export function build(doc: Text, part: Part): DecorationSet {
   for (const m of part.problems ?? []) {
     const cls = classOf(m.severity);
     let { from, to } = m;
+    // Empty lines have no span. Give the line itself the same problem anchor for keyboard actions.
+    if (from === to && from <= length && doc.lineAt(from).length === 0) {
+      marks.push(Decoration.line({ attributes: { "data-problems": m.ids.join(" ") } }).range(from));
+      continue;
+    }
     if (to <= from) to = Math.min(length, from + 1);
     if (cls && from < to && to <= length) {
       marks.push(Decoration.mark({ class: cls, attributes: { "data-problems": m.ids.join(" ") } }).range(from, to));

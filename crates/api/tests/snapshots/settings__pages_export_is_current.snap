@@ -96,6 +96,9 @@ expression: pages
           "popups.hover_open",
           "popups.hover_close",
           "popups.tooltip",
+          "popups.problem_title",
+          "popups.problem_explanation",
+          "popups.problem_fixes",
           "notifications.info_duration"
         ]
       },
@@ -276,6 +279,7 @@ expression: pages
           "diagnostics.user_rules",
           "diagnostics.groups",
           "diagnostics.rules",
+          "diagnostics.allow_unused_empty_prefix",
           "diagnostics.exclude"
         ]
       }

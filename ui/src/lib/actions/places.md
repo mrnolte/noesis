@@ -79,10 +79,10 @@
 | Edit | `row.edit` | Enter | Row, Import, Prefix, IRI | yes |
 | Change Name… | `row.editName` | – | Row, Prefix | yes |
 | Add Annotation | `row.annotate` | – | Row | yes |
-| Change Value Type… | `row.valueType` | – | Row | yes |
+| Change Value Type… | `row.valueType` | – | Row, Selected Rows | yes |
 | Copy | `row.copy` | Ctrl+C | Row, IRI, Selected Rows, Selected Prefixes | yes |
 | Copy Value | `row.copyValue` | – | Row | yes |
-| Copy to Current Ontology | `row.copyToCurrent` | – | Row, Selected Rows | yes |
+| Copy to Working Ontology | `row.copyToCurrent` | – | Row, Selected Rows | yes |
 | Move Up | `row.moveUp` | Alt+↑ | Row, Import, Prefix | yes |
 | Move Down | `row.moveDown` | Alt+↓ | Row, Import, Prefix | yes |
 | Delete | `row.delete` | Del | Row, Import, Prefix, Selected Rows, Selected Prefixes | yes |
@@ -103,7 +103,7 @@
 | Open | `reference.open` | – | Reference | yes |
 | Open to the Right | `entity.openRight` | – | Entity, Reference | yes |
 | Copy Short Name | `reference.copyShortName` | – | Reference | yes |
-| Make Current Ontology | `ontology.makeCurrent` | – | Ontology of a Row | yes |
+| Make Working Ontology | `ontology.makeCurrent` | – | Ontology of a Row | yes |
 | Open | `tree.open` | – | Entity, File | yes |
 | Copy IRI | `tree.copyIris` | – | Entity | yes |
 | Delete… | `tree.delete` | Del | Entity, File | yes |
@@ -112,12 +112,14 @@
 | Move To | `tool.moveTo` | – | Tool Window Options | yes |
 | Hide | `tool.hide` | Shift+Esc | Tool Window Options | yes |
 | Fixes of the Problem | `problem.fixes` | – | Problem | yes |
-| Suppress Here | `problem.suppressHere` | – | Problem | yes |
-| Suppress in File | `problem.suppressInFile` | – | Problem | yes |
-| Disable Rule | `problem.disableRule` | – | Problem | yes |
-| Edit Rule Settings… | `problem.editRule` | – | Problem | yes |
+| Go to Source | `problem.goToSource` | – | Problem | yes |
+| Configure Rule | `problem.configureRule` | – | Problem | yes |
 | Learn More | `problem.learnMore` | – | Problem | yes |
 | Copy Message | `problem.copyMessage` | – | Problem | yes |
+| Suppress Here | `problem.suppressHere` | – | Problem › Configure Rule | yes |
+| Suppress in File | `problem.suppressInFile` | – | Problem › Configure Rule | yes |
+| Disable Rule | `problem.disableRule` | – | Problem › Configure Rule | yes |
+| Edit Rule Settings… | `problem.editRule` | – | Problem › Configure Rule | yes |
 | Apply Again | `draft.applyAgain` | – | Source Not Taken | yes |
 | Copy | `draft.copy` | – | Source Not Taken | yes |
 | Discard | `draft.discard` | – | Source Not Taken | yes |

@@ -256,7 +256,14 @@ fix-remove-subclass = { $class } SubClassOf { $parent } entfernen
 fix-make-classes-equivalent = Klassen äquivalent machen
 fix-swap-label-and-comment = Label und Kommentar tauschen
 fix-remove-duplicate-in = Dublette in { $file } entfernen
-fix-keep-value = „{ $value }“ behalten
+fix-keep-value = { $value } behalten
+fix-make-comment = { $value } zum Kommentar machen
+value-quoted = „{ $value }“
+value-of-type = „{ $value }“ ({ $type })
+fix-loses-annotations = { $count ->
+    [one] Damit geht auch diese Annotation verloren: { $annotations }
+   *[other] Damit gehen auch { $count } Annotationen verloren: { $annotations }
+}
 fix-set-ontology-iri = Ontologie-IRI setzen …
 fix-change-ontology-iri = Ontologie-IRI ändern …
 fix-change-version-iri = Versions-IRI ändern …
@@ -650,13 +657,14 @@ field-property-unknown = Die Eigenschaft als Namen mit Präfix oder als <IRI> ei
 field-no-language-tag = { $tag } ist kein Sprachkürzel (BCP 47)
 field-datatype-not-absolute = { $datatype } ist keine absolute IRI
 field-anonymous = Anonyme Individuen lassen sich nicht eintippen
+field-anonymous-type = Ein anonymes Individuum hat keinen Werttyp
 field-iri-invalid = { $text } ist keine gültige IRI; als <IRI> oder als Namen mit Präfix eingeben
 field-type-iri = Die IRI als Namen mit Präfix oder als <IRI> eingeben
 field-not-in-place = Diese Zeile lässt sich nicht hier bearbeiten
 field-type-absolute-iri = Eine absolute IRI eingeben
 field-annotation-gone = Die Annotation gibt es nicht mehr
 field-nesting = Annotationen lassen sich höchstens drei Ebenen tief schachteln
-check-no-current-ontology = Keine aktuelle Ontologie; in der Statusleiste eine wählen
+check-no-current-ontology = Keine Arbeitsontologie; in der Statusleiste eine wählen
 field-group-closed = Dieser Gruppe lässt sich nichts hinzufügen
 field-no-characteristic = Kein Merkmal der Eigenschaft
 field-nothing-to-add = Hier lässt sich nichts hinzufügen
@@ -747,7 +755,7 @@ error-other-kind = { $entity } ist von anderer Art (verlangt: { kind-title })
 error-below-in-read-only = { $entity } steht im schreibgeschützten { $file } unter { $parent }
 error-below-by-other-axiom = { $entity } steht durch ein anderes Axiom (eine Äquivalenz oder einen Durchschnitt) unter { $parent }; in der Ansicht bearbeiten
 error-below-already = { $entity } steht schon unter { $parent }
-error-current-read-only = Die aktuelle Ontologie { $file } ist schreibgeschützt
+error-current-read-only = Die Arbeitsontologie { $file } ist schreibgeschützt
 error-nothing-changes = Es ändert sich nichts
 undo-one = { $name }
 undo-entities = { $count } Entitäten
@@ -774,7 +782,7 @@ names-and-more = { $names } und { $count } weitere
 ## Was das Löschen von Dateien bedeutet
 
 note-unsaved-lost = Die ungespeicherten Änderungen gehen verloren.
-note-current-ontology = Es ist die aktuelle Ontologie; danach gibt es keine.
+note-current-ontology = Es ist die Arbeitsontologie; danach gibt es keine.
 note-declares = Sie deklariert { $count ->
     [one] { $count } Entität
    *[other] { $count } Entitäten
@@ -950,7 +958,7 @@ error-no-web-import = { $address } ist kein Import aus dem Web
 error-file-step-gone = Den Schritt an den Dateien gibt es nicht mehr
 error-still-open = { $file } ist noch offen, obwohl die Datei weg ist; erst den Tab schließen
 error-done-not-undoable = „{ $step }“ ist erledigt, aber das Projekt wurde inzwischen geschlossen: Rückgängig ist nicht möglich
-undo-set-current = Aktuelle Ontologie festlegen
+undo-set-current = Arbeitsontologie festlegen
 error-copy-only-web = Kopieren lässt sich nur eine Ontologie aus dem Web
 error-catalog-outside = Ein Katalog außerhalb des Projekts leitet den Import ins Web
 undo-copy-to-project = { $name } ins Projekt kopieren
@@ -1083,6 +1091,10 @@ characteristic-asymmetric = Asymmetrisch
 characteristic-reflexive = Reflexiv
 characteristic-irreflexive = Irreflexiv
 undo-delete-prefixes = { $count } Präfixe löschen
+undo-change-value-types = { $count ->
+    [one] Werttyp ändern
+   *[other] { $count } Werttypen ändern
+    }
 undo-delete-rows = { $count ->
     [one] Zeile löschen
    *[other] { $count } Zeilen löschen
@@ -1199,7 +1211,7 @@ option-new-entities-creator-iri = Eine IRI, die für dich steht, etwa deine ORCI
 option-new-entities-created-title = Erstellungsdatum angeben
 option-new-entities-created = Neue Entitäten bekommen `dcterms:created` mit Datum und Uhrzeit in UTC.
 option-new-entities-targets-title = Ontologie je Art
-option-new-entities-targets = Wohin neue Entitäten einer Art kommen. Ohne Eintrag: in die aktuelle Ontologie.
+option-new-entities-targets = Wohin neue Entitäten einer Art kommen. Ohne Eintrag: in die Arbeitsontologie.
 option-new-entities-iri-display-title = IRI im Dialog
 option-new-entities-iri-display = Wie der Dialog für eine neue Entität deren IRI zeigt.
 option-new-entities-iri-display-value-prefixed = Mit Präfix
@@ -1226,11 +1238,13 @@ option-new-entities-collision = Was geschieht, wenn eine Entität derselben Art 
 option-new-entities-collision-value-block = Nicht anlegen
 option-new-entities-collision-value-number = Zahl anhängen: Tool2
 option-diagnostics-user-rules-title = Persönliche Regeleinstellungen verwenden
-option-diagnostics-user-rules = Regeln und Gruppen gelten in diesem Projekt so, wie jeder sie für sich eingestellt hat, soweit das Projekt nicht selbst entscheidet; ausgeschaltet finden alle dieselben Probleme.
+option-diagnostics-user-rules = Regeln, Gruppen und das erlaubte leere Präfix gelten in diesem Projekt so, wie jeder sie für sich eingestellt hat, soweit das Projekt nicht selbst entscheidet; ausgeschaltet finden alle dieselben Probleme.
 option-diagnostics-rules-title = Regeln
 option-diagnostics-rules = Welche Regeln prüfen und wie schwer ihre Probleme wiegen.
 option-diagnostics-groups-title = Regelgruppen
 option-diagnostics-groups = Eine ausgeschaltete Gruppe prüft nichts.
+option-diagnostics-allow-unused-empty-prefix-title = Unbenutztes leeres Präfix erlauben
+option-diagnostics-allow-unused-empty-prefix = Das leere Präfix `:` ist kein Problem, wenn es nichts verwendet, unabhängig von seinem Namensraum.
 option-diagnostics-exclude-title = Nicht geprüfte Ordner
 option-diagnostics-exclude = Ordner, deren Dateien nicht geprüft werden, relativ zum Projektordner; ein Name ohne `/` trifft überall einen Ordner dieses Namens.
 option-language-target-title = Sprachziele
@@ -1277,7 +1291,7 @@ option-editor-wide-tables-value-whole = Ganze Ansicht scrollen
 option-editor-compact-empty-sections-title = Leere Abschnitte kompakt
 option-editor-compact-empty-sections = Leere Abschnitte des Editors nehmen weniger Platz ein: fehlende Importe in einer Zeile, leere Gruppen ohne Aufklappen. Ist das aus, zeigen sie sich wie die anderen.
 option-editor-mark-declared-title = Deklarierte Entitäten hervorheben
-option-editor-mark-declared = Die Entitätsbäume zeigen Entitäten, die in der aktuellen Ontologie deklariert sind, fett, und solche von außerhalb ihrer Importhülle kursiv.
+option-editor-mark-declared = Die Entitätsbäume zeigen Entitäten, die in der Arbeitsontologie deklariert sind, fett, und solche von außerhalb ihrer Importhülle kursiv.
 option-tasks-idle-title = Hintergrundarbeit nach Eingaben pausieren
 option-tasks-idle = Wie lange Prüfungen und Indizes nach einer Eingabe warten, bevor sie weiterlaufen.
 option-cache-offline-title = Offline arbeiten
@@ -1304,6 +1318,12 @@ option-popups-hover-close-title = Popups schließen nach
 option-popups-hover-close = Wie lange ein Popup bleibt, nachdem der Zeiger es verlassen hat.
 option-popups-tooltip-title = Tooltips zeigen nach
 option-popups-tooltip = Wie lange der Zeiger auf einem Bedienelement ruht, bevor sich dessen Tooltip zeigt.
+option-popups-problem-title-title = Titel eines Problems zeigen
+option-popups-problem-title = Das Popup eines Problems sagt, was nicht stimmt.
+option-popups-problem-explanation-title = Erklärung eines Problems zeigen
+option-popups-problem-explanation = Das Popup eines Problems sagt, warum es eines ist. Ist das aus, steht das noch im Tooltip seines Titels.
+option-popups-problem-fixes-title = Quickfixes eines Problems zeigen
+option-popups-problem-fixes = Das Popup eines Problems bietet seine Quickfixes an. Ist das aus, zeigen sie sich, wenn du danach fragst.
 option-notifications-info-duration-title = Benachrichtigungen ausblenden nach
 option-notifications-info-duration = Wie lange eine Benachrichtigung bleibt, die nichts verlangt.
 option-editor-external-drop-title = Dateien, die von außerhalb des Projekts abgelegt werden

@@ -97,6 +97,13 @@ function ofProject(): SettingsStateDto {
   return state;
 }
 
+/** Chooses the rule `id` in the tree, with all of the tree and the rule in sight. */
+async function chooseRule(id: string) {
+  document.querySelector<HTMLElement>(`[role="treeitem"][data-key="rule:${id}"]`)?.click();
+  await until(() => document.querySelector(`[data-rule="${id}"]`) !== null, "the rule");
+  document.querySelector(".rules .panes")?.scrollIntoView({ block: "end" });
+}
+
 /** Waits until the excluded files say that they are not there: that moves what follows. */
 const withoutFile = () => until(() => document.querySelectorAll('[data-key="project.exclude"] .told').length === 2, "the entries without a file");
 
@@ -297,20 +304,33 @@ for (const look of LOOKS) {
     });
   });
 
-  // Rules of the project over those of the user, one with a value of this computer, and a group turned off.
+  // Rules of the project over those of the user, one with a value of this computer.
   test(`scene_settings_rules_${look.name}`, async () => {
     await screen.viewport(1000, 700);
-    await scene(look, "inspections", "rules", ofRules(), async () => {
-      document.querySelector('[data-entry="imports"]')?.scrollIntoView({ block: "start" });
-    });
+    await scene(look, "inspections", "rules", ofRules(), () => chooseRule("import.unresolved"));
   });
 
+  // A rule with an option of its own, in a group turned off, and a wrong value.
   test(`scene_settings_rules_off_${look.name}`, async () => {
     await screen.viewport(1000, 700);
-    await scene(look, "inspections", "rules-off", ofRules(), async () => {
-      document.querySelector('[data-entry="prefixes"]')?.scrollIntoView({ block: "start" });
-    });
+    await scene(look, "inspections", "rules-off", ofRules(), () => chooseRule("prefix.unused"));
   });
+
+  // The example of a rule with a line longer than its column, also in the smallest window.
+  for (const [name, width, height] of [
+    ["example", 1000, 700],
+    ["example-small", 640, 420],
+  ] as const) {
+    test(`scene_settings_example_${width}_${look.name}`, async () => {
+      await screen.viewport(width, height);
+      await scene(look, "inspections", name, undefined, async () => {
+        await chooseRule("meta.version-mismatch");
+        // Few rules: the text of a row that lies across the edge of the window cannot be judged.
+        if (width < 1000) await screen.elementLocator(document.querySelector(".rules .filter .in")!).fill("version");
+        [...document.querySelectorAll(".rules .detail pre")].at(-1)?.scrollIntoView({ block: "end" });
+      });
+    });
+  }
 
   // The user's rules in a project that leaves them out.
   test(`scene_settings_rules_personal_${look.name}`, async () => {
@@ -358,6 +378,66 @@ for (const look of LOOKS) {
     await scene(look, "editor-general", "small");
   });
 }
+
+test.each([[1000, 700], [640, 420]])("rules_begin_right_of_the_box_of_their_group: %i × %i", async (width, height) => {
+  await screen.viewport(width, height);
+  for (const look of LOOKS.filter(({ theme }) => theme === "light")) {
+    await dialogOn(look, "inspections", ofRules(), PAGES, [], async () => {
+      await settled();
+      const tree = document.querySelector<HTMLElement>("[role=dialog] [role=tree]")!;
+      const box = (row: Element) => row.querySelector("input")!.getBoundingClientRect();
+      const rows = [...tree.querySelectorAll('[role="treeitem"]')];
+      const group = rows.find((row) => row.getAttribute("aria-level") === "1")!;
+      const rules = rows.filter((row) => row.getAttribute("aria-level") === "2");
+      expect(rules.length).toBeGreaterThan(3);
+      for (const rule of rules) expect(box(rule).left, rule.textContent!).toBeGreaterThanOrEqual(box(group).right);
+      expect(tree.scrollWidth - tree.clientWidth, "wider than its room").toBe(0);
+      const names = rules.map((rule) => rule.querySelector(".name")!.getBoundingClientRect().width);
+      expect(Math.min(...names), "room for the names").toBeGreaterThan(80);
+    });
+  }
+});
+
+test.each([[1000, 700], [640, 420]])("an_example_shows_whole_and_copies_as_it_is_written: %i × %i", async (width, height) => {
+  await screen.viewport(width, height);
+  const rules = CATALOG.flatMap(({ rules }) => rules).filter(({ example }) => example !== null);
+  for (const look of LOOKS.filter(({ theme }) => theme === "light")) {
+    await dialogOn(look, "inspections", stateOf({}, {}, null), PAGES, [], async () => {
+      let broken = 0;
+      for (const { id, example } of rules) {
+        await chooseRule(id);
+        const detail = document.querySelector<HTMLElement>(".rules .detail")!;
+        expect(detail.scrollWidth - detail.clientWidth, `${id}: wider than its room`).toBe(0);
+        const shown = [...detail.querySelectorAll("pre")];
+        const texts = [example!.found, example!.corrected].filter((text) => text !== null);
+        expect(shown.length).toBe(texts.length);
+        for (const [at, pre] of shown.entries()) {
+          expect(pre.scrollWidth - pre.clientWidth, `${id}: cut off`).toBe(0);
+          getSelection()!.selectAllChildren(pre);
+          expect(getSelection()!.toString(), id).toBe(texts[at]);
+          const lines = [...pre.children];
+          expect(lines.map((line) => line.textContent).join(""), id).toBe(texts[at]);
+          for (const line of lines) {
+            const range = document.createRange();
+            range.selectNodeContents(line);
+            // Where its text begins, and where each further row of it does.
+            const text = line.textContent!;
+            const begin = text.search(/\S/);
+            if (begin < 0) continue;
+            range.setStart(line.firstChild!, begin);
+            const rows = [...range.getClientRects()].filter(({ width }) => width > 0);
+            for (const row of rows.filter(({ top }) => top > rows[0].top + 2)) {
+              broken++;
+              expect(row.left, `${id}: ${text}`).toBeGreaterThan(rows[0].left + 5);
+            }
+          }
+        }
+      }
+      getSelection()!.removeAllRanges();
+      expect(broken, "lines that go on in a further row").toBeGreaterThan(3);
+    });
+  }
+});
 
 test("the_switch_of_an_option_does_not_cover_its_choices_in_a_small_dialog", async () => {
   await screen.viewport(660, 440);

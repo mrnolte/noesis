@@ -4,7 +4,7 @@ use analysis::{Finding, FindingKind, ids};
 
 use super::{Telling, entities, main_doc, reason};
 use crate::diagnostic::InputKind;
-use crate::diagnostic::fixes::{Action, Fix, FixContext, Then};
+use crate::diagnostic::fixes::{Action, Fix, FixContext, Fixes, Then};
 use crate::message::{Arg, Message, msg};
 
 /// The file `finding` is about. These problems stand together in the list, not under their files.
@@ -19,7 +19,7 @@ fn shared_iri(
     title: Message,
     prompt: Message,
     then: fn(model::DocId) -> Then,
-    out: &mut Vec<Fix>,
+    out: &mut Fixes,
 ) {
     let FindingKind::Entities { iris, .. } = &finding.kind else {
         return;
@@ -37,7 +37,8 @@ fn shared_iri(
         },
     ));
     for other in &finding.related {
-        out.push((
+        out.push(Fix::about(
+            other,
             msg!("fix-go-to-other-file"),
             Action::Navigate(other.clone()),
         ));

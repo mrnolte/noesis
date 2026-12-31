@@ -96,10 +96,33 @@ pub struct RuleDto {
     pub description: Message,
     /// Why a finding is a problem, where the title and the description do not say it.
     pub why: Option<Message>,
+    /// A part of a file with such a finding, and the same corrected; `None` for what is in no file.
+    pub example: Option<RuleExampleDto>,
     /// The pitfall of the OOPS! catalog, e.g. `P06`.
     pub pitfall: Option<String>,
     /// The severity without settings.
     pub severity: Severity,
+}
+
+/// An example of a rule: parts of files, the same in every language.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct RuleExampleDto {
+    /// What the rule finds.
+    pub found: String,
+    /// The same as the rule asks for it; `None` where nothing in the file would change.
+    pub corrected: Option<String>,
+    /// Whether `found` is wrong; else it is only worth a look.
+    pub wrong: bool,
+}
+
+impl From<analysis::Example> for RuleExampleDto {
+    fn from(example: analysis::Example) -> RuleExampleDto {
+        RuleExampleDto {
+            found: example.found.to_owned(),
+            corrected: example.corrected.map(str::to_owned),
+            wrong: example.wrong,
+        }
+    }
 }
 
 /// Every rule by its group, in the order of the settings page.
@@ -118,6 +141,7 @@ pub fn rule_catalog() -> Vec<RuleGroupDto> {
                     title: super::rule_words::title(rule.id),
                     description: super::rule_words::description(rule.id),
                     why: super::rule_words::why(rule),
+                    example: analysis::example(rule.id).map(RuleExampleDto::from),
                     pitfall: rule.pitfall.map(str::to_owned),
                     severity: rule.severity.into(),
                 })

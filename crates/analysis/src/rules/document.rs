@@ -329,10 +329,13 @@ fn naming_convention(d: &Checked<'_>, rule: &'static str, out: &mut Vec<Finding>
     }
 }
 
-/// A prefix whose namespace nothing uses.
+/// A prefix whose namespace nothing uses, unless the settings allow it.
 fn unused_prefix(d: &Checked<'_>, rule: &'static str, out: &mut Vec<Finding>) {
+    let empty = d.analysis.context().unused_empty_prefix;
+    // The list for the fix that removes them all comes from here too: what is allowed stays.
     let unused: Vec<(&str, &str)> = d
         .prefixes()
+        .filter(|(name, _)| !(empty && name.is_empty()))
         .filter(|(_, namespace)| !d.uses(namespace))
         .collect();
     let mut all: Vec<String> = unused.iter().map(|(name, _)| (*name).to_owned()).collect();

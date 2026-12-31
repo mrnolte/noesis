@@ -1,13 +1,15 @@
 <!-- Annotation value type chooser. Core-supplied languages and datatypes populate the lists; datatype hover/focus opens a side popup. -->
 <script lang="ts">
   import type { Message, ValueTypeDto, ValueTypes } from "../api/bindings";
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { fly } from "svelte/transition";
   import { Requests } from "../async/requests";
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
-  import { Dwell } from "../popup/side.svelte";
+  import { Dwell, moved } from "../popup/side.svelte";
   import SidePopup from "../popup/SidePopup.svelte";
   import { overlayScroll } from "../scroll/overlay";
+  import { composing } from "../shell/keys";
+  import { arrowFocus } from "../shell/keynav";
   import { motion } from "../shell/tabbar";
   import TagPill from "./TagPill.svelte";
   import { msg, oneOf, t, worded } from "../i18n/i18n.svelte";
@@ -87,6 +89,29 @@
     onchange(next);
   }
 
+  /** Left and Right go through the segments, Up and Down through the list; only Enter or a click changes the value. The
+   *  field for another language keeps its keys. */
+  async function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    if (composing(event) || event.ctrlKey || event.metaKey || event.altKey || event.target instanceof HTMLInputElement) return;
+    const box = event.currentTarget;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      choose(SEGMENTS[(at + step + SEGMENTS.length) % SEGMENTS.length][0]);
+      await tick();
+      box.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+      return;
+    }
+    const list = [...box.querySelectorAll<HTMLElement>(".topt")];
+    const inForce = list.find((option) => option.classList.contains("on"));
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && inForce && !list.includes(event.target as HTMLElement)) {
+      event.preventDefault();
+      inForce.focus();
+      return;
+    }
+    if (list.length > 0) arrowFocus(list, event);
+  }
+
   const isOn = (next: ValueTypeDto) =>
     (next.type === "Language" && value.type === "Language" && next.tag === value.tag) ||
     (next.type === "Datatype" && value.type === "Datatype" && next.iri === value.iri);
@@ -108,6 +133,8 @@ ${editable ? t("value-type-change") : t("value-type")}`}
 >
 {#if open && anchor}
   <AnchoredPopup {anchor} label={t("value-type")} width={{ min: 300, max: 300 }} height={300} onclose={() => (open = false)}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="keys" {onkeydown}>
     <!-- Without a list beneath (IRI, None) no room beneath. -->
     <div class="seg" class:over={segment === "Language" || segment === "Datatype"} class:still={motion() === 0} role="tablist">
       <span class="slide" style:transform="translateX({at * 100}%)" aria-hidden="true"></span>
@@ -117,6 +144,8 @@ ${editable ? t("value-type-change") : t("value-type")}`}
           role="tab"
           aria-selected={segment === id}
           class:on={segment === id}
+          tabindex={segment === id ? 0 : -1}
+          data-autofocus={segment === id ? "" : undefined}
           onclick={() => {
             choose(id);
             if (id === "Iri") pick({ type: "Iri" });
@@ -155,7 +184,7 @@ ${editable ? t("value-type-change") : t("value-type")}`}
                 type="button"
                 class="topt"
                 class:on={isOn({ type: "Datatype", iri: datatype.iri })}
-                onpointerenter={(event) => dwell.over({ type: "entity", iri: datatype.iri }, event.currentTarget)}
+                onpointermove={(event) => moved(event) && dwell.over({ type: "entity", iri: datatype.iri }, event.currentTarget)}
                 onfocus={(event) => dwell.focus({ type: "entity", iri: datatype.iri }, event.currentTarget)}
                 onclick={() => pick({ type: "Datatype", iri: datatype.iri })}>{datatype.name}</button
               >
@@ -165,10 +194,15 @@ ${editable ? t("value-type-change") : t("value-type")}`}
         {/if}
       </div>
     {/key}
+    </div>
   </AnchoredPopup>
 {/if}
 
 <style>
+  /* Only for the keys: the parts lie in the popup as without it. */
+  .keys {
+    display: contents;
+  }
   /* The pill in the row: shrinks with a dragged column. */
   .vtt {
     flex: 0 1 auto;

@@ -49,6 +49,17 @@ describe("dialog focus", () => {
     expect(document.activeElement?.textContent).toBe("Delete");
   });
 
+  it("only_enter_alone_answers_a_dialog", () => {
+    const onsubmit = vi.fn();
+    mountTest(Dialog, { target: document.body, props: { title: "Rename", onclose: () => {}, onsubmit, children: html("<input>"), footer: html("<span></span>") } });
+    flushSync();
+    const enter = (more: KeyboardEventInit) => document.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...more }));
+    for (const more of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) enter(more);
+    expect(onsubmit).not.toHaveBeenCalled();
+    enter({});
+    expect(onsubmit).toHaveBeenCalledOnce();
+  });
+
   it("shift_tab_that_the_system_calls_unidentified_stays_in_the_dialog", () => {
     dialog('<span><button type="button" class="btn">Cancel</button><button type="button" class="btn pri">Delete</button></span>');
     flushSync();

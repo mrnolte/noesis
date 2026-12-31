@@ -30,6 +30,7 @@ use api::source::{
 use api::view::{
     DocumentView, EntityKindDto, EntityKinds, EntityMatches, EntityPage, EntityPatch, EntityPath,
     EntityScope, ImportPathsView, LinkTarget, NamespaceView, OntologyPatch, ReferenceView,
+    ValueTypeDto,
 };
 use api::{
     ApiError, CloseOptions, Core, Diagnostic, Diagnostics, EntityView, MergeReport, OntologyView,
@@ -118,6 +119,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             crate::tools::select_from_tool,
             crate::tools::change_tool,
             crate::tools::set_active_target,
+            crate::tools::set_problem_goal,
+            crate::tools::take_problem_goal,
             crate::editors::open_editor_window,
             crate::editors::editor_startup,
             crate::editors::window_at,
@@ -176,6 +179,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             views::view_namespace,
             views::view_import_paths,
             edit::edit_field,
+            edit::change_value_types,
             edit::copy_to_current,
             edit::preview_new_entity,
             edit::new_entity,
@@ -206,6 +210,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             problems::suppress_diagnostic,
             problems::suppressions,
             problems::problem_page,
+            problems::problem_spot,
             source::source_problem_marks,
             source::source_place,
             source::source_next_problem,
@@ -256,6 +261,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             crate::tools::ToolSelectEvent,
             crate::tools::ToolChangeEvent,
             crate::tools::ActiveTargetEvent,
+            crate::tools::ProblemGoalEvent,
             crate::editors::TabDragEvent,
             crate::editors::TabDropEvent,
             crate::workspace::WorkspaceNoticeEvent

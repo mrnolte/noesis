@@ -1004,6 +1004,36 @@ fn functional_annotation_fixes_respect_read_only_imports() {
     assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_some());
 }
 
+/// It would stay a label in the library, and the problem with it.
+#[test]
+fn a_label_that_is_also_in_a_read_only_import_offers_to_become_no_comment() {
+    let long = "A thing that stands for all the other things.";
+    for (imported, offered) in [(long, false), ("A", true)] {
+        let f = fixture();
+        let lib = f.project.with_file_name("library.ttl");
+        fs::write(&lib, format!("@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . <http://e/lib> a owl:Ontology . <http://e/o#A> rdfs:label \"{imported}\"@en .")).expect("library");
+        fs::write(
+            f.project.join("main.ttl"),
+            ONTOLOGY
+                .replace(
+                    "rdf:type owl:Ontology ;",
+                    "rdf:type owl:Ontology ; owl:imports <http://e/lib> ;",
+                )
+                .replace("\"A\"@en", &format!("\"A\"@en, \"{long}\"@en")),
+        )
+        .expect("main");
+        fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
+        let (core, _) = open(&f.project);
+        let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+        let titles: Vec<_> = d.fixes.iter().map(|f| f.title.english()).collect();
+        assert_eq!(
+            titles.iter().any(|t| t.ends_with(" a Comment")),
+            offered,
+            "{titles:?}"
+        );
+    }
+}
+
 #[test]
 fn resolver_diagnostic_id_survives_a_source_shift() {
     use api::dto::{CommandDto, TransactionDto};
@@ -1209,7 +1239,7 @@ fn language_fix_previews_the_changed_annotation() {
             .unwrap();
         for (rows, suffix) in [(&preview.removed, ""), (&preview.added, "@en")] {
             let expected = format!("\"{word}\"{suffix}");
-            assert!(rows.iter().flatten().any(|token| matches!(token, api::view::TokenDto::Literal { text, .. } if text == &expected)), "{rows:?}");
+            assert!(rows.iter().flat_map(|row| &row.tokens).any(|token| matches!(token, api::view::TokenDto::Literal { text, .. } if text == &expected)), "{rows:?}");
         }
     }
 }
@@ -1392,26 +1422,51 @@ fn view_problems_of_entity_view_do_not_count_usages() {
 }
 
 #[test]
-fn info_is_never_counted() {
+fn information_counts_like_any_problem_in_views_and_texts() {
     use api::view::ViewRef;
     let f = fixture();
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        format!(
+            "version = 1\n[diagnostics.rules]\n\"{}\" = \"Info\"\n\"{}\" = \"Info\"\n",
+            rules::OWL_UNDECLARED_ENTITY,
+            rules::PROJECT_CATALOG_IRI_MISMATCH
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let catalog = "catalog-v001.xml";
+    fs::write(
+        f.project.join(catalog),
+        "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri name=\"http://e/wrong\" uri=\"main.ttl\"/>\n</catalog>",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let (core, _) = open(&f.project);
-    let mut views = vec![ViewRef::Ontology {
-        doc: doc_of(&core).into(),
-    }];
-    for name in ["A", "B", "C", "D", "Old", "p"] {
-        views.push(ViewRef::Entity {
+    // In the usages it does not count, as no problem does there.
+    for (name, counted) in [("C", true), ("Undeclared", false)] {
+        let view = ViewRef::Entity {
             iri: format!("http://e/o#{name}").into(),
-        });
+        };
+        let found = problems(&core, &view);
+        let undeclared = found
+            .iter()
+            .find(|p| p.rule == rules::OWL_UNDECLARED_ENTITY)
+            .unwrap_or_else(|| panic!("{found:#?}"));
+        assert_eq!(
+            (undeclared.severity, undeclared.counted),
+            (Severity::Info, counted),
+            "{name}"
+        );
     }
-    for view in views {
-        for p in problems(&core, &view) {
-            assert!(
-                !(p.counted && p.severity == Severity::Info),
-                "{view:?}: {p:#?}"
-            );
-        }
-    }
+    let text = core
+        .text_problems(catalog)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        text.problems
+            .iter()
+            .any(|p| p.rule == rules::PROJECT_CATALOG_IRI_MISMATCH && p.severity == Severity::Info),
+        "{text:#?}"
+    );
 }
 
 #[test]
@@ -3043,6 +3098,88 @@ fn wait_positioned(core: &Core) {
     }
 }
 
+/// After a change the problems come before their places in the text. Until then they keep the places known, and those
+/// found in the text alone stay: the list goes from the old order to the new one, not over a third.
+#[test]
+fn a_moved_prefix_leaves_the_list_of_problems_in_place() {
+    let f = fixture();
+    let text = format!("{ONTOLOGY}\n:i a :A .\n:i a :A .\n:Lost :unknown :Missing .\n");
+    fs::write(f.project.join("main.ttl"), text).unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let doc = doc_of(&core);
+    let list = || {
+        let filter = api::ProblemFilter::default();
+        let summary = core
+            .problem_summary(&filter)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let page = core
+            .problem_page(&summary.groups[0].key, &filter, 0, 100)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let rows: Vec<_> = page
+            .items
+            .iter()
+            .map(|d| (d.rule, d.locations[0].line))
+            .collect();
+        (summary.positioned && !summary.partial, rows)
+    };
+    let (_, before) = list();
+    assert!(
+        before
+            .iter()
+            .any(|(rule, _)| *rule == rules::SYNTAX_DUPLICATE_STATEMENT),
+        "{before:?}"
+    );
+    // Of statements that are no axiom, too.
+    assert!(
+        before
+            .iter()
+            .filter(|(rule, _)| *rule == rules::OWL_UNDECLARED_ENTITY)
+            .count()
+            > 1,
+        "{before:?}"
+    );
+    let prefix = |name: &str| api::edit::TextItemDto::Prefix {
+        name: name.to_owned(),
+    };
+    let now = revision(&core);
+    let hold = tasks::pause::hold("diagnostic_index.unplaced");
+    core.move_in_text(doc, &prefix("prov"), Some(&prefix("rdfs")), now)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Between the problems and their places.
+    assert!(list().1 == before && hold.reached(GUARD));
+    let (settled, rows) = list();
+    assert!(!settled);
+    assert_eq!(rows, before);
+    hold.release();
+    wait_positioned(&core);
+    let (_, after) = list();
+    assert_ne!(after, before);
+    assert_eq!(after.len(), before.len());
+}
+
+#[test]
+fn a_problem_of_the_text_suppressed_meanwhile_does_not_come_back() {
+    use api::SuppressScope;
+    let f = fixture();
+    let text = format!("{ONTOLOGY}\n:i a :A .\n:i a :A .\n");
+    fs::write(f.project.join("main.ttl"), text).unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let duplicate =
+        find(&core, rules::SYNTAX_DUPLICATE_STATEMENT).unwrap_or_else(|| panic!("duplicate"));
+    let hold = tasks::pause::hold("diagnostic_index.unplaced");
+    core.suppress_diagnostic(&duplicate.id, SuppressScope::File)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let found = || {
+        core.diagnostics_by_id(std::slice::from_ref(&duplicate.id))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    found();
+    assert!(hold.reached(GUARD));
+    assert!(found().is_empty());
+}
+
 /// The ids of the problems the Problems window lists under `filter` over all its groups.
 fn listed_in_project(core: &Core, filter: &api::ProblemFilter) -> Vec<String> {
     let summary = summary_of(core, filter).unwrap_or_else(|e| panic!("{e}"));
@@ -3299,6 +3436,57 @@ fn removing_unused_prefixes_keeps_obo_and_urn_bindings() {
         (true, true),
         "bulk fix removed a used prefix"
     );
+}
+
+/// The setting reaches the check and the fix that removes all unused prefixes at once.
+#[test]
+fn an_allowed_empty_prefix_stays_when_all_unused_ones_go() {
+    let f = fixture();
+    let text = "@prefix : <http://e/unused#> .\n@prefix a: <http://e/a#> .\n@prefix b: <http://e/b#> .\n\
+        @prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/o> a owl:Ontology .\n";
+    fs::write(f.project.join("main.ttl"), text).expect("ontology");
+    let (core, _) = open(&f.project);
+    let unused = || {
+        let found = check(&core);
+        found
+            .iter()
+            .filter(|d| d.rule == rules::PREFIX_UNUSED)
+            .count()
+    };
+    let allow = |on: bool| {
+        let option = SettingChangeDto {
+            layer: SettingLayer::Project,
+            key: "diagnostics.allow_unused_empty_prefix".to_owned(),
+            entry: None,
+            value: Some(SettingValueDto::Bool(on)),
+        };
+        change(&core, vec![option], &[]);
+    };
+    assert_eq!(unused(), 3);
+    allow(true);
+    assert_eq!(unused(), 2);
+    let doc = doc_of(&core);
+    let d = unused_prefix(&core);
+    let fix = d
+        .fixes
+        .iter()
+        .find(|fix| fix.title.english().starts_with("Remove All"))
+        .expect("bulk fix");
+    let preview = core
+        .preview_quick_fix(&d.id, &fix.key, None)
+        .expect("preview");
+    core.apply_quick_fix(&d.id, &fix.key, None, &preview.key)
+        .expect("apply");
+    let left: Vec<String> = core
+        .view_ontology(doc)
+        .expect("view")
+        .prefixes
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(left, ["", "owl"]);
+    allow(false);
+    assert_eq!(unused(), 1);
 }
 
 fn repeated_nodes(text: &str, expected: usize) -> Diagnostic {
@@ -4151,4 +4339,85 @@ fn targets_outside_the_project_can_only_be_removed() {
     assert!(refused.is_err(), "{refused:?}");
     change(&core, vec![entry("language.target", &key, None)], &[]);
     assert_eq!(entries(), [("a.ttl".to_owned(), false)]);
+}
+
+#[test]
+fn a_problem_is_found_where_the_pages_list_it_or_with_what_hides_it() {
+    use api::view::{EntityScope, ScopeMode};
+    use api::{ProblemFilter, ProblemFilterPart, ProblemSpot};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let spot = |ids: &[String], filter: &ProblemFilter| {
+        core.problem_spot(ids, filter)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .spot
+    };
+    let warnings = ProblemFilter {
+        severities: vec![Severity::Warning],
+        ..ProblemFilter::default()
+    };
+    // Under every filter each problem listed is at the index its page has it.
+    let mut listed = 0;
+    for filter in [ProblemFilter::default(), warnings.clone()] {
+        let summary = summary_of(&core, &filter).unwrap_or_else(|e| panic!("{e}"));
+        for group in summary.groups {
+            let page = core
+                .problem_page(&group.key, &filter, 0, 1000)
+                .unwrap_or_else(|e| panic!("{e}"));
+            for (index, d) in page.items.iter().enumerate() {
+                listed += 1;
+                let expected = ProblemSpot::Listed {
+                    id: d.id.clone(),
+                    group: group.key.clone(),
+                    index,
+                };
+                assert_eq!(spot(std::slice::from_ref(&d.id), &filter), expected);
+            }
+        }
+    }
+    assert!(listed > 3);
+
+    let all = check(&core);
+    let of = |severity: Severity| {
+        all.iter()
+            .find(|d| d.severity == severity && d.location().is_some_and(|l| l.doc.is_some()))
+            .unwrap_or_else(|| panic!("no {severity:?}"))
+            .id
+            .clone()
+    };
+    let (weak, warning) = (of(Severity::WeakWarning), of(Severity::Warning));
+    // The first one the filter lets through is taken, though another comes before it.
+    assert!(matches!(
+        spot(&[weak.clone(), warning.clone()], &warnings),
+        ProblemSpot::Listed { id, .. } if id == warning
+    ));
+    // What hides it is told, all of it.
+    let hidden = |by: Vec<ProblemFilterPart>| ProblemSpot::Hidden { by };
+    assert_eq!(
+        spot(std::slice::from_ref(&weak), &warnings),
+        hidden(vec![ProblemFilterPart::Severities])
+    );
+    let nothing = ProblemFilter {
+        severities: vec![Severity::Warning],
+        scope: Some(EntityScope {
+            mode: ScopeMode::Chosen,
+            current: None,
+            chosen: Vec::new(),
+        }),
+        text: Some("no problem says this".to_owned()),
+        ..ProblemFilter::default()
+    };
+    assert_eq!(
+        spot(&["gone".to_owned(), weak], &nothing),
+        hidden(vec![
+            ProblemFilterPart::Severities,
+            ProblemFilterPart::Scope,
+            ProblemFilterPart::Text
+        ])
+    );
+    assert_eq!(
+        spot(&["gone".to_owned()], &ProblemFilter::default()),
+        ProblemSpot::Gone
+    );
 }

@@ -34,6 +34,8 @@ export type Verdict =
   | { kind: "match"; mismatched: number }
   /** The picture differs; the current picture and the difference image are on disk. */
   | { kind: "mismatch"; mismatched: number; current: string; diff: string; reference: string }
+  /** Only taken (`UI_REFERENCES=none`). */
+  | { kind: "taken"; current: string }
   /** No reference and none may be written. */
   | { kind: "missing"; reference: string; current: string };
 
@@ -53,11 +55,22 @@ export function compare(name: string, current: Buffer, kind = "app", how: Mode =
     writeFileSync(reference, current);
     return { kind: "written", reference };
   }
+  if (what === "render") return { kind: "taken", current: currentPath };
   if (what !== "compare") return { kind: "missing", reference, current: currentPath };
   const result = diff(PNG.sync.read(readFileSync(reference)), PNG.sync.read(current));
   if (result.mismatched <= TOLERANCE) return { kind: "match", mismatched: result.mismatched };
   writeFileSync(diffPath, PNG.sync.write(result.image));
   return { kind: "mismatch", mismatched: result.mismatched, current: currentPath, diff: diffPath, reference };
+}
+
+/** What is wrong with `file`, the copy of the reference `name` kept in the repository, where the references of CI were
+ *  loaded: it shows another state than the accepted one. `null` if nothing is, also without a copy, which waits for its
+ *  picture to be accepted. */
+export function notTakenOver(name: string, kind: string, file: string, how: Mode = mode(process.env), root = ROOT): string | null {
+  const reference = join(referenceDir(kind, root), `${name}.png`);
+  if (how !== "required" || !existsSync(reference) || !existsSync(file)) return null;
+  const { mismatched } = diff(PNG.sync.read(readFileSync(reference)), PNG.sync.read(readFileSync(file)));
+  return mismatched <= TOLERANCE ? null : `${file} is not the accepted ${name} (${mismatched} differing pixels); run \`just readme-accepted\``;
 }
 
 /** The differing pixels of two images and the difference image (the reference greyed, differences in red).
@@ -90,6 +103,8 @@ export function describe(verdict: Verdict): string {
   switch (verdict.kind) {
     case "written":
       return `reference written: ${verdict.reference}`;
+    case "taken":
+      return `taken: ${verdict.current}`;
     case "match":
       return `matches (${verdict.mismatched} differing pixels)`;
     case "mismatch":

@@ -123,7 +123,12 @@ impl Core {
                     warnings,
                 });
             }
-            crate::diagnostic::fixes::Action::Commands(commands) => commands,
+            crate::diagnostic::fixes::Action::Commands(commands) => {
+                warnings.extend(crate::diagnostic::fixes::lost_annotations(
+                    &snapshot, &commands,
+                ));
+                crate::diagnostic::fixes::once_each(&snapshot, commands)
+            }
             crate::diagnostic::fixes::Action::Inverse {
                 doc,
                 property,

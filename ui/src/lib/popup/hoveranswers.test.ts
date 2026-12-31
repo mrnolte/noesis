@@ -262,7 +262,7 @@ describe("hover", () => {
     popup.innerHTML = '<span data-href="urn:link">link</span>';
     document.body.append(popup);
     hover.showAt(anchor(), { type: "entity", iri: "urn:a" });
-    hover.swap({ type: "entity", iri: "urn:b" }, popup);
+    hover.swap({ type: "entity", iri: "urn:b" });
     popup.querySelector("span")!.click();
     hover.back();
     pending.resolve({ type: "entity", iri: "urn:late" });
@@ -299,7 +299,7 @@ describe("hover", () => {
     const hover = new Hover(() => {});
     detach = hover.attach(document);
     hover.showAt(anchor('data-ref="urn:a" data-click'), { type: "entity", iri: "urn:a" });
-    hover.swap({ type: "entity", iri: "urn:b" }, document.createElement("div"));
+    hover.swap({ type: "entity", iri: "urn:b" });
     hover.back();
     expect(hover.click).toBe(true);
   });

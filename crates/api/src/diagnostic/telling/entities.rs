@@ -4,7 +4,7 @@ use analysis::{FindingKind, Target, ids, names};
 use model::{EntityKind, Iri};
 
 use super::{Telling, components, entities, main_doc, reason};
-use crate::diagnostic::fixes::{Action, add, remove};
+use crate::diagnostic::fixes::{Action, Fix, add, remove};
 use crate::message::{Arg, kind_case, msg};
 
 pub(super) const TELLINGS: &[Telling] = &[
@@ -50,7 +50,8 @@ pub(super) const TELLINGS: &[Telling] = &[
                 Action::Commands(vec![add(*doc, model::hierarchy::declaration(*kind, iri))]),
             ));
             for candidate in similar {
-                out.push((
+                out.push(Fix::about(
+                    candidate,
                     msg!("fix-replace-with", entity = entity(candidate)),
                     Action::Commands(cx.replace_iri(&components(finding), iri, candidate)),
                 ));
@@ -64,7 +65,8 @@ pub(super) const TELLINGS: &[Telling] = &[
                 EntityKind::Datatype,
             ] {
                 if alternative != *kind {
-                    out.push((
+                    out.push(Fix::about(
+                        &alternative,
                         msg!(
                             "fix-declare-as-instead",
                             kind = case(kind_case(alternative))
@@ -149,7 +151,8 @@ pub(super) const TELLINGS: &[Telling] = &[
                 return;
             };
             for (kind, id) in kinds {
-                out.push((
+                out.push(Fix::about(
+                    id,
                     msg!("fix-remove-declaration", kind = case(kind_case(*kind))),
                     Action::Commands(vec![remove(*id)]),
                 ));
@@ -207,7 +210,8 @@ pub(super) const TELLINGS: &[Telling] = &[
                 candidates.sort();
                 candidates.dedup_by(|a, b| a.1 == b.1);
                 for (_, candidate) in candidates.into_iter().take(3) {
-                    out.push((
+                    out.push(Fix::about(
+                        &candidate,
                         msg!("fix-replace-with", entity = entity(&candidate)),
                         Action::Commands(cx.replace_iri(&cx.mentioning(doc, iri), iri, &candidate)),
                     ));

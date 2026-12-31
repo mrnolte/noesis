@@ -11,7 +11,7 @@ import { type AnyAction, nameOf, shortcutOf } from "./action";
 import { DRAFT_MENU } from "./draft";
 import { layoutActions, type MenuLayout } from "./menus";
 import { app } from "./platform.svelte";
-import { PROBLEM_MENU } from "./problem";
+import { PROBLEM_MENU, RULE_MENU } from "./problem";
 import { ALL_ACTIONS, MAIN_MENU, newMenu, NEW_ITEMS, PROJECT_SWITCHER } from "./registry";
 import { VIEW_MENUS } from "./row";
 import { FOCUS_MENU, TAB_MENU } from "./tab";
@@ -41,6 +41,7 @@ const PLACES: readonly Place[] = [
   place("File", FILE_MENU as MenuLayout<never>),
   place("New File", NEW_FILE_MENU as MenuLayout<never>),
   place("Problem", PROBLEM_MENU as MenuLayout<never>),
+  place("Problem › Configure Rule", RULE_MENU as MenuLayout<never>),
   place("Source Not Taken", DRAFT_MENU as MenuLayout<never>),
   view("row", "Row"),
   view("import", "Import"),

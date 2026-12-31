@@ -10,7 +10,7 @@
   import { icons } from "../icons";
   import { overlayScroll } from "../scroll/overlay";
   import Dialog, { type ClosedBy } from "../shell/Dialog.svelte";
-  import { composing } from "../shell/keys";
+  import { composing, plainEnter } from "../shell/keys";
   import type { Workspace } from "../shell/workspace.svelte";
   import Hit from "../tools/Hit.svelte";
   import { SettingsDraft } from "./draft.svelte";
@@ -106,7 +106,7 @@
   }
 
   async function onsearchkey(event: KeyboardEvent) {
-    if (event.key !== "Enter" || composing(event)) return;
+    if (!plainEnter(event) || composing(event)) return;
     event.preventDefault();
     await tick();
     content?.querySelector<HTMLElement>(":is(input, select, button):not(:disabled)")?.focus();
@@ -169,7 +169,7 @@
         <h2>{#if page.group}<span class="crumb">{worded(page.group)}</span><span class="crumb" aria-hidden="true">›</span>{/if}<span>{worded(page.title)}</span></h2>
         {#each rows as { spec, heading, waits, groups } (spec.key)}
           {#if heading}<h3><Hit text={worded(heading)} query={draft.query} /></h3>{/if}
-          {#if groups}<RulesSetting {draft} {spec} {groups} {takeRule} />{:else}<SettingRow {draft} {spec} {waits} {files} {documents} />{/if}
+          {#if groups}<RulesSetting {draft} {spec} {takeRule} />{:else}<SettingRow {draft} {spec} {waits} {files} {documents} />{/if}
         {/each}
         {#if suppressed}<SuppressedSetting {draft} {ws} />{/if}
       {:else if draft.state !== null}

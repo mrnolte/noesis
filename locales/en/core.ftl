@@ -255,7 +255,14 @@ fix-remove-subclass = Remove { $class } SubClassOf { $parent }
 fix-make-classes-equivalent = Make the Classes Equivalent
 fix-swap-label-and-comment = Swap Label and Comment
 fix-remove-duplicate-in = Remove Duplicate in { $file }
-fix-keep-value = Keep “{ $value }”
+fix-keep-value = Keep { $value }
+fix-make-comment = Make { $value } a Comment
+value-quoted = “{ $value }”
+value-of-type = “{ $value }” ({ $type })
+fix-loses-annotations = { $count ->
+    [one] With it, this annotation is lost: { $annotations }
+   *[other] With it, { $count } annotations are lost: { $annotations }
+}
 fix-set-ontology-iri = Set Ontology IRI…
 fix-change-ontology-iri = Change Ontology IRI…
 fix-change-version-iri = Change Version IRI…
@@ -649,13 +656,14 @@ field-property-unknown = Type the property as prefixed name or <IRI>; the prefix
 field-no-language-tag = { $tag } is no language tag (BCP 47)
 field-datatype-not-absolute = { $datatype } is no absolute IRI
 field-anonymous = Anonymous individuals cannot be typed in
+field-anonymous-type = An anonymous individual has no value type
 field-iri-invalid = { $text } is no valid IRI; type it as <IRI> or as prefixed name
 field-type-iri = Type the IRI as prefixed name or <IRI>
 field-not-in-place = This row cannot be edited in place
 field-type-absolute-iri = Type an absolute IRI
 field-annotation-gone = The annotation no longer exists
 field-nesting = Annotations nest at most three deep
-check-no-current-ontology = No current ontology; choose one in the status bar
+check-no-current-ontology = No working ontology; choose one in the status bar
 field-group-closed = Nothing can be added to this group
 field-no-characteristic = Not a characteristic
 field-nothing-to-add = Nothing can be added here
@@ -746,7 +754,7 @@ error-other-kind = { $entity } is not { kind-a }
 error-below-in-read-only = { $entity } is below { $parent } in the read-only { $file }
 error-below-by-other-axiom = { $entity } is below { $parent } through another axiom (an equivalence or intersection); edit it in its view
 error-below-already = { $entity } is below { $parent } already
-error-current-read-only = The current ontology { $file } is read-only
+error-current-read-only = The working ontology { $file } is read-only
 error-nothing-changes = Nothing changes
 undo-one = { $name }
 undo-entities = { $count } Entities
@@ -773,7 +781,7 @@ names-and-more = { $names }, and { $count } more
 ## What deleting files means
 
 note-unsaved-lost = Its unsaved changes are lost.
-note-current-ontology = It is the current ontology; there will be none.
+note-current-ontology = It is the working ontology; there will be none.
 note-declares = It declares { $count ->
     [one] { $count } entity
    *[other] { $count } entities
@@ -949,7 +957,7 @@ error-no-web-import = { $address } is no web import
 error-file-step-gone = The step on files is gone
 error-still-open = { $file } is still open although its file is gone; close its tab first
 error-done-not-undoable = { $step } was done, but its project closed meanwhile: it cannot be undone
-undo-set-current = Set Current Ontology
+undo-set-current = Set Working Ontology
 error-copy-only-web = Only an ontology from the web can be copied
 error-catalog-outside = A catalog outside the project sends the import to the web
 undo-copy-to-project = Copy { $name } to Project
@@ -1082,6 +1090,10 @@ characteristic-asymmetric = Asymmetric
 characteristic-reflexive = Reflexive
 characteristic-irreflexive = Irreflexive
 undo-delete-prefixes = Delete { $count } Prefixes
+undo-change-value-types = { $count ->
+    [one] Change Value Type
+   *[other] Change { $count } Value Types
+    }
 undo-delete-rows = { $count ->
     [one] Delete Row
    *[other] Delete { $count } Rows
@@ -1198,7 +1210,7 @@ option-new-entities-creator-iri = An IRI that stands for you, such as your ORCID
 option-new-entities-created-title = Add the Creation Date
 option-new-entities-created = New entities get `dcterms:created` with date and time in UTC.
 option-new-entities-targets-title = Ontology by Kind
-option-new-entities-targets = Where new entities of a kind go. Without an entry: the current ontology.
+option-new-entities-targets = Where new entities of a kind go. Without an entry: the working ontology.
 option-new-entities-iri-display-title = IRI in the Dialog
 option-new-entities-iri-display = How the dialog for a new entity shows its IRI.
 option-new-entities-iri-display-value-prefixed = With Prefix
@@ -1225,11 +1237,13 @@ option-new-entities-collision = What happens when an entity of the same kind has
 option-new-entities-collision-value-block = Do Not Create
 option-new-entities-collision-value-number = Add a Number: Tool2
 option-diagnostics-user-rules-title = Use Personal Rule Settings
-option-diagnostics-user-rules = Rules and groups as each user set them count in this project unless it decides itself; turned off, everyone finds the same problems.
+option-diagnostics-user-rules = Rules, groups and the allowed empty prefix as each user set them count in this project unless it decides itself; turned off, everyone finds the same problems.
 option-diagnostics-rules-title = Rules
 option-diagnostics-rules = Which rules check, and how serious their problems are.
 option-diagnostics-groups-title = Groups of Rules
 option-diagnostics-groups = A group turned off checks nothing.
+option-diagnostics-allow-unused-empty-prefix-title = Allow an Unused Empty Prefix
+option-diagnostics-allow-unused-empty-prefix = The empty prefix `:` is no problem when nothing uses it, whatever its namespace.
 option-diagnostics-exclude-title = Unchecked Folders
 option-diagnostics-exclude = Folders whose files are not checked, relative to the project folder; a name without `/` matches a folder of that name anywhere.
 option-language-target-title = Language Targets
@@ -1276,7 +1290,7 @@ option-editor-wide-tables-value-whole = Scroll Whole View
 option-editor-compact-empty-sections-title = Compact Empty Sections
 option-editor-compact-empty-sections = Empty sections of the editor take less room: no imports in one line, empty groups without folding. Off, they show like the others.
 option-editor-mark-declared-title = Mark Declared Entities
-option-editor-mark-declared = The entity trees show entities declared in the current ontology in bold, those declared outside its imports closure in italics.
+option-editor-mark-declared = The entity trees show entities declared in the working ontology in bold, those declared outside its imports closure in italics.
 option-tasks-idle-title = Pause Background Work After Input
 option-tasks-idle = How long checks and indexes wait after input before they go on.
 option-cache-offline-title = Work Offline
@@ -1303,6 +1317,12 @@ option-popups-hover-close-title = Close Popups After
 option-popups-hover-close = How long a popup stays after the pointer left it.
 option-popups-tooltip-title = Show Tooltips After
 option-popups-tooltip = How long the pointer rests on a control before its tooltip shows.
+option-popups-problem-title-title = Show the Title of a Problem
+option-popups-problem-title = The popup of a problem says what is wrong.
+option-popups-problem-explanation-title = Show the Explanation of a Problem
+option-popups-problem-explanation = The popup of a problem says why it is one. Off, the tooltip of its title still does.
+option-popups-problem-fixes-title = Show the Quick Fixes of a Problem
+option-popups-problem-fixes = The popup of a problem offers its quick fixes. Off, they show when you ask for them.
 option-notifications-info-duration-title = Hide Notifications After
 option-notifications-info-duration = How long a notification that asks for nothing stays.
 option-editor-external-drop-title = Files Dropped from Outside the Project

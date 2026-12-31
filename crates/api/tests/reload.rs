@@ -238,7 +238,7 @@ fn document_info_follows_a_format_change() {
     let c = doc(&info, "c.owl");
     assert_eq!(format_of(&core, c), "RDF/XML");
     core.execute(TransactionDto {
-        label: api::foreign("Set Current Ontology"),
+        label: api::foreign("Set Working Ontology"),
         commands: vec![CommandDto::SetCurrentOntology {
             doc: Some(c.into()),
         }],

@@ -661,6 +661,90 @@ fn field_parse_error_is_structured() {
     );
 }
 
+/// The labels and comments of `B` as `text@type`, sorted.
+fn values_of_b(open: &Open) -> Vec<String> {
+    let view = entity(open, "B");
+    let mut out: Vec<String> = rows(&view, "annotations")
+        .into_iter()
+        .filter_map(|row| row.annotation.as_ref())
+        .map(|cell| format!("{} {}", cell.value.text, cell.value.type_label))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn several_annotations_take_one_value_type_in_one_step() {
+    let node = "@prefix : <http://example.org/main#> .\n\
+        @prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+        @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+        <http://example.org/main> a owl:Ontology .\n\
+        :B a owl:Class ; rdfs:label \"B\"@en ; rdfs:seeAlso _:node .\n\
+        _:node a owl:NamedIndividual .\n";
+    let dir = folder();
+    fs::write(dir.path.join("main.ttl"), node).unwrap_or_else(|e| panic!("{e}"));
+    let open = open(&dir.path.join("main.ttl"));
+    let language = |tag: &str| ValueTypeDto::Language {
+        tag: tag.to_owned(),
+    };
+    for (value, tag) in [("B", "de"), ("Bee", "de")] {
+        let revision = entity(&open, "B").revision;
+        let target = FieldTarget::AddToEntity {
+            doc: current(&open).map(Into::into),
+            iri: format!("{MAIN}B"),
+            group: "annotations".to_owned(),
+        };
+        let value = FieldValueDto::Annotation {
+            property: Some("rdfs:label".to_owned()),
+            value: Some(value.to_owned()),
+            value_type: Some(language(tag)),
+        };
+        open.core
+            .edit_field(edit(target, value, revision))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let before = values_of_b(&open);
+    let view = entity(&open, "B");
+    let (nodes, literals): (Vec<&Row>, Vec<&Row>) =
+        rows(&view, "annotations").into_iter().partition(|r| {
+            r.annotation
+                .as_ref()
+                .is_some_and(|a| a.value.value_type == ValueTypeDto::Anonymous)
+        });
+    let ids: Vec<AxiomIdDto> = literals.iter().map(|r| r.id).collect();
+    // An anonymous individual is no text: its node would be lost.
+    let with_node = [ids.clone(), vec![nodes[0].id]].concat();
+    let refused = open
+        .core
+        .change_value_types(&with_node, &language("fr"), view.revision);
+    assert!(matches!(refused, Err(ApiError::Field(_))), "{refused:?}");
+    assert_eq!(values_of_b(&open), before);
+    assert!(ids.len() >= 3, "{before:?}");
+    // One value that is no IRI: none changes.
+    let refused = open
+        .core
+        .change_value_types(&ids, &ValueTypeDto::Iri, view.revision);
+    assert!(matches!(refused, Err(ApiError::Field(_))), "{refused:?}");
+    assert_eq!(values_of_b(&open), before);
+    // "B"@en and "B"@de say the same then.
+    let applied = open
+        .core
+        .change_value_types(&ids, &language("fr"), view.revision)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(applied.effect);
+    let after = values_of_b(&open);
+    let french = after.iter().filter(|v| v.ends_with("@fr")).count();
+    assert_eq!(french, ids.len() - 1, "{after:?}");
+    assert_eq!(
+        after.iter().filter(|v| *v == "B @fr").count(),
+        1,
+        "{after:?}"
+    );
+    assert!(after.contains(&"Bee @fr".to_owned()), "{after:?}");
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(values_of_b(&open), before);
+}
+
 #[test]
 fn value_type_iri_takes_only_an_iri() {
     let open = project();

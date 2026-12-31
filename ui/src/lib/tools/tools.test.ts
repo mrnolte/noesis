@@ -67,7 +67,7 @@ describe("tool windows", () => {
     ws.toolScopes.entities = { mode: "Current", chosen: [] };
     flushSync();
     const chip = document.querySelector(".fchip");
-    expect(chip?.textContent).toContain("Current Ontology");
+    expect(chip?.textContent).toContain("Working Ontology");
     // In the line below the head, which has the search field too; not in the head.
     expect(chip?.closest(".findbar")).not.toBeNull();
     expect(chip?.closest(".pane-h")).toBeNull();
@@ -75,7 +75,7 @@ describe("tool windows", () => {
     document.querySelector<HTMLButtonElement>(".fchip .fmain")?.click();
     flushSync();
     const options = [...document.querySelectorAll(".menu-pop .mi")].map((e) => e.textContent?.trim());
-    expect(options).toContain("●Current Ontology Only");
+    expect(options).toContain("●Working Ontology Only");
     expect(options).toContain("Choose Ontologies…");
     document.querySelector<HTMLButtonElement>('.fchip [aria-label="Show Everything"]')?.click();
     flushSync();
@@ -110,28 +110,29 @@ describe("tool windows", () => {
     const options = document.querySelector<HTMLButtonElement>('[aria-label="Entities Options"]');
     options?.click();
     flushSync();
-    const items = [...document.querySelectorAll(".menu-pop .mi, .menu-pop .mlab")].map((e) => e.textContent?.trim());
+    const all = () => [...document.querySelectorAll<HTMLElement>(".menu-pop .mi, .menu-pop .mlab")];
+    const items = all().map((e) => e.textContent?.trim());
     expect(items).toEqual([
       "Filter Entities by Ontology",
       "●Show Everything",
-      "Import Closure of Current Ontology",
-      "Current Ontology Only",
+      "Import Closure of Working Ontology",
+      "Working Ontology Only",
       "Choose Ontologies…",
       "View Mode",
-      "●Dock Pinned",
-      "Dock Unpinned",
-      "Undock",
-      "Float",
-      "Window",
       "Move To",
-      "●Left Top",
-      "Left Bottom",
-      "Right Top",
-      "Right Bottom",
-      "Bottom Left",
-      "Bottom Right",
       "HideShift+Esc",
     ]);
+    const below = (name: string) => {
+      const had = items.length;
+      all().find((e) => e.textContent?.trim() === name)?.click();
+      flushSync();
+      return all().slice(had);
+    };
+    expect(below("View Mode").map((e) => e.textContent?.trim())).toEqual(["●Dock Pinned", "Dock Unpinned", "Undock", "Float", "Window"]);
+    // Each place has a sign that shows where it is, and the check mark after its name.
+    const places = below("Move To");
+    expect(places.map((e) => e.textContent?.trim())).toEqual(["Left Top●", "Left Bottom", "Right Top", "Right Bottom", "Bottom Left", "Bottom Right"]);
+    expect(new Set(places.map((e) => e.querySelector("svg")?.innerHTML)).size).toBe(6);
     [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.includes("Right Bottom"))?.click();
     expect(layout.tools.entities).toEqual({ slot: "rb", mode: "pinned", visible: true });
   });
@@ -501,7 +502,7 @@ describe("tool windows", () => {
     // The display name and the path.
     expect(texts()[0]).toContain("AcmeManufacturing");
     expect(texts()[0]).toContain("/p/acme-mfg");
-    expect(texts().slice(1)).toEqual(["imports", "catalog-v001.xml", "mfg.ttlCurrent", "bfo.owl", "README.md"]);
+    expect(texts().slice(1)).toEqual(["imports", "catalog-v001.xml", "mfg.ttlWorkingOntology", "bfo.owl", "README.md"]);
     expect(document.querySelector('[data-doc-id="4"]')?.classList.contains("ro")).toBe(true);
     const mfg = document.querySelector('[data-doc-id="3"]')?.closest<HTMLButtonElement>(".tmain");
     mfg?.click();

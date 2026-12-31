@@ -20,12 +20,17 @@ export function anchorKey(anchor: Anchor): string {
   }
 }
 
+/** Whether F2 and the arrows go to `problem`: information counts, but nobody has to visit it. */
+export function walked(problem: ViewProblem): boolean {
+  return problem.counted && problem.severity !== "Info";
+}
+
 /**
- * The counted problem after (`forward`) or before `from` in the order of the view, with wrap-around; `from` is an index
+ * The counted problem, not information, after (`forward`) or before `from` in the order of the view, with wrap-around; `from` is an index
  * into `problems` (the focused row's first problem), `null` for the top of the view. `null` if none counts.
  */
 export function nextProblem(problems: ViewProblem[], from: number | null, forward: boolean): ViewProblem | null {
-  const counted = problems.map((p, i) => ({ p, i })).filter(({ p }) => p.counted);
+  const counted = problems.map((p, i) => ({ p, i })).filter(({ p }) => walked(p));
   if (counted.length === 0) return null;
   if (from === null) return forward ? counted[0].p : counted[counted.length - 1].p;
   const next = forward ? counted.find(({ i }) => i > from) : [...counted].reverse().find(({ i }) => i < from);
@@ -50,6 +55,21 @@ export function openLocation(ws: Workspace, location: Location, d: Diagnostic | 
   } else if (location.view !== null) {
     ws.revealProblem({ view: location.view, anchor: location.anchor, ids, file: location.file, text: null });
   } else void openFile(ws, location.file, location.line);
+}
+
+/** Whether the place of `d` in a text is known: a range of an ontology, or any other file. */
+export function hasSource(d: Diagnostic): boolean {
+  const at = d.locations[0];
+  return at !== undefined && (at.doc === null || at.range !== null);
+}
+
+/** Shows the place of `d` in the source text of its ontology, also one that an item of a view stands for; in any other
+ *  file at its line. The core finds the place by the id of the problem in the text as it is then. */
+export function openSource(ws: Workspace, d: Diagnostic) {
+  const at = d.locations[0];
+  if (!at) return;
+  if (at.doc === null) void openFile(ws, at.file, at.line);
+  else ws.revealProblem({ view: { type: "Ontology", doc: at.doc }, anchor: null, ids: [d.id], file: at.file, text: { id: d.id, related: null } });
 }
 
 /** Which place of `d` `location` is, if it is one in a source text that no item of a view stands for. */

@@ -168,7 +168,7 @@ describe("New Entity", () => {
     const { asked, made } = mountNew({ type: "kind", kind: "Class" });
     const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]');
     expect(pick()?.textContent).toContain("mfg");
-    expect(pick()?.textContent).toContain("Current Ontology");
+    expect(pick()?.textContent).toContain("Working Ontology");
     pick()?.click();
     flushSync();
     // A popup like a combobox with a filter, only editable ontologies.
@@ -179,7 +179,7 @@ describe("New Entity", () => {
     flushSync();
     expect(document.querySelector(".mopt")).toBeNull();
     expect(pick()?.textContent).toContain("mfg-de");
-    expect(pick()?.textContent).not.toContain("Current Ontology");
+    expect(pick()?.textContent).not.toContain("Working Ontology");
     input(document.querySelector('input[aria-label="Name"]'), "drill");
     await until10(() => asked.some((r) => r.doc === 2));
     const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
@@ -199,14 +199,14 @@ describe("New Entity", () => {
     };
     input(document.querySelector('input[aria-label="Name"]'), "press");
     await until10(() => asked.at(-1)?.name === "press");
-    expect(pick().textContent).toContain("Current Ontology");
+    expect(pick().textContent).toContain("Working Ontology");
     kind(4);
     await until10(() => pick().textContent!.includes("mfg-de"));
-    expect(pick().textContent).not.toContain("Current Ontology");
+    expect(pick().textContent).not.toContain("Working Ontology");
     // The core says where it goes; nothing is chosen.
     expect(asked.at(-1)).toMatchObject({ kind: "NamedIndividual", doc: null });
     kind(0);
-    await until10(() => pick().textContent!.includes("Current Ontology"));
+    await until10(() => pick().textContent!.includes("Working Ontology"));
     pick().click();
     flushSync();
     document.querySelectorAll<HTMLButtonElement>(".mopt")[1].click();
@@ -232,7 +232,7 @@ describe("New Entity", () => {
     flushSync();
     document.querySelectorAll<HTMLButtonElement>(".mopt")[0].click();
     await until10(() => asked.at(-1)?.doc === 1);
-    expect(pick().textContent).toContain("Current Ontology");
+    expect(pick().textContent).toContain("Working Ontology");
     const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create")!;
     await until10(() => !create.disabled);
     create.click();

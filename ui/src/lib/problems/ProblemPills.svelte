@@ -1,5 +1,6 @@
 <!--
-  Counted problems by severity, with up to 50 diagnostic messages per hover/focus list.
+  One pill with the number of problems of each severity, and a hover/focus list of up to 50 of their messages. A click
+  leads to them in the Problems window.
   The skeleton covers the first load; the checking dot marks partial results.
 -->
 <script lang="ts">
@@ -12,51 +13,53 @@
   import { nextProblem, previousProblem } from "../actions/view";
   import { icons } from "../icons";
   import Message from "./Message.svelte";
+  import { SEVERITIES, SEVERITY_ICON } from "./severity";
   import { oneOf, t } from "../i18n/i18n.svelte";
 
   let {
     problems,
     onjump,
     onstep,
-    onmore,
+    onopen,
+    leads = true,
   }: {
     problems: { counted: { id: string; severity: Severity }[]; pending: boolean; checking: boolean; revision: number };
     /** Jump to the problem with this diagnostic id. */
     onjump: (id: string) => void;
     onstep: (forward: boolean) => void;
-    /** Open the Problems window. */
-    onmore: () => void;
+    /** Show the first of these the Problems window has. */
+    onopen: (ids: string[]) => void;
+    /** Whether `onopen` leads to the Problems window: a window of editors has none. */
+    leads?: boolean;
   } = $props();
 
-  const KINDS: { severity: Severity; icon: string; cls: string }[] = [
-    { severity: "Error", icon: icons.xCircle, cls: "e" },
-    { severity: "Warning", icon: icons.warning, cls: "w" },
-    { severity: "WeakWarning", icon: icons.info, cls: "i" },
-  ];
+  const CLASS: Record<Severity, string> = { Error: "e", Warning: "w", WeakWarning: "i", Info: "h" };
   const LIMIT = 50;
-  /** There is a problem to go to. */
-  const anywhere = $derived(problems.counted.length > 0);
+  /** There is a problem to step to. */
+  const anywhere = $derived(problems.counted.some((p) => p.severity !== "Info"));
 
   /** The problems of each severity, once each: one with several places in the view is one problem, as in the Problems
    *  window. */
   const counts = $derived(
-    KINDS.map((k) => ({ ...k, ids: [...new Set(problems.counted.filter((p) => p.severity === k.severity).map((p) => p.id))] })).filter((k) => k.ids.length > 0),
+    SEVERITIES.map((severity) => ({ severity, ids: [...new Set(problems.counted.filter((p) => p.severity === severity).map((p) => p.id))] })).filter(
+      (k) => k.ids.length > 0,
+    ),
   );
+  /** All of them, the most severe first. */
+  const ids = $derived(counts.flatMap((k) => k.ids));
+  const told = $derived(counts.map((k) => t("problems-count", { severity: oneOf(k.severity), count: k.ids.length })).join(", "));
 
-  /** The pill whose list shows. */
-  let open: Severity | null = $state(null);
+  /** Whether the list shows. */
+  let open = $state(false);
   type Wanted = { revision: number; ids: string[] };
-  /** The diagnostics of the open pill, with what they were asked for. */
+  /** The diagnostics of the open list, with what they were asked for. */
   let listed = $state.raw<{ wanted: Wanted; items: Diagnostic[] } | null>(null);
   const lists = new Requests();
   onDestroy(() => lists.end());
 
-  /** What the open pill lists: its problems in the revision shown. Another pill or revision asks again, and the list
-   *  of the one before no longer shows. */
-  const wanted = $derived.by((): Wanted | null => {
-    const ids = open === null ? undefined : counts.find((k) => k.severity === open)?.ids;
-    return ids === undefined ? null : { revision: problems.revision, ids: ids.slice(0, LIMIT) };
-  });
+  /** What the open list holds: the problems in the revision shown. Another revision asks again, and the list of the
+   *  one before no longer shows. */
+  const wanted = $derived<Wanted | null>(open && ids.length > 0 ? { revision: problems.revision, ids: ids.slice(0, LIMIT) } : null);
   const shown = $derived(listed !== null && wanted !== null && same(listed.wanted, wanted) ? listed.items : []);
 
   function same(a: Wanted, b: Wanted): boolean {
@@ -83,10 +86,6 @@
       },
     );
   });
-
-  function show(severity: Severity) {
-    open = severity;
-  }
 </script>
 
 {#if problems.pending || counts.length > 0 || problems.checking}
@@ -94,13 +93,15 @@
   {#if problems.pending}
     <span class="skel" role="img" aria-busy="true" aria-label={t("problems-checking")}></span>
   {:else}
-    {#each counts as k (k.severity)}
+    {#if counts.length > 0}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <span class="wrap" onpointerenter={() => show(k.severity)} onpointerleave={() => (open = null)} onfocusin={afterFocusEvent(() => show(k.severity))} onfocusout={afterFocusEvent(() => (open = null))}>
-        <button type="button" class="pill {k.cls}" title={t("problems-count", { severity: oneOf(k.severity), count: k.ids.length })} aria-label={t("problems-count", { severity: oneOf(k.severity), count: k.ids.length })} onclick={() => onjump(k.ids[0])}>
-          <span class="ic">{@html k.icon}</span>{k.ids.length}
+      <span class="wrap" onpointerenter={() => (open = true)} onpointerleave={() => (open = false)} onfocusin={afterFocusEvent(() => (open = true))} onfocusout={afterFocusEvent(() => (open = false))}>
+        <button type="button" class="pill" title={leads ? t("problems-open", { counts: told }) : told} aria-label={told} onclick={() => onopen(ids)}>
+          {#each counts as k (k.severity)}
+            <span class="n {CLASS[k.severity]}"><span class="ic">{@html SEVERITY_ICON[k.severity]}</span>{k.ids.length}</span>
+          {/each}
         </button>
-        {#if open === k.severity && shown.length > 0}
+        {#if open && shown.length > 0}
           <!-- For the pointer: Tab passes the list and its entries, as the list goes with the focus. The arrows beside
                it lead a keyboard to each problem. -->
           <div class="pop" tabindex="-1">
@@ -110,13 +111,13 @@
                 <span class="where">{d.locations[0]?.line ?? ""}</span>
               </button>
             {/each}
-            {#if k.ids.length > LIMIT}
-              <button type="button" class="more" tabindex="-1" onclick={onmore}>{t("popup-more", { count: k.ids.length - LIMIT })}</button>
+            {#if ids.length > LIMIT}
+              <button type="button" class="more" tabindex="-1" onclick={() => onopen(ids)}>{t("popup-more", { count: ids.length - LIMIT })}</button>
             {/if}
           </div>
         {/if}
       </span>
-    {/each}
+    {/if}
   {/if}
   {#if problems.checking}<span class="busy" role="status" aria-label={t("problems-still-checking")} title={t("problems-still-checking-project")}></span>{/if}
   {#if counts.length > 0 || !problems.pending}
@@ -138,7 +139,7 @@
   }
   /* A filled capsule without an edge, beside the editor's tools. */
   .pill {
-    gap: 4px;
+    gap: 7px;
     height: auto;
     padding: 1px 7px 1px 5px;
     border-radius: var(--radius-island);
@@ -150,6 +151,11 @@
   }
   button.pill {
     cursor: pointer;
+  }
+  .n {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
   .ic {
     display: inline-flex;
@@ -167,7 +173,7 @@
   .i .ic {
     color: var(--squiggle-weak);
   }
-  .ok {
+  .h .ic {
     color: var(--text-muted);
   }
   .busy {

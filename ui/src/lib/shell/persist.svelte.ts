@@ -191,7 +191,7 @@ export async function windowPart(ws: Workspace, layout: ToolLayout | null): Prom
     focus_mode: ws.focusMode,
     focus,
     pin_iri: ws.pinIri,
-    problems: { collapsed: [...ws.problemsUi.collapsed], severities: [...ws.problemsUi.severities], foreground: ws.problemsUi.foreground },
+    problems: { collapsed: [...ws.problemsUi.collapsed], severities: [...ws.problemsUi.severities], foreground: ws.problemsUi.foreground, rules: ws.problemsUi.rules },
     taxonomy_scope: scopeTo(ws.taxonomyScope, ws.infos()),
     axiom_scope: scopeTo(ws.axiomScope, ws.infos()),
     tool_scopes: Object.fromEntries(Object.entries(ws.toolScopes).map(([id, setting]) => [id, scopeTo(setting, ws.infos())])),
@@ -243,6 +243,7 @@ export function restoreLook(ws: Workspace, layout: ToolLayout | null, part: Wind
       collapsed: part.problems.collapsed ?? [],
       severities: (part.problems.severities ?? []).filter((s): s is "Error" | "Warning" | "WeakWarning" | "Info" => known.includes(s)),
       foreground: part.problems.foreground ?? false,
+      rules: part.problems.rules ?? false,
     };
   }
   ws.trees = {};

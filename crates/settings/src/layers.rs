@@ -831,6 +831,7 @@ impl Settings {
         let of_rules = [
             options::DIAGNOSTICS_RULES.key(),
             options::DIAGNOSTICS_GROUPS.key(),
+            options::DIAGNOSTICS_ALLOW_UNUSED_EMPTY_PREFIX.key(),
         ]
         .contains(&key);
         layer != Layer::User || !of_rules || self.get(&options::DIAGNOSTICS_USER_RULES)

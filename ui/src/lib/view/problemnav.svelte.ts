@@ -2,11 +2,13 @@
 
 import { tick } from "svelte";
 import type { Message, ViewProblem } from "../api/bindings";
+import { untilGoingOn } from "../async/goingon.svelte";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
-import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
-import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, showFixesAt } from "../problems/quickfix";
-import { stripeMarks } from "../problems/stripe";
+import { anchorKey as problemKey, nextProblem, walked } from "../problems/navigate";
+import { NO_PROBLEMS_HERE, PROBLEM_GONE, applyFirstFixAt, problemIds, showFixesAt, showFixesOf } from "../problems/quickfix";
+import { stripeKey, stripeMarks } from "../problems/stripe";
+import type { Ticket } from "../async/requests";
 import type { RailMark } from "../scroll/overlay";
 import { everything, filters } from "../shell/scope";
 import { touch } from "./flatten";
@@ -61,10 +63,10 @@ export class ProblemNav {
   }
 
   /** The item index of the place of `problem`, with the folds that hide it opened; -1 if it is not in the view. */
-  private async reveal(problem: ViewProblem): Promise<number> {
+  private async reveal(problem: ViewProblem, jump: Ticket): Promise<number> {
     const s = this.s;
     if (problem.anchor.type === "Row" && problem.value_type_path?.length && !(await s.loadForJump(problem.anchor.axiom))) return -1;
-    if (!s.view) return -1;
+    if (!jump.current || !s.view) return -1;
     const place = locateInView(s.view, problem.anchor, problem.value_type_path);
     if (place === null) return -1;
     let opened = false;
@@ -79,6 +81,7 @@ export class ProblemNav {
       touch(s.current.folding);
       s.foldVersion++;
       await tick();
+      if (!jump.current) return -1;
     }
     const index = s.indexOf(place.key);
     // The axiom filter hides the row: the filter goes, a place asked for is never swallowed.
@@ -90,26 +93,33 @@ export class ProblemNav {
     return index;
   }
 
-  /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. */
-  readonly show = async (problem: ViewProblem, position: { n: number; of: number } | null) => {
+  /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. A click or key meanwhile,
+   *  anywhere in the window, ends the jump: it must not take the focus from where the user went on. */
+  readonly show = (problem: ViewProblem, position: { n: number; of: number } | null) =>
+    untilGoingOn((jump) => this.go(problem, position, jump), this.s.jumps);
+
+  private async go(problem: ViewProblem, position: { n: number; of: number } | null, jump: Ticket) {
     const s = this.s;
-    if ((await this.reveal(problem)) < 0) return;
+    if ((await this.reveal(problem, jump)) < 0 || !jump.current) return;
     // The view can change at each step: the row is where its place is then.
     let index = this.itemOf(problem);
     if (index === null || !s.list) return;
-    await s.focusAt(index);
+    await s.focusAt(index, jump);
+    if (!jump.current) return;
     index = this.itemOf(problem);
     if (index === null || !s.list) return this.s.ws.notify({ kind: "info", text: PROBLEM_GONE });
     const { key } = s.items[index];
-    if (s.current.focus !== key) await s.focusAt(index);
+    if (s.current.focus !== key) await s.focusAt(index, jump);
+    if (!jump.current || !s.list) return;
     const element = s.list.element();
     if (element) s.list.scrollTo(Math.max(0, s.list.offset(index) - element.clientHeight / 3));
     await tick();
+    if (!jump.current) return;
     const cell = s.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`);
     const marked = [...(cell?.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
     const at = marked.find((m) => m.dataset.problems?.split(" ").includes(problem.id));
     if (at) this.popups.pin(at, null, position);
-  };
+  }
 
   /** A place asked for from elsewhere (a Navigate fix, the Problems window), once this tab shows its view. */
   readonly revealPending = () => {
@@ -143,14 +153,14 @@ export class ProblemNav {
   readonly step = async (forward: boolean) => {
     const s = this.s;
     const all = s.problems.all;
-    const counted = s.problems.counted;
-    if (counted.length === 0) return;
+    const stops = all.filter(walked);
+    if (stops.length === 0) return;
     s.ws.dropPlaces();
     const at = s.indexOf(s.current.focus);
     // `from`: an index into `all`; the row in focus decides, else the top of the view.
     let from: number | null = null;
     if (at >= 0) {
-      const positions = all.map((p, i) => ({ i, item: this.itemOf(p) })).filter((x) => x.item !== null && all[x.i].counted);
+      const positions = all.map((p, i) => ({ i, item: this.itemOf(p) })).filter((x) => x.item !== null && walked(all[x.i]));
       const same = positions.filter((x) => x.item === at);
       if (same.length > 0) from = forward ? same[same.length - 1].i : same[0].i;
       else {
@@ -161,8 +171,8 @@ export class ProblemNav {
     }
     const next = nextProblem(all, from, forward);
     if (!next) return;
-    const n = counted.indexOf(next) + 1;
-    await this.show(next, { n, of: counted.length });
+    const n = stops.indexOf(next) + 1;
+    await this.show(next, { n, of: stops.length });
   };
 
   /** Shows the counted problem `id`. */
@@ -173,7 +183,7 @@ export class ProblemNav {
 
   /** Shows the counted problem at the place `key`. */
   readonly jumpToKey = async (key: string) => {
-    const problem = this.s.problems.counted.find((p) => problemKey(p.anchor) === key);
+    const problem = this.s.problems.counted.find((p) => stripeKey(p) === key);
     if (problem) await this.show(problem, null);
   };
 
@@ -190,6 +200,12 @@ export class ProblemNav {
 
   /** Alt+Enter: the problems of the item in focus with their fixes, pinned. */
   readonly showFixesHere = () => showFixesAt(this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));
+
+  /** The ids of the problems the item in focus shows. */
+  readonly idsHere = () => problemIds(this.marksHere());
+
+  /** The light bulb of the item in focus: the problems `ids` it stood for with their fixes, pinned. */
+  readonly showFixesOf = (ids: string[]) => void showFixesOf(this.s.ws, ids, () => this.marksHere(), (element) => this.popups.pin(element, ids, null));
 
   /** Alt+Shift+Enter: apply a single fix or show the choices for the focused item. */
   readonly applyFirstFixHere = () => void applyFirstFixAt(this.s.ws, () => this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));

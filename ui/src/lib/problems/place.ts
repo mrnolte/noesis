@@ -43,6 +43,47 @@ export function relatedLabel(at: Location): string {
   return placeOf(at).map((part) => part.value).join("");
 }
 
+/** What tells each problem of `list` from another one that reads alike (same rule, message and place), to put after its
+ *  place: the line, with the column where they share it and with the file where they lie in several. By the id of the
+ *  problem. */
+export function linesOfAlike(list: Diagnostic[]): Map<string, string> {
+  const alike = new Map<string, { id: string; at: Location }[]>();
+  for (const d of list) {
+    const at = d.locations[0];
+    if (!at?.anchor || at.line === null) continue;
+    const key = JSON.stringify([d.rule, d.message, placeOf(at)]);
+    const others = alike.get(key);
+    if (others) others.push({ id: d.id, at });
+    else alike.set(key, [{ id: d.id, at }]);
+  }
+  const out = new Map<string, string>();
+  for (const same of alike.values()) {
+    if (same.length < 2) continue;
+    const lineOf = (at: Location) => `${at.file}:${at.line}`;
+    const onLine = new Map<string, number>();
+    for (const { at } of same) onLine.set(lineOf(at), (onLine.get(lineOf(at)) ?? 0) + 1);
+    const files = new Set(same.map(({ at }) => at.file)).size;
+    for (const { id, at } of same) {
+      const column = at.column !== null && (onLine.get(lineOf(at)) ?? 0) > 1 ? `:${at.column}` : "";
+      out.set(id, `${files > 1 ? ` · ${fileName(at.file)}` : ""}:${at.line}${column}`);
+    }
+  }
+  return out;
+}
+
+/** The places of a problem after the first, each target of a file once: the text marks every place, the list would only
+ *  repeat the same words. */
+export function furtherPlaces(locations: Location[]): Location[] {
+  const key = (at: Location) => JSON.stringify([at.file, placeOf(at)]);
+  const seen = new Set(locations.slice(0, 1).map(key));
+  return locations.slice(1).filter((at) => {
+    const id = key(at);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
 /** „also at“ a further place: its place, with the file when it lies in another one than the main place. */
 export function alsoAt(at: Location, main: Location | undefined): Segment[] {
   const elsewhere = at.anchor !== null && main !== undefined && main.file !== at.file;

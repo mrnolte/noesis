@@ -13,7 +13,7 @@ use specta::Type;
 use crate::ApiError;
 use crate::diagnostic::locate::Locator;
 use crate::diagnostic::{Diagnostic, Location, Origin};
-use crate::message::{Message, msg};
+use crate::message::{Arg, Message, msg};
 use crate::view::TokenDto;
 
 /// What a fix needs before it can run.
@@ -68,15 +68,32 @@ pub struct QuickFix {
     /// The fix with what it does as planned: a fix of the problem planned to do something else has another key, and
     /// is not the one that was offered.
     pub key: String,
+    /// Which fix of the problem it is, whatever it does in detail and however its title words it now: the fix of the
+    /// same name is offered in its place once this one is not planned any more.
+    pub name: String,
 }
 
 impl QuickFix {
-    /// The fix `title` that does `kind`, keyed by both. [`Fixer::plan`] keys each fix it plans by the action instead:
-    /// that key is the one applying a fix looks for, so a fix made here and not planned (a jump at a refusal, keeping
-    /// what RDF reads) is never applied by its key.
+    /// The fix `title` that does `kind`, keyed by both, the only one of its problem titled with that message; of
+    /// several, each says what it is [`about`](Self::about). [`Fixer::plan`] keys each fix it plans by the action
+    /// instead: that key is the one applying a fix looks for, so a fix made here and not planned (a jump at a refusal,
+    /// keeping what RDF reads) is never applied by its key.
     pub(crate) fn new(title: Message, kind: QuickFixKind) -> QuickFix {
         let key = key_of(&title, &kind);
-        QuickFix { title, kind, key }
+        let name = crate::refactor::preview_key(&title.id);
+        QuickFix {
+            title,
+            kind,
+            key,
+            name,
+        }
+    }
+
+    /// This fix as the one about `what` among those of its problem that are titled with the same message. What its
+    /// title says otherwise, such as a count or a line, is no part of it: that changes while the fix stays the same.
+    pub(crate) fn about(mut self, what: &dyn std::fmt::Debug) -> QuickFix {
+        self.name = crate::refactor::preview_key(&format!("{}\u{1f}{what:?}", self.title.id));
+        self
     }
 }
 
@@ -84,6 +101,22 @@ impl QuickFix {
 pub(super) fn key_of(title: &Message, does: &dyn std::fmt::Debug) -> String {
     let text = format!("{}\u{1f}{does:?}", title.key());
     crate::refactor::preview_key(&text)
+}
+
+/// A row of a preview.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ChangeRow {
+    /// What it shows.
+    pub tokens: Vec<TokenDto>,
+    /// How deep it lies below the statement shown before it: 0 for a statement, 1 for an annotation of it, 2 for an
+    /// annotation of that one.
+    pub depth: u32,
+}
+
+impl From<Vec<TokenDto>> for ChangeRow {
+    fn from(tokens: Vec<TokenDto>) -> ChangeRow {
+        ChangeRow { tokens, depth: 0 }
+    }
 }
 
 /// What a quick fix would change.
@@ -95,10 +128,10 @@ pub struct QuickFixPreview {
     pub files: Vec<camino::Utf8PathBuf>,
     /// The label of the transaction (the undo menu).
     pub label: Message,
-    /// Components it adds or that replace others, as the rows show them.
-    pub added: Vec<Vec<TokenDto>>,
-    /// Components it removes or replaces.
-    pub removed: Vec<Vec<TokenDto>>,
+    /// Components it adds or that replace others, as the rows show them, each with the annotations it gains.
+    pub added: Vec<ChangeRow>,
+    /// Components it removes or replaces, each with the annotations that go with it.
+    pub removed: Vec<ChangeRow>,
     /// Other changes in words: prefixes, ontology and version IRI.
     pub other: Vec<Message>,
     /// What the user should know before applying it, such as another IRI than usual.
@@ -112,7 +145,8 @@ pub struct QuickFixPreview {
 pub(crate) enum Action {
     /// An undoable change to project files.
     External(super::external::Operation),
-    /// These commands.
+    /// These commands, as meant: a statement that becomes one with another is replaced by that one, a statement that
+    /// is removed goes with its annotations ([`lost_annotations`]). [`once_each`] makes them what the writer takes.
     Commands(Vec<Command>),
     /// Makes a new object property as the settings make new entities, and says that it is the inverse of `property`
     /// ([`plan_inverse`]).
@@ -156,8 +190,45 @@ pub(crate) enum Then {
     },
 }
 
-/// One fix: title and action.
-pub(crate) type Fix = (Message, Action);
+/// One fix.
+#[derive(Clone, Debug)]
+pub(crate) struct Fix {
+    pub(crate) title: Message,
+    pub(crate) action: Action,
+    /// What it is about among fixes titled with the same message ([`QuickFix::about`]).
+    about: Option<String>,
+}
+
+impl Fix {
+    /// The fix `title` about `what` among fixes titled with the same message.
+    pub(super) fn about(what: &dyn std::fmt::Debug, title: Message, action: Action) -> Fix {
+        Fix {
+            title,
+            action,
+            about: Some(format!("{what:?}")),
+        }
+    }
+}
+
+impl From<(Message, Action)> for Fix {
+    fn from((title, action): (Message, Action)) -> Fix {
+        Fix {
+            title,
+            action,
+            about: None,
+        }
+    }
+}
+
+/// The fixes of a finding, the most relevant first.
+#[derive(Default)]
+pub(crate) struct Fixes(pub(super) Vec<Fix>);
+
+impl Fixes {
+    pub(super) fn push(&mut self, fix: impl Into<Fix>) {
+        self.0.push(fix.into());
+    }
+}
 
 /// A fix as the UI shows it, with what applying it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,7 +282,7 @@ impl<'a> Fixer<'a> {
             cx: FixContext {
                 snapshot,
                 context,
-                languages: &state.project_languages,
+                state,
             },
         }
     }
@@ -233,7 +304,7 @@ impl<'a> Fixer<'a> {
                         .into_iter()
                         .map(|fix| Planned {
                             fix: dto(&fix, |t| self.locator.locate(t)),
-                            action: fix.1,
+                            action: fix.action,
                         }),
                 );
             }
@@ -312,6 +383,177 @@ pub(super) fn replace(id: AxiomId, comp: Comp) -> Command {
     }
 }
 
+/// `commands` where they would write a component the document has already, or write one twice, also with the
+/// annotations they give one: it stays once, and what was to become it goes. A document holds each component once.
+pub(crate) fn once_each(snapshot: &Snapshot, commands: Vec<Command>) -> Vec<Command> {
+    let touched: std::collections::HashSet<AxiomId> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::RemoveComponent { id }
+            | Command::ReplaceComponent { id, .. }
+            | Command::SetAxiomAnnotations { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let mut written: Vec<(DocId, Arc<Comp>)> = Vec::new();
+    let mut there = |doc: DocId, component: &Arc<Comp>| {
+        let stays = snapshot
+            .document(doc)
+            .and_then(|document| document.store().find(component))
+            .is_some_and(|key| !touched.contains(&AxiomId { doc, key }));
+        let new = (doc, Arc::clone(component));
+        let again = written.contains(&new);
+        written.push(new);
+        stays || again
+    };
+    commands
+        .into_iter()
+        .filter_map(|command| match &command {
+            Command::AddComponent { doc, component } => {
+                (!there(*doc, component)).then_some(command)
+            }
+            Command::ReplaceComponent { id, component } if there(id.doc, component) => {
+                Some(remove(*id))
+            }
+            Command::SetAxiomAnnotations { id, annotations }
+                if snapshot.component(*id).is_some_and(|comp| {
+                    let becomes =
+                        model::annotation::annotated(comp.component.clone(), annotations.clone());
+                    there(id.doc, &Arc::new(becomes))
+                }) =>
+            {
+                Some(remove(*id))
+            }
+            _ => Some(command),
+        })
+        .collect()
+}
+
+/// The components of `doc` that state `bare`, a component without the annotations of its row, whatever theirs are.
+pub(super) fn same_statements<'a>(
+    snapshot: &'a Snapshot,
+    doc: DocId,
+    bare: &Component,
+) -> Vec<(AxiomId, &'a Comp)> {
+    let Some(document) = snapshot.document(doc) else {
+        return Vec::new();
+    };
+    let store = document.store();
+    let keys: Vec<_> = match bare {
+        // Its annotations are part of what it states.
+        Component::OntologyAnnotation(_) => store
+            .by_kind(model::ComponentKind::OntologyAnnotation)
+            .collect(),
+        _ => store.logically_equal(bare).collect(),
+    };
+    keys.into_iter()
+        .filter_map(|key| Some((AxiomId { doc, key }, store.get(key)?)))
+        .filter(|(_, other)| model::annotation::without_row_annotations(&other.component) == *bare)
+        .collect()
+}
+
+/// How many of the lost annotations a warning names.
+const NAMED: usize = 3;
+
+/// The warning that `commands`, as meant ([`Action::Commands`]), lose annotations: those of a statement they remove,
+/// unless the same statement stays somewhere with them. `None` if nothing is lost.
+pub(crate) fn lost_annotations(snapshot: &Snapshot, commands: &[Command]) -> Option<Message> {
+    let removed: std::collections::HashSet<AxiomId> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::RemoveComponent { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let changed: std::collections::HashSet<AxiomId> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::ReplaceComponent { id, .. } | Command::SetAxiomAnnotations { id, .. } => {
+                Some(*id)
+            }
+            _ => None,
+        })
+        .collect();
+    let mut lost: Vec<String> = Vec::new();
+    for command in commands {
+        let Command::RemoveComponent { id } = command else {
+            continue;
+        };
+        let (Some(comp), Some(document)) = (snapshot.component(*id), snapshot.document(id.doc))
+        else {
+            continue;
+        };
+        let own = model::annotation::row_annotations(comp);
+        if own.is_empty() {
+            continue;
+        }
+        let bare = model::annotation::without_row_annotations(&comp.component);
+        // The annotation of an ontology and a statement about an anonymous individual are of one document only.
+        let within = matches!(bare, Component::OntologyAnnotation(_))
+            || !model::rdf::anonymous_names(comp).is_empty();
+        let missing = snapshot
+            .documents()
+            .map(|document| document.id())
+            .filter(|doc| !within || *doc == id.doc)
+            .flat_map(|doc| same_statements(snapshot, doc, &bare))
+            .filter(|(other, _)| !removed.contains(other) && !changed.contains(other))
+            .map(|(_, other)| missing_in(own, model::annotation::row_annotations(other)))
+            .min_by_key(Vec::len)
+            .unwrap_or_else(|| missing_in(own, &model::Annotations::new()));
+        lost.extend(missing.iter().map(|annotation| {
+            let tokens = model::tokens::annotation(annotation, document.prefixes());
+            super::telling::title_of(&model::tokens::plain(&tokens))
+        }));
+    }
+    let count = lost.len();
+    let mut named: Vec<String> = Vec::new();
+    for text in lost {
+        if named.len() < NAMED && !named.contains(&text) {
+            named.push(text);
+        }
+    }
+    let more = count - named.len();
+    let list = Arg::list(named.into_iter().map(Arg::text));
+    let named = if more == 0 {
+        list
+    } else {
+        Arg::message(msg!(
+            "names-and-more",
+            names = same(list),
+            count = number(more)
+        ))
+    };
+    (count > 0).then(|| {
+        msg!(
+            "fix-loses-annotations",
+            count = number(count),
+            annotations = same(named)
+        )
+    })
+}
+
+/// Those of the annotations `own`, the ones on annotations included, that are not among `others`; if only which
+/// belongs to which differs, those on the statement itself.
+fn missing_in(own: &model::Annotations, others: &model::Annotations) -> Vec<model::Annotation> {
+    fn all(set: &model::Annotations, out: &mut Vec<model::Annotation>) {
+        for item in set {
+            out.push(model::annotation::with_nested(item, Default::default()));
+            all(model::annotation::nested(item), out);
+        }
+    }
+    if own.is_subset(others) {
+        return Vec::new();
+    }
+    let (mut mine, mut theirs) = (Vec::new(), Vec::new());
+    all(own, &mut mine);
+    all(others, &mut theirs);
+    mine.retain(|item| !theirs.contains(item));
+    if mine.is_empty() {
+        mine = own.difference(others).cloned().collect();
+    }
+    mine
+}
+
 /// Declare only entities the change introduces. A rewrite keeps existing undeclared uses as they
 /// were, and an inverse can already include the declaration it needs. Keep the order stable across
 /// preview and apply, even if several new axioms use the same name.
@@ -357,9 +599,9 @@ pub(crate) fn declare_new_uses(
 
 /// The axioms `from` of one finding, possibly of several documents, rewritten as `component`. Each document that holds
 /// some of them keeps its own: its first becomes `component` with the annotations of all of its axioms (equal ones
-/// once), the others go; nothing moves between documents. `None` if `component` names an entity that one of these
-/// documents does not know and its axioms did not name: there it would be undeclared, and every other importer of
-/// that document would get the change.
+/// once), and the others become one with it; nothing moves between documents. `None` if `component` names an entity
+/// that one of these documents does not know and its axioms did not name: there it would be undeclared, and every other
+/// importer of that document would get the change.
 pub(super) fn rewrite(
     cx: &FixContext<'_>,
     from: &[AxiomId],
@@ -399,11 +641,9 @@ pub(super) fn rewrite(
             .flat_map(|(_, comp)| comp.ann.iter().cloned())
             .collect();
         let ((first, _), rest) = own.split_first()?;
-        out.push(replace(
-            *first,
-            model::annotation::annotated(component.clone(), annotations),
-        ));
-        out.extend(rest.iter().map(|(id, _)| remove(*id)));
+        let becomes = model::annotation::annotated(component.clone(), annotations);
+        out.push(replace(*first, becomes.clone()));
+        out.extend(rest.iter().map(|(id, _)| replace(*id, becomes.clone())));
     }
     Some(out)
 }
@@ -443,8 +683,7 @@ impl<'a> Imports<'a> {
 pub(crate) struct FixContext<'a> {
     pub(crate) snapshot: &'a Snapshot,
     pub(crate) context: Imports<'a>,
-    /// The content languages, the first is the default.
-    pub(crate) languages: &'a [String],
+    pub(crate) state: &'a crate::project::ProjectState,
 }
 
 impl FixContext<'_> {
@@ -452,12 +691,20 @@ impl FixContext<'_> {
         self.snapshot.component(id)
     }
 
+    /// The content languages, the first is the default.
     pub(super) fn languages(&self) -> Vec<String> {
-        if self.languages.is_empty() {
-            vec!["en".to_owned()]
-        } else {
-            self.languages.to_vec()
+        match &self.state.project_languages[..] {
+            [] => vec!["en".to_owned()],
+            languages => languages.to_vec(),
         }
+    }
+
+    /// The file of `doc` as the project shows it: its path, which tells files of one name apart.
+    pub(super) fn file(&self, doc: DocId) -> String {
+        self.snapshot.document(doc).map_or_else(
+            || doc.to_string(),
+            |document| self.state.shown(document.path()).text().to_owned(),
+        )
     }
 
     /// The components of `doc` that contain `iri`.
@@ -693,14 +940,30 @@ pub(crate) fn plan_inverse(
     Ok(made)
 }
 
-/// Row tokens omit annotations. Count each visible property/value pair separately
-/// so a change deep in a branch does not repeat all its unchanged ancestors.
-fn annotation_changes(
-    before: &model::Annotations,
-    after: &model::Annotations,
+/// The rows of `annotations` and of those on them, from `depth` on: the tokens of a statement omit them.
+fn annotation_rows(
+    annotations: &model::Annotations,
     prefixes: &model::Prefixes,
-    removed: &mut Vec<Vec<TokenDto>>,
-    added: &mut Vec<Vec<TokenDto>>,
+    depth: u32,
+    rows: &mut Vec<ChangeRow>,
+) {
+    for item in annotations {
+        rows.push(ChangeRow {
+            tokens: crate::view::token_dtos(model::tokens::annotation(item, prefixes)),
+            depth,
+        });
+        annotation_rows(model::annotation::nested(item), prefixes, depth + 1, rows);
+    }
+}
+
+/// The rows at `depth` of what differs between the annotations `before` and `after` of one statement. Counts each
+/// visible property/value pair separately so a change deep in a branch does not repeat all its unchanged ancestors.
+fn annotation_changes(
+    (before, after): (&model::Annotations, &model::Annotations),
+    prefixes: &model::Prefixes,
+    depth: u32,
+    removed: &mut Vec<ChangeRow>,
+    added: &mut Vec<ChangeRow>,
 ) {
     use std::collections::BTreeMap;
     fn count(set: &model::Annotations, delta: i32, counts: &mut BTreeMap<model::Annotation, i32>) {
@@ -715,7 +978,10 @@ fn annotation_changes(
     count(after, 1, &mut counts);
     for (item, delta) in counts {
         for _ in 0..delta.unsigned_abs() {
-            let row = crate::view::token_dtos(model::tokens::annotation(&item, prefixes));
+            let row = ChangeRow {
+                tokens: crate::view::token_dtos(model::tokens::annotation(&item, prefixes)),
+                depth,
+            };
             if delta < 0 {
                 removed.push(row);
             } else {
@@ -739,6 +1005,15 @@ pub(crate) fn preview(
         let comp = model::reading::read_as(document.format(), comp);
         crate::view::token_dtos(model::tokens::component(&comp, document.prefixes()))
     };
+    // A whole statement with its annotations.
+    let rows = |doc: DocId, comp: &Comp, out: &mut Vec<ChangeRow>| {
+        out.push(tokens(doc, comp).into());
+        let none = model::Prefixes::default();
+        let prefixes = snapshot
+            .document(doc)
+            .map_or(&none, |document| document.prefixes());
+        annotation_rows(model::annotation::row_annotations(comp), prefixes, 1, out);
+    };
     let mut added = Vec::new();
     let mut removed = Vec::new();
     let mut other = Vec::new();
@@ -747,35 +1022,36 @@ pub(crate) fn preview(
         match command {
             Command::AddComponent { doc, component } => {
                 components += 1;
-                added.push(tokens(*doc, component));
+                rows(*doc, component, &mut added);
             }
             Command::RemoveComponent { id } => {
                 components += 1;
                 if let Some(comp) = snapshot.component(*id) {
-                    removed.push(tokens(id.doc, comp));
+                    rows(id.doc, comp, &mut removed);
                 }
             }
             Command::ReplaceComponent { id, component } => {
                 components += 1;
-                if let Some(comp) = snapshot.component(*id) {
+                if let (Some(comp), Some(document)) =
+                    (snapshot.component(*id), snapshot.document(id.doc))
+                {
                     let before = model::annotation::row_annotations(comp);
                     let after = model::annotation::row_annotations(component);
-                    if before != after
-                        && let Some(document) = snapshot.document(id.doc)
-                        && tokens(id.doc, comp) == tokens(id.doc, component)
-                    {
-                        annotation_changes(
-                            before,
-                            after,
-                            document.prefixes(),
-                            &mut removed,
-                            &mut added,
-                        );
-                        continue;
+                    let (old, new) = (tokens(id.doc, comp), tokens(id.doc, component));
+                    // The statement shows unless only its annotations change.
+                    let shown = old != new || before == after;
+                    if shown {
+                        removed.push(old.into());
+                        added.push(new.into());
                     }
-                    removed.push(tokens(id.doc, comp));
+                    annotation_changes(
+                        (before, after),
+                        document.prefixes(),
+                        u32::from(shown),
+                        &mut removed,
+                        &mut added,
+                    );
                 }
-                added.push(tokens(id.doc, component));
             }
             Command::SetAxiomAnnotations { id, annotations } => {
                 components += 1;
@@ -783,9 +1059,9 @@ pub(crate) fn preview(
                     (snapshot.component(*id), snapshot.document(id.doc))
                 {
                     annotation_changes(
-                        model::annotation::row_annotations(comp),
-                        annotations,
+                        (model::annotation::row_annotations(comp), annotations),
                         document.prefixes(),
+                        0,
                         &mut removed,
                         &mut added,
                     );
@@ -851,10 +1127,9 @@ pub(crate) fn change_key(snapshot: &Snapshot, label: &Message, commands: &[Comma
 
 /// The quick fix the UI shows for `fix`.
 pub(crate) fn dto(fix: &Fix, locate: impl Fn(&Target) -> Location) -> QuickFix {
-    let (title, action) = fix;
-    QuickFix::new(
-        title.clone(),
-        match action {
+    let shown = QuickFix::new(
+        fix.title.clone(),
+        match &fix.action {
             Action::External(_) | Action::Inverse { .. } => QuickFixKind::Change { components: 0 },
             Action::Commands(commands) => QuickFixKind::Change {
                 components: u32::try_from(commands.len()).unwrap_or(u32::MAX),
@@ -876,7 +1151,11 @@ pub(crate) fn dto(fix: &Fix, locate: impl Fn(&Target) -> Location) -> QuickFix {
                 prompt: prompt.clone(),
             },
         },
-    )
+    );
+    match &fix.about {
+        Some(what) => shown.about(what),
+        None => shown,
+    }
 }
 
 #[cfg(test)]

@@ -1097,7 +1097,7 @@ fn a_change_of_the_current_ontology_names_the_new_one() {
     for current in [None, Some(main)] {
         open.core
             .execute(TransactionDto {
-                label: api::foreign("Set Current Ontology"),
+                label: api::foreign("Set Working Ontology"),
                 commands: vec![CommandDto::SetCurrentOntology {
                     doc: current.map(DocIdDto::from),
                 }],

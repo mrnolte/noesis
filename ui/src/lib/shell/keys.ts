@@ -1,5 +1,5 @@
 // Which letter a shortcut key means, whether a key belongs to an input method or types a character by its number, which
-// one is Tab, and which keys ask for the context menu.
+// one is Tab, which is Enter alone, and which keys ask for the context menu.
 
 /** Whether `event` is part of an input method's composition (also the Enter that confirms it, which some systems
  *  report only as key code 229): the composition's, never a command's. */
@@ -23,6 +23,12 @@ export function leaveNumbers(event: KeyboardEvent) {
  *  only its place. */
 export function tabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");
+}
+
+/** Whether `event` is Enter alone, which runs what is chosen. With another key it is an action of its own (Alt+Enter
+ *  shows quick fixes), never this. */
+export function plainEnter(event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">): boolean {
+  return event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 }
 
 /** Whether `event` asks for the context menu of what has the focus. Whoever answers prevents the default, as a system may

@@ -158,6 +158,19 @@ pub struct ActiveTargetEvent {
     pub target: Option<ToolTarget>,
 }
 
+/// The problems a project window leads to in its Problems window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProblemGoal {
+    /// The root of the project they are of.
+    pub project: String,
+    /// Their ids; the window goes to the first it lists.
+    pub ids: Vec<String>,
+}
+
+/// To the tool windows of a project window: there is a [`ProblemGoal`] to take ([`take_problem_goal`]).
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct ProblemGoalEvent;
+
 /// Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
 /// places it on the screen (logical px; dragged out of the project window), else it opens where it was
 /// last time. Answers once its page shows the tool, or with an error and no window left; also without an error if this
@@ -356,6 +369,40 @@ pub fn set_active_target(
         .map_err(crate::bridge::native_for("set_active_target"))?;
     }
     Ok(())
+}
+
+/// The Problems window of this project window, in a window of its own, goes to `goal`, also one that still starts.
+#[tauri::command]
+#[specta::specta]
+pub fn set_problem_goal(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    goal: ProblemGoal,
+) -> Result<(), ErrorDto> {
+    // Kept first: a window that starts now takes it or hears the event.
+    windows.set_problem_goal(window.label(), goal);
+    for label in windows.tools_of(window.label()) {
+        ProblemGoalEvent
+            .emit_to(&app, label.as_str())
+            .map_err(crate::bridge::native_for("set_problem_goal"))?;
+    }
+    Ok(())
+}
+
+/// The problems the Problems window goes to next, once: asked by that window, or by its project window after it did not
+/// start.
+#[tauri::command]
+#[specta::specta]
+pub fn take_problem_goal(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+) -> Option<ProblemGoal> {
+    match windows.tool(window.label()) {
+        Some(tool) if tool.id == "problems" => windows.take_problem_goal(&tool.owner),
+        Some(_) => None,
+        None => windows.take_problem_goal(window.label()),
+    }
 }
 
 /// The window `label` was closed. A tool window closed by its × (not by its project window) docks there again; one

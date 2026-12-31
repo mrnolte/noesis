@@ -24,6 +24,7 @@
   import { commands, type Diagnostic, type EntitySourceView, type InputResult, type Message, type ModelChanged } from "../api/bindings";
   import { logError, sendLog } from "../shell/errors";
   import { call, CoreError, messageOf } from "../api/core";
+  import { OnItsWay, untilGoingOn } from "../async/goingon.svelte";
   import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -36,12 +37,11 @@
   import { setUntaken, untaken, untakenRanges } from "./untaken";
   import "./highlight.css";
   import { popupContext } from "../popup/side.svelte";
-  import { problemMenu } from "../actions/problem";
   import { msg, t, worded } from "../i18n/i18n.svelte";
   import { LiveWords } from "../i18n/live.svelte";
-  import { PROBLEM_GONE, problemIds, problemsNow } from "../problems/quickfix";
+  import { PROBLEM_GONE } from "../problems/quickfix";
   import { leaveNumbers } from "../shell/keys";
-  import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
+  import ContextMenu, { type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
@@ -112,44 +112,32 @@
     }
   }
 
-  const { place, keys: fixKeys } = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null));
-  onDestroy(() => leavePlace(place));
-
-  /** The context menu on a marked range: the fixes and the rest of the problems' menu; one asked for later wins. */
+  /** The context menu on a marked range. */
   let menu: OpenMenu | null = $state(null);
-  const menus = new Requests();
-  onDestroy(() => menus.end());
-  function onContextMenu(event: MouseEvent): boolean {
-    const marked = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-problems]");
-    const ids = problemIds(marked ? [marked] : []);
-    if (!marked || ids.length === 0) return false;
-    event.preventDefault();
-    const point = { x: event.clientX, y: event.clientY };
-    const ticket = menus.next();
-    void problemsNow(ws, ids).then((found) => {
-      if (found && found.length > 0 && ticket.current) menu = { entries: problemMenu(ws, found), ...menuAt(point, marked), label: t("menu-problems") };
-    });
-    return true;
-  }
+  const { place, keys: fixKeys, problems } = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null), (open) => (menu = open));
 
   /** The problem whose popup is pinned once its mark is drawn, from where the editor just went to it: at `from`. */
-  let due: { id: string; from: number } | null = null;
+  const due = new OnItsWay<{ id: string; from: number }>();
+  onDestroy(() => {
+    leavePlace(place);
+    due.value = null;
+  });
 
   /** Selects `from` to `to` in the middle of the editor and pins the popup of the problem `id` there. */
   function goTo(from: number, to: number, id: string | null) {
     if (!view) return;
     view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
     view.focus();
-    due = id === null ? null : { id, from };
+    due.value = id === null ? null : { id, from };
     requestDecorations();
   }
 
   /** Pins the popup due, now that the marks of `from` to `to` are drawn. */
   function pinDue(from: number, to: number) {
     // Not scrolled there yet: the marks of the new part follow.
-    if (!view || !due || due.from < from || due.from > to) return;
-    const { id } = due;
-    due = null;
+    if (!view || !due.value || due.value.from < from || due.value.from > to) return;
+    const { id } = due.value;
+    due.value = null;
     const marked = [...view.dom.querySelectorAll<HTMLElement>("[data-problems]")];
     const at = marked.find((m) => m.dataset.problems?.split(" ").includes(id));
     if (at) popups.pin(at, null, null);
@@ -179,17 +167,19 @@
   async function step(forward: boolean) {
     const ticket = shownTicket;
     if (!view || !ticket || target.type !== "ontology") return;
+    const { doc } = target;
     ws.dropPlaces();
-    const request = ws.session.places.next();
     const { head } = view.state.selection.main;
-    try {
-      const mark = await call(commands.sourceNextProblem(target.doc, queue?.inCore(head) ?? head, forward));
-      if (!mark || !view || !ticket.current || !request.current) return;
-      const { from, to } = queue?.inEditor(mark.from, mark.to) ?? mark;
-      goTo(from, to, mark.ids[0]);
-    } catch {
-      // The project closed.
-    }
+    await untilGoingOn(async (request) => {
+      try {
+        const mark = await call(commands.sourceNextProblem(doc, queue?.inCore(head) ?? head, forward));
+        if (!mark || !view || !ticket.current || !request.current) return;
+        const { from, to } = queue?.inEditor(mark.from, mark.to) ?? mark;
+        goTo(from, to, mark.ids[0]);
+      } catch {
+        // The project closed.
+      }
+    }, ws.session.places);
   }
 
   function editability(readOnly: boolean): Extension {
@@ -212,11 +202,10 @@
       drawSelection(),
       highlightActiveLine(),
       decorationField,
+      problems,
       EditorView.domEventHandlers({
-        contextmenu: (event) => onContextMenu(event),
         // The user scrolls on: no popup once the place comes into sight again.
-        wheel: () => void (due = null),
-        pointerdown: () => void (due = null),
+        wheel: () => void (due.value = null),
       }),
       folds(),
       brokenTooltips(),
@@ -249,7 +238,7 @@
           ws.textsChanged();
         }
         // The user moved on meanwhile: no popup over it.
-        if (update.docChanged || update.selectionSet) due = null;
+        if (update.docChanged || update.selectionSet) due.value = null;
         if (update.selectionSet && current.id === ws.active) ws.dropPlaces();
         if (update.viewportChanged || update.docChanged) requestDecorations();
       }),

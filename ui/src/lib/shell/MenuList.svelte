@@ -150,7 +150,7 @@
         data-action={entry.action}
         onmouseenter={(e) => openSub(index, e.currentTarget, false)}
         onclick={(e) => openSub(index, e.currentTarget, true)}
-        ><span class="chk"></span>{entry.label}<span class="kbd">{@html icons.caretRight}</span></button
+        >{#if entry.icon}<span class="sign" aria-hidden="true">{@html entry.icon}</span>{:else}<span class="chk"></span>{/if}{entry.label}<span class="kbd">{@html icons.caretRight}</span></button
       >
     {:else if entry.remove || (entry.avatar !== undefined && removalColumn)}
       {@const remove = entry.remove}
@@ -185,7 +185,7 @@
       <button
         type="button"
         class="mi"
-        role={entry.checked !== undefined ? "menuitemradio" : "menuitem"}
+        role={entry.toggle ? "menuitemcheckbox" : entry.checked !== undefined ? "menuitemradio" : "menuitem"}
         aria-keyshortcuts={entry.remove ? "Delete" : undefined}
         aria-checked={entry.checked !== undefined ? entry.checked !== "" : undefined}
         aria-disabled={entry.disabled ? "true" : undefined}
@@ -194,12 +194,12 @@
         data-action={entry.action}
         onmouseenter={() => (open = null)}
         onclick={() => run(entry)}
-        ><span class="chk">{entry.checked ?? ""}</span>{#if entry.avatar}<Avatar name={entry.avatar} size="sm" />{/if}{#if entry.badge}<span
+        >{#if entry.icon}<span class="sign {entry.tone ?? ''}" aria-hidden="true">{@html entry.icon}</span>{:else}<span class="chk">{entry.checked ?? ""}</span>{/if}{#if entry.avatar}<Avatar name={entry.avatar} size="sm" />{/if}{#if entry.badge}<span
             class="kb kb-{entry.badge.kind}"
             aria-hidden="true">{entry.badge.letter}</span
           >{/if}<span class="t"
           >{entry.label}</span
-        >{#if entry.shortcut}<span class="kbd">{entry.shortcut}</span>{/if}</button
+        >{#if entry.shortcut}<span class="kbd">{entry.shortcut}</span>{/if}{#if entry.icon && entry.checked}<span class="chk after">{entry.checked}</span>{/if}</button
       >
 {/snippet}
 {#if open}
@@ -236,6 +236,29 @@
   }
   .mi .kb {
     margin-right: 7px;
+  }
+  .sign {
+    display: inline-flex;
+    flex: none;
+    width: 14px;
+    color: var(--text-muted);
+  }
+  .sign :global(svg) {
+    width: 14px;
+    height: 14px;
+  }
+  .sign.Error {
+    color: var(--error);
+  }
+  .sign.Warning {
+    color: var(--squiggle-warning);
+  }
+  .sign.WeakWarning {
+    color: var(--squiggle-weak);
+  }
+  .chk.after {
+    justify-content: flex-end;
+    margin-left: auto;
   }
   .mi .t {
     overflow: hidden;

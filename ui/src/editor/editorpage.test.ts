@@ -100,6 +100,48 @@ describe("windows of a project", () => {
     expect(marked()).toEqual([expect.stringContaining("B")]);
   });
 
+  it("problems_asked_for_reach_a_window_that_shows_and_one_that_starts", async () => {
+    let goal: unknown = { project: "/p", ids: ["a"] };
+    const asked: string[][] = [];
+    mockIPC(
+      async (cmd, args) => {
+        if (cmd === "project_info") return project;
+        if (cmd === "undo_state") return { revision: 5, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+        if (cmd === "stream_state") return { seq: 0, tasks: { revision: 5, tasks: [] } };
+        if (cmd === "tool_startup") {
+          // Told while the window does not know its project yet.
+          await emit("problem-goal-event", null);
+          return { id: "problems", slot: "b", owner: "main", active: null };
+        }
+        if (cmd === "problem_summary") return { revision: 5, stand: 1, partial: false, positioned: true, failed: null, groups: [] };
+        if (cmd === "problem_spot") {
+          asked.push((args as { ids: string[] }).ids);
+          return { revision: 5, stand: 1, spot: { type: "Hidden", by: ["Text"] } };
+        }
+        if (cmd === "take_problem_goal") {
+          const taken = goal;
+          goal = null;
+          return taken;
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("tool-main-1");
+    mountTest(ToolPage, { target: document.body });
+    await until(() => asked.length === 1);
+    goal = { project: "/p", ids: ["b"] };
+    await emit("problem-goal-event", null);
+    await until(() => asked.length === 2);
+    expect(asked).toEqual([["a"], ["b"]]);
+    // Another project came meanwhile: not its problems.
+    goal = { project: "/other", ids: ["c"] };
+    await emit("problem-goal-event", null);
+    await until(() => goal === null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked).toHaveLength(2);
+  });
+
   it("a_tool_window_that_cannot_start_closes_instead_of_staying_hidden", async () => {
     const calls: string[] = [];
     mockIPC(

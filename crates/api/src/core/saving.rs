@@ -590,13 +590,15 @@ impl Core {
             let mut changed_since = Vec::new();
             for (doc, path, handle, slot) in handles {
                 match crate::task::settled(&handle, &slot) {
-                    Ok(true) => {
-                        report.saved.push(doc.into());
+                    Ok(SaveEnd::Nothing) => {}
+                    Ok(end) => {
+                        if end == SaveEnd::Recorded {
+                            report.saved.push(doc.into());
+                        }
                         if !self.knows_disk(&state.session, doc) {
                             changed_since.push(path);
                         }
                     }
-                    Ok(false) => {}
                     Err(err) => {
                         report.failed.push(SaveErrorDto::of(doc, &path, &err));
                         let found = matches!(&err, ApiError::Save(err) if err.disk().is_some());
@@ -643,15 +645,31 @@ impl Core {
         }
     }
 
-    /// Saves `doc` on a task: prepare, write, record; `false` if it had no unsaved
-    /// changes.
-    fn save_one(&self, session: &Arc<Session>, doc: DocId) -> Result<bool, ApiError> {
-        let start = Instant::now();
+    /// Saves `doc` on a task: prepare, write, record. It counts as saved only once the writer recorded it: until then
+    /// another version of the file may come, which the user decides about first, and the document stays unsaved.
+    fn save_one(&self, session: &Arc<Session>, doc: DocId) -> Result<SaveEnd, ApiError> {
         let state = self.project_of(session)?;
         // Before the snapshot, until the save is recorded: nothing unloads the document meanwhile.
         let _saving = session.saving(doc);
         // Before the snapshot: a save of the file under way is recorded by then.
         let _turn = self.inner.turns.take([path_of(&state, doc)?]);
+        // Again only after the user decided meanwhile („Keep Mine“, „Merge“): then nothing keeps the document as it is
+        // now from its file.
+        loop {
+            if let Some(end) = self.write_and_record(session, doc)? {
+                return Ok(end);
+            }
+        }
+    }
+
+    /// One pass of [`save_one`](Core::save_one); `None` if the document is still unsaved and nothing is left to decide
+    /// about its file.
+    fn write_and_record(
+        &self,
+        session: &Arc<Session>,
+        doc: DocId,
+    ) -> Result<Option<SaveEnd>, ApiError> {
+        let start = Instant::now();
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         // Taken after the snapshot too: a project opened in between is not the one this save is for.
         let state = self.project_of(session)?;
@@ -674,7 +692,7 @@ impl Core {
         let imports: Vec<&ParsedOntology> = imports.iter().map(|parsed| &**parsed).collect();
         let Some(job) = commands::save::prepare(&snapshot, &sources, doc, &options, &imports)?
         else {
-            return Ok(false);
+            return Ok(Some(SaveEnd::Nothing));
         };
         let path = job.path.clone();
         let revision = job.revision;
@@ -684,9 +702,15 @@ impl Core {
         let result = commands::save::write(&job, &options)
             .map_err(ApiError::from)
             .and_then(|file| {
-                // Settled by the write, before anything newer can be seen.
+                tasks::pause::point("save.written");
                 self.settle_versions(&state.session, doc, known, None);
+                tasks::pause::point("save.settled");
                 self.inner.save_hold.pass();
+                let found = self.found_after_write(&state.session, &job, hash, known);
+                tasks::pause::point("save.looked");
+                if let Some(found) = found {
+                    return Err(changed_on_disk(&job.path, found));
+                }
                 self.request(|reply| Request::MarkSaved {
                     session: Arc::clone(&state.session),
                     job: Box::new(job),
@@ -700,14 +724,29 @@ impl Core {
         {
             self.save_found(&state.session, doc, found, known);
         }
-        result?;
-        logging::info!(
-            "saved",
-            file = path,
-            revision = revision,
-            took = start.elapsed()
-        );
-        Ok(true)
+        match result? {
+            SaveRecord::Recorded => {
+                logging::info!(
+                    "saved",
+                    file = path,
+                    revision = revision,
+                    took = start.elapsed()
+                );
+                Ok(Some(SaveEnd::Recorded))
+            }
+            SaveRecord::Removed => Ok(Some(SaveEnd::Taken)),
+            SaveRecord::Superseded => {
+                let versions = state.session.disk_versions();
+                let latest = self.inner.snapshots.latest();
+                if !latest.document(doc).is_some_and(|d| d.edited()) {
+                    return Ok(Some(SaveEnd::Taken));
+                }
+                match versions.known(doc).asked {
+                    Some(asked) => Err(changed_on_disk(&path, asked)),
+                    None => Ok(None),
+                }
+            }
+        }
     }
 
     /// The session of the open project; without one a fresh session, so that what is kept goes with it.
@@ -736,6 +775,27 @@ impl Session {
     fn lock_saves(&self) -> std::sync::MutexGuard<'_, Vec<DocId>> {
         self.saves.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// How a save of a document ended that did not fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveEnd {
+    /// The document had no unsaved changes.
+    Nothing,
+    /// The file holds the document, and the writer knows.
+    Recorded,
+    /// The document has no changes of its own any more: the user took the file while it was written, or closed the
+    /// project.
+    Taken,
+}
+
+/// What a save says that found `found` in the file `path`, which the user decides about first.
+fn changed_on_disk(path: &Utf8Path, found: FileVersion) -> ApiError {
+    let path = path.to_owned();
+    ApiError::Save(match found {
+        FileVersion::Content(found) => SaveError::ExternallyChanged { path, found },
+        FileVersion::Missing => SaveError::ExternallyDeleted { path },
+    })
 }
 
 /// A save under way ([`Session::saving`]).

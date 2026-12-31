@@ -41,6 +41,8 @@ export interface Action<C> {
   readonly enabled?: (ctx: C) => Enabled;
   /** „✓“ for a switch that is on, „●“ for the choice made, else nothing. */
   readonly checked?: (ctx: C) => "✓" | "●" | "";
+  /** A sign before its title in a menu. */
+  readonly icon?: string | ((ctx: C) => string | undefined);
   /** Whether it is offered at all at a place with `ctx` (Add Annotation only for a row that takes one); else it is
    *  offered, greyed out while `enabled` says why not. */
   readonly shown?: (ctx: C) => boolean;
@@ -121,7 +123,8 @@ export function normalKey(text: string): string {
   return keyName(parseKey(text));
 }
 
-const MODIFIERS = new Set(["Control", "Shift", "Alt", "AltGraph", "Meta"]);
+/** Keys that do nothing on their own. */
+export const MODIFIERS: ReadonlySet<string> = new Set(["Control", "Shift", "Alt", "AltGraph", "Meta"]);
 
 /** The key `event` presses, or `null` for one no shortcut can be: a modifier alone, and a character typed with AltGr,
  *  by its number or in an input method. A letter is the one the key types where it types a Latin letter, else the one at its place;

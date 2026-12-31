@@ -1,6 +1,8 @@
 //! The problems of the small corpus as the UI receives them: every rule, place, message and quick fix, as JSON.
 //! A change in how diagnostics are held must not change a byte of it.
 
+mod common;
+
 use api::{Core, OpenOptions};
 use camino::Utf8PathBuf;
 use serde_json::Value;
@@ -34,6 +36,7 @@ fn problems(name: &str) -> String {
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     let checked = core.check().unwrap_or_else(|e| panic!("{e}"));
     assert!(!checked.partial, "{name}: source texts not mapped");
+    common::assert_own_names(&checked.diagnostics);
     let mut json = serde_json::to_value(&checked.diagnostics).unwrap_or_else(|e| panic!("{e}"));
     let mut ids = Vec::new();
     collect_ids(&json, &mut ids);
@@ -87,6 +90,13 @@ fn renumber_keys(json: &mut Value, keys: &mut Vec<(Value, u64)>) {
                 } else if field == "key" && value.is_string() {
                     // A fix's key hashes what it does, absolute paths included.
                     *value = Value::String("<fix key>".to_owned());
+                } else if field == "name"
+                    && value.as_str().is_some_and(|name| {
+                        name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                {
+                    // A fix's name hashes its title, which may name a path.
+                    *value = Value::String("<fix name>".to_owned());
                 } else {
                     renumber_keys(value, keys);
                 }

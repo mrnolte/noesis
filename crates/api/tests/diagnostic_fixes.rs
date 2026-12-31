@@ -1,5 +1,7 @@
 //! The offered local fixes preview, apply and undo to exactly the original model, texts and files.
 
+mod common;
+
 use api::InputKind;
 use api::{Core, OpenOptions, QuickFixKind};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -105,6 +107,10 @@ const CASES: &[(&str, &str)] = &[
     (
         "project.functional-annotation",
         "Ontology(<http://e/o> Declaration(Class(:A)) AnnotationAssertion(rdfs:label :A \"One\") AnnotationAssertion(rdfs:label :A \"Two\"))",
+    ),
+    (
+        "project.functional-annotation",
+        "Ontology(<http://e/o> Annotation(rdfs:label \"One\"@en) Annotation(Annotation(rdfs:comment \"note\") rdfs:label \"One text that is much too long for the name of an ontology\"@en))",
     ),
     (
         "meta.version-mismatch",
@@ -410,6 +416,7 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
             .unwrap_or_else(|e| panic!("sources: {e:?}"));
         let problem = || {
             let found = core.check().unwrap_or_else(|e| panic!("check: {e:?}"));
+            common::assert_own_names(&found.diagnostics);
             let problem = found.diagnostics.iter().find(|d| d.rule == *rule);
             problem
                 .cloned()
@@ -707,7 +714,7 @@ fn the_preview_shows_the_side_that_was_valid() {
     let removed: Vec<&str> = preview
         .removed
         .iter()
-        .flatten()
+        .flat_map(|row| &row.tokens)
         .filter_map(|token| match token {
             api::view::TokenDto::Keyword { text } => Some(text.as_str()),
             _ => None,

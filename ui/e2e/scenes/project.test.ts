@@ -57,7 +57,7 @@ for (const look of LOOKS) {
       await expand(b, classes(), "owl:Thing");
       await expand(b, project(), "ontologies");
       // Problems lists a row that is in the picture, so the picture does not catch an empty tree.
-      await byText(b, `[role="tree"][aria-label="${problems()}"] [role="treeitem"]`, "catalog.target-missing");
+      await byText(b, `[role="tree"][aria-label="${problems()}"] [role="treeitem"]`, "acme-qa-1.4.0.owl");
       await shoot(b, `project-window-${look.name}`);
     });
 

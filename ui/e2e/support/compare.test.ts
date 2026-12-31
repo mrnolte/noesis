@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PNG } from "pngjs";
 import { afterEach, describe, expect, test } from "vitest";
-import { compare, diff, OS, outputDir, TOLERANCE } from "./compare";
+import { compare, diff, notTakenOver, OS, outputDir, TOLERANCE } from "./compare";
 import { type Mode, mode, treatment } from "./mode";
 
 const WIDTH = 1280;
@@ -56,6 +56,7 @@ describe("compare", () => {
     expect(mode({ UI_REFERENCES: "required" })).toBe("required");
     expect(mode({ CI: "true", UI_REFERENCES: "required" })).toBe("required");
     expect(mode({ UI_REFERENCES: "required", UI_ACCEPT: "1" })).toBe("accept");
+    expect(mode({ UI_REFERENCES: "none" })).toBe("none");
   });
 
   test("a_missing_reference_fails_where_references_are_required", () => {
@@ -89,6 +90,28 @@ describe("the pictures of a scene", () => {
   }
   const shot = (x: number, name = "scene", how: Mode = "required") => compare(name, picture(x), "app", how, root);
   const file = (name: string) => join(outputDir("app", root), name);
+
+  test("a_picture_that_is_only_taken_is_compared_with_nothing_and_writes_no_reference", () => {
+    const reference = repository();
+    for (const name of ["scene", "other"]) expect(shot(500, name, "none").kind).toBe("taken");
+    expect(readFileSync(file("scene.png"))).toEqual(picture(500));
+    expect(readFileSync(reference)).toEqual(picture(400));
+    expect(readdirSync(dirname(reference))).toEqual(["scene.png"]);
+  });
+
+  test("a_copy_in_the_repository_must_be_the_accepted_picture", () => {
+    repository();
+    const copy = join(root, "copy.png");
+    const wrong = (how: Mode = "required", name = "scene") => notTakenOver(name, "app", copy, how, root);
+    // Not taken over yet.
+    expect(wrong()).toBeNull();
+    writeFileSync(copy, picture(400));
+    expect(wrong()).toBeNull();
+    writeFileSync(copy, picture(401));
+    expect(wrong()).toContain("just readme-accepted");
+    // Nothing accepted to hold it against: a run that accepts, one without the references of CI, a new scene.
+    expect([wrong("accept"), wrong("local"), wrong("none"), wrong("required", "other")]).toEqual([null, null, null, null]);
+  });
 
   test("a_match_after_a_difference_leaves_no_difference_image", () => {
     const reference = repository();

@@ -121,6 +121,15 @@ describe("UI state", () => {
     expect(back.ws.trees).toEqual(ws.trees);
   });
 
+  it("what_the_problems_window_shows_is_restored", async () => {
+    core();
+    const { ws, layout } = window();
+    ws.problemsUi = { collapsed: ["project"], severities: ["Error"], foreground: true, rules: true };
+    const part = await windowPart(ws, layout);
+    const back = await roundtrip(JSON.parse(JSON.stringify(part)) as WindowPart);
+    expect(back.ws.problemsUi).toEqual(ws.problemsUi);
+  });
+
   it("focus_mode_and_pin_restored", async () => {
     core();
     const { ws, layout } = window();

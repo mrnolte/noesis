@@ -427,11 +427,13 @@ impl GcaTextOrder {
     /// The general class axioms of `doc` in the order of the text, then those `gcas` has that the text does not
     /// place.
     pub(crate) fn ids(&self, doc: DocId, gcas: &GcaOrder) -> Vec<AxiomId> {
-        self.order
-            .iter()
-            .map(|(_, key)| AxiomId { doc, key: *key })
-            .chain(gcas.ids().filter(|id| !self.places.contains_key(&id.key)))
-            .collect()
+        let mut out = Vec::with_capacity(gcas.ids().len());
+        out.extend(self.order.iter().map(|(_, key)| AxiomId { doc, key: *key }));
+        // Both hold the general class axioms of the same document: as many places as axioms leave none without.
+        if self.places.len() < gcas.ids().len() {
+            out.extend(gcas.ids().filter(|id| !self.places.contains_key(&id.key)));
+        }
+        out
     }
 }
 
@@ -876,6 +878,46 @@ AnnotationAssertion(rdfs:label {e} \"label\")
             syntax::position(source, id.key).unwrap_or((usize::MAX, usize::MAX))
         });
         assert_eq!(built_text.ids(doc, &built.gcas), sorted);
+    }
+
+    /// Axioms the text does not place come once, after the others, in the order of their text.
+    #[test]
+    fn unplaced_general_class_axioms_come_last_once() {
+        let text = "@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix : <http://e/> .
+<http://e/o> a owl:Ontology .
+:p a owl:ObjectProperty .
+:A a owl:Class .
+:B a owl:Class .
+:C a owl:Class .
+[ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :C ] rdfs:subClassOf :A .
+[ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :B ] rdfs:subClassOf :A .
+[ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :A ] rdfs:subClassOf :B .
+";
+        let (parsed, source) = syntax::read_tolerant(SyntaxLanguage::Turtle, text.to_owned(), &[])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut writer = Writer::new();
+        let doc =
+            writer.add_document_with_source("o.ttl".into(), Editable::default(), parsed, source);
+        let (snapshot, sources) = writer.snapshots().latest_with_sources();
+        let built =
+            DocDerived::build(&snapshot, &sources, doc).unwrap_or_else(|| panic!("document"));
+        let mut order = built.text.unwrap_or_else(|| panic!("order in the text"));
+        let placed = order.ids(doc, &built.gcas);
+        let by_text: Vec<AxiomId> = built.gcas.ids().collect();
+        assert_eq!(placed.len(), 3);
+        assert_ne!(placed, by_text);
+        for id in &placed[..2] {
+            let at = order
+                .places
+                .remove(&id.key)
+                .unwrap_or_else(|| panic!("a place"));
+            order.order.remove(&(at, id.key));
+        }
+        let mut expected = vec![placed[2]];
+        expected.extend(by_text.into_iter().filter(|id| *id != placed[2]));
+        assert_eq!(order.ids(doc, &built.gcas), expected);
     }
 
     proptest! {

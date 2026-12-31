@@ -9,7 +9,7 @@ import { mfgView } from "../fixtures";
 import { clearAnswers } from "../popup/answers";
 import { Workspace } from "../shell/workspace.svelte";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, stubClipboard, until } from "../../test/helpers";
+import { cleanUp, mountTest, pressAt, stubClipboard, until } from "../../test/helpers";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
@@ -25,14 +25,28 @@ afterEach(() =>
 );
 
 /** Mounts the ontology tab of mfg; returns the transactions executed. */
-async function mountMfg(axioms = 1): Promise<TransactionDto[]> {
+async function mountMfg(axioms = 1, extra?: (cmd: string, args: unknown) => unknown, notes: string[] = [], anonymous?: string): Promise<TransactionDto[]> {
   const view = mfgView();
+  if (notes.length > 0) {
+    const [title] = view.header.annotations;
+    view.header.annotations = notes.map((text, i) => ({
+      ...title,
+      id: { ...title.id, key: 50 + i },
+      annotation: {
+        property: { type: "Entity", kind: "AnnotationProperty", iri: "http://e/note", text: "note" },
+        value: { text, value_type: text === anonymous ? { type: "Anonymous" } : { type: "Language", tag: "en" }, type_label: "@en", display: { markdown: false, blocks: [] } },
+      },
+      fields: text === anonymous ? [] : [{ kind: "Annotation", text }],
+    }));
+  }
   const [axiom] = view.general_class_axioms;
   view.general_class_axioms = Array.from({ length: axioms }, (_, i) => ({ ...axiom, id: { ...axiom.id, key: axiom.id.key + i } }));
   view.general_class_axiom_ids = view.general_class_axioms.map(({ id }) => id);
   const executed: TransactionDto[] = [];
   mockIPC(
     (cmd, args) => {
+      const own = extra?.(cmd, args);
+      if (own !== undefined) return own;
       switch (cmd) {
         case "view_ontology":
           return view;
@@ -127,6 +141,80 @@ describe("multiple selection in views", () => {
     [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.startsWith("Move 2 Axioms"))?.click();
     flushSync();
     expect(ws?.dialog.find("moveAxioms")?.value.ids.length).toBe(2);
+  });
+});
+
+describe("the value type of several annotations", () => {
+  const types = { revision: 4, languages: [], datatypes: [] };
+  /** The ontology with its annotations; what is asked for with `change_value_types`. */
+  async function mountNotes(anonymous?: string) {
+    const sent: { ids: { key: number }[]; valueType: unknown }[] = [];
+    await mountMfg(1, (cmd, args) => {
+      if (cmd === "value_types") return types;
+      if (cmd !== "change_value_types") return undefined;
+      sent.push(args as (typeof sent)[number]);
+      return { revision: 5, label: foreign(""), effect: true, created: [], renamed: [] };
+    }, ["one", "two", "three"], anonymous);
+    const notes = rowCells().filter((cell) => cell.querySelector(".vtt button"));
+    expect(notes).toHaveLength(3);
+    return { sent, notes };
+  }
+  const selected = () => document.querySelectorAll(".cell.selected").length;
+  const keyOf = (cell: HTMLElement) => Number(cell.dataset.key?.split(":").at(-1));
+  /** Chooses „Without“ in the open popup. */
+  async function none() {
+    await until(() => document.querySelectorAll(".seg button").length === 4);
+    document.querySelectorAll<HTMLElement>(".seg button")[3].click();
+    flushSync();
+  }
+
+  it("the_tag_of_a_selected_annotation_changes_all_of_them", async () => {
+    const { sent, notes } = await mountNotes();
+    press(notes[0], { ctrlKey: true });
+    press(notes[1], { ctrlKey: true });
+    notes[0].querySelector<HTMLElement>(".vtt button")!.click();
+    flushSync();
+    expect(selected()).toBe(2);
+    await none();
+    await until(() => sent.length === 1);
+    expect(sent[0].ids.map((id) => id.key)).toEqual([keyOf(notes[0]), keyOf(notes[1])]);
+    expect(sent[0].valueType).toEqual({ type: "Plain" });
+  });
+
+  it("the_menu_of_selected_annotations_changes_their_value_type", async () => {
+    const { sent, notes } = await mountNotes();
+    press(notes[0], { ctrlKey: true });
+    press(notes[1], { ctrlKey: true });
+    notes[1].querySelector(".row")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    flushSync();
+    [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.startsWith("Change Value Type"))!.click();
+    await none();
+    await until(() => sent.length === 1);
+    expect(sent[0].ids).toHaveLength(2);
+  });
+
+  it("the_menu_by_key_changes_the_selection_though_the_focus_is_elsewhere", async () => {
+    const { sent, notes } = await mountNotes();
+    // The third is taken out again: the focus stays on it.
+    for (const at of [0, 1, 2, 2]) press(notes[at], { ctrlKey: true });
+    expect(selected()).toBe(2);
+    pressAt(document.activeElement, { key: "F10", code: "F10", shiftKey: true });
+    flushSync();
+    [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.startsWith("Change Value Type"))!.click();
+    await none();
+    await until(() => sent.length === 1);
+    expect(sent[0].ids.map((id) => id.key)).toEqual([keyOf(notes[0]), keyOf(notes[1])]);
+  });
+
+  it("an_anonymous_individual_among_them_keeps_the_type_of_all", async () => {
+    const { notes } = await mountNotes("three");
+    press(notes[0], { ctrlKey: true });
+    press(notes[1], { ctrlKey: true });
+    press(notes[2], { ctrlKey: true });
+    notes[1].querySelector(".row")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    flushSync();
+    const entry = [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.startsWith("Change Value Type"));
+    expect(entry?.getAttribute("aria-disabled") === "true" || entry?.disabled).toBe(true);
   });
 });
 

@@ -115,7 +115,7 @@ fn doc(open: &Open, file: &str) -> DocId {
 fn set_current(open: &Open, doc: DocId) {
     open.core
         .execute(TransactionDto {
-            label: api::foreign("Set Current Ontology"),
+            label: api::foreign("Set Working Ontology"),
             commands: vec![CommandDto::SetCurrentOntology {
                 doc: Some(DocIdDto::from(doc)),
             }],

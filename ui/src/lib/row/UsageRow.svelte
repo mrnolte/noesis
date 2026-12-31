@@ -121,7 +121,7 @@
       {/if}
       {#if !editable && actions && ctx.ws.current !== null}
         <button type="button" class="ib sm acts" title={t("action-copy-to-current")} aria-label={t("action-copy-to-current")} onclick={() => ctx.copy(row)}
-          >{@html icons.copy}</button
+          >{@html icons.fileArrowDown}</button
         >
       {/if}
       {#if editable}

@@ -110,6 +110,17 @@
   :global(.narrow) .iri:not(.flat) .lbl {
     grid-column: 1 / -1;
   }
+  /* `--iri-tools-right`: how far before the end of the line its buttons stand, where they are in the bar above the
+     content as well. Only the first row of the IRI leaves them room. */
+  .iri:not(.flat) :global(.fbw .fb) {
+    padding-right: 6px;
+  }
+  .iri:not(.flat) :global(.fb:not(.ed:empty)::before) {
+    content: "";
+    float: right;
+    width: calc(var(--tools) + var(--iri-tools-right, 0px));
+    height: 1lh;
+  }
   .lbl {
     color: var(--text-muted);
     font-size: var(--size-mono);
@@ -131,6 +142,7 @@
     height: 12px;
   }
   .flat {
+    --iri-tools-right: 0px;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     padding: 0;
@@ -154,5 +166,8 @@
     overflow: hidden;
     overflow-wrap: normal;
     text-overflow: ellipsis;
+  }
+  .flat :global(.fb .ref) {
+    white-space: inherit;
   }
 </style>

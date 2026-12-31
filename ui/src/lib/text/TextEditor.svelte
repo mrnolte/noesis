@@ -19,6 +19,7 @@
   import { editorFixes } from "../source/editorFixes";
   import ProblemPills from "../problems/ProblemPills.svelte";
   import { marksOf } from "./textProblems";
+  import ContextMenu, { type OpenMenu } from "../shell/ContextMenu.svelte";
   import { leaveNumbers } from "../shell/keys";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import Skeleton from "../view/Skeleton.svelte";
@@ -40,7 +41,9 @@
 
   const path = $derived(tab.target.type === "file" ? tab.target.path : "");
   const popups = popupContext();
-  const fixes = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null));
+  /** The context menu on a marked range. */
+  let menu: OpenMenu | null = $state(null);
+  const fixes = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null), (open) => (menu = open));
   const loads = new Requests();
   let diagnostics = $state.raw<TextProblems | null>(null);
   let marks: ProblemMark[] = [];
@@ -49,7 +52,8 @@
     diagnostics = found;
     if (!view) return;
     const doc = view.state.doc;
-    marks = marksOf(doc, found?.problems ?? []);
+    // Information counts, but has no mark and no stop, as in the views.
+    marks = marksOf(doc, (found?.problems ?? []).filter((p) => p.severity !== "Info"));
     view.dispatch({
       effects: [
         setPart.of({ version: found?.revision ?? 0, highlights: [], broken: [], folds: [], problems: marks }),
@@ -91,21 +95,20 @@
     const { from, to } = mark;
     editor.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
     editor.focus();
-    // CodeMirror draws a newly visible line after measuring the scroller.
-    editor.requestMeasure({
-      read: () => {
-        if (view !== editor || !marks.includes(mark)) return null;
-        // An empty line has no text to decorate. Its line box still anchors the popup.
-        if (from === to) {
-          const { node } = editor.domAtPos(from);
-          return (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".cm-line");
-        }
-        return [...editor.dom.querySelectorAll<HTMLElement>("[data-problems]")].find((el) =>
-          el.dataset.problems?.split(" ").includes(mark.ids[0]) && editor.posAtDOM(el, 0) === from);
-      },
-      write: (el) => {
-        if (el?.isConnected && view === editor && marks.includes(mark) && editor.state.selection.main.from === from) popups.pin(el, mark.ids, null);
-      },
+    // The editor scrolls in its next frame, after everything that asked it to measure: a popup placed before would stand
+    // where the text was.
+    requestAnimationFrame(() => {
+      if (view !== editor || !marks.includes(mark) || editor.state.selection.main.from !== from) return;
+      let el: HTMLElement | null | undefined;
+      // An empty line has no text to decorate. Its line box still anchors the popup.
+      if (from === to) {
+        const { node } = editor.domAtPos(from);
+        el = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".cm-line");
+      } else {
+        el = [...editor.dom.querySelectorAll<HTMLElement>("[data-problems]")].find((it) =>
+          it.dataset.problems?.split(" ").includes(mark.ids[0]) && editor.posAtDOM(it, 0) === from);
+      }
+      if (el) popups.pin(el, mark.ids, null);
     });
   }
 
@@ -146,6 +149,7 @@
           ]),
           editorTheme,
           decorationField,
+          fixes.problems,
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": fileName(file) }),
           // Without its buffer (the tab points elsewhere, whose text is not there yet or cannot be read) nothing typed
@@ -244,6 +248,13 @@
       view = null;
     };
   });
+
+  /** Goes to the problem `id` in the text; information has no mark there and shows in the Problems window. */
+  function goTo(id: string) {
+    const mark = marks.find((m) => m.ids.includes(id));
+    if (mark) jump(mark);
+    else ws.showProblems([id]);
+  }
 </script>
 
 <div class="text" role="presentation" onfocusin={(event) => enterPlace(fixes.place, event.currentTarget)}>
@@ -252,9 +263,10 @@
     <div class="problems">
       <ProblemPills
         problems={{ counted: diagnostics.problems, revision: diagnostics.revision, pending: false, checking: diagnostics.partial }}
-        onjump={(id) => jump(marks.find((m) => m.ids.includes(id)))}
+        leads={ws.openTool !== null}
+        onjump={goTo}
         onstep={step}
-        onmore={() => ws.showProblems()}
+        onopen={(ids) => (ws.openTool ? ws.showProblems(ids) : goTo(ids[0]))}
       />
     </div>
   {/if}
@@ -263,6 +275,7 @@
     {#if shown === null && !error}<div class="wait"><Skeleton shape="text" /></div>{/if}
   </div>
 </div>
+{#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
 
 <style>
   .text {

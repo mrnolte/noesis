@@ -1,6 +1,6 @@
 // The entries of every menu, as TitleBar, MenuList and the popups show them.
 
-import type { RecentProject, WideTables } from "../api/bindings";
+import type { RecentProject, Severity, WideTables } from "../api/bindings";
 import { t } from "../i18n/i18n.svelte";
 
 /** A menu entry: an action, a submenu, a heading or a separator. */
@@ -14,6 +14,11 @@ export type MenuEntry =
       shortcut?: string;
       /** „✓“ for a toggle, „●“ for a choice. */
       checked?: string;
+      /** A switch by itself, not one of several choices. */
+      toggle?: boolean;
+      /** A sign before the label, in the color of `tone` where it stands for a severity; its check mark follows the label. */
+      icon?: string;
+      tone?: Severity;
       disabled?: boolean;
       /** A project avatar before the label, for this name. */
       avatar?: string;
@@ -32,6 +37,8 @@ export type MenuEntry =
       kind: "submenu";
       action?: string;
       label: string;
+      /** A sign before the label. */
+      icon?: string;
       disabled?: boolean;
       /** The tooltip; why it is off, while it is. */
       title?: string;

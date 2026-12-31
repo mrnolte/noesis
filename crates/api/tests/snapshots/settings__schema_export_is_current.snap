@@ -1002,6 +1002,33 @@ expression: schema
     "applies": "recheck"
   },
   {
+    "key": "diagnostics.allow_unused_empty_prefix",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "title": {
+      "id": "option-diagnostics-allow-unused-empty-prefix-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-diagnostics-allow-unused-empty-prefix",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User",
+      "Project"
+    ],
+    "when": null,
+    "applies": "recheck"
+  },
+  {
     "key": "diagnostics.exclude",
     "kind": "files",
     "range": null,
@@ -1864,6 +1891,84 @@ expression: schema
     },
     "description": {
       "id": "option-popups-tooltip",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "popups.problem_title",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-popups-problem-title-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-popups-problem-title",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "popups.problem_explanation",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-popups-problem-explanation-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-popups-problem-explanation",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "popups.problem_fixes",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-popups-problem-fixes-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-popups-problem-fixes",
       "args": {}
     },
     "warning": null,

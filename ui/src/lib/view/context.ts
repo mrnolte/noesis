@@ -4,12 +4,14 @@
 import { getContext, setContext } from "svelte";
 import {
   commands,
+  type AxiomIdDto,
   type CommandDto,
   type FieldError,
   type Message,
   type FieldTarget,
   type FieldValueDto,
   type Row,
+  type ValueTypeDto,
   type ValueTypes,
 } from "../api/bindings";
 import { call, CoreError, messageOf } from "../api/core";
@@ -41,6 +43,10 @@ interface TabContext {
   open(target: FieldTarget): FieldEdit;
   /** Sends `value` for `target` at once. */
   edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null>;
+  /** The annotations whose value type changes with that of `row`: the selection it is in, else itself. */
+  typedWith(row: Row): AxiomIdDto[];
+  /** Gives the values of the annotations `ids` one type, all or none; why not. */
+  changeTypes(ids: AxiomIdDto[], type: ValueTypeDto): Promise<FieldError | null>;
   /** Tells the user that the core refused `text` for the field `field`, which is not there any more to show it. */
   refused(field: string, text: string, error: FieldError): void;
   /** Runs the commands as one transaction; whether the core took them. */

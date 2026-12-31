@@ -174,6 +174,28 @@ impl Core {
         }
     }
 
+    /// Gives the values of the annotations `ids` the type `value_type` as one step, all or none: a value that does not
+    /// suit the type is an [`ApiError::Field`] and leaves every one as it is.
+    pub fn change_value_types(
+        &self,
+        ids: &[AxiomIdDto],
+        value_type: &crate::view::ValueTypeDto,
+        expected: RevisionDto,
+    ) -> Result<AppliedDto, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        let docs = ids.iter().map(|id| id.doc.into()).collect();
+        self.inner.mapping.wait(&docs)?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        match plan_value_types(&state, &snapshot, &sources, ids, value_type, expected)? {
+            Some((tx, renamed)) => {
+                let applied = self.apply(tx)?;
+                Ok(AppliedDto { renamed, ..applied })
+            }
+            None => Ok(AppliedDto::none(snapshot.revision())),
+        }
+    }
+
     /// Copies the components `ids` (read-only rows) into the current ontology.
     pub fn copy_to_current(
         &self,

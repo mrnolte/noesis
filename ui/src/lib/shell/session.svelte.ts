@@ -6,6 +6,7 @@
 import type { TreeSnapshot } from "../tools/tree.svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { AxiomIdDto, Diagnostic, DocRef, ProjectInfo, UndoStateDto } from "../api/bindings";
+import { OnItsWay } from "../async/goingon.svelte";
 import { Requests } from "../async/requests";
 import { clearAnswers } from "../popup/answers";
 import { forgetLinks } from "../popup/links";
@@ -75,10 +76,10 @@ export class ProjectSession {
   /** The diagnostics of the last rejected command: their places are marked until the model changes or Esc. */
   rejected: Diagnostic[] = $state([]);
   /** A place of a problem to show in its tab once the tab has its view or text: scroll to it, pin the popup. Going
-   *  anywhere else drops it. */
-  pendingReveal: Pending<Reveal> | null = $state(null);
-  /** A line (from 1) to show in the text tab of `path` once its text is there. Going anywhere else drops it. */
-  pendingLine: Pending<{ path: string; line: number }> | null = $state(null);
+   *  anywhere else drops it, and so does a click or key meanwhile: it must not take the focus from there. */
+  readonly pendingReveal = new OnItsWay<Pending<Reveal>>();
+  /** A line (from 1) to show in the text tab of `path` once its text is there; dropped as `pendingReveal`. */
+  readonly pendingLine = new OnItsWay<Pending<{ path: string; line: number }>>();
   readonly filters = new ScopeFilters();
   /** The stable keys of the axioms of the kept UI state. */
   readonly axiomKeys = new AxiomKeys();
@@ -144,6 +145,8 @@ export class ProjectSession {
     this.alive = false;
     this.dialogs.end();
     this.places.end();
+    this.pendingReveal.value = null;
+    this.pendingLine.value = null;
     this.sourceNavigation.end();
     for (const input of this.inputs) input.end();
     this.inputs.clear();

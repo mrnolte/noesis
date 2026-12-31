@@ -5,6 +5,7 @@ import type { EntityKindDto, Message } from "../api/bindings";
 import { hasBelow } from "../kinds";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
+import { icons, placeIcons } from "../icons";
 import { MODES, SLOTS, type ToolId, type ToolLayout } from "../tools/layout.svelte";
 import { type Action, type Scope, defineAction } from "./action";
 import * as files from "./file";
@@ -88,6 +89,7 @@ export const open = defineAction<TreeContext>({
 export const copyIris = defineAction<TreeContext>({
   id: "tree.copyIris",
   name: msg("action-copy-iri"),
+  icon: icons.copy,
   title: (c) => (c.iris && c.iris.length > 1 ? msg("action-copy-iris", { count: c.iris.length }) : msg("action-copy-iri")),
   group: msg("menu-editor"),
   scope: "tree",
@@ -174,6 +176,7 @@ export const moveTo = defineAction<ToolContext>({
     return SLOTS.map(([slot, label]): MenuEntry => ({
       kind: "item",
       label: worded(label),
+      icon: placeIcons[slot],
       checked: placed.slot === slot && placed.mode !== "float" && placed.mode !== "window" ? "●" : "",
       run: () => c.layout.moveTo(c.id, slot),
     }));
@@ -192,7 +195,7 @@ export const hide = defineAction<ToolContext>({
 /** The ⋮ menu of a tool window, after its own entries. */
 export const TOOL_MENU: MenuLayout<ToolContext> = {
   keys: ["tool"],
-  items: [{ inline: viewMode, heading: msg("action-view-mode") }, "-", { inline: moveTo, heading: msg("action-move-to") }, "-", hide],
+  items: [viewMode, moveTo, "-", hide],
 };
 
 /** The actions of `layouts` whose keys work in `scope`. */

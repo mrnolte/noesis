@@ -320,17 +320,17 @@ export class Workspace {
   }
   /** A place of a problem to show in its tab, see the session. */
   get pendingReveal(): Pending<Reveal> | null {
-    return this.session.pendingReveal;
+    return this.session.pendingReveal.value;
   }
   set pendingReveal(reveal: Pending<Reveal> | null) {
-    this.session.pendingReveal = reveal;
+    this.session.pendingReveal.value = reveal;
   }
   /** A line to show in a text tab, see the session. */
   get pendingLine(): Pending<{ path: string; line: number }> | null {
-    return this.session.pendingLine;
+    return this.session.pendingLine.value;
   }
   set pendingLine(line: Pending<{ path: string; line: number }> | null) {
-    this.session.pendingLine = line;
+    this.session.pendingLine.value = line;
   }
   /** A new destination cancels lookups and places waiting for their editor. */
   dropPlaces() {
@@ -384,11 +384,13 @@ export class Workspace {
   get compactEmptySections(): boolean {
     return uiSettings.current?.compactEmptySections ?? true;
   }
-  /** The Problems tool window: the groups the user closed and the severities shown, empty: all. */
-  problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean }>({
+  /** The Problems tool window: the groups the user closed, the severities shown, empty: all, and whether problems name
+   *  their rules. */
+  problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean; rules: boolean }>({
     collapsed: [],
     severities: [],
     foreground: false,
+    rules: false,
   });
   /** Whether the taxonomies mark where an entity is declared, bold here, italic outside the closure: the setting
    *  `editor.mark_declared`. */
@@ -958,8 +960,13 @@ export class Workspace {
     this.openTool?.("language");
   }
 
-  /** Leads to the Problems tool window. */
-  showProblems() {
+  /** Problems the Problems window goes to once, the first it lists; it takes them. */
+  problemGoal = $state.raw<{ ids: string[]; root: string | null } | null>(null);
+
+  /** Leads to the Problems tool window, there to the first of the problems `ids` it lists. */
+  showProblems(ids: string[] = []) {
+    if (!this.openTool) return;
+    this.problemGoal = ids.length > 0 ? { ids, root: this.project?.root ?? null } : null;
     this.openTool?.("problems");
   }
 

@@ -4,32 +4,37 @@
   groups and severities belong to the workspace UI state.
 -->
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import {
     commands,
     type Diagnostic,
     type Location,
+    type ProblemFilterPart,
     type ProblemGroupKey,
     type ProblemSummary,
     type Severity,
     type SeverityCounts,
     type ViewRef, type Message as MessageText } from "../api/bindings";
   import { call, messageOf, newer } from "../api/core";
-  import { Requests } from "../async/requests";
+  import { untilGoingOn } from "../async/goingon.svelte";
+  import { Requests, type Ticket } from "../async/requests";
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
-  import { severityName } from "../problems/severity";
+  import { SEVERITY_ICON, severityName } from "../problems/severity";
   import { placesOf, rowId, treeItem } from "../list/treeitem";
   import VirtualList from "../list/VirtualList.svelte";
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
+  import { bulbOf } from "../problems/bulb";
+  import FixBulb from "../problems/FixBulb.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
-  import { alsoAt, placeOf } from "../problems/place";
+  import { alsoAt, furtherPlaces, linesOfAlike, placeOf } from "../problems/place";
   import { problemMenu } from "../actions/problem";
   import { NO_PROBLEM_SELECTED, PROBLEM_GONE, applyFirstFixOf, problemsNow } from "../problems/quickfix";
   import type { Place } from "../actions/context";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import type { MenuEntry } from "../shell/menu";
+  import Popup from "../shell/Popup.svelte";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import type { ToolLayout } from "./layout.svelte";
   import ToolWindow from "./ToolWindow.svelte";
@@ -58,18 +63,22 @@
   };
   type Row =
     | { type: "group"; key: string; group: Group; open: boolean; total: number }
-    | { type: "problem"; key: string; d: Diagnostic; group: Group; index: number; stale: boolean }
+    | { type: "problem"; key: string; d: Diagnostic; group: Group; index: number; stale: boolean; line: string }
     | { type: "also"; key: string; d: Diagnostic; at: Location }
     | { type: "pending"; key: string; group: Group; index: number };
 
   /** The groups and counts the core gave, and the question (`query`) they answer. */
-  let summary = $state.raw<{ revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"]; groups: Group[]; query: string } | null>(null);
+  type Summary = { revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"]; groups: Group[]; query: string };
+  let summary = $state.raw<Summary | null>(null);
+  /** The state of the last answer of the core; ahead of `summary` while the pages in sight are on their way. */
+  let latest = $state.raw("");
   /** Why asking the core failed, while no answer is there. */
   let loadError = $state.raw<MessageText | null>(null);
   /** The pages loaded, by group and page number, with what they answer: the question and the state of the summary.
    *  A page of another question is no answer to this one and does not show; one of an older state shows until the
    *  new one comes. */
-  let pages = $state.raw(new Map<string, { query: string; state: string; items: Diagnostic[] }>());
+  type Pages = Map<string, { query: string; state: string; items: Diagnostic[] }>;
+  let pages = $state.raw<Pages>(new Map());
   let selected = $state<string | null>(null);
   let list: VirtualList<Row> | undefined = $state();
   let menu: OpenMenu | null = $state(null);
@@ -106,21 +115,8 @@
       ws.infos().length === 0,
     ),
   );
-  /** The filters in force, a chip each: the foreground tabs, the ontologies. */
-  const filtered = $derived([
-    ...(ws.problemsUi.foreground
-      ? [{ label: t("problems-foreground-tabs"), title: t("problems-foreground-tip"), entries: [], onclear: () => (ws.problemsUi.foreground = false) }]
-      : []),
-    ...(filters(setting)
-      ? [
-          {
-            label: scopeLabel(setting, (doc) => ws.ontologyName(doc)),
-            title: t("problems-only-files", { what: scopeLabel(setting, (doc) => ws.ontologyName(doc)) }),
-            onclear: () => ws.setToolScope("problems", everything()),
-          },
-        ]
-      : []),
-  ]);
+  /** The choice of files, as a submenu, whose title the heading of the choices would repeat. */
+  const files = $derived<MenuEntry[]>([{ kind: "submenu", label: t("problems-choose-files"), items: scopeEntries.slice(1) }]);
   const keyOf = (key: Group["key"]): string => (key.type === "Project" ? "project" : key.type === "Tab" ? `tab:${key.tab}` : key.path);
   const total = (g: Group) => g.counts.error + g.counts.warning + g.counts.weak_warning + g.counts.info;
 
@@ -148,9 +144,12 @@
   }
   /** The groups of the tabs in the foreground, as last asked. */
   let tabGroups = $state.raw<Group[]>([]);
+  /** Whether `tabGroups` holds what the tabs in the foreground have, by the latest summary. */
+  let tabsReady = $state.raw(false);
   const tabLoads = new Requests();
   async function loadTabs() {
     const ticket = tabLoads.next();
+    tabsReady = false;
     const out: Group[] = [];
     for (const tab of foreground) {
       const view = viewOf(tab);
@@ -169,7 +168,9 @@
         // The view is gone or not there yet: its group comes with the next answer.
       }
     }
-    if (ticket.current) tabGroups = out;
+    if (!ticket.current) return;
+    tabGroups = out;
+    tabsReady = true;
   }
   const groups = $derived<Group[]>(ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
   const count = $derived(groups.reduce((n, g) => n + total(g), 0));
@@ -177,19 +178,39 @@
   const checking = $derived(ws.tasks.find((t) => t.title.id === "task-check-problems") ?? null);
   const busy = $derived(summary === null || (summary.partial && !summary.failed) || checking !== null);
 
-  /** Only the answer to the last question counts (a slow older answer, „still checking“, must not replace the final one
-   *  that came first). */
+  /** Only the answer to the last question counts. */
   const loads = new Requests();
+  /** The question being answered, and whether it came up again meanwhile. */
+  let loading: string | null = null;
+  let again = false;
+  /** The question asked last, and whether it changed since the last answer. */
+  let last: string | null = null;
+  let turned = false;
 
+  /** Asks the core for the groups. The same question during its answer is asked once more after it: the answers come
+   *  in order, and a run of changes does not keep the list from ever showing one. */
   async function load() {
-    const ticket = loads.next();
     const asks = untrack(() => query);
+    if (loading === asks) {
+      again = true;
+      return;
+    }
+    loading = asks;
+    again = false;
+    if (last !== asks) turned = true;
+    last = asks;
+    const ticket = loads.next();
+    await answer(asks, ticket);
+    if (!ticket.current) return;
+    loading = null;
+    if (again) void load();
+  }
+
+  async function answer(asks: string, ticket: Ticket) {
     try {
       const next = await call(commands.problemSummary(JSON.parse(asks)));
       // No answer at all (a window without a core behind it) changes nothing.
       if (!ticket.current || next === null || !newer<{ revision: number }>(summary, next)) return;
-      // The views of the tabs may have changed with any answer: they are asked again.
-      if (ws.problemsUi.foreground) queueMicrotask(() => void loadTabs());
       // Nothing new: the rows stay as they are, no redraw.
       if (
         summary !== null &&
@@ -201,17 +222,74 @@
         JSON.stringify(summary.groups) === JSON.stringify(next.groups)
       ) {
         summary = { ...summary, revision: next.revision };
-        return;
+        latest = stateOf(summary);
+        // The list may have moved while another question was on its way, which came to nothing. Only then: a page of
+        // other lists asks for the summary again, and filling after each answer would go round without end.
+        if (turned) queueMicrotask(() => fill(sight.start, sight.end));
+      } else {
+        // The new groups and the rows in sight show together: with the groups alone, rows the change has nothing to do
+        // with would go and come back. The first answer shows at once, there is nothing to keep.
+        const made: Summary = { ...next, query: asks };
+        latest = stateOf(made);
+        const filled = summary === null ? pages : await pagesFor(made, ticket);
+        if (!ticket.current) return;
+        pages = filled;
+        // What was asked for the list before does not count for this one: pages it dropped can be asked for again.
+        asked.clear();
+        for (const [id, page] of filled) if (page.state === latest) asked.set(id, `${asks}#${latest}`);
+        if (ws.problemsUi.foreground) {
+          tabGroups = groupsOf(made);
+          tabsReady = false;
+        }
+        summary = made;
       }
-      // New findings: the pages in sight are asked for again; what shows stays until the new page is there.
-      summary = { ...next, query: asks };
-      queueMicrotask(() => refill());
+      turned = false;
       loadError = null;
+      // The views of the tabs may have changed with any answer: they are asked again.
+      if (ws.problemsUi.foreground) queueMicrotask(() => void loadTabs());
     } catch (err) {
       if (!ticket.current) return;
       // The project is not there yet (a window opening another one): ask again until it answers; what it says shows.
       loadError = messageOf(err);
       if (summary === null) later(1000);
+    }
+  }
+
+  /** The groups the list has with `made`: with the foreground filter, those of the tabs, their files as `made` has them. */
+  function groupsOf(made: Summary): Group[] {
+    if (!ws.problemsUi.foreground) return made.groups;
+    return tabGroups.flatMap((g) => {
+      if (g.items) return [g];
+      const file = made.groups.find((other) => keyOf(other.key) === keyOf(g.key));
+      return file ? [{ ...file, title: g.title }] : [];
+    });
+  }
+
+  /** The pages for the rows in sight once `made` shows, with those there that still answer its question. A page that
+   *  fails or is of other lists is left to `fill`. */
+  async function pagesFor(made: Summary, ticket: Ticket): Promise<Pages> {
+    const state = stateOf(made);
+    const out: Pages = new Map([...pages].filter(([, page]) => page.query === made.query));
+    const tried = new Set<string>();
+    // Further places of the problems shift the rows: the pages that came can bring others into sight.
+    for (;;) {
+      const next = rowsOf(groupsOf(made), out, made.query, state);
+      const start = Math.min(sight.start, Math.max(0, next.length - (sight.end - sight.start)));
+      const wanted = missing(next, start, sight.end).filter(({ id }) => !tried.has(id));
+      if (wanted.length === 0) return out;
+      await Promise.all(
+        wanted.map(async ({ id, key, page }) => {
+          tried.add(id);
+          const got = await call(commands.problemPage(key, JSON.parse(made.query), page * PAGE, PAGE)).catch(() => null);
+          if (got === null || !ticket.current) return;
+          if (got.stand !== made.stand) {
+            again = true;
+            return;
+          }
+          out.set(id, { query: made.query, state, items: got.items });
+        }),
+      );
+      if (!ticket.current) return out;
     }
   }
 
@@ -234,6 +312,7 @@
       if (timer !== null) clearTimeout(timer);
       loads.end();
       tabLoads.end();
+      goals.end();
       menus.end();
     };
   });
@@ -261,7 +340,8 @@
     also: (group: string, d: Diagnostic, place: number) => `a:${group}:${d.id}:${place}`,
   };
 
-  const rows = $derived.by(() => {
+  /** The rows of `groups` as `pages` fill them; a page of another state than `state` is stale. */
+  function rowsOf(groups: Group[], pages: Pages, query: string | null, state: string): Row[] {
     const out: Row[] = [];
     for (const group of groups) {
       const id = keyOf(group.key);
@@ -271,22 +351,30 @@
       // Pages of two states can both have a problem that moved over their border: it shows once, the place of the
       // other waits for its page.
       const shown = new Set<string>();
+      const problems: Extract<Row, { type: "problem" }>[] = [];
       for (let i = 0; i < total(group); i++) {
         const page = group.items ? undefined : pages.get(`${id}:${Math.floor(i / PAGE)}`);
         const answers = page !== undefined && page.query === query ? page : undefined;
         const d = group.items ? group.items[i] : answers?.items[i % PAGE];
-        const stale = answers !== undefined && summary !== null && answers.state !== stateOf(summary);
+        const stale = answers !== undefined && answers.state !== state;
         if (!d || shown.has(d.id)) {
           out.push({ type: "pending", key: rowKey.pending(id, i), group, index: i });
           continue;
         }
         shown.add(d.id);
-        out.push({ type: "problem", key: rowKey.problem(id, d), d, group, index: i, stale });
-        for (const [j, at] of d.locations.slice(1).entries()) out.push({ type: "also", key: rowKey.also(id, d, j), d, at });
+        const row = { type: "problem" as const, key: rowKey.problem(id, d), d, group, index: i, stale, line: "" };
+        problems.push(row);
+        out.push(row);
+        for (const [j, at] of furtherPlaces(d.locations).entries()) out.push({ type: "also", key: rowKey.also(id, d, j), d, at });
       }
+      const lines = linesOfAlike(problems.map((row) => row.d));
+      for (const row of problems) row.line = lines.get(row.d.id) ?? "";
     }
     return out;
-  });
+  }
+  /** The question the rows answer. Of its own: the same groups at a new revision must not build the rows anew. */
+  const answered = $derived(summary?.query ?? null);
+  const rows = $derived(rowsOf(groups, pages, answered, latest));
 
   // A row selected while it was loading: once its problem is there, that is the selected row.
   $effect(() => {
@@ -296,42 +384,154 @@
     if (row) selected = row.key;
   });
 
-  /** The items in the DOM, as the list last said. */
-  let sight = { start: 0, end: 30 };
-  function refill() {
-    fill(sight.start, sight.end, true);
+  /** The problems an editor asked for, until the list goes to one of them. */
+  let goal = $state.raw<{ ids: string[]; root: string | null } | null>(null);
+  /** The one of them the list has, by the latest answer: its group and its index there. */
+  let target = $state.raw<{ id: string; group: string; index: number } | null>(null);
+  /** Why the list does not show what was asked for. */
+  let missed = $state.raw<string | null>(null);
+  const goals = new Requests();
+
+  /** What was asked for is found, missing, or no longer wanted: the user went on. */
+  function drop() {
+    goals.drop();
+    goal = null;
+    target = null;
+    missed = null;
   }
 
-  /** The state of the summary a page answers: a page of another state is asked for again. */
-  function stateOf(now: { revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"] }): string {
-    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${JSON.stringify(now.failed)}`;
-  }
-
-  // Another question: what showed answers another one; placeholders at once, until its pages come.
+  $effect(() => {
+    if (ws.problemGoal === null) return;
+    untrack(drop);
+    goal = ws.problemGoal;
+    ws.problemGoal = null;
+  });
+  // What was said holds for these lists only.
+  const stand = $derived(summary?.stand);
   $effect(() => {
     void query;
-    untrack(() => {
-      pages = new Map();
-      asked.clear();
+    void ws.problemsUi.foreground;
+    void stand;
+    void ws.project?.root;
+    missed = null;
+  });
+  // Looked for again whenever the list changes, until it is found or known to be missing.
+  $effect(() => {
+    if (goal !== null) seek(goal, summary, groups, query, tabsReady);
+  });
+
+  function seek(wanted: NonNullable<typeof goal>, now: Summary | null, groups: Group[], query: string, ready: boolean) {
+    const ticket = goals.next();
+    target = null;
+    if (wanted.root !== (ws.project?.root ?? null)) return drop();
+    if (now === null || now.query !== query) return;
+    // The groups of tabs that are views are all there.
+    for (const id of wanted.ids) {
+      for (const group of groups) {
+        const index = group.items?.findIndex((d) => d.id === id) ?? -1;
+        if (index >= 0) return aim(group, index, id);
+      }
+    }
+    const miss = (parts: string[]) => {
+      drop();
+      missed = t("problems-hidden-by", { parts: parts.join(", ") });
+    };
+    void call(commands.problemSpot(wanted.ids, JSON.parse(now.query))).then(
+      (answer) => {
+        // No answer at all: a window without a core behind it.
+        if (answer === null || !ticket.current || goal !== wanted || wanted.root !== (ws.project?.root ?? null)) return;
+        const { stand, spot } = answer;
+        // Of other lists than those shown: the new ones come first.
+        if (stand !== now.stand) return void load();
+        if (spot.type === "Listed") {
+          const group = groups.find((g) => keyOf(g.key) === keyOf(spot.group));
+          if (group) aim(group, spot.index, spot.id);
+          // Without its group, those of the tabs are still on their way, or no tab in the foreground has it.
+          else if (ws.problemsUi.foreground && ready) miss([t("problems-part-tabs")]);
+        } else if (spot.type === "Hidden") {
+          // The groups of views in the foreground do not follow the choice of ontologies, those of texts do.
+          const scoped = !ws.problemsUi.foreground || foreground.some((tab) => viewOf(tab) === null);
+          const by = spot.by.filter((part) => part !== "Scope" || scoped);
+          if (by.length > 0) miss(by.map((part) => t(PART[part])));
+          else if (ready) miss([t("problems-part-tabs")]);
+        } else if (!now.partial || now.failed) {
+          drop();
+          missed = worded(PROBLEM_GONE);
+        }
+      },
+      () => {
+        if (ticket.current && goal === wanted) drop();
+      },
+    );
+  }
+  const PART = { Severities: "problems-part-severities", Scope: "problems-part-ontologies", Text: "problems-part-search" } as const satisfies Record<ProblemFilterPart, string>;
+
+  /** Brings the place of the problem `id` into sight, so that its page comes if it is not there or of an older check. */
+  function aim(group: Group, index: number, id: string) {
+    const key = keyOf(group.key);
+    if (ws.problemsUi.collapsed.includes(key)) toggle(group);
+    target = { id, group: key, index };
+    void tick().then(() => {
+      if (target?.id !== id) return;
+      const row = rows.find((r) => (r.type === "problem" || r.type === "pending") && r.index === index && keyOf(r.group.key) === key);
+      if (row) show(row.key);
+    });
+  }
+
+  // Selected by its id once its row is there: until then another problem can stand at its place.
+  $effect(() => {
+    const at = target;
+    if (at === null) return;
+    const row = rows.find((r) => r.type === "problem" && r.d.id === at.id && keyOf(r.group.key) === at.group);
+    if (!row) return;
+    untrack(() => pick(row.key));
+    void tick().then(() => {
+      if (selected !== row.key) return;
+      show(row.key);
+      // The window got the focus before it had a list.
+      if (document.activeElement?.matches('[data-tool="problems"]')) list?.element()?.focus({ preventScroll: true });
     });
   });
 
-  /** The pages of the rows in sight come from the core: those not there, those of an older state, and with `again`
-   *  also those there, which stay on show until the new ones arrive. */
-  function fill(start: number, end: number, again = false) {
+  /** The row `key` is the one chosen, by the user or for them. */
+  function pick(key: string) {
+    drop();
+    // A menu still on its way was of the row before.
+    menus.drop();
+    selected = key;
+  }
+
+  /** The items in the DOM, as the list last said. */
+  let sight = { start: 0, end: 30 };
+
+  /** The state of the summary a page answers: a page of another state is asked for again. */
+  function stateOf(now: Summary): string {
+    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${JSON.stringify(now.failed)}`;
+  }
+
+  /** The pages the rows from `start` to `end` and a few around them lack, or have of an older state. */
+  function missing(rows: Row[], start: number, end: number): { id: string; key: ProblemGroupKey; page: number }[] {
+    const out = new Map<string, { id: string; key: ProblemGroupKey; page: number }>();
+    for (let i = Math.max(0, start - 20); i < Math.min(rows.length, end + 20); i++) {
+      const row = rows[i];
+      if (row.type !== "pending" && !(row.type === "problem" && row.stale)) continue;
+      const key = row.group.key;
+      if (key.type === "Tab") continue;
+      const page = Math.floor(row.index / PAGE);
+      const id = `${keyOf(key)}:${page}`;
+      out.set(id, { id, key, page });
+    }
+    return [...out.values()];
+  }
+
+  /** The pages of the rows in sight come from the core; what is there stays on show until the new ones arrive. */
+  function fill(start: number, end: number) {
     sight = { start, end };
     const now = summary;
     if (now === null || now.query !== query) return;
     const state = stateOf(now);
     const at = `${now.query}#${state}`;
-    for (let i = Math.max(0, start - 20); i < Math.min(rows.length, end + 20); i++) {
-      const row = rows[i];
-      if (row.type !== "pending" && !(row.type === "problem" && (row.stale || again))) continue;
-      const { group, index } = row;
-      if (group.key.type === "Tab") continue;
-      const key = group.key;
-      const page = Math.floor(index / PAGE);
-      const id = `${keyOf(group.key)}:${page}`;
+    for (const { id, key, page } of missing(rows, start, end)) {
       if (asked.get(id) === at) continue;
       asked.set(id, at);
       void call(commands.problemPage(key, JSON.parse(now.query), page * PAGE, PAGE))
@@ -379,18 +579,85 @@
     const all = SEVERITIES.map((s) => s.severity);
     const current = ws.problemsUi.severities.length === 0 ? all : ws.problemsUi.severities;
     const next = on ? [...new Set([...current, severity])] : current.filter((s) => s !== severity);
-    // The empty filter means all severities; removing the final severity restores all.
-    ws.problemsUi.severities = next.length === all.length || next.length === 0 ? [] : next;
+    // The last one stays; no severity named means all of them.
+    if (next.length > 0) ws.problemsUi.severities = next.length === all.length ? [] : next;
   }
 
-  const filterEntries = $derived(
-    SEVERITIES.map(({ severity, label }): MenuEntry => ({
+  const shows = (severity: Severity) => ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity);
+
+  /** What the eye shows and hides; its menu stays open for the next one. */
+  const eyeEntries = $derived<MenuEntry[]>([
+    ...SEVERITIES.map(({ severity, label }): MenuEntry => ({
       kind: "item",
-      label: t("problems-show", { name: label }),
-      checked: ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity) ? "✓" : "",
-      run: () => setSeverity(severity, !(ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity))),
+      label: worded(label),
+      icon: SEVERITY_ICON[severity],
+      tone: severity,
+      checked: shows(severity) ? "✓" : "",
+      toggle: true,
+      keepOpen: true,
+      run: () => setSeverity(severity, !shows(severity)),
     })),
-  );
+    { kind: "separator" },
+    {
+      kind: "item",
+      label: t("problems-rule-names"),
+      icon: icons.tag,
+      checked: ws.problemsUi.rules ? "✓" : "",
+      toggle: true,
+      keepOpen: true,
+      run: () => (ws.problemsUi.rules = !ws.problemsUi.rules),
+    },
+  ]);
+
+  /** The filters in force, a chip each: the severities, the foreground tabs, the ontologies. */
+  const filtered = $derived([
+    ...(ws.problemsUi.severities.length > 0
+      ? [
+          {
+            label: t("problems-severities"),
+            title: SEVERITIES.filter(({ severity }) => shows(severity)).map(({ label }) => worded(label)).join(", "),
+            entries: eyeEntries,
+            onclear: () => (ws.problemsUi.severities = []),
+          },
+        ]
+      : []),
+    ...(ws.problemsUi.foreground
+      ? [{ label: t("problems-foreground-tabs"), title: t("problems-foreground-tip"), entries: [], onclear: () => (ws.problemsUi.foreground = false) }]
+      : []),
+    ...(filters(setting)
+      ? [
+          {
+            label: scopeLabel(setting, (doc) => ws.ontologyName(doc)),
+            title: t("problems-only-files", { what: scopeLabel(setting, (doc) => ws.ontologyName(doc)) }),
+            entries: scopeEntries,
+            onclear: () => ws.setToolScope("problems", everything()),
+          },
+        ]
+      : []),
+  ]);
+
+  /** The titles of the rules by id, as the settings show them; asked for once they are to show. */
+  let ruleTitles = $state.raw<Map<string, MessageText> | null>(null);
+  $effect(() => {
+    if (!ws.problemsUi.rules) return;
+    let current = true;
+    commands.ruleCatalog().then(
+      (groups) => {
+        if (current) ruleTitles = new Map(groups.flatMap((group) => group.rules.map((rule) => [rule.id, rule.title] as const)));
+      },
+      (err) => {
+        if (!current) return;
+        // Their ids are left.
+        ruleTitles = new Map();
+        ws.report(err);
+      },
+    );
+    return () => (current = false);
+  });
+  function ruleName(id: string): string {
+    const title = ruleTitles?.get(id);
+    return title ? worded(title) : id;
+  }
 
   // The rows were built anew (a group folded, new problems): the pages of the rows in sight come again, as the list
   // does not tell its range when only the items changed.
@@ -433,10 +700,17 @@
 
   /** The menu of the problem of `row`, at `point` (the pointer) or below `anchor` (the keys). */
   async function menuFor(row: Extract<Row, { type: "problem" }>, point: { x: number; y: number } | null, anchor: HTMLElement) {
-    selected = row.key;
-    const ticket = menus.next();
-    const d = await current(row);
-    if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, rowElement(row.key) ?? anchor), label: t("problems-problem") };
+    pick(row.key);
+    await untilGoingOn(async (ticket) => {
+      const d = await current(row);
+      if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, rowElement(row.key) ?? anchor), label: t("problems-problem") };
+    }, menus);
+  }
+
+  /** The point below `element`, for its menu. */
+  function below(element: HTMLElement) {
+    const { left, bottom } = element.getBoundingClientRect();
+    return { x: left, y: bottom };
   }
 
   /** Opens the problem of `row`, as it is now. */
@@ -469,16 +743,16 @@
     applyFirst: () => {
       const row = selectedRow();
       if (!row) return;
-      // A slow lookup for an earlier request (the selection moved on, a menu opened) does not act after a newer one.
-      const ticket = menus.next();
-      void current(row).then((d) => {
+      void untilGoingOn(async (ticket) => {
+        const d = await current(row);
+        // A slow lookup does not act once the user went on (the selection moved, a menu opened, a click elsewhere).
         if (!d || !ticket.current) return;
         void applyFirstFixOf(ws, [d], () => {
           show(row.key);
           const anchor = rowElement(row.key);
           if (anchor) menu = { entries: problemMenu(ws, [d]), ...menuAt(null, anchor), label: t("problems-problem") };
         });
-      });
+      }, menus);
     },
   };
 
@@ -486,9 +760,10 @@
     const intent = treeKey(event, keyRows, keyRows.findIndex((r) => r.key === selected));
     if (!intent) return;
     event.preventDefault();
+    drop();
     const target = keyRows[intent.index].row;
     if (intent.type === "select") {
-      selected = target.key;
+      pick(target.key);
       list?.scrollToIndex(rows.indexOf(target));
       return;
     }
@@ -497,8 +772,6 @@
     else if (intent.type === "activate" && target.type === "problem") void openRow(target);
     else if (intent.type === "menu" && target.type === "problem") void menuFor(target, null, rowElement(target.key) ?? (event.currentTarget as HTMLElement));
   }
-
-  const SEVERITY_ICON: Record<Severity, string> = { Error: icons.xCircle, Warning: icons.warning, WeakWarning: icons.info, Info: icons.info };
 
   /** The severities in the counts of a group. */
   const COUNT_OF: Record<Severity, keyof SeverityCounts> = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" };
@@ -514,20 +787,15 @@
   focus={() => list?.element()}
   found={search === "" ? "" : t("found-count", { count })}
   onfilter={onsearch}
-  count={count > 0 ? count : null} menuTop={[...scopeEntries, { kind: "separator" }, { kind: "heading", label: t("problems-severities") }, ...filterEntries]} {filtered}>
+  count={count > 0 ? count : null} menuTop={files} {filtered}>
   {#snippet tools()}
-    {#each SEVERITIES as { severity, label } (severity)}
-      {@const on = ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity)}
-      <button
-        type="button"
-        class="ib sm sevb s-{severity}"
-        class:off={!on}
-        aria-pressed={on}
-        title={t(on ? "problems-hide" : "problems-show", { name: label })}
-        aria-label={t(on ? "problems-hide" : "problems-show", { name: label })}
-        onclick={() => setSeverity(severity, !on)}>{@html SEVERITY_ICON[severity]}</button
-      >
-    {/each}
+    <Popup entries={eyeEntries} label={t("problems-view")}>
+      {#snippet button({ open, trigger })}
+        <button type="button" class="ib sm" class:on={open || ws.problemsUi.severities.length > 0} aria-label={t("problems-view")} title={t("problems-view")} {...trigger}
+          >{@html icons.eye}</button
+        >
+      {/snippet}
+    </Popup>
     <button
       type="button"
       class="ib sm sevb"
@@ -544,6 +812,7 @@
   {#if busy}
     <div class="chk"><ProgressBar value={checking?.progress ?? null} label={t("problems-check-project")} track={false} /></div>
   {/if}
+  {#if missed}<div class="hides" role="status" title={missed}>{missed}</div>{/if}
   {#if summary?.failed}
     <!-- The check stopped: what it says, and a way to try again. -->
     <div class="empty failed" role="alert">
@@ -559,7 +828,7 @@
       {#if ws.problemsUi.foreground && foreground.length === 0}{t("problems-no-tabs")}{:else if busy}{t("problems-check-rules")}{:else if search !== ""}{t("problems-none-found")}{:else if ws.problemsUi.foreground}{t("problems-none-foreground")}{:else}{t("problems-none")}{/if}
     </div>
   {:else}
-    <div class="tree">
+    <div class="tree" class:noted={missed} onwheel={drop}>
       <VirtualList
         bind:this={list}
         items={rows}
@@ -581,7 +850,7 @@
               class:sel={selected === r.key}
               {...told(r)}
               onclick={() => {
-                selected = r.key;
+                pick(r.key);
                 toggle(r.group);
               }}
             >
@@ -603,22 +872,26 @@
               class="pr"
               class:sel={selected === r.key}
               {...told(r)}
-              onclick={() => (selected = r.key)}
+              onclick={() => pick(r.key)}
               ondblclick={() => void openRow(r)}
               oncontextmenu={(e) => {
                 e.preventDefault();
                 void menuFor(r, { x: e.clientX, y: e.clientY }, e.currentTarget);
               }}
             >
+              {#if selected === r.key}
+                {@const bulb = bulbOf([r.d])}
+                {#if bulb}<FixBulb error={bulb.error} onopen={(element) => void menuFor(r, below(element), element)} />{/if}
+              {/if}
               <span class="sev s-{r.d.severity}" role="img" aria-label={severityName(r.d.severity)}>{@html SEVERITY_ICON[r.d.severity]}</span>
               <span class="msg"><Message text={r.d.message} /></span>
               <!-- Where it is in the model, as the views show it; the line only for places without one. -->
               <span class="where"
-                >{#if r.d.locations[0]?.anchor}<Message text={placeOf(r.d.locations[0])} />{:else}{r.d.locations[0]?.line ?? ""}{r.d.locations[0]?.column
+                >{#if r.d.locations[0]?.anchor}<Message text={placeOf(r.d.locations[0])} />{r.line}{:else}{r.d.locations[0]?.line ?? ""}{r.d.locations[0]?.column
                     ? `:${r.d.locations[0].column}`
                     : ""}{/if}</span
               >
-              <span class="rule">{r.d.rule}</span>
+              {#if ws.problemsUi.rules && ruleTitles !== null}<span class="rule">{ruleName(r.d.rule)}</span>{/if}
             </div>
           {:else if r.type === "also"}
             <div class="also"><Message text={alsoAt(r.at, r.d.locations[0])} /></div>
@@ -633,6 +906,16 @@
 {#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
 
 <style>
+  /* A line above the tree, which fills the rest. */
+  .hides {
+    height: 26px;
+    padding: 5px 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+    font-size: var(--size-small);
+  }
   .empty {
     padding: 16px;
     color: var(--text-faint);
@@ -667,6 +950,9 @@
     inset: 0;
     display: flex;
     flex-direction: column;
+  }
+  .tree.noted {
+    top: 26px;
   }
   .tree :global(.viewport) {
     flex: 1;
@@ -757,12 +1043,19 @@
     margin-bottom: -4px;
   }
   .pr {
+    position: relative;
     display: flex;
     align-items: baseline;
     gap: 8px;
     min-height: var(--tree-row);
     padding: 2px 8px 2px 24px;
     cursor: default;
+  }
+  /* In the indentation of the row. */
+  .pr :global(.fix-bulb) {
+    position: absolute;
+    left: 5px;
+    top: calc((var(--tree-row) - 16px) / 2);
   }
   .pr:hover {
     background: var(--hover-tint);

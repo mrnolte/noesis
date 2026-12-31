@@ -34,9 +34,7 @@ test("severities_have_signs_of_their_own", async () => {
   await mounted(ProblemsTool, { ws, layout: new ToolLayout() }, async () => {
     const counts = () => [...document.querySelectorAll(".grp .cnts [role=img]")];
     await until(() => counts().length === 4, "the counts");
-    await knownGap("the same: expected [ 'WeakWarning = Info' ]", () => {
-      expect(same(counts().map((sign, at) => [SEVERITIES[at], sign.innerHTML] as const)), "the same").toEqual([]);
-    });
+    expect(same(counts().map((sign, at) => [SEVERITIES[at], sign.innerHTML] as const)), "the same").toEqual([]);
   });
   ws.stop();
 });
@@ -102,7 +100,7 @@ test("removed_and_added_rows_of_a_fix_have_signs_and_its_warnings_too", async ()
   const row = [{ type: "Keyword" as const, text: "Class" }];
   const request = ws.dialog.replace({
     type: "quickfixPreview",
-    value: { type: "preview", title: foreign("Fix"), preview: { files: ["/p/a.ttl"], key: "k", label: foreign("Fix"), added: [row], removed: [row], other: [], warnings: [foreign("Taken")], confirm: true }, changed: false, resolve: () => {} },
+    value: { type: "preview", title: foreign("Fix"), preview: { files: ["/p/a.ttl"], key: "k", label: foreign("Fix"), added: [{ tokens: row, depth: 0 }], removed: [{ tokens: row, depth: 0 }], other: [], warnings: [foreign("Taken")], confirm: true }, changed: false, resolve: () => {} },
   });
   await mounted(FixDialogs, { ws, request, onclose: () => {} }, async () => {
     await until(() => document.querySelector(".dlg-c .note.warn") !== null, "the warning");

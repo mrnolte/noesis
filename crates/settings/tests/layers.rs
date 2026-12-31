@@ -493,6 +493,23 @@ fn rules_and_groups_count_entry_by_entry_from_the_user_on() {
     assert_eq!(rules(&settings), of_all);
     let groups: Vec<_> = settings.diagnostics().groups.into_iter().collect();
     assert_eq!(groups, [("g".to_owned(), false), ("h".to_owned(), true)]);
+    // So does what they say of the empty prefix.
+    let allowed = |settings: &Settings| {
+        settings.get(&settings::options::DIAGNOSTICS_ALLOW_UNUSED_EMPTY_PREFIX)
+    };
+    let prefixes = root.join("prefixes/settings.toml");
+    write(
+        &prefixes,
+        "[diagnostics]\nallow_unused_empty_prefix = true\n",
+    );
+    assert!(allowed(&read(&prefixes, &root)));
+    for (of_project, expected) in [("", false), ("allow_unused_empty_prefix = true\n", true)] {
+        write(
+            &root.join(PROJECT_SETTINGS),
+            format!("[diagnostics]\nuser_rules = false\n{of_project}"),
+        );
+        assert_eq!(allowed(&read(&prefixes, &root)), expected);
+    }
     // The project leaves out what its users say; folders are a matter of the project alone.
     write(
         &root.join(PROJECT_SETTINGS),

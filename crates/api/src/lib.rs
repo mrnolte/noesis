@@ -63,15 +63,15 @@ pub use app_settings::{
     unsaved_on_close,
 };
 pub use core::{Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList};
-pub use diagnostic::settings::{RuleDto, RuleGroupDto, rule_catalog};
+pub use diagnostic::settings::{RuleDto, RuleExampleDto, RuleGroupDto, rule_catalog};
 pub use diagnostic::view::{
-    ProblemFilter, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage, ProblemSummary,
-    SeverityCounts, SourcePlace, StripeMark, TextProblem, TextProblems, ViewProblem,
-    ViewProblemGroup, ViewProblems,
+    ProblemFilter, ProblemFilterPart, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage,
+    ProblemPlace, ProblemSpot, ProblemSummary, SeverityCounts, SourcePlace, StripeMark,
+    TextProblem, TextProblems, ViewProblem, ViewProblemGroup, ViewProblems,
 };
 pub use diagnostic::{
-    Anchor, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview, Severity,
-    SuppressScope, SuppressionDto, position, rules,
+    Anchor, ChangeRow, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview,
+    Severity, SuppressScope, SuppressionDto, position, rules,
 };
 pub use diff::{ChangedComponent, DiffReport, DiffVerdict, UnreadRegion, diff};
 pub use error::{ApiError, Refused};

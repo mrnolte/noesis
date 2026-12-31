@@ -27,8 +27,9 @@ export function entryOf<C>(action: Action<C>, ctx: C, keys: readonly Scope[]): M
   const platform = app.info.platform;
   const enabled = action.enabled?.(ctx) ?? true;
   const label = titleOf(action, ctx, platform);
+  const icon = typeof action.icon === "function" ? action.icon(ctx) : action.icon;
   if (action.items) {
-    return { kind: "submenu", action: action.id, label, disabled: enabled !== true, title: tipOf(action.tip, enabled), items: itemsOf(action, ctx) };
+    return { kind: "submenu", action: action.id, label, icon, disabled: enabled !== true, title: tipOf(action.tip, enabled), items: itemsOf(action, ctx) };
   }
   return {
     kind: "item",
@@ -36,6 +37,7 @@ export function entryOf<C>(action: Action<C>, ctx: C, keys: readonly Scope[]): M
     label,
     shortcut: keys.includes(action.scope) ? shortcutOf(action as AnyAction, platform) : undefined,
     checked: action.checked?.(ctx),
+    icon,
     disabled: enabled !== true,
     title: tipOf(action.tip, enabled),
     run: () => action.run?.(ctx),

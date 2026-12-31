@@ -109,6 +109,37 @@ fn prefixes_unused_duplicate_and_unresolved() {
     );
 }
 
+/// The prefixes a fix removes at once are those reported, so an allowed empty prefix stays. Another prefix of its
+/// namespace is reported all the same.
+#[test]
+fn an_allowed_empty_prefix_is_neither_reported_nor_removed() {
+    let f = fixture(&[(
+        true,
+        "Prefix(same:=<http://e/>)\nPrefix(prov:=<http://www.w3.org/ns/prov#>)\nOntology(<http://other/o>)",
+    )]);
+    let mut analysis = f.analysis();
+    for (allowed, expected) in [
+        (false, &["", "dcterms", "prov", "same"][..]),
+        (true, &["dcterms", "prov", "same"]),
+        (false, &["", "dcterms", "prov", "same"]),
+    ] {
+        // As when the setting changes: only the context is another one.
+        let mut context = f.context();
+        context.unused_empty_prefix = allowed;
+        analysis.reconcile(context, &f.snapshot(), &f.snapshot());
+        let mut reported = Vec::new();
+        for finding in of(&analysis, ids::PREFIX_UNUSED) {
+            let FindingKind::UnusedPrefix { name, unused, .. } = &finding.kind else {
+                panic!("{finding:?}")
+            };
+            assert_eq!(unused, expected, "allowed: {allowed}");
+            reported.push(name.clone());
+        }
+        reported.sort();
+        assert_eq!(reported, expected, "allowed: {allowed}");
+    }
+}
+
 #[test]
 fn owl_undeclared_entity_with_similar_name() {
     let analysis = single(
@@ -362,6 +393,64 @@ fn modeling_naming_convention_hijacking_file_extension() {
     );
     assert_eq!(of(&analysis, ids::MODELING_NAMESPACE_HIJACKING).len(), 1);
     assert_eq!(of(&analysis, ids::MODELING_IRI_FILE_EXTENSION).len(), 1);
+}
+
+/// The IRI of an ontology may lie in its own namespace or in that of another: it is no term of theirs.
+#[test]
+fn importing_an_ontology_hijacks_no_namespace() {
+    for import in ["http://lib/o/", "http://lib/o/1.0", "http://lib/o/part"] {
+        let f = fixture(&[
+            (
+                true,
+                &format!(
+                    "Ontology(<http://e/o>\nImport(<{import}>)\nImport(<http://lib/o/>)\n\
+                     Declaration(Class(:A))\nSubClassOf(:A <http://lib/o/Defined>))"
+                ),
+            ),
+            (
+                false,
+                "Ontology(<http://lib/o/> <http://lib/o/1.0>\nDeclaration(Class(<http://lib/o/Defined>)))",
+            ),
+        ]);
+        let analysis = f.analysis();
+        assert!(
+            of(&analysis, ids::MODELING_NAMESPACE_HIJACKING).is_empty(),
+            "{import}"
+        );
+    }
+}
+
+/// Declared or used as a term as well, the IRI of an ontology is reported as any term.
+#[test]
+fn a_term_with_the_iri_of_an_ontology_hijacks_the_namespace() {
+    for (body, count) in [
+        ("Declaration(Class(<http://lib/o/Robot>))", 1),
+        (
+            "Declaration(Class(:A))\nSubClassOf(:A <http://lib/o/Robot>)",
+            1,
+        ),
+        (
+            "AnnotationAssertion(rdfs:label <http://lib/o/Robot> \"Robots\")",
+            0,
+        ),
+    ] {
+        let f = fixture(&[
+            (
+                true,
+                &format!("Ontology(<http://lib/o/Robot>\nImport(<http://lib/o/>)\n{body})"),
+            ),
+            (
+                false,
+                "Ontology(<http://lib/o/>\nDeclaration(Class(<http://lib/o/Defined>)))",
+            ),
+        ]);
+        let analysis = f.analysis();
+        assert_eq!(
+            of(&analysis, ids::MODELING_NAMESPACE_HIJACKING).len(),
+            count,
+            "{body}"
+        );
+    }
 }
 
 #[test]

@@ -25,6 +25,8 @@ type Corpus = "acme-mfg" | "pizza";
 interface StartOptions {
   /** The corpus project to copy and open; `null` starts without a project (welcome window). */
   project: Corpus | null;
+  /** The settings of the copied project (`.noesis/settings.toml`, TOML); without them the defaults apply. */
+  projectSettings?: string;
   /** Opens this file of the copied project (relative to it) instead of its folder: a project of one file. Needs
    *  `project`. */
   file?: string;
@@ -270,6 +272,7 @@ export async function startApp(options: StartOptions): Promise<App> {
       recursive: true,
       filter: (source) => !/[\\/]\.noesis[\\/]workspace\.json$/.test(source),
     });
+    if (options.projectSettings) writeFileSync(join(project, ".noesis", "settings.toml"), options.projectSettings);
   }
   if (options.recent) {
     cpSync(join(ROOT, "corpus", options.recent), join(dir, "recent"), {

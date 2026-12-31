@@ -1,9 +1,11 @@
 <!-- Active-filter summary: open filter options or clear the filter. -->
 <script lang="ts">
+  import { onDestroy, tick } from "svelte";
   import { icons } from "../icons";
   import type { MenuEntry } from "./menu";
   import Popup from "./Popup.svelte";
   import { t } from "../i18n/i18n.svelte";
+  import { rememberFocus } from "./tabbable";
 
   let {
     label,
@@ -12,11 +14,19 @@
     entries,
     onclear,
   }: { label: string; detail?: string; title: string; entries: MenuEntry[]; onclear?: (() => void) | null } = $props();
+
+  /** Hands the focus on that the chip had: it goes with its filter, also while its menu is open or by its own button. */
+  let handOn: (() => void) | null = null;
+  onDestroy(() => {
+    void tick().then(() => {
+      if (document.activeElement === null || document.activeElement === document.body) handOn?.();
+    });
+  });
 </script>
 
 <Popup {entries} label={t("filter-options")} width={300}>
   {#snippet button({ open, trigger })}
-    <span class="pill fchip" class:on={open} role="status">
+    <span class="pill fchip" class:on={open} role="status" onfocusin={() => (handOn = rememberFocus())}>
       <button type="button" class="fmain" {title} aria-label={t("filter-change", { what: label })} {...trigger}>
         <span class="fi" aria-hidden="true">{@html icons.funnel}</span><span class="fl">{label}</span>{#if detail}<span class="fd">{detail}</span>{/if}
       </button>

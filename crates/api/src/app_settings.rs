@@ -159,6 +159,12 @@ pub enum UiSettingChange {
     CompactEmptySections(bool),
     /// Whether the entity trees mark where an entity is declared.
     MarkDeclared(bool),
+    /// Whether the popup of a problem says what is wrong.
+    ProblemTitle(bool),
+    /// Whether the popup of a problem says why it is one.
+    ProblemExplanation(bool),
+    /// Whether the popup of a problem offers its quick fixes without being asked for them.
+    ProblemFixes(bool),
 }
 
 /// The user's settings that every window of the app follows, also one without a project: the shell sends them anew
@@ -194,6 +200,12 @@ pub struct UiSettingsDto {
     pub compact_empty_sections: bool,
     /// Whether the entity trees mark where an entity is declared.
     pub mark_declared: bool,
+    /// Whether the popup of a problem says what is wrong.
+    pub problem_title: bool,
+    /// Whether the popup of a problem says why it is one.
+    pub problem_explanation: bool,
+    /// Whether the popup of a problem offers its quick fixes without being asked for them.
+    pub problem_fixes: bool,
 }
 
 impl UiSettingsDto {
@@ -215,6 +227,9 @@ impl UiSettingsDto {
             wide_tables: WideTables::of(settings.get(&options::EDITOR_WIDE_TABLES)),
             compact_empty_sections: settings.get(&options::EDITOR_COMPACT_EMPTY_SECTIONS),
             mark_declared: settings.get(&options::EDITOR_MARK_DECLARED),
+            problem_title: settings.get(&options::POPUPS_PROBLEM_TITLE),
+            problem_explanation: settings.get(&options::POPUPS_PROBLEM_EXPLANATION),
+            problem_fixes: settings.get(&options::POPUPS_PROBLEM_FIXES),
         }
     }
 }

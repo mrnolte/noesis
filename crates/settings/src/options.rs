@@ -400,7 +400,7 @@ options! {
         applies: Applies::OnRead,
     };
 
-    /// Whether what the user says of rules and groups counts in the project.
+    /// Whether what the user says of rules, groups and the unused empty prefix counts in the project.
     pub const DIAGNOSTICS_USER_RULES: bool = true => {
         key: "diagnostics.user_rules",
         kind: Kind::Bool,
@@ -421,6 +421,14 @@ options! {
         key: "diagnostics.groups",
         kind: Kind::Flags,
         levels: USER_PROJECT_AND_LOCAL,
+        applies: Applies::Recheck,
+    };
+
+    /// Whether the empty prefix may be unused, whatever its namespace.
+    pub const DIAGNOSTICS_ALLOW_UNUSED_EMPTY_PREFIX: bool = false => {
+        key: "diagnostics.allow_unused_empty_prefix",
+        kind: Kind::Bool,
+        levels: USER_AND_PROJECT,
         applies: Applies::Recheck,
     };
 
@@ -641,6 +649,30 @@ options! {
         applies: Applies::OnRead,
     };
 
+    /// Whether the popup of a problem says what is wrong.
+    pub const POPUPS_PROBLEM_TITLE: bool = true => {
+        key: "popups.problem_title",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
+    /// Whether the popup of a problem says why it is one.
+    pub const POPUPS_PROBLEM_EXPLANATION: bool = true => {
+        key: "popups.problem_explanation",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
+    /// Whether the popup of a problem offers its quick fixes without being asked for them.
+    pub const POPUPS_PROBLEM_FIXES: bool = true => {
+        key: "popups.problem_fixes",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
     /// How long a notification that needs nothing stays.
     pub const NOTIFICATIONS_INFO_DURATION: Duration = Duration::from_secs(10) => {
         key: "notifications.info_duration",
@@ -750,6 +782,9 @@ mod tests {
             POPUPS_HOVER_OPEN.key(),
             POPUPS_HOVER_CLOSE.key(),
             POPUPS_TOOLTIP.key(),
+            POPUPS_PROBLEM_TITLE.key(),
+            POPUPS_PROBLEM_EXPLANATION.key(),
+            POPUPS_PROBLEM_FIXES.key(),
             NOTIFICATIONS_INFO_DURATION.key(),
             CACHE_OFFLINE.key(),
             CACHE_MAX_AGE_DAYS.key(),

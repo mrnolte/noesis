@@ -206,6 +206,7 @@ export const ALL_ACTIONS: readonly AnyAction[] = [
     ...layoutActions(tree.NEW_FILE_MENU),
     ...layoutActions(tree.TOOL_MENU),
     ...layoutActions(problem.PROBLEM_MENU),
+    ...layoutActions(problem.RULE_MENU),
     ...layoutActions(draft.DRAFT_MENU),
   ]),
 ] as AnyAction[];

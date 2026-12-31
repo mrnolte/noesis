@@ -18,11 +18,12 @@
   import DeclarationPills from "../row/DeclarationPills.svelte";
   import StatementRow from "../row/StatementRow.svelte";
   import TableRow from "../row/TableRow.svelte";
+  import RowBulb from "../problems/RowBulb.svelte";
   import UsageRow from "../row/UsageRow.svelte";
   import Splitter from "../drag/Splitter.svelte";
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
-  import { coreActions, setTab } from "./context";
+  import { coreActions, fieldError, setTab } from "./context";
   import { FieldEdit } from "./fieldedits.svelte";
   import { estimate, levelOf, reachable, treePlaces, type Item } from "./flatten";
   import { badgeLetter } from "../kinds";
@@ -149,17 +150,47 @@
     return duration === 0 ? { duration } : { duration, css: (t: number) => `opacity:${t}` };
   }
 
-  /** Whether the IRI line went beneath the top of the list or the bar there. */
+  /** Where the pin lies in the bar, from its top, in px (`.fiw`). */
+  const PIN_TOP = 3;
+  /** Where the pin of the line in the list lies when last drawn: beneath the top of its item, and how far from the right
+   *  edge of the view the line ends for it. The bar takes it over there, so that it stands still. */
+  const UNMEASURED = { top: 5, right: 0 };
+  let pinAt = $state.raw(UNMEASURED);
+  /** What `pinAt` holds for: the target and the width of the view. */
+  let pinOf = "";
+  let editorElement: HTMLElement | undefined = $state();
+  function measurePin() {
+    const editor = editorElement?.getBoundingClientRect();
+    if (!editor?.width) return;
+    const now = `${current.key} ${editor.width}`;
+    const tools = list?.element()?.querySelector(`.cell[data-key="${CSS.escape(anchorKey)}"] .iri .ftools [aria-pressed]`)?.closest(".ftools");
+    const [cell, line, field] = [".cell", ".iri", ".fbw"].map((selector) => tools?.closest(selector)?.getBoundingClientRect());
+    if (!tools || !cell?.height || !line || !field) {
+      // The line is too far away to be drawn: in another width its place would take the room of the IRI in the bar.
+      if (now !== pinOf) pinAt = UNMEASURED;
+      return;
+    }
+    pinOf = now;
+    const pin = tools.getBoundingClientRect();
+    const next = { top: pin.top - cell.top, right: editor.right - line.right + field.right - pin.right };
+    if (next.top !== pinAt.top || next.right !== pinAt.right) pinAt = next;
+  }
+
+  /** Whether the pin of the IRI line went above its place in the bar, or beneath the bar that is there anyway. */
   function restick() {
+    if (ws.pinIri) measurePin();
     const at = s.indexOf(anchorKey);
     const top = list?.element()?.scrollTop ?? 0;
-    const next = ws.pinIri && view !== null && (at < 0 || (list !== undefined && list.offset(at) + 2 < top + reserve));
+    const next = ws.pinIri && view !== null && (at < 0 || (list !== undefined && list.offset(at) + pinAt.top - PIN_TOP < top + reserve));
     if (next !== stuck) stuck = next;
   }
 
   $effect(() => {
     void items;
     void ws.pinIri;
+    // What places the line in the list: the width of the view and of its toolbar.
+    void tables.width;
+    void toolsWidth;
     void tick().then(restick);
   });
 
@@ -201,6 +232,16 @@
     ...actions,
     open,
     edit: (target, value) => open(target).send(value),
+    typedWith: keys.typedWith,
+    changeTypes: async (ids, type) => {
+      if (!s.live) return { message: msg("view-loading-another"), range: null, part: "Field" };
+      try {
+        await call(commands.changeValueTypes(ids, type, s.revision()));
+        return null;
+      } catch (err) {
+        return fieldError(err);
+      }
+    },
     refused: (field, text, error) => ws.notify({ kind: "warning", reported: true, text: msg("field-refused", { field, text, why: error.message }) }),
     valueTypes: (doc) => ws.session.valueTypes.get(doc, s.revision()),
     reload: () => void s.load(),
@@ -380,7 +421,12 @@
       view: s.view,
       target: s.target,
       items: s.items,
-      act: (key, what) => rows.get(key)?.act(what),
+      act: (key, what) => {
+        const row = rows.get(key);
+        if (row) row.act(what);
+        // Out of sight, as the first row of a long selection can be.
+        else void s.focusAt(s.indexOf(key)).then(() => rows.get(key)?.act(what));
+      },
       deleteSelected: keys.deleteSelected,
       selectedRows: keys.selectedRows,
       selectedText: keys.selectedText,
@@ -506,10 +552,10 @@
   />
 {/snippet}
 
-<div class="editor" class:narrow style:--view-tools={toolsWidth > 0 ? `${toolsWidth}px` : undefined} role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
+<div bind:this={editorElement} class="editor" class:narrow style:--view-tools={toolsWidth > 0 ? `${toolsWidth}px` : undefined} role="presentation" {onkeydown} {onfocusin} onpointerdowncapture={s.pressed} {onpointerover} {oncontextmenu} onpointerleave={() => (hovered = null)}>
   {#if view && !error && !overdue && floating}
     {@const head = view.head}
-    <div class="float" class:stuck transition:fade>
+    <div class="float" class:stuck style:--line-right="{pinAt.right}px" transition:fade>
       {#if offBar}
         <!-- svelte-ignore a11y_no_static_element_interactions (the tab itself is the keyboard's way) -->
         <span class="who" ondblclick={() => ws.revealTab(current.id)}>
@@ -596,6 +642,9 @@
           aria-setsize={places.get(it.key)?.of}
           aria-selected={reachable(it) ? selection.has(it.key) || (!keys.marked && current.focus === it.key) : undefined}
         >
+          {#if current.focus === it.key && editing.key === null && it.type !== "gap"}
+            <RowBulb ids={nav.idsHere} content={[it, problems.all]} onopen={nav.showFixesOf} />
+          {/if}
           {#if it.type === "head" && view}
             <div class="ind head">
               <IriLine
@@ -782,6 +831,8 @@
     --indent: 31px;
     /* The toolbar at the top right, until it is measured. */
     --view-tools: 50px;
+    /* What lies clear of it ends this far from the right edge. */
+    --beside-tools: calc(var(--float-right, var(--scroll-guard)) + var(--view-tools) + 6px);
     position: relative;
     height: 100%;
     min-height: 0;
@@ -799,8 +850,8 @@
     align-items: center;
     gap: 14px;
     height: 30px;
-    /* Clear of the toolbar at its right. */
-    padding: 0 calc(var(--float-right, var(--scroll-guard)) + var(--view-tools) + 6px) 0 12px;
+    /* Clear of the toolbar at its right, and as far from it as the line in the list. */
+    padding: 0 max(var(--beside-tools), var(--line-right)) 0 12px;
     background: var(--bg-editor);
     border-bottom: 1px solid var(--border);
     box-shadow: var(--shadow-menu);
@@ -820,6 +871,8 @@
   .fiw {
     min-width: 0;
     flex: 1;
+    align-self: flex-start;
+    padding-top: 3px;
   }
   /* The toolbar at the top right: over the right end of the top row, in the bar while there is one. */
   .vtools {
@@ -898,6 +951,13 @@
   .cell:hover .rgrip {
     opacity: 1;
   }
+  /* The light bulb of the row in focus: between its grip and its text. */
+  .cell > :global(.fix-bulb) {
+    position: absolute;
+    z-index: 2;
+    left: 13px;
+    top: 6px;
+  }
   /* The focus shows as a bar at the left of its row; the tint of the current row stays when the focus is elsewhere. */
   .cell:focus-visible::after,
   .cell.focused:focus-within:has(:global(:is(.row, .tr)))::after {
@@ -967,9 +1027,10 @@
   }
   /* An entity's IRI line, clear of the toolbar at its right; in a narrow view only its label stands beside that. */
   .head {
-    padding: 2px calc(var(--float-right, var(--scroll-guard)) + var(--view-tools) + 6px) 4px var(--indent);
+    padding: 2px var(--beside-tools) 4px var(--indent);
   }
   .narrow .head {
+    --iri-tools-right: calc(var(--beside-tools) - var(--scroll-guard));
     padding-right: var(--scroll-guard);
   }
   /* Title rows: the whole row folds, hover tints whatever background is beneath (focus too),

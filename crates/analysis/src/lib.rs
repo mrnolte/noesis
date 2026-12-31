@@ -8,6 +8,7 @@ const _: &str = env!("NOESIS_CHECKOUT");
 
 pub mod context;
 pub mod engine;
+mod example;
 pub mod finding;
 pub mod index;
 pub mod names;
@@ -16,6 +17,7 @@ mod rules;
 
 pub use context::{Context, Import};
 pub use engine::{Analysis, Changes, Delta, Hooks, Phase, Wanted};
+pub use example::{Example, example};
 pub use finding::{Finding, FindingId, FindingKind, HeaderPart, Target};
 pub use rule::{Group, RULES, RuleInfo, Severity, ids, rule_info};
 

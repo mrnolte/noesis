@@ -8,7 +8,10 @@ import type { Diagnostic } from "./lib/api/bindings";
 import EditorPage from "./editor/EditorPage.svelte";
 import { uiSettings } from "./lib/settings.svelte";
 import { msg, t } from "./lib/i18n/i18n.svelte";
-import ProblemArea from "./lib/problems/ProblemArea.svelte";
+import ContextPopup from "./lib/popup/ContextPopup.svelte";
+import { Hover } from "./lib/popup/hover.svelte";
+import { ToolLayout } from "./lib/tools/layout.svelte";
+import ProblemsTool from "./lib/tools/ProblemsTool.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
 import { Workspace } from "./lib/shell/workspace.svelte";
 import SourceEditor from "./lib/source/SourceEditor.svelte";
@@ -372,6 +375,8 @@ test("an_unpinned_tool_window_stays_while_the_focus_is_on_its_divider", async ()
   await inProjectWindow(async () => {
     labelled("Entities Options").click();
     await settled();
+    document.querySelector<HTMLElement>('.menu-pop [data-action="tool.viewMode"]')!.click();
+    await settled();
     [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].find((entry) => entry.textContent?.includes("Dock Unpinned"))!.click();
     await settled();
     const tool = () => document.querySelector('[data-tool="entities"]');
@@ -510,6 +515,29 @@ test("the_rows_of_a_view_say_how_deep_they_stand", async () => {
   });
 });
 
+test("switches_in_the_menu_of_the_eye_keep_the_focus_and_escape_goes_back_to_it", async () => {
+  mockApp(LOOKS[0], coreMock);
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  await mounted(ProblemsTool, { ws, layout: new ToolLayout() }, async () => {
+    const eye = () => labelled(t("problems-view"));
+    await until(() => eye() !== null, "the eye");
+    eye().focus();
+    await press("{Enter}");
+    const first = focused();
+    expect(first.getAttribute("role")).toBe("menuitemcheckbox");
+    await press("{Enter}");
+    expect(focused()).toBe(first);
+    expect(first.getAttribute("aria-checked")).toBe("false");
+    await press("{ArrowDown}");
+    expect(focused().textContent).toContain(t("problems-warnings"));
+    await press("{Escape}");
+    expect(menu()).toBeNull();
+    expect(focused()).toBe(eye());
+  });
+  ws.stop();
+});
+
 test("a_button_that_opens_a_menu_says_so", async () => {
   await inProjectWindow(async () => {
     const silent: string[] = [];
@@ -607,29 +635,33 @@ test("a_menu_opened_with_a_key_stands_at_its_button_and_has_the_focus", async ()
 
 const PROBLEM: Diagnostic = { id: "d1", rule: "prefix.unused", severity: "Warning", locations: [], message: msg("problem-prefix-unused", { prefix: { type: "Code", value: "prov:" } }), detail: null, related: [], fixes: [], suppressible: true };
 
-/** The problems of the pinned popup with the menu Suppress open; `closed` counts how often it asked to close. */
-async function suppressing(run: (closed: () => number) => Promise<void>) {
+/** The pinned popup of a problem with the menu of the pencil open; `closed` tells whether it closed. */
+async function suppressing(run: (closed: () => boolean) => Promise<void>) {
   mockApp(LOOKS[0], (cmd, args) => (cmd === "diagnostics_by_id" ? [PROBLEM] : coreMock(cmd, args)));
   const ws = new Workspace();
   ws.project = projectInfo();
-  let closed = 0;
-  await mounted(ProblemArea, { ws, ids: ["d1"], revision: 4, pinned: true, position: { n: 1, of: 1 }, onclose: () => void closed++ }, async () => {
-    await until(() => document.querySelector(".sbtn") !== null, "the button");
-    document.querySelector<HTMLElement>(".sbtn")!.focus();
+  const hover = new Hover(() => undefined);
+  await mounted(ContextPopup, { hover, ws, revision: 4, tagClass: () => "o-1" }, async () => {
+    const anchor = document.createElement("span");
+    anchor.textContent = "Element";
+    document.body.prepend(anchor);
+    hover.pin(anchor, { type: "problem", problems: ["d1"] }, { n: 1, of: 1 });
+    await until(() => document.querySelector(".pencil") !== null, "the button");
+    document.querySelector<HTMLElement>(".pencil")!.focus();
     await press("{Enter}");
-    expect(menu()?.getAttribute("aria-label")).toBe(t("problems-suppress"));
-    await run(() => closed);
+    expect(menu()?.getAttribute("aria-label")).toBe(t("action-configure-rule"));
+    await run(() => hover.target === null);
   });
   ws.stop();
 }
 
-test("the_button_suppress_says_that_it_opens_a_menu", async () => {
+test("the_pencil_of_a_problem_says_that_it_opens_a_menu", async () => {
   await suppressing(async () => {
-    expect(document.querySelector(".sbtn")!.getAttribute("aria-haspopup"), "told: Suppress").toBe("menu");
+    expect(document.querySelector(".pencil")!.getAttribute("aria-haspopup"), "told: the pencil").toBe("menu");
   });
 });
 
-test("the_menu_suppress_moves_with_the_arrows", async () => {
+test("the_menu_of_the_pencil_moves_with_the_arrows", async () => {
   await suppressing(async () => {
     expect(focused().textContent).toContain(t("action-suppress-here"));
     await press("{ArrowDown}");
@@ -639,14 +671,14 @@ test("the_menu_suppress_moves_with_the_arrows", async () => {
   });
 });
 
-test("escape_closes_the_menu_suppress_alone", async () => {
+test("escape_closes_the_menu_of_the_pencil_alone", async () => {
   await suppressing(async (closed) => {
     await press("{Escape}");
-    expect(closed(), "how often the popup closed").toBe(0);
+    expect(closed(), "the popup closed").toBe(false);
     expect(menu()).toBeNull();
-    expect(focused()).toBe(document.querySelector(".sbtn"));
+    expect(focused()).toBe(document.querySelector(".pencil"));
     await press("{Escape}");
-    expect(closed(), "how often the popup closed").toBe(1);
+    expect(closed(), "the popup closed").toBe(true);
   });
 });
 

@@ -1,5 +1,5 @@
 // The dialogs of a quick fix: the preview with removed and added rows, other
-// changes and the files, the same with warnings; the input of a text; the input of a file path with „Browse…“; in both themes and languages.
+// changes and the files, the same with warnings; a removed statement with its annotations, which are lost; the input of a text; the input of a file path with „Browse…“; in both themes and languages.
 
 import { createRawSnippet, tick } from "svelte";
 import { expect, test } from "vitest";
@@ -18,10 +18,10 @@ const preview = (): QuickFixPreview => ({
   key: "k",
   label: foreign(made("Create Inverse", "Inverse anlegen")),
   added: [
-    [entity("controlledBy", `${MFG}controlledBy`), ...keyword("Type"), { type: "Keyword", text: "ObjectProperty" }],
-    [entity("controls", `${MFG}controls`), ...keyword("InverseOf"), entity("controlledBy", `${MFG}controlledBy`)],
+    { tokens: [entity("controlledBy", `${MFG}controlledBy`), ...keyword("Type"), { type: "Keyword", text: "ObjectProperty" }], depth: 0 },
+    { tokens: [entity("controls", `${MFG}controls`), ...keyword("InverseOf"), entity("controlledBy", `${MFG}controlledBy`)], depth: 0 },
   ],
-  removed: [[entity("controls", `${MFG}controls`), ...keyword("Range"), entity("Machine", `${MFG}Machine`)]],
+  removed: [{ tokens: [entity("controls", `${MFG}controls`), ...keyword("Range"), entity("Machine", `${MFG}Machine`)], depth: 0 }],
   other: [foreign(made("Prefix prov: removed", "Präfix prov: entfernt"))],
   warnings: [],
   confirm: true,
@@ -31,6 +31,26 @@ const WARNINGS = [
   msg("check-entity-numbered", { entity: { type: "Text", value: "controlledBy" }, file: { type: "Text", value: "mfg.ttl" }, new: { type: "Text", value: "controlledBy2" } }),
   msg("check-no-creator"),
 ];
+
+/** An annotation as a row shows it. */
+const annotation = (property: string, value: string): TokenDto[] => [
+  { type: "Entity", kind: "AnnotationProperty", iri: `http://example.org/${property}`, text: property },
+  space,
+  { type: "Literal", value, lang: "en", datatype: null, text: `"${value}"@en` },
+];
+/** A duplicate that goes with its source, which the other statement does not have. */
+const duplicate = (): QuickFixPreview => ({
+  ...preview(),
+  files: ["/p/acme-mfg/tools/terms.ttl"],
+  added: [],
+  removed: [
+    { tokens: [entity("Mill", `${MFG}Mill`), space, ...annotation("rdfs:comment", "Cuts metal with a rotating tool")], depth: 0 },
+    { tokens: annotation("dc:source", "Handbook"), depth: 1 },
+    { tokens: annotation("rdfs:comment", "Page 12"), depth: 2 },
+  ],
+  other: [],
+  warnings: [msg("fix-loses-annotations", { count: { type: "Number", value: 2 }, annotations: { type: "List", value: [{ type: "Text", value: 'dc:source "Handbook"@en' }, { type: "Text", value: 'rdfs:comment "Page 12"@en' }] } })],
+});
 
 test("a_save_question_parks_the_rename_dialog_until_it_is_dismissed", async () => {
   mockApp(LOOKS[0], coreMock);
@@ -99,6 +119,26 @@ for (const look of LOOKS) {
       await tick();
       await settled();
       await shoot(page.getByRole("dialog"), `fix-input-file-${look.name}`);
+    });
+    ws.stop();
+  });
+}
+
+for (const look of LOOKS) {
+  test(`scene_fix_loses_annotations_${look.name}`, async () => {
+    mockApp(look, coreMock);
+    const ws = new Workspace();
+    ws.project = projectInfo();
+    ws.current = 3;
+    const title = msg("fix-remove-duplicate-in", { file: { type: "Text", value: "tools/terms.ttl" } });
+    ws.dialog.replace({ type: "quickfixPreview", value: { type: "preview", title, preview: duplicate(), changed: false, resolve: () => {} } });
+    await mounted(ViewHost, { ws, children: createRawSnippet(() => ({ render: () => "<main></main>" })) }, async () => {
+      await settled();
+      // Each annotation stands to the right of what it is on.
+      const lefts = [...document.querySelectorAll(".dlg .tokens")].map((tokens) => tokens.getBoundingClientRect().left);
+      expect(lefts).toEqual([...new Set(lefts)].sort((a, b) => a - b));
+      expect(lefts).toHaveLength(3);
+      await shoot(page.getByRole("dialog"), `fix-loses-annotations-${look.name}`);
     });
     ws.stop();
   });

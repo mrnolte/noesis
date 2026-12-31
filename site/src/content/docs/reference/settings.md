@@ -208,6 +208,33 @@ How long the pointer rests on a control before its tooltip shows.
 - Default: `550` ms
 - Can be set: for you
 
+<h4 id="popups-problem-title">Show the Title of a Problem</h4>
+
+The popup of a problem says what is wrong.
+
+- Key: `popups.problem_title`
+- Value: `true` (on) or `false` (off)
+- Default: `true`
+- Can be set: for you
+
+<h4 id="popups-problem-explanation">Show the Explanation of a Problem</h4>
+
+The popup of a problem says why it is one. Off, the tooltip of its title still does.
+
+- Key: `popups.problem_explanation`
+- Value: `true` (on) or `false` (off)
+- Default: `true`
+- Can be set: for you
+
+<h4 id="popups-problem-fixes">Show the Quick Fixes of a Problem</h4>
+
+The popup of a problem offers its quick fixes. Off, they show when you ask for them.
+
+- Key: `popups.problem_fixes`
+- Value: `true` (on) or `false` (off)
+- Default: `true`
+- Can be set: for you
+
 <h4 id="notifications-info-duration">Hide Notifications After</h4>
 
 How long a notification that asks for nothing stays.
@@ -239,7 +266,7 @@ Empty sections of the editor take less room: no imports in one line, empty group
 
 <h4 id="editor-mark-declared">Mark Declared Entities</h4>
 
-The entity trees show entities declared in the current ontology in bold, those declared outside its imports closure in italics.
+The entity trees show entities declared in the working ontology in bold, those declared outside its imports closure in italics.
 
 - Key: `editor.mark_declared`
 - Value: `true` (on) or `false` (off)
@@ -555,7 +582,7 @@ New entities get `dcterms:created` with date and time in UTC.
 
 <h4 id="new-entities-targets">Ontology by Kind</h4>
 
-Where new entities of a kind go. Without an entry: the current ontology.
+Where new entities of a kind go. Without an entry: the working ontology.
 
 - Key: `new_entities.targets`
 - Value: a table with an ontology for each of `class`, `object_property`, `data_property`, `annotation_property`, `individual`, `datatype`
@@ -617,7 +644,7 @@ Read-only imports are mapped to their text only once a view, a jump or a command
 
 <h3 id="diagnostics-user-rules">Use Personal Rule Settings</h3>
 
-Rules and groups as each user set them count in this project unless it decides itself; turned off, everyone finds the same problems.
+Rules, groups and the allowed empty prefix as each user set them count in this project unless it decides itself; turned off, everyone finds the same problems.
 
 - Key: `diagnostics.user_rules`
 - Value: `true` (on) or `false` (off)
@@ -651,6 +678,15 @@ Which rules check, and how serious their problems are.
 [diagnostics.rules]
 "import.unused" = "Info"
 ```
+
+<h3 id="diagnostics-allow-unused-empty-prefix">Allow an Unused Empty Prefix</h3>
+
+The empty prefix `:` is no problem when nothing uses it, whatever its namespace.
+
+- Key: `diagnostics.allow_unused_empty_prefix`
+- Value: `true` (on) or `false` (off)
+- Default: `false`
+- Can be set: for you, for the project
 
 <h3 id="diagnostics-exclude">Unchecked Folders</h3>
 

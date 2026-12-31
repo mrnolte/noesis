@@ -12,7 +12,7 @@
   import { onMount, type Snippet } from "svelte";
   import { icons } from "../icons";
   import { overlayScroll } from "../scroll/overlay";
-  import { composing } from "./keys";
+  import { composing, plainEnter } from "./keys";
   import { pushModal, trapTab } from "./modal";
   import { t } from "../i18n/i18n.svelte";
 
@@ -65,8 +65,8 @@
     if (box && trapTab(box, event)) return;
     if (event.defaultPrevented || composing(event)) return;
     if (
-      event.key === "Enter" && onsubmit && event.target instanceof Element &&
-      !event.target.closest("button, textarea, select, a[href], [contenteditable]:not([contenteditable=false]), [role=listbox], [role=combobox]")
+      plainEnter(event) && onsubmit && event.target instanceof Element &&
+      !event.target.closest("button, textarea, select, a[href], [contenteditable]:not([contenteditable=false]), [role=listbox], [role=combobox], [role=tree]")
     ) {
       event.preventDefault();
       if (event.repeat || busy) return;

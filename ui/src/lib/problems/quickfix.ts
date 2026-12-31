@@ -3,7 +3,9 @@
 
 import { commands, type Diagnostic, type Message, type QuickFixPreview } from "../api/bindings";
 import { call, previewChanged } from "../api/core";
-import { msg, sameMessage } from "../i18n/i18n.svelte";
+import { untilGoingOn } from "../async/goingon.svelte";
+import { msg } from "../i18n/i18n.svelte";
+import type { Ticket } from "../async/requests";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
 import type { DialogRequests, QuickfixRequest } from "../shell/dialogs.svelte";
@@ -48,8 +50,9 @@ function askPreview(owner: DialogRequests, title: Message, preview: QuickFixPrev
 /**
  * Runs fix `index` of `d`. Returns whether something was done: `false` after Cancel or an error (which is reported).
  * A fix that only jumps (`Navigate`) opens its place; one at a refusal (`AcceptReadBack`) applies the refused change
- * as RDF reads it back. The core applies exactly the change previewed; once the fix does something else, the fix of
- * the same title as the problem has it now is shown before it applies, once.
+ * as RDF reads it back. The core applies exactly the change previewed; once the fix does something else, the same fix
+ * as the problem has it now is shown before it applies, once. A question that comes after the user went on does not
+ * open.
  */
 export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promise<boolean> {
   const fix = d.fixes[index];
@@ -68,17 +71,17 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       return true;
     }
     let input: string | null = null;
-    const title = fix.title;
-    let key = fix.key;
-    // The one fix of the same title and kind as the problem has it now; `null`, and said, without exactly one.
-    const again = async (): Promise<string | null> => {
+    let { title, key } = fix;
+    // The same fix as the problem has it now; `null`, and said, without exactly one.
+    const again = async (): Promise<boolean> => {
       const now = (await call(commands.diagnosticsById([d.id]))).filter((x) => x.id === d.id);
-      const same = now.length === 1 ? now[0].fixes.filter((f) => sameMessage(f.title, title) && f.kind.type === fix.kind.type) : [];
+      const same = now.length === 1 ? now[0].fixes.filter((f) => f.name === fix.name && f.kind.type === fix.kind.type) : [];
       if (same.length !== 1) {
         if (current()) ws.notify({ kind: "info", text: FIX_GONE });
-        return null;
+        return false;
       }
-      return same[0].key;
+      ({ title, key } = same[0]);
+      return current();
     };
     const plan = () => call(commands.previewQuickFix(d.id, key, input));
     // The change, and whether it is another than the one offered; "gone" once the problem has no such fix any more.
@@ -87,13 +90,11 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
         return { preview: await plan(), changed: false };
       } catch (err) {
         if (!current() || !previewChanged(err)) throw err;
-        const now = await again();
-        if (now === null || !current()) return "gone";
-        key = now;
+        if (!(await again())) return "gone";
         return { preview: await plan(), changed: true };
       }
     };
-    let planning = session.dialogs.beginPreview();
+    let planning: Ticket;
     let planned: Awaited<ReturnType<typeof first>> | null;
     if (fix.kind.type === "Input") {
       planned = await askInput(session.dialogs, d, index, (text) => {
@@ -102,7 +103,7 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       });
       planning = session.dialogs.beginPreview();
     } else {
-      planned = await first();
+      [planning, planned] = await session.dialogs.preparePreview(async (ticket) => [ticket, await first()]);
     }
     if (planned === null || planned === "gone" || !current()) return false;
     let { preview } = planned;
@@ -114,21 +115,28 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       const accepted = await askPreview(session.dialogs, title, preview, shownChanged);
       if (!accepted || !current()) return false;
     }
-    const retryQuestion = session.dialogs.current === null ? session.dialogs.beginPreview() : null;
-    try {
-      await call(commands.applyQuickFix(d.id, key, input, preview.key));
-    } catch (err) {
-      if (!current()) return false;
-      if (!previewChanged(err)) throw err;
-      const now = await again();
-      if (now === null || !current()) return false;
-      key = now;
-      preview = await plan();
-      if (!current() || !retryQuestion?.current) return false;
+    const apply = () => call(commands.applyQuickFix(d.id, key, input, preview.key));
+    const free = session.dialogs.current === null;
+    // Whether it applied, or the changed fix may be asked about.
+    const applied = await session.dialogs.preparePreview(async (ticket): Promise<boolean | null> => {
+      try {
+        await apply();
+        return true;
+      } catch (err) {
+        // Nothing opens once the user went on or over another question: the error says that nothing changed.
+        if (!current() || !previewChanged(err) || !free || !ticket.current) throw err;
+        if (!(await again())) return null;
+        preview = await plan();
+        if (current() && !ticket.current) throw err;
+        return current() ? false : null;
+      }
+    });
+    if (applied === null) return false;
+    if (!applied) {
       const accepted = await askPreview(session.dialogs, title, preview, true);
       if (!accepted || !current()) return false;
       // Changed once more: the error says so, the user looks again.
-      await call(commands.applyQuickFix(d.id, key, input, preview.key));
+      await apply();
     }
     if (current()) await ws.loadUndo();
     return true;
@@ -181,6 +189,9 @@ export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boole
   }
 }
 
+/** How many quick fixes of a problem show at once, in its popup and its menu; the others wait behind „More“. */
+export const SHOWN_FIXES = 2;
+
 /** Why Show Quick Fixes does nothing where no problem is marked. */
 export const NO_PROBLEMS_HERE = msg("problems-none-here");
 
@@ -229,15 +240,43 @@ export function showFixesAt(marked: HTMLElement[], pin: (element: HTMLElement, i
   if (ids.length > 0) pin(marked[0], ids);
 }
 
+/** The problems `ids` a light bulb stood for, pinned with their fixes at the first of the marks `marked` that carries
+ *  one of them; says so if they are gone, and shows nothing where the user has moved on. */
+export async function showFixesOf(ws: Workspace, ids: string[], marked: () => HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {
+  await untilGoingOn(async (ticket) => {
+    const found = await problemsNow(ws, ids);
+    if (found === null || !ticket.current) return;
+    if (found.length === 0) return ws.notify({ kind: "info", text: PROBLEM_GONE });
+    pinAt(marked(), ids, pin);
+  });
+}
+
+/** Pins the problems `ids` at the first of the marks `marked` that carries one of them. */
+function pinAt(marked: HTMLElement[], ids: string[], pin: (element: HTMLElement, ids: string[]) => void): void {
+  const at = marked.find((mark) => problemIds([mark]).some((id) => ids.includes(id)));
+  if (at) pin(at, ids);
+}
+
 /** Ask for the current fixes at the marks before deciding whether to show the choices, at the mark there then: they can
- *  be drawn anew meanwhile. */
-export async function applyFirstFixAt(ws: Workspace, marked: () => HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): Promise<void> {
+ *  be drawn anew meanwhile. Without a fix at `marked`, those at the marks `around` show, if there are any: none of them
+ *  runs unseen. */
+export async function applyFirstFixAt(
+  ws: Workspace,
+  marked: () => HTMLElement[],
+  pin: (element: HTMLElement, ids: string[]) => void,
+  around: () => HTMLElement[] = marked,
+): Promise<void> {
   const ids = problemIds(marked());
   if (ids.length === 0) return;
-  const found = await problemsNow(ws, ids);
-  if (found?.length === 0) ws.notify({ kind: "info", text: PROBLEM_GONE });
-  else if (found) await applyFirstFixOf(ws, found, () => {
-    const at = marked().find((mark) => problemIds([mark]).some((id) => ids.includes(id)));
-    if (at) pin(at, ids);
+  await untilGoingOn(async (ticket) => {
+    const all = problemIds(around());
+    const found = await problemsNow(ws, all);
+    if (found === null || !ticket.current) return;
+    const here = found.filter((d) => ids.includes(d.id));
+    if (here.length === 0) return ws.notify({ kind: "info", text: PROBLEM_GONE });
+    const show = (shown: string[]) => pinAt(around(), shown, pin);
+    const fixable = (d: Diagnostic) => d.fixes.length > 0;
+    if (!here.some(fixable) && found.some(fixable)) show(all);
+    else await applyFirstFixOf(ws, here, () => show(ids));
   });
 }

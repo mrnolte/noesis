@@ -89,7 +89,7 @@ action-change-property = Eigenschaft ändern …
 action-change-name = Namen ändern …
 action-copy = Kopieren
 action-copy-value = Wert kopieren
-action-copy-to-current = In die aktuelle Ontologie kopieren
+action-copy-to-current = In die Arbeitsontologie kopieren
 action-move-up = Nach oben verschieben
 action-move-down = Nach unten verschieben
 action-delete = Löschen
@@ -116,8 +116,8 @@ action-pin-iri = Anheften / Lösen
 action-pin = Anheften
 action-unpin = Lösen
 tip-pin-iri = Die IRI-Zeile oben festhalten
-action-make-current = Zur aktuellen Ontologie machen
-why-current-already = Ist schon die aktuelle Ontologie
+action-make-current = Zur Arbeitsontologie machen
+why-current-already = Ist schon die Arbeitsontologie
 action-add = Hinzufügen
 action-add-something = { $what } hinzufügen
 action-fold = Aufklappen / Zuklappen
@@ -126,6 +126,7 @@ action-collapse = Zuklappen
 why-not-here = Hier nicht möglich
 read-only = Schreibgeschützt
 why-some-read-only = Einige Zeilen sind schreibgeschützt
+why-anonymous-value = Ein anonymes Individuum hat keinen Werttyp
 why-some-editable = Einige Zeilen sind bearbeitbar
 why-read-only-or-built-in = Schreibgeschützt oder eingebaut
 why-built-in = Eingebaut: vom Format vorgegeben
@@ -190,7 +191,7 @@ action-restore-default-layout = Standardlayout wiederherstellen
 action-compact-empty = Leere Abschnitte kompakt
 tip-compact-empty = Abschnitte ohne Zeilen nehmen eine Zeile ein
 action-mark-declared = Deklarierte Entitäten hervorheben
-tip-mark-declared = Fett: in der aktuellen Ontologie deklariert; kursiv: nirgends in ihrer Importhülle
+tip-mark-declared = Fett: in der Arbeitsontologie deklariert; kursiv: nirgends in ihrer Importhülle
 action-filter-by-ontology = Nach Ontologie filtern
 heading-all-views = Taxonomien und Axiome aller Ansichten
 heading-choose-all-views = Entitäten und Axiome anzeigen von
@@ -215,6 +216,8 @@ wide-tables-whole-tip = Die Ansicht ist so breit wie ihre breiteste Tabelle und 
 ## Probleme und Entwürfe
 
 action-fixes-list = Quickfixes des Problems
+action-go-to-source = Zum Quelltext
+action-configure-rule = Regel konfigurieren
 action-suppress-here = Hier unterdrücken
 action-suppress-in-file = In der Datei unterdrücken
 action-disable-rule = Regel abschalten
@@ -225,6 +228,7 @@ learn-more-about = Mehr erfahren: { $topic }
 tip-learn-more = Öffnet die Seite zu dieser Art von Problem im Browser
 action-copy-message = Meldung kopieren
 why-only-in-file = Lässt sich nur in der ganzen Datei unterdrücken
+why-no-place-in-text = Keine Stelle im Quelltext
 action-apply-again = Erneut anwenden
 tip-apply-again = Fügt den Entwurf in den jetzigen Text ein, anstelle dessen, was er gelöscht hat, falls das noch da ist
 action-discard = Verwerfen
@@ -275,7 +279,7 @@ time-yesterday = gestern
 
 ## Ontologien und Dateien, wo immer sie stehen
 
-ontology-current = Aktuelle Ontologie
+ontology-current = Arbeitsontologie
 ontology-target = Zielontologie
 ontology-iri = Ontologie-IRI
 version-iri = Versions-IRI
@@ -388,7 +392,11 @@ refresh-something = { $name } aktualisieren
 
 ## Probleme
 
-problems-suppress = Unterdrücken ▸
+problems-options = Anzeigeoptionen
+problems-show-title = Titel zeigen
+problems-show-explanation = Erklärung zeigen
+problems-show-fixes = Quickfixes zeigen
+problems-more-fixes = Weitere Quickfixes ({ $count })
 problems-checking = Prüfung läuft
 problems-still-checking = Prüfung läuft noch
 problems-still-checking-project = Das Projekt wird noch geprüft …
@@ -396,6 +404,12 @@ problems-none = Keine Probleme
 problems-none-here = Hier keine Probleme
 problems-none-selected = Kein Problem ausgewählt
 problems-none-found = Keine Probleme gefunden
+problems-open = { $counts } – In „Probleme“ zeigen
+problems-hidden-by = Vom Filter verdeckt: { $parts }
+problems-part-severities = Schweregrade
+problems-part-ontologies = Ontologien
+problems-part-search = Suche
+problems-part-tabs = Tabs im Vordergrund
 problems-none-foreground = Keine Probleme in den Tabs im Vordergrund
 problems-no-tabs = Keine Tabs im Vordergrund
 problems-no-fixes = Keine Quickfixes
@@ -407,7 +421,9 @@ problems-check-rules = Regeln werden geprüft …
 problems-check-stopped = Die Prüfung ist abgebrochen: { $why }
 problems-waiting = Warten auf das Projekt: { $task }
 problems-checking-dots = Wird geprüft …
+problems-view = In „Probleme“ anzeigen
 problems-severities = Schweregrade
+problems-rule-names = Regelnamen anzeigen
 problems-errors = Fehler
 problems-warnings = Warnungen
 problems-weak-warnings = Schwache Warnungen
@@ -430,7 +446,7 @@ lock-ontology = Schreibgeschützte Ontologie
 ## Zeilen einer Ansicht
 
 characteristic-inherited = In einer schreibgeschützten Ontologie ausgesagt
-characteristic-read-only = Die aktuelle Ontologie ist schreibgeschützt
+characteristic-read-only = Die Arbeitsontologie ist schreibgeschützt
 characteristic-remove = { $name } entfernen
 characteristic-make = { $name } setzen
 declarations-of = Deklarierende Ontologien
@@ -544,7 +560,7 @@ language-item-gone = Den Eintrag gibt es nicht mehr
 language-count-of = Axiome zählen von
 language-show-of = Sprache anzeigen von
 language-foreground = Die Ontologie des Tabs im Vordergrund
-language-foreground-choice-tip = Die Ontologie des Tabs im Vordergrund, sonst die aktuelle Ontologie
+language-foreground-choice-tip = Die Ontologie des Tabs im Vordergrund, sonst die Arbeitsontologie
 
 ## Werkzeugfenster
 
@@ -584,16 +600,15 @@ project-new = Neu …
 project-online = Online-Ressourcen
 project-external = Externe Dateien
 project-not-loaded = { $path } (nicht geladen)
-project-current = Aktuell
 notifications-none = Keine Benachrichtigungen
 
 ## Filter
 
 scope-everything-tip = Alles, was irgendwo vorkommt
-scope-closure = Importhülle der aktuellen Ontologie
-scope-closure-tip = Nur, was die aktuelle Ontologie und ihre Importe deklarieren
-scope-current = Nur aktuelle Ontologie
-scope-current-tip = Nur, was die aktuelle Ontologie selbst deklariert
+scope-closure = Importhülle der Arbeitsontologie
+scope-closure-tip = Nur, was die Arbeitsontologie und ihre Importe deklarieren
+scope-current = Nur Arbeitsontologie
+scope-current-tip = Nur, was die Arbeitsontologie selbst deklariert
 scope-choose = Ontologien wählen …
 scope-choose-tip = Nur, was die gewählten Ontologien deklarieren
 scope-is-closure = Importhülle
@@ -667,13 +682,13 @@ new-name-hint = z. B. Schneidwerkzeug
 new-generate = IRI erzeugen
 new-in = In
 new-choose = Ontologie wählen
-new-current = (aktuelle Ontologie)
-new-no-current = Keine aktuelle Ontologie
+new-current = (Arbeitsontologie)
+new-no-current = Keine Arbeitsontologie
 new-create-in = Anlegen in
 new-folder-hint = z. B. module
 new-file-hint = z. B. werkzeuge
 new-format = Format
-new-set-current = Zur aktuellen Ontologie machen
+new-set-current = Zur Arbeitsontologie machen
 new-creates = Legt an
 new-ontology = Neue Ontologie
 new-folder = Neuer Ordner
@@ -803,7 +818,7 @@ action-move-rows = { $noun ->
         }
     } in Ontologie verschieben …
 action-copy-selected = Auswahl kopieren ({ rows-count })
-action-copy-selected-to-current = Auswahl in die aktuelle Ontologie kopieren ({ rows-count })
+action-copy-selected-to-current = Auswahl in die Arbeitsontologie kopieren ({ rows-count })
 action-delete-selected = Auswahl löschen ({ rows-count })
 action-open-count = { $count ->
     [one] Öffnen
@@ -892,7 +907,7 @@ import-via = über
 project-via = · über { $name }
 read-only-named = { $name } (schreibgeschützt)
 read-only-of = Schreibgeschützt ({ $name })
-row-outside = { $name } (außerhalb der Importhülle der aktuellen Ontologie)
+row-outside = { $name } (außerhalb der Importhülle der Arbeitsontologie)
 row-pill-tip = { $name } · Klicken zum Verschieben in eine andere Ontologie
 row-new-of = Neu: { $title }
 characteristics = Merkmale
@@ -926,7 +941,6 @@ problems-severity = { $severity ->
     }
 problems-at = Problem { $at } von { $count } · { $key } Nächstes
 problems-keys = { $fixes } · { $next } Nächstes Problem
-problems-show = { $name } anzeigen
 language-targets-none = keine
 language-targets-tip = { $side ->
     [Ontology] Profile und Beschreibungslogik, in denen die Ontologie bleiben soll — Klicken zum Ändern
@@ -1061,7 +1075,6 @@ save-input-discard = { $action ->
 drop-unreadable = Nicht lesbar
 drop-unreadable-why = nicht lesbar: { $why }
 drop-file-why = { $file } ({ $why })
-problems-hide = { $name } ausblenden
 problems-count = { $severity ->
     [Error] { $count } Fehler
     [Warning] { $count ->
@@ -1155,6 +1168,19 @@ settings-rule-choice = { $choice ->
 settings-rule-is-default = { $severity } (Standard)
 settings-rule-default = Standard
 settings-group-off = Die Gruppe ist ausgeschaltet
+settings-group-none-on = Alle Regeln der Gruppe sind ausgeschaltet
+settings-rules-filter = Regeln filtern
+settings-rules-severities = Nur Regeln nach Schweregrad anzeigen
+settings-rules-only = Nur anzeigen: { $severity }
+settings-rules-tree = Regeln nach Gruppe
+settings-rules-none = Keine Regel entspricht dem Filter
+settings-rule-severity = Schweregrad
+settings-rule-example = Beispiel
+settings-rule-example-wrong = Falsch
+settings-rule-example-right = Richtig
+settings-rule-example-reported = Gemeldet
+settings-rule-example-better = Besser
+settings-group-turn-on = Gruppe einschalten
 settings-rules-not-used = Dieses Projekt verwendet keine persönlichen Regeleinstellungen
 settings-rules-other = Von Noesis nicht verwendet
 settings-suppressed = Unterdrückte Probleme

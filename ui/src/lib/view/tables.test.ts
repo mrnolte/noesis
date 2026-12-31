@@ -2,13 +2,14 @@ import { worded } from "../i18n/i18n.svelte";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
-import type { WideTables } from "../api/bindings";
+import type { EntityView, WideTables } from "../api/bindings";
 import { machineView, mfgView } from "../fixtures";
 import { Workspace } from "../shell/workspace.svelte";
 import { GAP, GUARD, LEAD, RAIL, TABLES, TableScroll, gridColumns, maxOffset, minWidth, sideways, tableBars, widest } from "./tables.svelte";
 import ViewTab from "./ViewTab.svelte";
 import { cleanUp, mountTest, uiSettingsOf, until } from "../../test/helpers";
 import { uiSettings } from "../settings.svelte";
+import { copyIri, copyToCurrent } from "../actions/row";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
 
@@ -55,7 +56,32 @@ function usageRows(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>('.tr[data-table="usages"]')];
 }
 
+/** What the first drawing in `html` draws. */
+function drawn(html: string): string | null | undefined {
+  return new DOMParser().parseFromString(html, "text/html").querySelector("path")?.getAttribute("d");
+}
+
 describe("tables", () => {
+  it("a_copy_into_the_working_ontology_has_one_sign_that_is_not_that_of_a_copy_to_the_clipboard", async () => {
+    await machine("Scroll", JSON.parse(JSON.stringify(machineView()).replaceAll('"editable":true', '"editable":false')) as EntityView);
+    const signs = new Set<string | null | undefined>();
+    const buttons = { row: 0, tr: 0 };
+    for (const row of document.querySelectorAll<HTMLElement>('[data-row^="r:3:"]')) {
+      row.dispatchEvent(new PointerEvent("pointerenter"));
+      row.dispatchEvent(new MouseEvent("mouseenter"));
+      flushSync();
+      const button = row.querySelector('[aria-label="Copy to Working Ontology"]');
+      if (!button) continue;
+      signs.add(drawn(button.innerHTML));
+      buttons[row.matches("[data-table]") || row.querySelector("[data-table]") || row.closest("[data-table]") ? "tr" : "row"]++;
+    }
+    // Rows of a list and of the table of usages.
+    expect(Math.min(buttons.row, buttons.tr)).toBeGreaterThan(0);
+    expect(signs.size).toBe(1);
+    expect(signs).not.toContain(drawn(String(copyIri.icon)));
+    expect(signs).toContain(drawn(String(copyToCurrent.icon)));
+  });
+
   it("kap9_table_columns_and_min_width", () => {
     expect(TABLES.usages.map((c) => c.title && worded(c.title))).toEqual([null, "Axiom", "Ontology", null]);
     expect(TABLES["imports.direct"].map((c) => c.title && worded(c.title))).toEqual([null, "Ontology", "Source", "Resolved From", "Referenced", null]);

@@ -62,6 +62,19 @@ describe("target popup", () => {
     expect(popup.expected).toEqual([["EL", "ALC"], ["RL", "SHIQ"]]);
   });
 
+  it("only_enter_alone_applies_the_targets", async () => {
+    const popup = mountPopup((text) => text);
+    popup.type("ALC");
+    await until(() => popup.ok()?.disabled === false);
+    const enter = (more: KeyboardEventInit) => popup.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...more }));
+    enter({ altKey: true });
+    enter({ ctrlKey: true });
+    expect(popup.applied).toEqual([]);
+    enter({});
+    await until(() => popup.state.closed);
+    expect(popup.applied).toEqual([["ALC"]]);
+  });
+
   it("a_name_typed_stays_when_another_one_is_set_elsewhere", async () => {
     const popup = mountPopup((text) => text, ["ALC"], [["SHIQ"], null]);
     popup.type("ALCI");

@@ -43,8 +43,14 @@
   const toolWindows = new ToolWindows(layout, {
     open: (id) => call(openToolWindow(id)),
     close: (id) => commands.closeToolWindow(id),
-    failed: (id, error) =>
-      ws.notify({ kind: "warning", reported: error instanceof CoreError, text: msg("notify-stays-in-window", { name: toolTitle(id), why: messageOf(error) }) }),
+    failed: (id, error) => {
+      ws.notify({ kind: "warning", reported: error instanceof CoreError, text: msg("notify-stays-in-window", { name: toolTitle(id), why: messageOf(error) }) });
+      // Docked again, it goes where its window was to go.
+      if (id === "problems")
+        void commands.takeProblemGoal().then((goal) => {
+          if (goal) ws.problemGoal = { ids: goal.ids, root: goal.project };
+        }, () => {});
+    },
   });
   const opening = new Opening(ws);
   /** Files from the Explorer; „Open as Project“ asks „This Window / New Window“. */
@@ -141,6 +147,12 @@
 
   /** Something in the editors leads to the tool window `id`: it shows with the focus. */
   function openTool(id: ToolId) {
+    // Its own window goes there, also one that opens only now.
+    const goal = id === "problems" && layout.tools[id].mode === "window" ? ws.problemGoal : null;
+    if (goal) {
+      ws.problemGoal = null;
+      if (goal.root !== null) void call(commands.setProblemGoal({ project: goal.root, ids: goal.ids })).catch((err) => ws.report(err));
+    }
     if (windowed(id)) void toolWindows.show(id);
     else void layout.open(id);
   }

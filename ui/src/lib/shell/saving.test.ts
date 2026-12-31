@@ -982,6 +982,19 @@ describe("saving", () => {
     expect(calls.indexOf("save")).toBeLessThan(calls.indexOf("answer_close"));
   });
 
+  it("a_save_that_ends_in_a_question_keeps_the_closing_window_open", async () => {
+    const answers: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_close") answers.push(args);
+      return cmd === "save" ? report([failure(1, "ExternallyChanged")]) : null;
+    });
+    const w = opened();
+    w.saving.closeRequested({ attempt: 1, unsaved: [1], lost: [], texts: [], ask: true });
+    await w.saving.answerUnsaved(true);
+    expect(answers).toEqual([{ attempt: 1, answer: "Cancel" }]);
+    expect(w.saving.dialog).toMatchObject({ type: "external", changes: [{ doc: 1 }], saving: [1] });
+  });
+
   it("save_all_in_the_question_saves_only_what_it_names", async () => {
     // Document 2 is unsaved too: its file is gone, and another window asks about it.
     const saved: unknown[] = [];

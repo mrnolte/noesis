@@ -4,6 +4,7 @@ import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectInfo } from "../api/bindings";
 import type { MenuEntry } from "./menu";
+import { icons, placeIcons } from "../icons";
 import { entries } from "../actions/menus";
 import { app } from "../actions/platform.svelte";
 import { copyPath, TAB_MENU, barContext } from "../actions/tab";
@@ -612,6 +613,53 @@ describe("tab bar", () => {
     ws.editors.split("doc:0", "g1", "bottom");
     expect(ws.editors.groups.length).toBe(3);
     expect(ws.editors.opposite("g2")).toBeNull();
+  });
+
+  it("moving_a_tab_shows_where_it_goes", () => {
+    mockIPC(() => null);
+    for (const [side, there, back] of [["right", "right", "left"], ["bottom", "below", "above"]] as const) {
+      const ws = workspace(3);
+      ws.editors.split("doc:2", "g1", side);
+      const icon = (id: string, group: string, label: string) =>
+        item(entries(TAB_MENU, { ...barContext(ws, ws.tab(id)), tabs: [], group }), label).icon;
+      expect(icon("doc:0", "g1", "Move to Opposite Group")).toBe(placeIcons[there]);
+      expect(icon("doc:2", ws.editors.opposite("g1")!, "Move to Opposite Group")).toBe(placeIcons[back]);
+      expect(icon("doc:0", "g1", "Move to New Window")).toBe(icons.arrowSquareOut);
+    }
+  });
+
+  it("an_action_of_a_tab_has_the_sign_its_button_has_and_no_other_action_has_it", () => {
+    mockIPC(() => null);
+    const ws = workspace(3);
+    let maximized = false;
+    ws.shell = { ...projectShell(), maximized: () => maximized };
+    ws.editors.split("doc:2", "g1", "right");
+    ws.openTab({ type: "entity", iri: "http://e/A" }, "A", "Class");
+    const menuOf = (id: string) => entries(TAB_MENU, { ...barContext(ws, ws.tab(id)), tabs: [], group: "g1" });
+    const signs = (menu: MenuEntry[]) => menu.flatMap((entry) => ((entry.kind === "item" || entry.kind === "submenu") && entry.icon ? [[entry.label, entry.icon]] : []));
+    const signsOf = (id: string) => Object.fromEntries(signs(menuOf(id)));
+    expect(signsOf("doc:0")).toEqual({
+      "Close Tab": icons.x,
+      "Reopen Closed Tab": icons.clockBack,
+      "Pin Tab": icons.pin,
+      "Split Right": placeIcons.right,
+      "Split Down": placeIcons.below,
+      "Move to Opposite Group": placeIcons.right,
+      "Move to New Window": icons.arrowSquareOut,
+      "Copy IRI": icons.copy,
+      "Select in Project Window": icons.locate,
+      "Wide Tables": icons.table,
+      "Maximize Editor": icons.cornersOut,
+    });
+    expect(signsOf(ws.active!)["Select in Entities Window"]).toBe(icons.locate);
+    maximized = true;
+    expect(signsOf("doc:0")["Restore Layout"]).toBe(icons.cornersIn);
+    // Split Right and a move to the right both show the right half: where it goes.
+    const places: string[] = Object.values(placeIcons);
+    for (const id of ["doc:0", ws.active!]) {
+      const own = signs(menuOf(id)).map(([, icon]) => icon).filter((icon) => !places.includes(icon));
+      expect(new Set(own).size).toBe(own.length);
+    }
   });
 
   it("close_left_and_unmodified_skip_pinned", () => {

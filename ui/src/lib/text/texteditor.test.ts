@@ -3,6 +3,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { afterEach, describe, expect, it } from "vitest";
+import { foreign } from "../i18n/i18n.svelte";
 import TextEditor from "./TextEditor.svelte";
 import { setPopupContext } from "../popup/side.svelte";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -35,12 +36,16 @@ describe("text editor", () => {
     stubRangeLayout();
     const file = reactive({ text: "header\r\nWrong name", hash: "saved", edited: false });
     const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" }, preview: false }) as unknown as Tab;
+    const asked: string[][] = [];
     const ws = {
       texts: { open: async () => true, get: () => file },
       steppers: new Map(),
       onDiagnostics: () => () => {},
+      openTool: () => {},
+      showProblems: (ids: string[]) => void asked.push(ids),
     } as unknown as Workspace;
-    mockIPC((cmd) => cmd === "text_problems" ? {
+    const listed = { id: "catalog", rule: "r", severity: "Error", locations: [], message: foreign("Wrong Name"), detail: null, related: [], fixes: [], suppressible: true };
+    mockIPC((cmd) => cmd === "diagnostics_by_id" ? [listed] : cmd === "text_problems" ? {
       hash: "saved", revision: 1, partial: false,
       problems: [
         { id: "catalog", rule: "project.catalog-iri-mismatch", severity: "Error", line: 2, range: { from: 7, to: 12 } },
@@ -60,7 +65,12 @@ describe("text editor", () => {
     expect(document.querySelector('[data-problems="warning"]')?.textContent).toBe("header");
     expect(document.querySelector(".pp .e")?.textContent?.trim()).toBe("1");
     await until(() => document.querySelectorAll(".ovs-mark").length === 3);
-    document.querySelector<HTMLButtonElement>(".pp .e")?.click();
+    // The pill leads to the Problems window, an entry of its list to the place.
+    document.querySelector<HTMLButtonElement>(".pp .pill")?.click();
+    expect(asked).toEqual([["catalog", "warning"]]);
+    document.querySelector(".pp .wrap")?.dispatchEvent(new Event("pointerenter"));
+    await until(() => document.querySelector(".pop .item") !== null);
+    document.querySelector<HTMLButtonElement>(".pop .item")?.click();
     const view = EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement);
     expect(view?.state.selection.main).toMatchObject({ from: 7, to: 12 });
     await until(() => pinned.length === 1);
@@ -74,6 +84,42 @@ describe("text editor", () => {
     await until(() => document.querySelector("[data-problems]") === null);
     expect(document.querySelector(".pp")).toBeNull();
     await until(() => document.querySelector(".ovs-mark") === null);
+  });
+
+  it("a_right_click_on_a_problem_opens_its_menu", async () => {
+    stubRangeLayout();
+    const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" }, preview: false }) as unknown as Tab;
+    const session = { alive: true };
+    const ws = {
+      session,
+      project: null,
+      texts: { open: async () => true, get: () => ({ text: "header\nWrong", hash: "saved" }) },
+      steppers: new Map(),
+      onDiagnostics: () => () => {},
+    } as unknown as Workspace;
+    const listed = {
+      id: "catalog", rule: "r", severity: "Error", locations: [], message: foreign("Wrong Name"), detail: null, related: [], suppressible: true,
+      fixes: [{ title: foreign("Rename It"), kind: { type: "Change", components: 1 }, key: "k" }],
+    };
+    mockIPC((cmd) => cmd === "diagnostics_by_id" ? [listed] : cmd === "text_problems" ? {
+      hash: "saved", revision: 1, partial: false,
+      problems: [{ id: "catalog", rule: "r", severity: "Error", line: 2, range: { from: 7, to: 12 } }],
+    } : null);
+    mountTest(TextEditor, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector("[data-problems]") !== null);
+    const press = (at: string) => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 });
+      document.querySelector(at)!.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(press(".cm-line")).toBe(false);
+    expect(press("[data-problems]")).toBe(true);
+    await until(() => document.querySelector(".menu-pop") !== null);
+    const menu = document.querySelector(".menu-pop")!.textContent;
+    expect(menu).toContain("Rename It");
+    expect(menu).toContain("Copy Message");
+    // The text itself shows it.
+    expect(menu).not.toContain("Go to Source");
   });
 
   it("a_shorter_saved_file_drops_jump_targets_before_the_next_answer", async () => {
@@ -119,6 +165,8 @@ describe("text editor", () => {
     ws.steppers.get("t")?.(true);
     await until(() => pinned.length === 1);
     expect(pinned).toEqual(["empty"]);
+    pressAt(document.querySelector<HTMLElement>(".cm-content")!, { key: "Enter", code: "Enter", altKey: true });
+    expect(pinned).toEqual(["empty", "empty"]);
   });
 
   it("a_late_problem_answer_cannot_mark_another_file_with_identical_text", async () => {

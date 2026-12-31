@@ -187,6 +187,12 @@
       setEditing("value", true);
       return;
     }
+    const together = props.mode === "row" ? ctx.typedWith(props.row) : [];
+    if (together.length > 1) {
+      const error = await ctx.changeTypes(together, next);
+      if (error) ctx.refused(t("value-type"), next.type === "Plain" ? t("value-type-without") : labelOf(next), error);
+      return;
+    }
     const ticket = typeEdits.next();
     const error = await ctx.edit(target(), { type: "Annotation", property: null, value: null, value_type: next });
     if (error === null || (!ticket.current && !destroyed)) return;
@@ -418,7 +424,7 @@
           <button type="button" class="ib sm" title={t("action-add-annotation")} aria-label={t("action-add-annotation")} onclick={() => ctx.addNested(key, true)}>{@html icons.chatText}</button>
         {/if}
         {#if canCopy}
-          <button type="button" class="ib sm" title={t("action-copy-to-current")} aria-label={t("action-copy-to-current")} onclick={() => row && ctx.copy(row)}>{@html icons.copy}</button>
+          <button type="button" class="ib sm" title={t("action-copy-to-current")} aria-label={t("action-copy-to-current")} onclick={() => row && ctx.copy(row)}>{@html icons.fileArrowDown}</button>
         {/if}
         {#if canDelete}
           <button type="button" class="ib sm" title={t("action-delete-key")} aria-label={t("action-delete")} onclick={remove}>{@html icons.trash}</button>

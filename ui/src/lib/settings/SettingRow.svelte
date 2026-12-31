@@ -139,7 +139,9 @@
         {#if spec.unit}<span class="unit">{worded(spec.unit)}</span>{/if}
       </span>
     {/if}
-    {#if layers.length > 1}
+    {#if draft.isOfRule(spec)}
+      <!-- Set on the layer of the rules. -->
+    {:else if layers.length > 1}
       <LayerSwitch {draft} title={spec.title} {layer} edited={(of) => draft.edited(spec.key, of)} onchoose={(of) => draft.chooseLayer(spec, of)} />
     {:else if layer === "Project"}
       <span class="only" title={t("settings-for-project-tip")}>{t("settings-project-only")}</span>
@@ -163,6 +165,7 @@
           {#if draft.edited(spec.key, layer)}<button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-discard")}</button>{/if}
         </Note>
       {/if}
+      {#if layer === "User" && !draft.ofUser(spec.key)}<Note kind="warn">{t("settings-rules-not-used")}</Note>{/if}
       {#if waits}<Note>{t("settings-waits", { option: waits.title })}</Note>{/if}
       {#if wrong}<Note kind="error"><Prose text={worded(draft.named(wrong))} /></Note>{/if}
       {#if risky}<Note kind="warn"><span>{worded(risky)}</span></Note>{/if}
@@ -191,7 +194,7 @@
           {#if own}<span>{t({ User: "settings-set-by-user" as const, Project: "settings-set-in-project" as const, ProjectLocal: "settings-set-here" as const }[layer])}</span>{/if}
           <button type="button" class="act" title={t("settings-reset-tip")} aria-label={t("settings-reset-named", { option: spec.title })} onclick={() => act(() => draft.reset(spec, layer))}>{t("settings-reset")}</button>
         </Note>
-      {:else if layer === "Project" && layers.length > 1 && draft.own(spec.key, "User") !== null}
+      {:else if layer === "Project" && layers.length > 1 && draft.ofUser(spec.key) && draft.own(spec.key, "User") !== null}
         <Note>{t("settings-from-user")}</Note>
       {/if}
     </div>
