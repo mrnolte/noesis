@@ -16,16 +16,17 @@ function inRepository(of, kept, use) {
   const dir = mkdtempSync(join(tmpdir(), "noesis-readme-accepted-"));
   try {
     const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", ...args], { cwd: dir, encoding: "utf8" }).trim();
-    const commit = () => {
-      git("commit", "--quiet", "--allow-empty", "--message", "Change");
+    // Each with a message of its own: two alike in the same second would be one commit.
+    const commit = (message) => {
+      git("commit", "--quiet", "--allow-empty", "--message", message);
       return git("rev-parse", "HEAD");
     };
     git("init", "--quiet", "--initial-branch", "branch");
-    const first = commit();
+    const first = commit("First");
     git("checkout", "--quiet", "-b", "other");
-    const other = commit();
+    const other = commit("Other");
     git("checkout", "--quiet", "branch");
-    commit();
+    commit("Second");
     mkdirSync(join(dir, "bin"));
     writeFileSync(join(dir, "bin", "runs"), of({ first, other }).map(([run, sha]) => `${run} ${sha}\n`).join(""));
     for (const [run, files] of Object.entries(kept)) {
