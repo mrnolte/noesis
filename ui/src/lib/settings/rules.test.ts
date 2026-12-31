@@ -477,7 +477,7 @@ it("a_rule_switched_on_again_has_its_severity_back", async () => {
 it("a_rule_shows_its_reason_an_example_and_its_options", async () => {
   await opened();
   expect(said("modeling.class-cycle")).toContain("Classes that are subclasses of each other are equivalent");
-  expect(row("modeling.class-cycle")!.querySelector("pre")!.textContent).toContain(":Device a owl:Class ;\n    rdfs:subClassOf :Machine .");
+  expect(row("modeling.class-cycle")!.querySelector("pre")!.textContent).toBe(core.CATALOG.flatMap(({ rules }) => rules).find(({ id }) => id === "modeling.class-cycle")!.example!.found);
   expect(document.querySelector('[data-key="diagnostics.allow_unused_empty_prefix"]')).toBeNull();
   expect(row(UNUSED)!.querySelector('[data-key="diagnostics.allow_unused_empty_prefix"] input')).not.toBeNull();
   // The search finds the rule by its option.
@@ -852,19 +852,62 @@ it("the_tree_tells_why_a_rule_is_off_and_that_a_group_has_none_on", async () => 
   expect(words(status)).toBe("Keine Regel entspricht dem Filter");
 });
 
-it("another_rule_shows_from_its_top_and_its_example_is_english", async () => {
+it("another_rule_shows_from_its_top_and_its_examples_are_english", async () => {
   await opened();
   row(UNUSED);
   const detail = () => document.querySelector<HTMLElement>(".rules .detail")!;
-  const example = () => detail().querySelector("pre")!;
   detail().scrollTop = 120;
-  example().scrollLeft = 40;
   click(box(UNUSED));
   expect(detail().scrollTop).toBe(120);
   row("import.unused");
-  expect([detail().scrollTop, example().scrollLeft]).toEqual([0, 0]);
+  expect(detail().scrollTop).toBe(0);
   speak("German");
-  expect(example().lang).toBe("en");
+  expect([...detail().querySelectorAll("pre")].map(({ lang }) => lang)).toEqual(["en", "en"]);
+});
+
+/** The examples shown, by the words that name them. */
+const examples = () => {
+  const named = (part: Element) => words(document.getElementById(part.getAttribute("aria-labelledby")!));
+  const all = document.querySelector(".rules .examples");
+  if (!all) return null;
+  return [named(all), ...[...all.querySelectorAll("[role=group]")].map((part) => [named(part), part.querySelector("pre")!.textContent])];
+};
+const exampleOf = (id: string) => core.CATALOG.flatMap(({ rules }) => rules).find((rule) => rule.id === id)!.example!;
+
+it("a_rule_shows_what_it_finds_and_the_same_corrected", async () => {
+  await opened();
+  const { found, corrected } = exampleOf("modeling.class-cycle");
+  row("modeling.class-cycle");
+  expect(examples()).toEqual(["Example", ["Wrong", found], ["Right", corrected]]);
+  speak("German");
+  expect(examples()).toEqual(["Beispiel", ["Falsch", found], ["Richtig", corrected]]);
+});
+
+it("the_example_of_a_rule_that_only_advises_calls_nothing_wrong", async () => {
+  await opened();
+  const { found, corrected } = exampleOf("annotation.missing-label");
+  row("annotation.missing-label");
+  expect(examples()).toEqual(["Example", ["Reported", found], ["Better", corrected]]);
+  speak("German");
+  expect(examples()).toEqual(["Beispiel", ["Gemeldet", found], ["Besser", corrected]]);
+});
+
+it("an_example_that_nothing_in_the_file_corrects_stands_alone", async () => {
+  await opened();
+  expect(exampleOf("modeling.not-on-web").corrected).toBeNull();
+  row("modeling.not-on-web");
+  expect(examples()).toEqual(["Example"]);
+  expect(document.querySelector(".rules .examples pre")!.textContent).toBe(exampleOf("modeling.not-on-web").found);
+  row("project.unreadable");
+  expect(examples()).toBeNull();
+});
+
+it("the_column_of_a_rule_scrolls_by_keys_and_its_examples_are_no_stops", async () => {
+  await opened();
+  row("modeling.class-cycle");
+  const detail = document.querySelector<HTMLElement>(".rules .detail")!;
+  expect([detail.tabIndex, detail.getAttribute("role"), detail.getAttribute("aria-label")]).toEqual([0, "region", "Cycle in the class hierarchy"]);
+  expect(detail.querySelector("pre[tabindex], pre [tabindex]")).toBeNull();
 });
 
 it("rule_changes_of_a_project_closed_without_another_go_and_those_of_the_user_stay", async () => {

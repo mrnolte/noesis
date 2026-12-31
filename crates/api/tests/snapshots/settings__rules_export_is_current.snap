@@ -22,7 +22,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": ":Mill a owl:Class ;\n    rdfs:label .",
+        "example": {
+          "found": ":Mill a owl:Class ;\n    rdfs:label .",
+          "corrected": ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en .",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Error"
       },
@@ -37,7 +41,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": ":Mill rdfs:subClassOf :Machine .\n:Mill rdfs:subClassOf :Machine .",
+        "example": {
+          "found": ":Mill rdfs:subClassOf :Machine .\n:Mill rdfs:subClassOf :Machine .",
+          "corrected": ":Mill rdfs:subClassOf :Machine .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Warning"
       }
@@ -62,7 +70,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# No catalog, no file and no server has it.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/no-such-ontology> .",
+        "example": {
+          "found": "# The IRI of units.ttl is https://example.org/units.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/unit> .",
+          "corrected": "# The IRI of units.ttl is https://example.org/units.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/units> .",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Error"
       },
@@ -77,7 +89,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# Nothing below uses a term of PROV-O.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://www.w3.org/ns/prov-o> .\n:Machine a owl:Class .",
+        "example": {
+          "found": "# Nothing below uses a term of PROV-O.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://www.w3.org/ns/prov-o> .\n:Machine a owl:Class .",
+          "corrected": "<https://example.org/factory> a owl:Ontology .\n:Machine a owl:Class .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Warning"
       }
@@ -102,7 +118,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# No IRI below starts with prov:.\n@prefix prov: <http://www.w3.org/ns/prov#> .\n:Machine a owl:Class .",
+        "example": {
+          "found": "# No IRI below starts with prov:.\n@prefix : <https://example.org/factory#> .\n@prefix prov: <http://www.w3.org/ns/prov#> .\n:Machine a owl:Class .",
+          "corrected": "@prefix : <https://example.org/factory#> .\n:Machine a owl:Class .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -117,7 +137,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "@prefix schema: <https://schema.org/> .\n@prefix sdo: <https://schema.org/> .",
+        "example": {
+          "found": "@prefix schema: <https://schema.org/> .\n@prefix sdo: <https://schema.org/> .",
+          "corrected": "@prefix schema: <https://schema.org/> .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -132,7 +156,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# The import does not resolve.\n@prefix qa: <https://example.org/qa#> .\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/qa> .",
+        "example": {
+          "found": "# The IRI of quality.ttl is https://example.org/quality.\n@prefix qa: <https://example.org/qa#> .\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/qa> .",
+          "corrected": "# The IRI of quality.ttl is https://example.org/quality.\n@prefix qa: <https://example.org/quality#> .\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/quality> .",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "WeakWarning"
       }
@@ -157,7 +185,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": ":Machine a owl:Class ;\n    rdfs:label \"machine\" .",
+        "example": {
+          "found": ":Machine a owl:Class ;\n    rdfs:label \"machine\" .",
+          "corrected": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -172,7 +204,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# The project has the languages en and de.\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en .",
+        "example": {
+          "found": "# The project has the languages en and de.\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en .",
+          "corrected": "# The project has the languages en and de.\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en , \"Maschine\"@de .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Info"
       }
@@ -200,7 +236,11 @@ expression: rules
           "id": "rule-owl-undeclared-entity-why",
           "args": {}
         },
-        "example": "# Only :Machine is declared.\n:Machine a owl:Class .\n:Mill a owl:Class ;\n    rdfs:subClassOf :Machin .",
+        "example": {
+          "found": "# There is no :Machin.\n:Machine a owl:Class .\n:Mill a owl:Class ;\n    rdfs:subClassOf :Machin .",
+          "corrected": ":Machine a owl:Class .\n:Mill a owl:Class ;\n    rdfs:subClassOf :Machine .",
+          "wrong": true
+        },
         "pitfall": "P34, P35",
         "severity": "Warning"
       },
@@ -215,7 +255,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": ":Lathe a owl:Class ;\n    owl:deprecated true .\n:CncLathe a owl:Class ;\n    rdfs:subClassOf :Lathe .",
+        "example": {
+          "found": "# :TurningMachine replaces :Lathe.\n:Lathe a owl:Class ;\n    owl:deprecated true .\n:TurningMachine a owl:Class .\n:CncLathe a owl:Class ;\n    rdfs:subClassOf :Lathe .",
+          "corrected": "# :TurningMachine replaces :Lathe.\n:Lathe a owl:Class ;\n    owl:deprecated true .\n:TurningMachine a owl:Class .\n:CncLathe a owl:Class ;\n    rdfs:subClassOf :TurningMachine .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -230,7 +274,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": ":Mill a owl:Class .\n:Mill a owl:NamedIndividual .",
+        "example": {
+          "found": ":Mill a owl:Class .\n:Mill a owl:NamedIndividual .",
+          "corrected": ":Mill a owl:Class .\n:mill1 a owl:NamedIndividual , :Mill .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "WeakWarning"
       }
@@ -255,7 +303,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<https://example.org/factory> a owl:Ontology ;\n    owl:versionIRI <https://example.org/factory/2.0.0> ;\n    owl:versionInfo \"1.9.0\" .",
+        "example": {
+          "found": "<https://example.org/factory> a owl:Ontology ;\n    owl:versionIRI <https://example.org/factory/2.0.0> ;\n    owl:versionInfo \"1.9.0\" .",
+          "corrected": "<https://example.org/factory> a owl:Ontology ;\n    owl:versionIRI <https://example.org/factory/2.0.0> ;\n    owl:versionInfo \"2.0.0\" .",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -273,7 +325,11 @@ expression: rules
           "id": "rule-meta-no-license-why",
           "args": {}
         },
-        "example": "# No dcterms:license.\n<https://example.org/factory> a owl:Ontology ;\n    rdfs:label \"Factory\"@en .",
+        "example": {
+          "found": "<https://example.org/factory> a owl:Ontology ;\n    rdfs:label \"Factory\"@en .",
+          "corrected": "<https://example.org/factory> a owl:Ontology ;\n    rdfs:label \"Factory\"@en ;\n    dcterms:license <https://creativecommons.org/licenses/by/4.0/> .\ndcterms:license a owl:AnnotationProperty .",
+          "wrong": false
+        },
         "pitfall": "P41",
         "severity": "WeakWarning"
       },
@@ -291,7 +347,11 @@ expression: rules
           "id": "rule-annotation-missing-label-why",
           "args": {}
         },
-        "example": ":Machine a owl:Class ;\n    rdfs:comment \"A device that works on parts.\"@en .",
+        "example": {
+          "found": ":Machine a owl:Class ;\n    rdfs:comment \"A device that works on parts.\"@en .",
+          "corrected": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en ;\n    rdfs:comment \"A device that works on parts.\"@en .",
+          "wrong": false
+        },
         "pitfall": "P08",
         "severity": "Info"
       },
@@ -309,7 +369,11 @@ expression: rules
           "id": "rule-annotation-missing-comment-why",
           "args": {}
         },
-        "example": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en .",
+        "example": {
+          "found": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en .",
+          "corrected": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en ;\n    rdfs:comment \"A device that works on parts.\"@en .",
+          "wrong": false
+        },
         "pitfall": "P08",
         "severity": "Info"
       }
@@ -334,7 +398,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<!-- There is no file imports/units.ttl. -->\n<uri name=\"https://example.org/units\"\n     uri=\"imports/units.ttl\"/>",
+        "example": {
+          "found": "<!-- The file is vendor/units.ttl. -->\n<uri name=\"https://example.org/units\"\n    uri=\"imports/units.ttl\"/>",
+          "corrected": "<!-- The file is vendor/units.ttl. -->\n<uri name=\"https://example.org/units\"\n    uri=\"vendor/units.ttl\"/>",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Error"
       },
@@ -349,7 +417,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<!-- There is no folder imports/obo. -->\n<rewriteURI uriStartString=\"http://purl.obolibrary.org/obo/\"\n            rewritePrefix=\"imports/obo/\"/>",
+        "example": {
+          "found": "<!-- The folder is vendor/obo. -->\n<rewriteURI uriStartString=\"http://purl.obolibrary.org/obo/\"\n    rewritePrefix=\"imports/obo/\"/>",
+          "corrected": "<!-- The folder is vendor/obo. -->\n<rewriteURI uriStartString=\"http://purl.obolibrary.org/obo/\"\n    rewritePrefix=\"vendor/obo/\"/>",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -364,7 +436,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# No catalog entry leads to a file of the project.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://www.w3.org/2006/time> .",
+        "example": {
+          "found": "# machines.ttl; no catalog has the import\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://www.w3.org/2006/time> .",
+          "corrected": "# machines.ttl\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://www.w3.org/2006/time> .\n\n<!-- catalog-v001.xml -->\n<uri name=\"http://www.w3.org/2006/time\" uri=\"imports/time.ttl\"/>",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -379,7 +455,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<!-- An earlier catalog maps this IRI to the same file already. -->\n<uri name=\"https://example.org/units\"\n     uri=\"units.ttl\"/>",
+        "example": {
+          "found": "<!-- catalog-v001.xml -->\n<uri name=\"https://example.org/units\" uri=\"imports/units.ttl\"/>\n<nextCatalog catalog=\"imports/catalog-v001.xml\"/>\n\n<!-- imports/catalog-v001.xml; the entry above comes first -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+          "corrected": "<!-- catalog-v001.xml -->\n<nextCatalog catalog=\"imports/catalog-v001.xml\"/>\n\n<!-- imports/catalog-v001.xml -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "WeakWarning"
       }
@@ -404,7 +484,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# machines.ttl\n<https://example.org/factory> a owl:Ontology .\n\n# machines-old.ttl\n<https://example.org/factory> a owl:Ontology .",
+        "example": {
+          "found": "# machines.ttl\n<https://example.org/factory> a owl:Ontology .\n\n# machines-old.ttl\n<https://example.org/factory> a owl:Ontology .",
+          "corrected": "# machines.ttl\n<https://example.org/factory> a owl:Ontology .\n\n# machines-old.ttl\n<https://example.org/factory-old> a owl:Ontology .",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Error"
       },
@@ -419,7 +503,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# machines.ttl\n<https://example.org/machines> a owl:Ontology ;\n    owl:versionIRI <https://example.org/1.0.0> .\n\n# tools.ttl\n<https://example.org/tools> a owl:Ontology ;\n    owl:versionIRI <https://example.org/1.0.0> .",
+        "example": {
+          "found": "# machines.ttl\n<https://example.org/machines> a owl:Ontology ;\n    owl:versionIRI <https://example.org/1.0.0> .\n\n# tools.ttl\n<https://example.org/tools> a owl:Ontology ;\n    owl:versionIRI <https://example.org/1.0.0> .",
+          "corrected": "# machines.ttl\n<https://example.org/machines> a owl:Ontology ;\n    owl:versionIRI <https://example.org/machines/1.0.0> .\n\n# tools.ttl\n<https://example.org/tools> a owl:Ontology ;\n    owl:versionIRI <https://example.org/tools/1.0.0> .",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -434,7 +522,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n<uri name=\"https://example.org/units\" uri=\"units-old.ttl\"/>",
+        "example": {
+          "found": "<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n<uri name=\"https://example.org/units\" uri=\"units-old.ttl\"/>",
+          "corrected": "<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Error"
       },
@@ -449,7 +541,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+        "example": {
+          "found": "<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+          "corrected": "<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -464,7 +560,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<!-- catalog-v001.xml -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n\n<!-- imports/catalog-v001.xml -->\n<uri name=\"https://example.org/units\" uri=\"units-old.ttl\"/>",
+        "example": {
+          "found": "<!-- catalog-v001.xml -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n\n<!-- old/catalog-v001.xml -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+          "corrected": "<!-- catalog-v001.xml, the only one with this IRI -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Error"
       },
@@ -479,7 +579,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "<!-- units.ttl declares <https://example.org/measures>. -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+        "example": {
+          "found": "<!-- The IRI of units.ttl is https://example.org/measures. -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>",
+          "corrected": "<!-- The IRI of units.ttl is https://example.org/measures. -->\n<uri name=\"https://example.org/measures\" uri=\"units.ttl\"/>",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Error"
       },
@@ -494,7 +598,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# machines.ttl\n<https://example.org/machines> a owl:Ontology ;\n    owl:imports <https://example.org/tools> .\n\n# tools.ttl\n<https://example.org/tools> a owl:Ontology ;\n    owl:imports <https://example.org/machines> .",
+        "example": {
+          "found": "# machines.ttl\n<https://example.org/machines> a owl:Ontology ;\n    owl:imports <https://example.org/tools> .\n\n# tools.ttl\n<https://example.org/tools> a owl:Ontology ;\n    owl:imports <https://example.org/machines> .",
+          "corrected": "# machines.ttl\n<https://example.org/machines> a owl:Ontology ;\n    owl:imports <https://example.org/tools> .\n\n# tools.ttl\n<https://example.org/tools> a owl:Ontology .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -512,7 +620,11 @@ expression: rules
           "id": "rule-project-missing-ontology-iri-why",
           "args": {}
         },
-        "example": "# The ontology has no IRI.\n[] a owl:Ontology .\n:Machine a owl:Class .",
+        "example": {
+          "found": "# The ontology has no IRI.\n[] a owl:Ontology .\n:Machine a owl:Class .",
+          "corrected": "<https://example.org/factory> a owl:Ontology .\n:Machine a owl:Class .",
+          "wrong": true
+        },
         "pitfall": "P38, P39",
         "severity": "Warning"
       },
@@ -527,7 +639,7 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# Saved as Latin-1, not as UTF-8.\n:Machine rdfs:label \"Fr�smaschine\"@de .",
+        "example": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -542,7 +654,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "[diagnostics.rules]\n\"prefix.unused\" = \"Fatal\"",
+        "example": {
+          "found": "[diagnostics.rules]\n\"prefix.unused\" = \"Fatal\"",
+          "corrected": "[diagnostics.rules]\n\"prefix.unused\" = \"Error\"",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -557,7 +673,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "[diagnostics]\nrulez = true",
+        "example": {
+          "found": "[diagnostics]\nuser_rule = false",
+          "corrected": "[diagnostics]\nuser_rules = false",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -572,7 +692,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# machines.ttl, which imports base.ttl\n:Machine rdfs:label \"machine\"@en .\n\n# base.ttl\n:Machine rdfs:label \"machine\"@en .",
+        "example": {
+          "found": "# machines.ttl, which imports base.ttl\n:Mill rdfs:subClassOf :Machine .\n:Machine rdfs:label \"machine\"@en .\n\n# base.ttl\n:Machine rdfs:label \"machine\"@en .",
+          "corrected": "# machines.ttl, which imports base.ttl\n:Mill rdfs:subClassOf :Machine .\n\n# base.ttl\n:Machine rdfs:label \"machine\"@en .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -587,7 +711,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en , \"milling machine\"@en .",
+        "example": {
+          "found": ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en , \"milling machine\"@en .",
+          "corrected": ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en ;\n    skos:altLabel \"milling machine\"@en .\nskos:altLabel a owl:AnnotationProperty .",
+          "wrong": false
+        },
         "pitfall": null,
         "severity": "Warning"
       }
@@ -670,7 +798,11 @@ expression: rules
           "id": "rule-modeling-synonym-classes-why",
           "args": {}
         },
-        "example": ":Car a owl:Class .\n:Automobile a owl:Class ;\n    owl:equivalentClass :Car .",
+        "example": {
+          "found": ":Car a owl:Class .\n:Automobile a owl:Class ;\n    owl:equivalentClass :Car .",
+          "corrected": ":Car a owl:Class ;\n    rdfs:label \"car\"@en ;\n    skos:altLabel \"automobile\"@en .\nskos:altLabel a owl:AnnotationProperty .",
+          "wrong": false
+        },
         "pitfall": "P02",
         "severity": "Info"
       },
@@ -688,7 +820,11 @@ expression: rules
           "id": "rule-modeling-is-relationship-why",
           "args": {}
         },
-        "example": ":is a owl:ObjectProperty .\n:mill1 a owl:NamedIndividual ;\n    :is :machine .",
+        "example": {
+          "found": ":is a owl:ObjectProperty .\n:machine a owl:NamedIndividual .\n:mill1 a owl:NamedIndividual ;\n    :is :machine .",
+          "corrected": ":Machine a owl:Class .\n:mill1 a owl:NamedIndividual , :Machine .",
+          "wrong": true
+        },
         "pitfall": "P03",
         "severity": "Warning"
       },
@@ -706,7 +842,11 @@ expression: rules
           "id": "rule-modeling-unconnected-why",
           "args": {}
         },
-        "example": "# No axiom uses it.\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en .",
+        "example": {
+          "found": "# No axiom uses it.\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en .",
+          "corrected": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en ;\n    rdfs:subClassOf :Device .",
+          "wrong": false
+        },
         "pitfall": "P04",
         "severity": "Info"
       },
@@ -724,7 +864,11 @@ expression: rules
           "id": "rule-modeling-wrong-inverse-why",
           "args": {}
         },
-        "example": "# The range of :usedBy should be :Machine.\n:Machine a owl:Class .\n:Tool a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine ; rdfs:range :Tool .\n:usedBy a owl:ObjectProperty ;\n    owl:inverseOf :uses ;\n    rdfs:domain :Tool ; rdfs:range :Tool .",
+        "example": {
+          "found": ":Machine a owl:Class .\n:Tool a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine ; rdfs:range :Tool .\n:usedBy a owl:ObjectProperty ;\n    owl:inverseOf :uses ;\n    rdfs:domain :Tool ; rdfs:range :Tool .",
+          "corrected": ":Machine a owl:Class .\n:Tool a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine ; rdfs:range :Tool .\n:usedBy a owl:ObjectProperty ;\n    owl:inverseOf :uses ;\n    rdfs:domain :Tool ; rdfs:range :Machine .",
+          "wrong": true
+        },
         "pitfall": "P05",
         "severity": "Warning"
       },
@@ -742,7 +886,11 @@ expression: rules
           "id": "rule-modeling-class-cycle-why",
           "args": {}
         },
-        "example": ":Machine a owl:Class ;\n    rdfs:subClassOf :Device .\n:Device a owl:Class ;\n    rdfs:subClassOf :Machine .",
+        "example": {
+          "found": ":Machine a owl:Class ;\n    rdfs:subClassOf :Device .\n:Device a owl:Class ;\n    rdfs:subClassOf :Machine .",
+          "corrected": ":Machine a owl:Class ;\n    rdfs:subClassOf :Device .\n:Device a owl:Class .",
+          "wrong": true
+        },
         "pitfall": "P06",
         "severity": "Warning"
       },
@@ -760,7 +908,11 @@ expression: rules
           "id": "rule-modeling-merged-concepts-why",
           "args": {}
         },
-        "example": ":ProductAndProcess a owl:Class .",
+        "example": {
+          "found": ":ProductAndProcess a owl:Class .",
+          "corrected": ":Product a owl:Class .\n:Process a owl:Class .",
+          "wrong": false
+        },
         "pitfall": "P07",
         "severity": "Info"
       },
@@ -778,7 +930,11 @@ expression: rules
           "id": "rule-modeling-missing-disjointness-why",
           "args": {}
         },
-        "example": "# Nothing says that no machine is a person.\n:Machine a owl:Class .\n:Person a owl:Class .",
+        "example": {
+          "found": "# Nothing says that no machine is a person.\n:Machine a owl:Class .\n:Person a owl:Class .",
+          "corrected": ":Machine a owl:Class ;\n    owl:disjointWith :Person .\n:Person a owl:Class .",
+          "wrong": false
+        },
         "pitfall": "P10",
         "severity": "WeakWarning"
       },
@@ -796,7 +952,11 @@ expression: rules
           "id": "rule-modeling-missing-domain-range-why",
           "args": {}
         },
-        "example": ":uses a owl:ObjectProperty ;\n    rdfs:label \"uses\"@en .",
+        "example": {
+          "found": ":uses a owl:ObjectProperty ;\n    rdfs:label \"uses\"@en .",
+          "corrected": ":uses a owl:ObjectProperty ;\n    rdfs:label \"uses\"@en ;\n    rdfs:domain :Machine ;\n    rdfs:range :Tool .",
+          "wrong": false
+        },
         "pitfall": "P11",
         "severity": "WeakWarning"
       },
@@ -814,7 +974,11 @@ expression: rules
           "id": "rule-modeling-equivalent-properties-missing-why",
           "args": {}
         },
-        "example": "@prefix other: <https://example.com/other#> .\n:hasPart a owl:ObjectProperty .\nother:hasPart a owl:ObjectProperty .",
+        "example": {
+          "found": "@prefix other: <https://example.com/other#> .\n:hasPart a owl:ObjectProperty .\nother:hasPart a owl:ObjectProperty .",
+          "corrected": "@prefix other: <https://example.com/other#> .\n:hasPart a owl:ObjectProperty ;\n    owl:equivalentProperty other:hasPart .\nother:hasPart a owl:ObjectProperty .",
+          "wrong": false
+        },
         "pitfall": "P12",
         "severity": "WeakWarning"
       },
@@ -832,7 +996,11 @@ expression: rules
           "id": "rule-modeling-missing-inverse-why",
           "args": {}
         },
-        "example": ":uses a owl:ObjectProperty .",
+        "example": {
+          "found": ":uses a owl:ObjectProperty .",
+          "corrected": ":uses a owl:ObjectProperty .\n:usedBy a owl:ObjectProperty ;\n    owl:inverseOf :uses .",
+          "wrong": false
+        },
         "pitfall": "P13",
         "severity": "Info"
       },
@@ -850,7 +1018,11 @@ expression: rules
           "id": "rule-modeling-multiple-domains-why",
           "args": {}
         },
-        "example": "# Only what is both a machine and a person uses something.\n:Machine a owl:Class .\n:Person a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine , :Person .",
+        "example": {
+          "found": "# Only what is both a machine and a person uses something.\n:Machine a owl:Class .\n:Person a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine , :Person .",
+          "corrected": "# Machines and persons use something.\n:Machine a owl:Class .\n:Person a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain [ a owl:Class ;\n        owl:unionOf ( :Machine :Person ) ] .",
+          "wrong": true
+        },
         "pitfall": "P19",
         "severity": "Warning"
       },
@@ -868,7 +1040,11 @@ expression: rules
           "id": "rule-modeling-misused-annotation-why",
           "args": {}
         },
-        "example": ":Machine a owl:Class ;\n    rdfs:label \"A device that works on parts\"@en ;\n    rdfs:comment \"Machine\"@en .",
+        "example": {
+          "found": ":Machine a owl:Class ;\n    rdfs:label \"A device that works on parts.\"@en ;\n    rdfs:comment \"machine\"@en .",
+          "corrected": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en ;\n    rdfs:comment \"A device that works on parts.\"@en .",
+          "wrong": true
+        },
         "pitfall": "P20",
         "severity": "Info"
       },
@@ -886,7 +1062,11 @@ expression: rules
           "id": "rule-modeling-miscellaneous-class-why",
           "args": {}
         },
-        "example": ":OtherMachine a owl:Class ;\n    rdfs:subClassOf :Machine .\n:Machine a owl:Class .",
+        "example": {
+          "found": ":Machine a owl:Class .\n:Mill a owl:Class ;\n    rdfs:subClassOf :Machine .\n:OtherMachine a owl:Class ;\n    rdfs:subClassOf :Machine .",
+          "corrected": "# Any other machine is just a :Machine.\n:Machine a owl:Class .\n:Mill a owl:Class ;\n    rdfs:subClassOf :Machine .",
+          "wrong": false
+        },
         "pitfall": "P21",
         "severity": "Info"
       },
@@ -904,7 +1084,11 @@ expression: rules
           "id": "rule-modeling-naming-convention-why",
           "args": {}
         },
-        "example": ":MillingMachine a owl:Class .\n:TurningMachine a owl:Class .\n:drilling_machine a owl:Class .",
+        "example": {
+          "found": ":MillingMachine a owl:Class .\n:TurningMachine a owl:Class .\n:drilling_machine a owl:Class .",
+          "corrected": ":MillingMachine a owl:Class .\n:TurningMachine a owl:Class .\n:DrillingMachine a owl:Class .",
+          "wrong": false
+        },
         "pitfall": "P22",
         "severity": "Info"
       },
@@ -922,7 +1106,11 @@ expression: rules
           "id": "rule-modeling-recursive-definition-why",
           "args": {}
         },
-        "example": ":hasPart a owl:ObjectProperty .\n:Machine a owl:Class ;\n    owl:equivalentClass [ a owl:Restriction ;\n        owl:onProperty :hasPart ;\n        owl:someValuesFrom :Machine ] .",
+        "example": {
+          "found": ":hasPart a owl:ObjectProperty .\n:Drive a owl:Class .\n:Machine a owl:Class ;\n    owl:equivalentClass [ a owl:Restriction ;\n        owl:onProperty :hasPart ;\n        owl:someValuesFrom :Machine ] .",
+          "corrected": ":hasPart a owl:ObjectProperty .\n:Drive a owl:Class .\n:Machine a owl:Class ;\n    owl:equivalentClass [ a owl:Restriction ;\n        owl:onProperty :hasPart ;\n        owl:someValuesFrom :Drive ] .",
+          "wrong": false
+        },
         "pitfall": "P24",
         "severity": "WeakWarning"
       },
@@ -940,7 +1128,11 @@ expression: rules
           "id": "rule-modeling-self-inverse-why",
           "args": {}
         },
-        "example": ":touches a owl:ObjectProperty ;\n    owl:inverseOf :touches .",
+        "example": {
+          "found": ":touches a owl:ObjectProperty ;\n    owl:inverseOf :touches .",
+          "corrected": ":touches a owl:ObjectProperty , owl:SymmetricProperty .",
+          "wrong": false
+        },
         "pitfall": "P25",
         "severity": "WeakWarning"
       },
@@ -958,7 +1150,11 @@ expression: rules
           "id": "rule-modeling-inverse-of-symmetric-why",
           "args": {}
         },
-        "example": ":touches a owl:ObjectProperty , owl:SymmetricProperty .\n:touchedBy a owl:ObjectProperty .\n:touches owl:inverseOf :touchedBy .",
+        "example": {
+          "found": ":touches a owl:ObjectProperty , owl:SymmetricProperty .\n:touchedBy a owl:ObjectProperty ;\n    owl:inverseOf :touches .",
+          "corrected": ":touches a owl:ObjectProperty , owl:SymmetricProperty .",
+          "wrong": false
+        },
         "pitfall": "P26",
         "severity": "WeakWarning"
       },
@@ -976,7 +1172,11 @@ expression: rules
           "id": "rule-modeling-wrong-equivalent-properties-why",
           "args": {}
         },
-        "example": ":Machine a owl:Class .\n:Person a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine .\n:employs a owl:ObjectProperty ;\n    rdfs:domain :Person ;\n    owl:equivalentProperty :uses .",
+        "example": {
+          "found": ":Machine a owl:Class .\n:Person a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine .\n:employs a owl:ObjectProperty ;\n    rdfs:domain :Person ;\n    owl:equivalentProperty :uses .",
+          "corrected": ":Machine a owl:Class .\n:Person a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine .\n:employs a owl:ObjectProperty ;\n    rdfs:domain :Person .",
+          "wrong": true
+        },
         "pitfall": "P27",
         "severity": "Warning"
       },
@@ -994,7 +1194,11 @@ expression: rules
           "id": "rule-modeling-wrong-symmetric-why",
           "args": {}
         },
-        "example": ":Machine a owl:Class .\n:Tool a owl:Class .\n:fits a owl:ObjectProperty , owl:SymmetricProperty ;\n    rdfs:domain :Tool ;\n    rdfs:range :Machine .",
+        "example": {
+          "found": ":Machine a owl:Class .\n:Tool a owl:Class .\n:fits a owl:ObjectProperty , owl:SymmetricProperty ;\n    rdfs:domain :Tool ;\n    rdfs:range :Machine .",
+          "corrected": ":Machine a owl:Class .\n:Tool a owl:Class .\n:fits a owl:ObjectProperty ;\n    rdfs:domain :Tool ;\n    rdfs:range :Machine .",
+          "wrong": true
+        },
         "pitfall": "P28",
         "severity": "Warning"
       },
@@ -1012,7 +1216,11 @@ expression: rules
           "id": "rule-modeling-wrong-transitive-why",
           "args": {}
         },
-        "example": ":Machine a owl:Class .\n:Tool a owl:Class .\n:contains a owl:ObjectProperty , owl:TransitiveProperty ;\n    rdfs:domain :Machine ;\n    rdfs:range :Tool .",
+        "example": {
+          "found": ":Machine a owl:Class .\n:Tool a owl:Class .\n:contains a owl:ObjectProperty , owl:TransitiveProperty ;\n    rdfs:domain :Machine ;\n    rdfs:range :Tool .",
+          "corrected": ":Machine a owl:Class .\n:Tool a owl:Class .\n:contains a owl:ObjectProperty ;\n    rdfs:domain :Machine ;\n    rdfs:range :Tool .",
+          "wrong": true
+        },
         "pitfall": "P29",
         "severity": "Warning"
       },
@@ -1030,7 +1238,11 @@ expression: rules
           "id": "rule-modeling-equivalent-classes-missing-why",
           "args": {}
         },
-        "example": "@prefix other: <https://example.com/other#> .\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en .\nother:Device a owl:Class ;\n    rdfs:label \"machine\"@en .",
+        "example": {
+          "found": "@prefix other: <https://example.com/other#> .\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en .\nother:Device a owl:Class ;\n    rdfs:label \"machine\"@en .",
+          "corrected": "@prefix other: <https://example.com/other#> .\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en ;\n    owl:equivalentClass other:Device .\nother:Device a owl:Class ;\n    rdfs:label \"machine\"@en .",
+          "wrong": false
+        },
         "pitfall": "P30",
         "severity": "WeakWarning"
       },
@@ -1048,7 +1260,11 @@ expression: rules
           "id": "rule-modeling-same-label-why",
           "args": {}
         },
-        "example": ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en .\n:MillBuilding a owl:Class ;\n    rdfs:label \"mill\"@en .",
+        "example": {
+          "found": ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en .\n:MillBuilding a owl:Class ;\n    rdfs:label \"mill\"@en .",
+          "corrected": ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en .\n:MillBuilding a owl:Class ;\n    rdfs:label \"mill building\"@en .",
+          "wrong": false
+        },
         "pitfall": "P32",
         "severity": "Info"
       },
@@ -1066,7 +1282,11 @@ expression: rules
           "id": "rule-modeling-single-property-chain-why",
           "args": {}
         },
-        "example": ":hasPart a owl:ObjectProperty .\n:contains a owl:ObjectProperty ;\n    owl:propertyChainAxiom ( :hasPart ) .",
+        "example": {
+          "found": ":hasPart a owl:ObjectProperty .\n:contains a owl:ObjectProperty ;\n    owl:propertyChainAxiom ( :hasPart ) .",
+          "corrected": ":hasPart a owl:ObjectProperty ;\n    rdfs:subPropertyOf :contains .\n:contains a owl:ObjectProperty .",
+          "wrong": false
+        },
         "pitfall": "P33",
         "severity": "Info"
       },
@@ -1084,7 +1304,11 @@ expression: rules
           "id": "rule-modeling-iri-file-extension-why",
           "args": {}
         },
-        "example": "<https://example.org/factory.owl> a owl:Ontology .",
+        "example": {
+          "found": "<https://example.org/factory.owl> a owl:Ontology .",
+          "corrected": "<https://example.org/factory> a owl:Ontology .",
+          "wrong": false
+        },
         "pitfall": "P36",
         "severity": "Info"
       },
@@ -1102,7 +1326,11 @@ expression: rules
           "id": "rule-modeling-not-on-web-why",
           "args": {}
         },
-        "example": "# The server answers 404.\n<https://example.org/factory> a owl:Ontology .",
+        "example": {
+          "found": "# The server answers 404.\n<https://example.org/factory> a owl:Ontology .",
+          "corrected": null,
+          "wrong": false
+        },
         "pitfall": "P37",
         "severity": "Warning"
       },
@@ -1120,7 +1348,11 @@ expression: rules
           "id": "rule-modeling-namespace-hijacking-why",
           "args": {}
         },
-        "example": "# FOAF defines no Robot.\n@prefix foaf: <http://xmlns.com/foaf/0.1/> .\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://xmlns.com/foaf/0.1/> .\nfoaf:Robot a owl:Class .",
+        "example": {
+          "found": "# FOAF defines no Robot.\n@prefix foaf: <http://xmlns.com/foaf/0.1/> .\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://xmlns.com/foaf/0.1/> .\nfoaf:Robot a owl:Class ;\n    rdfs:subClassOf foaf:Agent .",
+          "corrected": "# FOAF defines no Robot.\n@prefix foaf: <http://xmlns.com/foaf/0.1/> .\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://xmlns.com/foaf/0.1/> .\n:Robot a owl:Class ;\n    rdfs:subClassOf foaf:Agent .",
+          "wrong": true
+        },
         "pitfall": "P40",
         "severity": "Warning"
       }
@@ -1148,7 +1380,11 @@ expression: rules
           "id": "rule-project-profile-exceeded-why",
           "args": {}
         },
-        "example": "# The target is OWL 2 EL, which has no universal restriction.\n:Mill rdfs:subClassOf [ a owl:Restriction ;\n    owl:onProperty :processes ;\n    owl:allValuesFrom :Metal ] .",
+        "example": {
+          "found": "# The target is OWL 2 EL, which has no union.\n[ a owl:Class ; owl:unionOf ( :Mill :Lathe ) ]\n    rdfs:subClassOf :Machine .",
+          "corrected": "# The target is OWL 2 EL.\n:Mill rdfs:subClassOf :Machine .\n:Lathe rdfs:subClassOf :Machine .",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -1166,7 +1402,11 @@ expression: rules
           "id": "rule-owl-profile-violation-why",
           "args": {}
         },
-        "example": "# OWL 2 DL allows no cardinality of a transitive property.\n:hasPart a owl:ObjectProperty , owl:TransitiveProperty .\n:Machine a owl:Class ;\n    rdfs:subClassOf [ a owl:Restriction ;\n        owl:onProperty :hasPart ;\n        owl:minCardinality \"2\"^^xsd:nonNegativeInteger ] .",
+        "example": {
+          "found": "# OWL 2 DL allows no cardinality of a transitive property.\n:hasPart a owl:ObjectProperty , owl:TransitiveProperty .\n:Machine a owl:Class ;\n    rdfs:subClassOf [ a owl:Restriction ;\n        owl:onProperty :hasPart ;\n        owl:minCardinality \"2\"^^xsd:nonNegativeInteger ] .",
+          "corrected": "# :hasDirectPart is not transitive.\n:hasPart a owl:ObjectProperty , owl:TransitiveProperty .\n:hasDirectPart a owl:ObjectProperty ;\n    rdfs:subPropertyOf :hasPart .\n:Machine a owl:Class ;\n    rdfs:subClassOf [ a owl:Restriction ;\n        owl:onProperty :hasDirectPart ;\n        owl:minCardinality \"2\"^^xsd:nonNegativeInteger ] .",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -1181,7 +1421,11 @@ expression: rules
           "args": {}
         },
         "why": null,
-        "example": "# There is no profile and no description logic XY.\n[[language.target]]\nfile = \"machines.ttl\"\nontology = \"XY\"",
+        "example": {
+          "found": "# There is no profile and no description logic XY.\n[[language.target]]\nfile = \"machines.ttl\"\nontology = \"XY\"",
+          "corrected": "# The profile OWL 2 EL.\n[[language.target]]\nfile = \"machines.ttl\"\nontology = \"EL\"",
+          "wrong": true
+        },
         "pitfall": null,
         "severity": "WeakWarning"
       },

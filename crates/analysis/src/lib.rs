@@ -17,7 +17,7 @@ mod rules;
 
 pub use context::{Context, Import};
 pub use engine::{Analysis, Changes, Delta, Hooks, Phase, Wanted};
-pub use example::example;
+pub use example::{Example, example};
 pub use finding::{Finding, FindingId, FindingKind, HeaderPart, Target};
 pub use rule::{Group, RULES, RuleInfo, Severity, ids, rule_info};
 

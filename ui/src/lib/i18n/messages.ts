@@ -1654,6 +1654,10 @@ export interface Messages {
   "settings-rule-choice": "choice";
   "settings-rule-default": never;
   "settings-rule-example": never;
+  "settings-rule-example-better": never;
+  "settings-rule-example-reported": never;
+  "settings-rule-example-right": never;
+  "settings-rule-example-wrong": never;
   "settings-rule-is-default": "severity";
   "settings-rule-severity": never;
   "settings-rule-unset": "severity";

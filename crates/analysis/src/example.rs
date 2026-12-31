@@ -1,185 +1,596 @@
-//! A short example of what each rule finds: a part of a file as its author would write it. The words are those of a
-//! file and so the same in every language of the app.
+//! Examples of what each rule finds, and of the same corrected: parts of files as their author would write them. The
+//! words are those of files and so the same in every language of the app.
 
 use crate::rule::ids;
 
-/// What `rule` finds, in Turtle, or in the format of the file the rule is about; `None` for a rejected change, which
-/// is in no file.
+/// An example of a rule, in Turtle or in the format of the file the rule is about. Several files are apart by an empty
+/// line, each with its name on top.
 ///
-/// A part of a Turtle file leaves out the usual prefixes and, unless it is about it, the header of the ontology.
-pub fn example(rule: &str) -> Option<&'static str> {
+/// A part of a Turtle file leaves out the usual prefixes and what else the rule is not about, such as the header of the
+/// ontology or labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Example {
+    /// What the rule finds.
+    pub found: &'static str,
+    /// The least change after which the rule finds nothing; `None` where nothing in the file would change.
+    pub corrected: Option<&'static str>,
+    /// Whether `found` is wrong: it does not work, or says what is hardly meant. Else it works and could be better.
+    pub wrong: bool,
+}
+
+/// `found` is wrong, and `corrected` right.
+const fn wrong(found: &'static str, corrected: &'static str) -> Example {
+    Example {
+        found,
+        corrected: Some(corrected),
+        wrong: true,
+    }
+}
+
+/// `found` works, and `corrected` is better.
+const fn advice(found: &'static str, corrected: &'static str) -> Example {
+    Example {
+        found,
+        corrected: Some(corrected),
+        wrong: false,
+    }
+}
+
+/// The example of `rule`; `None` for what no text shows: a rejected change, a check that failed, a file the system does
+/// not let read.
+pub fn example(rule: &str) -> Option<Example> {
     Some(match rule {
-        ids::SYNTAX_PARSE_ERROR => ":Mill a owl:Class ;\n    rdfs:label .",
-        ids::SYNTAX_DUPLICATE_STATEMENT => {
-            ":Mill rdfs:subClassOf :Machine .\n:Mill rdfs:subClassOf :Machine ."
-        }
-        ids::IMPORT_UNRESOLVED => {
-            "# No catalog, no file and no server has it.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/no-such-ontology> ."
-        }
-        ids::IMPORT_UNUSED => {
-            "# Nothing below uses a term of PROV-O.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://www.w3.org/ns/prov-o> .\n:Machine a owl:Class ."
-        }
-        ids::PREFIX_UNUSED => {
-            "# No IRI below starts with prov:.\n@prefix prov: <http://www.w3.org/ns/prov#> .\n:Machine a owl:Class ."
-        }
-        ids::PREFIX_DUPLICATE_NAMESPACE => {
-            "@prefix schema: <https://schema.org/> .\n@prefix sdo: <https://schema.org/> ."
-        }
-        ids::PREFIX_FROM_UNRESOLVED_IMPORT => {
-            "# The import does not resolve.\n@prefix qa: <https://example.org/qa#> .\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <https://example.org/qa> ."
-        }
-        ids::LITERAL_NO_LANGUAGE => ":Machine a owl:Class ;\n    rdfs:label \"machine\" .",
-        ids::LABEL_MISSING_LANGUAGE => {
-            "# The project has the languages en and de.\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en ."
-        }
-        ids::OWL_UNDECLARED_ENTITY => {
-            "# Only :Machine is declared.\n:Machine a owl:Class .\n:Mill a owl:Class ;\n    rdfs:subClassOf :Machin ."
-        }
-        ids::OWL_DEPRECATED_USAGE => {
-            ":Lathe a owl:Class ;\n    owl:deprecated true .\n:CncLathe a owl:Class ;\n    rdfs:subClassOf :Lathe ."
-        }
-        ids::OWL_PUNNING => ":Mill a owl:Class .\n:Mill a owl:NamedIndividual .",
-        ids::META_VERSION_MISMATCH => {
-            "<https://example.org/factory> a owl:Ontology ;\n    owl:versionIRI <https://example.org/factory/2.0.0> ;\n    owl:versionInfo \"1.9.0\" ."
-        }
-        ids::META_NO_LICENSE => {
-            "# No dcterms:license.\n<https://example.org/factory> a owl:Ontology ;\n    rdfs:label \"Factory\"@en ."
-        }
-        ids::ANNOTATION_MISSING_LABEL => {
-            ":Machine a owl:Class ;\n    rdfs:comment \"A device that works on parts.\"@en ."
-        }
-        ids::ANNOTATION_MISSING_COMMENT => {
-            ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en ."
-        }
-        ids::CATALOG_TARGET_MISSING => {
-            "<!-- There is no file imports/units.ttl. -->\n<uri name=\"https://example.org/units\"\n     uri=\"imports/units.ttl\"/>"
-        }
-        ids::CATALOG_REWRITE_TARGET_MISSING => {
-            "<!-- There is no folder imports/obo. -->\n<rewriteURI uriStartString=\"http://purl.obolibrary.org/obo/\"\n            rewritePrefix=\"imports/obo/\"/>"
-        }
-        ids::CATALOG_NO_LOCAL_COPY => {
-            "# No catalog entry leads to a file of the project.\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://www.w3.org/2006/time> ."
-        }
-        ids::CATALOG_SHADOWED => {
-            "<!-- An earlier catalog maps this IRI to the same file already. -->\n<uri name=\"https://example.org/units\"\n     uri=\"units.ttl\"/>"
-        }
-        ids::PROJECT_DUPLICATE_ONTOLOGY_IRI => {
-            "# machines.ttl\n<https://example.org/factory> a owl:Ontology .\n\n# machines-old.ttl\n<https://example.org/factory> a owl:Ontology ."
-        }
-        ids::PROJECT_DUPLICATE_VERSION_IRI => {
-            "# machines.ttl\n<https://example.org/machines> a owl:Ontology ;\n    owl:versionIRI <https://example.org/1.0.0> .\n\n# tools.ttl\n<https://example.org/tools> a owl:Ontology ;\n    owl:versionIRI <https://example.org/1.0.0> ."
-        }
-        ids::PROJECT_CATALOG_DUPLICATE => {
-            "<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n<uri name=\"https://example.org/units\" uri=\"units-old.ttl\"/>"
-        }
-        ids::PROJECT_CATALOG_REPEATED => {
-            "<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>"
-        }
-        ids::PROJECT_CATALOG_CONFLICT => {
-            "<!-- catalog-v001.xml -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>\n\n<!-- imports/catalog-v001.xml -->\n<uri name=\"https://example.org/units\" uri=\"units-old.ttl\"/>"
-        }
-        ids::PROJECT_CATALOG_IRI_MISMATCH => {
-            "<!-- units.ttl declares <https://example.org/measures>. -->\n<uri name=\"https://example.org/units\" uri=\"units.ttl\"/>"
-        }
-        ids::PROJECT_IMPORT_CYCLE => {
-            "# machines.ttl\n<https://example.org/machines> a owl:Ontology ;\n    owl:imports <https://example.org/tools> .\n\n# tools.ttl\n<https://example.org/tools> a owl:Ontology ;\n    owl:imports <https://example.org/machines> ."
-        }
-        ids::PROJECT_MISSING_ONTOLOGY_IRI => {
-            "# The ontology has no IRI.\n[] a owl:Ontology .\n:Machine a owl:Class ."
-        }
-        ids::PROJECT_UNREADABLE => {
-            "# Saved as Latin-1, not as UTF-8.\n:Machine rdfs:label \"Fr\u{fffd}smaschine\"@de ."
-        }
-        ids::PROJECT_PROFILE_EXCEEDED => {
-            "# The target is OWL 2 EL, which has no universal restriction.\n:Mill rdfs:subClassOf [ a owl:Restriction ;\n    owl:onProperty :processes ;\n    owl:allValuesFrom :Metal ] ."
-        }
-        ids::OWL_PROFILE_VIOLATION => {
-            "# OWL 2 DL allows no cardinality of a transitive property.\n:hasPart a owl:ObjectProperty , owl:TransitiveProperty .\n:Machine a owl:Class ;\n    rdfs:subClassOf [ a owl:Restriction ;\n        owl:onProperty :hasPart ;\n        owl:minCardinality \"2\"^^xsd:nonNegativeInteger ] ."
-        }
-        ids::PROJECT_TARGET_UNUSABLE => {
-            "# There is no profile and no description logic XY.\n[[language.target]]\nfile = \"machines.ttl\"\nontology = \"XY\""
-        }
-        ids::PROJECT_LANGUAGE_CHECK_FAILED => return None,
-        ids::SETTINGS_INVALID => "[diagnostics.rules]\n\"prefix.unused\" = \"Fatal\"",
-        ids::SETTINGS_UNKNOWN => "[diagnostics]\nrulez = true",
-        ids::PROJECT_DUPLICATE_ANNOTATION => {
-            "# machines.ttl, which imports base.ttl\n:Machine rdfs:label \"machine\"@en .\n\n# base.ttl\n:Machine rdfs:label \"machine\"@en ."
-        }
-        ids::PROJECT_FUNCTIONAL_ANNOTATION => {
-            ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en , \"milling machine\"@en ."
-        }
-        ids::MODELING_SYNONYM_CLASSES => {
-            ":Car a owl:Class .\n:Automobile a owl:Class ;\n    owl:equivalentClass :Car ."
-        }
-        ids::MODELING_IS_RELATIONSHIP => {
-            ":is a owl:ObjectProperty .\n:mill1 a owl:NamedIndividual ;\n    :is :machine ."
-        }
-        ids::MODELING_UNCONNECTED => {
-            "# No axiom uses it.\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en ."
-        }
-        ids::MODELING_WRONG_INVERSE => {
-            "# The range of :usedBy should be :Machine.\n:Machine a owl:Class .\n:Tool a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine ; rdfs:range :Tool .\n:usedBy a owl:ObjectProperty ;\n    owl:inverseOf :uses ;\n    rdfs:domain :Tool ; rdfs:range :Tool ."
-        }
-        ids::MODELING_CLASS_CYCLE => {
-            ":Machine a owl:Class ;\n    rdfs:subClassOf :Device .\n:Device a owl:Class ;\n    rdfs:subClassOf :Machine ."
-        }
-        ids::MODELING_MERGED_CONCEPTS => ":ProductAndProcess a owl:Class .",
-        ids::MODELING_MISSING_DISJOINTNESS => {
-            "# Nothing says that no machine is a person.\n:Machine a owl:Class .\n:Person a owl:Class ."
-        }
-        ids::MODELING_MISSING_DOMAIN_RANGE => {
-            ":uses a owl:ObjectProperty ;\n    rdfs:label \"uses\"@en ."
-        }
-        ids::MODELING_EQUIVALENT_PROPERTIES_MISSING => {
-            "@prefix other: <https://example.com/other#> .\n:hasPart a owl:ObjectProperty .\nother:hasPart a owl:ObjectProperty ."
-        }
-        ids::MODELING_MISSING_INVERSE => ":uses a owl:ObjectProperty .",
-        ids::MODELING_MULTIPLE_DOMAINS => {
-            "# Only what is both a machine and a person uses something.\n:Machine a owl:Class .\n:Person a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine , :Person ."
-        }
-        ids::MODELING_MISUSED_ANNOTATION => {
-            ":Machine a owl:Class ;\n    rdfs:label \"A device that works on parts\"@en ;\n    rdfs:comment \"Machine\"@en ."
-        }
-        ids::MODELING_MISCELLANEOUS_CLASS => {
-            ":OtherMachine a owl:Class ;\n    rdfs:subClassOf :Machine .\n:Machine a owl:Class ."
-        }
-        ids::MODELING_NAMING_CONVENTION => {
-            ":MillingMachine a owl:Class .\n:TurningMachine a owl:Class .\n:drilling_machine a owl:Class ."
-        }
-        ids::MODELING_RECURSIVE_DEFINITION => {
-            ":hasPart a owl:ObjectProperty .\n:Machine a owl:Class ;\n    owl:equivalentClass [ a owl:Restriction ;\n        owl:onProperty :hasPart ;\n        owl:someValuesFrom :Machine ] ."
-        }
-        ids::MODELING_SELF_INVERSE => {
-            ":touches a owl:ObjectProperty ;\n    owl:inverseOf :touches ."
-        }
-        ids::MODELING_INVERSE_OF_SYMMETRIC => {
-            ":touches a owl:ObjectProperty , owl:SymmetricProperty .\n:touchedBy a owl:ObjectProperty .\n:touches owl:inverseOf :touchedBy ."
-        }
-        ids::MODELING_WRONG_EQUIVALENT_PROPERTIES => {
-            ":Machine a owl:Class .\n:Person a owl:Class .\n:uses a owl:ObjectProperty ;\n    rdfs:domain :Machine .\n:employs a owl:ObjectProperty ;\n    rdfs:domain :Person ;\n    owl:equivalentProperty :uses ."
-        }
-        ids::MODELING_WRONG_SYMMETRIC => {
-            ":Machine a owl:Class .\n:Tool a owl:Class .\n:fits a owl:ObjectProperty , owl:SymmetricProperty ;\n    rdfs:domain :Tool ;\n    rdfs:range :Machine ."
-        }
-        ids::MODELING_WRONG_TRANSITIVE => {
-            ":Machine a owl:Class .\n:Tool a owl:Class .\n:contains a owl:ObjectProperty , owl:TransitiveProperty ;\n    rdfs:domain :Machine ;\n    rdfs:range :Tool ."
-        }
-        ids::MODELING_EQUIVALENT_CLASSES_MISSING => {
-            "@prefix other: <https://example.com/other#> .\n:Machine a owl:Class ;\n    rdfs:label \"machine\"@en .\nother:Device a owl:Class ;\n    rdfs:label \"machine\"@en ."
-        }
-        ids::MODELING_SAME_LABEL => {
-            ":Mill a owl:Class ;\n    rdfs:label \"mill\"@en .\n:MillBuilding a owl:Class ;\n    rdfs:label \"mill\"@en ."
-        }
-        ids::MODELING_SINGLE_PROPERTY_CHAIN => {
-            ":hasPart a owl:ObjectProperty .\n:contains a owl:ObjectProperty ;\n    owl:propertyChainAxiom ( :hasPart ) ."
-        }
-        ids::MODELING_IRI_FILE_EXTENSION => "<https://example.org/factory.owl> a owl:Ontology .",
-        ids::MODELING_NOT_ON_WEB => {
-            "# The server answers 404.\n<https://example.org/factory> a owl:Ontology ."
-        }
-        ids::MODELING_NAMESPACE_HIJACKING => {
-            "# FOAF defines no Robot.\n@prefix foaf: <http://xmlns.com/foaf/0.1/> .\n<https://example.org/factory> a owl:Ontology ;\n    owl:imports <http://xmlns.com/foaf/0.1/> .\nfoaf:Robot a owl:Class ."
-        }
+        ids::SYNTAX_PARSE_ERROR => wrong(
+            ":Mill a owl:Class ;
+    rdfs:label .",
+            r#":Mill a owl:Class ;
+    rdfs:label "mill"@en ."#,
+        ),
+        ids::SYNTAX_DUPLICATE_STATEMENT => advice(
+            ":Mill rdfs:subClassOf :Machine .
+:Mill rdfs:subClassOf :Machine .",
+            ":Mill rdfs:subClassOf :Machine .",
+        ),
+        ids::IMPORT_UNRESOLVED => wrong(
+            "# The IRI of units.ttl is https://example.org/units.
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <https://example.org/unit> .",
+            "# The IRI of units.ttl is https://example.org/units.
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <https://example.org/units> .",
+        ),
+        ids::IMPORT_UNUSED => advice(
+            "# Nothing below uses a term of PROV-O.
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <http://www.w3.org/ns/prov-o> .
+:Machine a owl:Class .",
+            "<https://example.org/factory> a owl:Ontology .
+:Machine a owl:Class .",
+        ),
+        ids::PREFIX_UNUSED => advice(
+            "# No IRI below starts with prov:.
+@prefix : <https://example.org/factory#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+:Machine a owl:Class .",
+            "@prefix : <https://example.org/factory#> .
+:Machine a owl:Class .",
+        ),
+        ids::PREFIX_DUPLICATE_NAMESPACE => advice(
+            "@prefix schema: <https://schema.org/> .
+@prefix sdo: <https://schema.org/> .",
+            "@prefix schema: <https://schema.org/> .",
+        ),
+        ids::PREFIX_FROM_UNRESOLVED_IMPORT => wrong(
+            "# The IRI of quality.ttl is https://example.org/quality.
+@prefix qa: <https://example.org/qa#> .
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <https://example.org/qa> .",
+            "# The IRI of quality.ttl is https://example.org/quality.
+@prefix qa: <https://example.org/quality#> .
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <https://example.org/quality> .",
+        ),
+        ids::LITERAL_NO_LANGUAGE => advice(
+            r#":Machine a owl:Class ;
+    rdfs:label "machine" ."#,
+            r#":Machine a owl:Class ;
+    rdfs:label "machine"@en ."#,
+        ),
+        ids::LABEL_MISSING_LANGUAGE => advice(
+            r#"# The project has the languages en and de.
+:Machine a owl:Class ;
+    rdfs:label "machine"@en ."#,
+            r#"# The project has the languages en and de.
+:Machine a owl:Class ;
+    rdfs:label "machine"@en , "Maschine"@de ."#,
+        ),
+        ids::OWL_UNDECLARED_ENTITY => wrong(
+            "# There is no :Machin.
+:Machine a owl:Class .
+:Mill a owl:Class ;
+    rdfs:subClassOf :Machin .",
+            ":Machine a owl:Class .
+:Mill a owl:Class ;
+    rdfs:subClassOf :Machine .",
+        ),
+        ids::OWL_DEPRECATED_USAGE => advice(
+            "# :TurningMachine replaces :Lathe.
+:Lathe a owl:Class ;
+    owl:deprecated true .
+:TurningMachine a owl:Class .
+:CncLathe a owl:Class ;
+    rdfs:subClassOf :Lathe .",
+            "# :TurningMachine replaces :Lathe.
+:Lathe a owl:Class ;
+    owl:deprecated true .
+:TurningMachine a owl:Class .
+:CncLathe a owl:Class ;
+    rdfs:subClassOf :TurningMachine .",
+        ),
+        ids::OWL_PUNNING => advice(
+            ":Mill a owl:Class .
+:Mill a owl:NamedIndividual .",
+            ":Mill a owl:Class .
+:mill1 a owl:NamedIndividual , :Mill .",
+        ),
+        ids::META_VERSION_MISMATCH => wrong(
+            r#"<https://example.org/factory> a owl:Ontology ;
+    owl:versionIRI <https://example.org/factory/2.0.0> ;
+    owl:versionInfo "1.9.0" ."#,
+            r#"<https://example.org/factory> a owl:Ontology ;
+    owl:versionIRI <https://example.org/factory/2.0.0> ;
+    owl:versionInfo "2.0.0" ."#,
+        ),
+        ids::META_NO_LICENSE => advice(
+            r#"<https://example.org/factory> a owl:Ontology ;
+    rdfs:label "Factory"@en ."#,
+            r#"<https://example.org/factory> a owl:Ontology ;
+    rdfs:label "Factory"@en ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> .
+dcterms:license a owl:AnnotationProperty ."#,
+        ),
+        ids::ANNOTATION_MISSING_LABEL => advice(
+            r#":Machine a owl:Class ;
+    rdfs:comment "A device that works on parts."@en ."#,
+            r#":Machine a owl:Class ;
+    rdfs:label "machine"@en ;
+    rdfs:comment "A device that works on parts."@en ."#,
+        ),
+        ids::ANNOTATION_MISSING_COMMENT => advice(
+            r#":Machine a owl:Class ;
+    rdfs:label "machine"@en ."#,
+            r#":Machine a owl:Class ;
+    rdfs:label "machine"@en ;
+    rdfs:comment "A device that works on parts."@en ."#,
+        ),
+        ids::CATALOG_TARGET_MISSING => wrong(
+            r#"<!-- The file is vendor/units.ttl. -->
+<uri name="https://example.org/units"
+    uri="imports/units.ttl"/>"#,
+            r#"<!-- The file is vendor/units.ttl. -->
+<uri name="https://example.org/units"
+    uri="vendor/units.ttl"/>"#,
+        ),
+        ids::CATALOG_REWRITE_TARGET_MISSING => wrong(
+            r#"<!-- The folder is vendor/obo. -->
+<rewriteURI uriStartString="http://purl.obolibrary.org/obo/"
+    rewritePrefix="imports/obo/"/>"#,
+            r#"<!-- The folder is vendor/obo. -->
+<rewriteURI uriStartString="http://purl.obolibrary.org/obo/"
+    rewritePrefix="vendor/obo/"/>"#,
+        ),
+        ids::CATALOG_NO_LOCAL_COPY => advice(
+            "# machines.ttl; no catalog has the import
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <http://www.w3.org/2006/time> .",
+            r#"# machines.ttl
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <http://www.w3.org/2006/time> .
+
+<!-- catalog-v001.xml -->
+<uri name="http://www.w3.org/2006/time" uri="imports/time.ttl"/>"#,
+        ),
+        ids::CATALOG_SHADOWED => advice(
+            r#"<!-- catalog-v001.xml -->
+<uri name="https://example.org/units" uri="imports/units.ttl"/>
+<nextCatalog catalog="imports/catalog-v001.xml"/>
+
+<!-- imports/catalog-v001.xml; the entry above comes first -->
+<uri name="https://example.org/units" uri="units.ttl"/>"#,
+            r#"<!-- catalog-v001.xml -->
+<nextCatalog catalog="imports/catalog-v001.xml"/>
+
+<!-- imports/catalog-v001.xml -->
+<uri name="https://example.org/units" uri="units.ttl"/>"#,
+        ),
+        ids::PROJECT_DUPLICATE_ONTOLOGY_IRI => wrong(
+            "# machines.ttl
+<https://example.org/factory> a owl:Ontology .
+
+# machines-old.ttl
+<https://example.org/factory> a owl:Ontology .",
+            "# machines.ttl
+<https://example.org/factory> a owl:Ontology .
+
+# machines-old.ttl
+<https://example.org/factory-old> a owl:Ontology .",
+        ),
+        ids::PROJECT_DUPLICATE_VERSION_IRI => wrong(
+            "# machines.ttl
+<https://example.org/machines> a owl:Ontology ;
+    owl:versionIRI <https://example.org/1.0.0> .
+
+# tools.ttl
+<https://example.org/tools> a owl:Ontology ;
+    owl:versionIRI <https://example.org/1.0.0> .",
+            "# machines.ttl
+<https://example.org/machines> a owl:Ontology ;
+    owl:versionIRI <https://example.org/machines/1.0.0> .
+
+# tools.ttl
+<https://example.org/tools> a owl:Ontology ;
+    owl:versionIRI <https://example.org/tools/1.0.0> .",
+        ),
+        ids::PROJECT_CATALOG_DUPLICATE => wrong(
+            r#"<uri name="https://example.org/units" uri="units.ttl"/>
+<uri name="https://example.org/units" uri="units-old.ttl"/>"#,
+            r#"<uri name="https://example.org/units" uri="units.ttl"/>"#,
+        ),
+        ids::PROJECT_CATALOG_REPEATED => advice(
+            r#"<uri name="https://example.org/units" uri="units.ttl"/>
+<uri name="https://example.org/units" uri="units.ttl"/>"#,
+            r#"<uri name="https://example.org/units" uri="units.ttl"/>"#,
+        ),
+        ids::PROJECT_CATALOG_CONFLICT => wrong(
+            r#"<!-- catalog-v001.xml -->
+<uri name="https://example.org/units" uri="units.ttl"/>
+
+<!-- old/catalog-v001.xml -->
+<uri name="https://example.org/units" uri="units.ttl"/>"#,
+            r#"<!-- catalog-v001.xml, the only one with this IRI -->
+<uri name="https://example.org/units" uri="units.ttl"/>"#,
+        ),
+        ids::PROJECT_CATALOG_IRI_MISMATCH => wrong(
+            r#"<!-- The IRI of units.ttl is https://example.org/measures. -->
+<uri name="https://example.org/units" uri="units.ttl"/>"#,
+            r#"<!-- The IRI of units.ttl is https://example.org/measures. -->
+<uri name="https://example.org/measures" uri="units.ttl"/>"#,
+        ),
+        ids::PROJECT_IMPORT_CYCLE => advice(
+            "# machines.ttl
+<https://example.org/machines> a owl:Ontology ;
+    owl:imports <https://example.org/tools> .
+
+# tools.ttl
+<https://example.org/tools> a owl:Ontology ;
+    owl:imports <https://example.org/machines> .",
+            "# machines.ttl
+<https://example.org/machines> a owl:Ontology ;
+    owl:imports <https://example.org/tools> .
+
+# tools.ttl
+<https://example.org/tools> a owl:Ontology .",
+        ),
+        ids::PROJECT_MISSING_ONTOLOGY_IRI => wrong(
+            "# The ontology has no IRI.
+[] a owl:Ontology .
+:Machine a owl:Class .",
+            "<https://example.org/factory> a owl:Ontology .
+:Machine a owl:Class .",
+        ),
+        ids::PROJECT_PROFILE_EXCEEDED => wrong(
+            "# The target is OWL 2 EL, which has no union.
+[ a owl:Class ; owl:unionOf ( :Mill :Lathe ) ]
+    rdfs:subClassOf :Machine .",
+            "# The target is OWL 2 EL.
+:Mill rdfs:subClassOf :Machine .
+:Lathe rdfs:subClassOf :Machine .",
+        ),
+        ids::OWL_PROFILE_VIOLATION => wrong(
+            r#"# OWL 2 DL allows no cardinality of a transitive property.
+:hasPart a owl:ObjectProperty , owl:TransitiveProperty .
+:Machine a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ;
+        owl:onProperty :hasPart ;
+        owl:minCardinality "2"^^xsd:nonNegativeInteger ] ."#,
+            r#"# :hasDirectPart is not transitive.
+:hasPart a owl:ObjectProperty , owl:TransitiveProperty .
+:hasDirectPart a owl:ObjectProperty ;
+    rdfs:subPropertyOf :hasPart .
+:Machine a owl:Class ;
+    rdfs:subClassOf [ a owl:Restriction ;
+        owl:onProperty :hasDirectPart ;
+        owl:minCardinality "2"^^xsd:nonNegativeInteger ] ."#,
+        ),
+        ids::PROJECT_TARGET_UNUSABLE => wrong(
+            r#"# There is no profile and no description logic XY.
+[[language.target]]
+file = "machines.ttl"
+ontology = "XY""#,
+            r#"# The profile OWL 2 EL.
+[[language.target]]
+file = "machines.ttl"
+ontology = "EL""#,
+        ),
+        ids::SETTINGS_INVALID => wrong(
+            r#"[diagnostics.rules]
+"prefix.unused" = "Fatal""#,
+            r#"[diagnostics.rules]
+"prefix.unused" = "Error""#,
+        ),
+        ids::SETTINGS_UNKNOWN => wrong(
+            "[diagnostics]
+user_rule = false",
+            "[diagnostics]
+user_rules = false",
+        ),
+        ids::PROJECT_DUPLICATE_ANNOTATION => advice(
+            r#"# machines.ttl, which imports base.ttl
+:Mill rdfs:subClassOf :Machine .
+:Machine rdfs:label "machine"@en .
+
+# base.ttl
+:Machine rdfs:label "machine"@en ."#,
+            r#"# machines.ttl, which imports base.ttl
+:Mill rdfs:subClassOf :Machine .
+
+# base.ttl
+:Machine rdfs:label "machine"@en ."#,
+        ),
+        ids::PROJECT_FUNCTIONAL_ANNOTATION => advice(
+            r#":Mill a owl:Class ;
+    rdfs:label "mill"@en , "milling machine"@en ."#,
+            r#":Mill a owl:Class ;
+    rdfs:label "mill"@en ;
+    skos:altLabel "milling machine"@en .
+skos:altLabel a owl:AnnotationProperty ."#,
+        ),
+        ids::MODELING_SYNONYM_CLASSES => advice(
+            ":Car a owl:Class .
+:Automobile a owl:Class ;
+    owl:equivalentClass :Car .",
+            r#":Car a owl:Class ;
+    rdfs:label "car"@en ;
+    skos:altLabel "automobile"@en .
+skos:altLabel a owl:AnnotationProperty ."#,
+        ),
+        ids::MODELING_IS_RELATIONSHIP => wrong(
+            ":is a owl:ObjectProperty .
+:machine a owl:NamedIndividual .
+:mill1 a owl:NamedIndividual ;
+    :is :machine .",
+            ":Machine a owl:Class .
+:mill1 a owl:NamedIndividual , :Machine .",
+        ),
+        ids::MODELING_UNCONNECTED => advice(
+            r#"# No axiom uses it.
+:Machine a owl:Class ;
+    rdfs:label "machine"@en ."#,
+            r#":Machine a owl:Class ;
+    rdfs:label "machine"@en ;
+    rdfs:subClassOf :Device ."#,
+        ),
+        ids::MODELING_WRONG_INVERSE => wrong(
+            ":Machine a owl:Class .
+:Tool a owl:Class .
+:uses a owl:ObjectProperty ;
+    rdfs:domain :Machine ; rdfs:range :Tool .
+:usedBy a owl:ObjectProperty ;
+    owl:inverseOf :uses ;
+    rdfs:domain :Tool ; rdfs:range :Tool .",
+            ":Machine a owl:Class .
+:Tool a owl:Class .
+:uses a owl:ObjectProperty ;
+    rdfs:domain :Machine ; rdfs:range :Tool .
+:usedBy a owl:ObjectProperty ;
+    owl:inverseOf :uses ;
+    rdfs:domain :Tool ; rdfs:range :Machine .",
+        ),
+        ids::MODELING_CLASS_CYCLE => wrong(
+            ":Machine a owl:Class ;
+    rdfs:subClassOf :Device .
+:Device a owl:Class ;
+    rdfs:subClassOf :Machine .",
+            ":Machine a owl:Class ;
+    rdfs:subClassOf :Device .
+:Device a owl:Class .",
+        ),
+        ids::MODELING_MERGED_CONCEPTS => advice(
+            ":ProductAndProcess a owl:Class .",
+            ":Product a owl:Class .
+:Process a owl:Class .",
+        ),
+        ids::MODELING_MISSING_DISJOINTNESS => advice(
+            "# Nothing says that no machine is a person.
+:Machine a owl:Class .
+:Person a owl:Class .",
+            ":Machine a owl:Class ;
+    owl:disjointWith :Person .
+:Person a owl:Class .",
+        ),
+        ids::MODELING_MISSING_DOMAIN_RANGE => advice(
+            r#":uses a owl:ObjectProperty ;
+    rdfs:label "uses"@en ."#,
+            r#":uses a owl:ObjectProperty ;
+    rdfs:label "uses"@en ;
+    rdfs:domain :Machine ;
+    rdfs:range :Tool ."#,
+        ),
+        ids::MODELING_EQUIVALENT_PROPERTIES_MISSING => advice(
+            "@prefix other: <https://example.com/other#> .
+:hasPart a owl:ObjectProperty .
+other:hasPart a owl:ObjectProperty .",
+            "@prefix other: <https://example.com/other#> .
+:hasPart a owl:ObjectProperty ;
+    owl:equivalentProperty other:hasPart .
+other:hasPart a owl:ObjectProperty .",
+        ),
+        ids::MODELING_MISSING_INVERSE => advice(
+            ":uses a owl:ObjectProperty .",
+            ":uses a owl:ObjectProperty .
+:usedBy a owl:ObjectProperty ;
+    owl:inverseOf :uses .",
+        ),
+        ids::MODELING_MULTIPLE_DOMAINS => wrong(
+            "# Only what is both a machine and a person uses something.
+:Machine a owl:Class .
+:Person a owl:Class .
+:uses a owl:ObjectProperty ;
+    rdfs:domain :Machine , :Person .",
+            "# Machines and persons use something.
+:Machine a owl:Class .
+:Person a owl:Class .
+:uses a owl:ObjectProperty ;
+    rdfs:domain [ a owl:Class ;
+        owl:unionOf ( :Machine :Person ) ] .",
+        ),
+        ids::MODELING_MISUSED_ANNOTATION => wrong(
+            r#":Machine a owl:Class ;
+    rdfs:label "A device that works on parts."@en ;
+    rdfs:comment "machine"@en ."#,
+            r#":Machine a owl:Class ;
+    rdfs:label "machine"@en ;
+    rdfs:comment "A device that works on parts."@en ."#,
+        ),
+        ids::MODELING_MISCELLANEOUS_CLASS => advice(
+            ":Machine a owl:Class .
+:Mill a owl:Class ;
+    rdfs:subClassOf :Machine .
+:OtherMachine a owl:Class ;
+    rdfs:subClassOf :Machine .",
+            "# Any other machine is just a :Machine.
+:Machine a owl:Class .
+:Mill a owl:Class ;
+    rdfs:subClassOf :Machine .",
+        ),
+        ids::MODELING_NAMING_CONVENTION => advice(
+            ":MillingMachine a owl:Class .
+:TurningMachine a owl:Class .
+:drilling_machine a owl:Class .",
+            ":MillingMachine a owl:Class .
+:TurningMachine a owl:Class .
+:DrillingMachine a owl:Class .",
+        ),
+        ids::MODELING_RECURSIVE_DEFINITION => advice(
+            ":hasPart a owl:ObjectProperty .
+:Drive a owl:Class .
+:Machine a owl:Class ;
+    owl:equivalentClass [ a owl:Restriction ;
+        owl:onProperty :hasPart ;
+        owl:someValuesFrom :Machine ] .",
+            ":hasPart a owl:ObjectProperty .
+:Drive a owl:Class .
+:Machine a owl:Class ;
+    owl:equivalentClass [ a owl:Restriction ;
+        owl:onProperty :hasPart ;
+        owl:someValuesFrom :Drive ] .",
+        ),
+        ids::MODELING_SELF_INVERSE => advice(
+            ":touches a owl:ObjectProperty ;
+    owl:inverseOf :touches .",
+            ":touches a owl:ObjectProperty , owl:SymmetricProperty .",
+        ),
+        ids::MODELING_INVERSE_OF_SYMMETRIC => advice(
+            ":touches a owl:ObjectProperty , owl:SymmetricProperty .
+:touchedBy a owl:ObjectProperty ;
+    owl:inverseOf :touches .",
+            ":touches a owl:ObjectProperty , owl:SymmetricProperty .",
+        ),
+        ids::MODELING_WRONG_EQUIVALENT_PROPERTIES => wrong(
+            ":Machine a owl:Class .
+:Person a owl:Class .
+:uses a owl:ObjectProperty ;
+    rdfs:domain :Machine .
+:employs a owl:ObjectProperty ;
+    rdfs:domain :Person ;
+    owl:equivalentProperty :uses .",
+            ":Machine a owl:Class .
+:Person a owl:Class .
+:uses a owl:ObjectProperty ;
+    rdfs:domain :Machine .
+:employs a owl:ObjectProperty ;
+    rdfs:domain :Person .",
+        ),
+        ids::MODELING_WRONG_SYMMETRIC => wrong(
+            ":Machine a owl:Class .
+:Tool a owl:Class .
+:fits a owl:ObjectProperty , owl:SymmetricProperty ;
+    rdfs:domain :Tool ;
+    rdfs:range :Machine .",
+            ":Machine a owl:Class .
+:Tool a owl:Class .
+:fits a owl:ObjectProperty ;
+    rdfs:domain :Tool ;
+    rdfs:range :Machine .",
+        ),
+        ids::MODELING_WRONG_TRANSITIVE => wrong(
+            ":Machine a owl:Class .
+:Tool a owl:Class .
+:contains a owl:ObjectProperty , owl:TransitiveProperty ;
+    rdfs:domain :Machine ;
+    rdfs:range :Tool .",
+            ":Machine a owl:Class .
+:Tool a owl:Class .
+:contains a owl:ObjectProperty ;
+    rdfs:domain :Machine ;
+    rdfs:range :Tool .",
+        ),
+        ids::MODELING_EQUIVALENT_CLASSES_MISSING => advice(
+            r#"@prefix other: <https://example.com/other#> .
+:Machine a owl:Class ;
+    rdfs:label "machine"@en .
+other:Device a owl:Class ;
+    rdfs:label "machine"@en ."#,
+            r#"@prefix other: <https://example.com/other#> .
+:Machine a owl:Class ;
+    rdfs:label "machine"@en ;
+    owl:equivalentClass other:Device .
+other:Device a owl:Class ;
+    rdfs:label "machine"@en ."#,
+        ),
+        ids::MODELING_SAME_LABEL => advice(
+            r#":Mill a owl:Class ;
+    rdfs:label "mill"@en .
+:MillBuilding a owl:Class ;
+    rdfs:label "mill"@en ."#,
+            r#":Mill a owl:Class ;
+    rdfs:label "mill"@en .
+:MillBuilding a owl:Class ;
+    rdfs:label "mill building"@en ."#,
+        ),
+        ids::MODELING_SINGLE_PROPERTY_CHAIN => advice(
+            ":hasPart a owl:ObjectProperty .
+:contains a owl:ObjectProperty ;
+    owl:propertyChainAxiom ( :hasPart ) .",
+            ":hasPart a owl:ObjectProperty ;
+    rdfs:subPropertyOf :contains .
+:contains a owl:ObjectProperty .",
+        ),
+        ids::MODELING_IRI_FILE_EXTENSION => advice(
+            "<https://example.org/factory.owl> a owl:Ontology .",
+            "<https://example.org/factory> a owl:Ontology .",
+        ),
+        // Its correction is on the server.
+        ids::MODELING_NOT_ON_WEB => Example {
+            found: "# The server answers 404.
+<https://example.org/factory> a owl:Ontology .",
+            corrected: None,
+            wrong: false,
+        },
+        ids::MODELING_NAMESPACE_HIJACKING => wrong(
+            "# FOAF defines no Robot.
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <http://xmlns.com/foaf/0.1/> .
+foaf:Robot a owl:Class ;
+    rdfs:subClassOf foaf:Agent .",
+            "# FOAF defines no Robot.
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+<https://example.org/factory> a owl:Ontology ;
+    owl:imports <http://xmlns.com/foaf/0.1/> .
+:Robot a owl:Class ;
+    rdfs:subClassOf foaf:Agent .",
+        ),
         _ => return None,
     })
 }

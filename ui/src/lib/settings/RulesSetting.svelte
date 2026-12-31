@@ -15,6 +15,7 @@
   import LayerSwitch from "./LayerSwitch.svelte";
   import Note from "../shell/Note.svelte";
   import Prose from "./Prose.svelte";
+  import RuleExample from "./RuleExample.svelte";
   import RulesTree from "./RulesTree.svelte";
   import SettingRow from "./SettingRow.svelte";
   import { CHOICES, type Choice, type EntryOf, entryText, fromUser, groupOn, GROUPS, ofGroup, ofRule, OF_RULES, OPTIONS_OF, personal, problemText, ruleBefore, ruleChosen, RULES, setGroup, setRule, UNSET } from "./rules";
@@ -137,9 +138,10 @@
   </div>
   <div class="panes">
     <RulesTree {draft} {layer} locked={locked !== null} onenter={() => control()?.focus()} />
-    <!-- Made anew for each row: another rule shows from its top. -->
+    <!-- Made anew for each row: another rule shows from its top. A stop of the keys, which scroll it. -->
     {#key chosen?.key}
-      <div class="detail" use:overlayScroll>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="detail" role={chosen ? "region" : undefined} aria-label={chosen ? worded((chosen.rule ?? chosen.group).title) : undefined} tabindex={chosen?.rule ? 0 : undefined} use:overlayScroll>
         {#if chosen?.rule}
           {@const { group, rule } = chosen}
           {@const on = groupOn(draft, group, layer)}
@@ -174,9 +176,7 @@
               <LearnMore href={rulePage(rule.id)} topic={rule.title} onfail={(err) => draft.report(err)} />
             </div>
             {#if rule.example}
-              <div class="sub" id="{id}-example">{t("settings-rule-example")}</div>
-              <!-- svelte-ignore a11y_no_noninteractive_tabindex (a long line scrolls, also with the keys) -->
-              <pre role="region" aria-labelledby="{id}-example" lang="en" tabindex="0">{rule.example}</pre>
+              <RuleExample example={rule.example} />
             {/if}
             {#each OPTIONS_OF[rule.id] ?? [] as key (key)}
               {@const option = draft.spec(key)}
@@ -277,25 +277,7 @@
   p {
     margin: 6px 0;
   }
-  .sub {
-    margin-top: 10px;
-    font-size: var(--size-list);
-    font-weight: 600;
-    color: var(--text-muted);
-  }
-  pre {
-    margin: 4px 0 8px;
-    padding: 6px 8px;
-    overflow-x: auto;
-    overscroll-behavior: none;
-    border-radius: var(--radius-control);
-    background: var(--bg-env);
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: var(--size-small);
-    line-height: 1.5;
-  }
-  pre:focus-visible {
+  .detail:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }

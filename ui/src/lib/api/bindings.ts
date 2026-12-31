@@ -3466,12 +3466,22 @@ export type RuleDto = {
 	description: Message,
 	/**  Why a finding is a problem, where the title and the description do not say it. */
 	why: Message | null,
-	/**  A part of a file with such a finding, the same in every language; `None` for what is in no file. */
-	example: string | null,
+	/**  A part of a file with such a finding, and the same corrected; `None` for what is in no file. */
+	example: RuleExampleDto | null,
 	/**  The pitfall of the OOPS! catalog, e.g. `P06`. */
 	pitfall: string | null,
 	/**  The severity without settings. */
 	severity: Severity,
+};
+
+/**  An example of a rule: parts of files, the same in every language. */
+export type RuleExampleDto = {
+	/**  What the rule finds. */
+	found: string,
+	/**  The same as the rule asks for it; `None` where nothing in the file would change. */
+	corrected: string | null,
+	/**  Whether `found` is wrong; else it is only worth a look. */
+	wrong: boolean,
 };
 
 /**  A group of rules as the settings dialog and the website show it. */

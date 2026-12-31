@@ -316,6 +316,22 @@ for (const look of LOOKS) {
     await scene(look, "inspections", "rules-off", ofRules(), () => chooseRule("prefix.unused"));
   });
 
+  // The example of a rule with a line longer than its column, also in the smallest window.
+  for (const [name, width, height] of [
+    ["example", 1000, 700],
+    ["example-small", 640, 420],
+  ] as const) {
+    test(`scene_settings_example_${width}_${look.name}`, async () => {
+      await screen.viewport(width, height);
+      await scene(look, "inspections", name, undefined, async () => {
+        await chooseRule("meta.version-mismatch");
+        // Few rules: the text of a row that lies across the edge of the window cannot be judged.
+        if (width < 1000) await screen.elementLocator(document.querySelector(".rules .filter .in")!).fill("version");
+        [...document.querySelectorAll(".rules .detail pre")].at(-1)?.scrollIntoView({ block: "end" });
+      });
+    });
+  }
+
   // The user's rules in a project that leaves them out.
   test(`scene_settings_rules_personal_${look.name}`, async () => {
     await screen.viewport(1000, 700);
@@ -378,6 +394,47 @@ test.each([[1000, 700], [640, 420]])("rules_begin_right_of_the_box_of_their_grou
       expect(tree.scrollWidth - tree.clientWidth, "wider than its room").toBe(0);
       const names = rules.map((rule) => rule.querySelector(".name")!.getBoundingClientRect().width);
       expect(Math.min(...names), "room for the names").toBeGreaterThan(80);
+    });
+  }
+});
+
+test.each([[1000, 700], [640, 420]])("an_example_shows_whole_and_copies_as_it_is_written: %i × %i", async (width, height) => {
+  await screen.viewport(width, height);
+  const rules = CATALOG.flatMap(({ rules }) => rules).filter(({ example }) => example !== null);
+  for (const look of LOOKS.filter(({ theme }) => theme === "light")) {
+    await dialogOn(look, "inspections", stateOf({}, {}, null), PAGES, [], async () => {
+      let broken = 0;
+      for (const { id, example } of rules) {
+        await chooseRule(id);
+        const detail = document.querySelector<HTMLElement>(".rules .detail")!;
+        expect(detail.scrollWidth - detail.clientWidth, `${id}: wider than its room`).toBe(0);
+        const shown = [...detail.querySelectorAll("pre")];
+        const texts = [example!.found, example!.corrected].filter((text) => text !== null);
+        expect(shown.length).toBe(texts.length);
+        for (const [at, pre] of shown.entries()) {
+          expect(pre.scrollWidth - pre.clientWidth, `${id}: cut off`).toBe(0);
+          getSelection()!.selectAllChildren(pre);
+          expect(getSelection()!.toString(), id).toBe(texts[at]);
+          const lines = [...pre.children];
+          expect(lines.map((line) => line.textContent).join(""), id).toBe(texts[at]);
+          for (const line of lines) {
+            const range = document.createRange();
+            range.selectNodeContents(line);
+            // Where its text begins, and where each further row of it does.
+            const text = line.textContent!;
+            const begin = text.search(/\S/);
+            if (begin < 0) continue;
+            range.setStart(line.firstChild!, begin);
+            const rows = [...range.getClientRects()].filter(({ width }) => width > 0);
+            for (const row of rows.filter(({ top }) => top > rows[0].top + 2)) {
+              broken++;
+              expect(row.left, `${id}: ${text}`).toBeGreaterThan(rows[0].left + 5);
+            }
+          }
+        }
+      }
+      getSelection()!.removeAllRanges();
+      expect(broken, "lines that go on in a further row").toBeGreaterThan(3);
     });
   }
 });
