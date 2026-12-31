@@ -115,6 +115,19 @@ describe("notifications", () => {
     expect(n.unread).toBe(0);
   });
 
+  it("a_message_that_waits_for_its_names_counts_as_unread_once_it_shows", async () => {
+    const n = new Notifications();
+    let named!: () => void;
+    n.add("warning", foreign("There"));
+    n.add("warning", foreign("On its way"), [], new Promise<void>((resolve) => (named = resolve)));
+    expect(n.unread).toBe(1);
+    // Nobody saw it in the list yet.
+    n.markRead();
+    expect(n.unread).toBe(0);
+    named();
+    await vi.waitFor(() => expect(n.unread).toBe(1));
+  });
+
   it("info_goes_errors_stay", () => {
     vi.useFakeTimers();
     const n = new Notifications();

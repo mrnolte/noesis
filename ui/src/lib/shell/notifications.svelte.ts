@@ -56,9 +56,9 @@ export class Notifications {
     return this.named.filter((n) => n.shown);
   }
 
-  /** How many were not seen in the tool window yet. */
+  /** How many that show were not seen in the tool window yet. */
   get unread(): number {
-    return this.list.filter((n) => !n.read).length;
+    return this.named.filter((n) => !n.read).length;
   }
 
   /** Adds a notification, which shows once `ready` ends; the same text and kind as the newest shown one counts up
@@ -120,7 +120,7 @@ export class Notifications {
 
   /** The tool window showed them. */
   markRead() {
-    for (const n of this.list) if (!n.read) n.read = true;
+    for (const n of this.named) if (!n.read) n.read = true;
   }
 
   /** „Clear All“: forgets every notification. */
