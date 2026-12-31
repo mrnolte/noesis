@@ -547,6 +547,30 @@ fn an_edit_of_one_part_of_a_prefix_leaves_the_other() {
     assert_eq!(namespace("one"), None);
 }
 
+/// The row of a prefix takes another name wherever its declaration stands, also the last one.
+#[test]
+fn any_prefix_can_be_renamed() {
+    for name in ["owl", "rdfs"] {
+        let (_dir, project, o) = turtle_project();
+        let target = FieldTarget::Prefix {
+            doc: o.into(),
+            name: Some(name.to_owned()),
+        };
+        let value = FieldValueDto::Prefix {
+            name: Some("other".to_owned()),
+            namespace: None,
+        };
+        edit(&project, &view(&project, o), target, value).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let names: Vec<String> = view(&project, o)
+            .prefixes
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert!(names.contains(&"other".to_owned()), "{names:?}");
+        assert!(!names.contains(&name.to_owned()), "{names:?}");
+    }
+}
+
 #[test]
 fn prefix_add_needs_name() {
     let (_dir, project, o) = turtle_project();

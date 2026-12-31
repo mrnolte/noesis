@@ -1,6 +1,6 @@
 //! Prefix changes in Turtle and Manchester text (`SetPrefix`, `RemovePrefix`).
 //!
-//! A new prefix gets a declaration after the last one. A changed or removed prefix changes or loses its
+//! A new prefix gets a declaration after the last one, or in its place if that one is removed. A changed or removed prefix changes or loses its
 //! declaration, and every name written with it is written out as a full IRI, so that the text keeps meaning
 //! the same IRIs. A prefix declared more than once is not changed.
 
@@ -46,6 +46,11 @@ pub(crate) fn plan(
     let declarations = declarations(tree);
     let eol = eol(doc);
     let mut edits = Vec::new();
+    // The new declarations; and whether the last one of the text goes, whose place they take then: written after it, they
+    // would stand in what its removal deletes.
+    let mut added: Vec<String> = Vec::new();
+    let last = declarations.last();
+    let mut last_goes = false;
     for change in changes {
         let own: Vec<&Declaration> = declarations
             .iter()
@@ -56,20 +61,12 @@ pub(crate) fn plan(
         }
         match (own.first(), &change.new) {
             (None, None) => {}
-            (None, Some(namespace)) => {
-                let line =
-                    declaration_text(tree.language(), &declarations, &change.name, namespace);
-                match declarations.last() {
-                    Some(last) => edits.push(TextEdit {
-                        range: last.block.end..last.block.end,
-                        text: format!("{eol}{line}"),
-                    }),
-                    None => edits.push(TextEdit {
-                        range: 0..0,
-                        text: format!("{line}{eol}"),
-                    }),
-                }
-            }
+            (None, Some(namespace)) => added.push(declaration_text(
+                tree.language(),
+                &declarations,
+                &change.name,
+                namespace,
+            )),
             (Some(declaration), new) => {
                 if new.as_deref() == Some(declaration.namespace.as_str()) {
                     continue;
@@ -79,6 +76,9 @@ pub(crate) fn plan(
                         range: declaration.iri.clone(),
                         text: full_iri(namespace),
                     }),
+                    None if last.is_some_and(|last| last.block == declaration.block) => {
+                        last_goes = true;
+                    }
                     None => edits.push(TextEdit {
                         range: deletion_range(text, declaration.block.clone(), None),
                         text: String::new(),
@@ -87,6 +87,26 @@ pub(crate) fn plan(
                 edits.extend(expansions(tree, declaration));
             }
         }
+    }
+    let lines = added.join(eol);
+    match last {
+        Some(last) if last_goes && added.is_empty() => edits.push(TextEdit {
+            range: deletion_range(text, last.block.clone(), None),
+            text: String::new(),
+        }),
+        Some(last) if last_goes => edits.push(TextEdit {
+            range: last.block.clone(),
+            text: lines,
+        }),
+        _ if added.is_empty() => {}
+        Some(last) => edits.push(TextEdit {
+            range: last.block.end..last.block.end,
+            text: format!("{eol}{lines}"),
+        }),
+        None => edits.push(TextEdit {
+            range: 0..0,
+            text: format!("{lines}{eol}"),
+        }),
     }
     Ok(edits)
 }
