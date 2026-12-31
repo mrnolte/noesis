@@ -48,10 +48,19 @@
   .what {
     min-width: 0;
   }
-  .rm :global(mark.hit), .ad :global(mark.hit) {
-    background: color-mix(in srgb, currentColor 17%, transparent);
+  /* The ground of the editor: the colors of the text are only just readable on that of the line, and no tint of the
+     text itself may go below it. */
+  .rm :global(mark.hit),
+  .ad :global(mark.hit) {
+    background: var(--bg-editor);
     box-shadow: none;
-    text-decoration: underline;
+    text-decoration: underline 2px;
+  }
+  .rm :global(mark.hit) {
+    text-decoration-color: var(--diff-removed);
+  }
+  .ad :global(mark.hit) {
+    text-decoration-color: var(--diff-added);
   }
   .rm {
     background: var(--bg-removed);
