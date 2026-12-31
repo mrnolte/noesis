@@ -382,6 +382,7 @@ describe("a problem asked for from an editor", () => {
   });
 
   const titles = () => [...document.querySelectorAll(".gt")].map((e) => e.textContent);
+  const chips = () => [...document.querySelectorAll(".fchip .fl")].map((e) => e.textContent);
   const messages = () => [...document.querySelectorAll(".pr > .msg")].map((e) => e.textContent);
   const changed = (revision: number) => emitCore("DiagnosticsChanged", { revision, added: [], removed: [], changed: [], all: true });
 
@@ -457,6 +458,58 @@ describe("a problem asked for from an editor", () => {
     expect(document.querySelector(".empty")?.textContent?.trim()).toBe("");
     answer();
     await until(() => messages().join() === "Problem 2");
+  });
+
+  it("while_a_pill_filters_nothing_shows_a_filter_that_does_not_hold", async () => {
+    await mountTool(false);
+    ws!.problemsUi.severities = ["Warning"];
+    ws!.problemsUi.foreground = true;
+    ws!.setToolScope("problems", { mode: "Current", chosen: [] });
+    pressAt(document.querySelector('[data-tool="problems"]'), { key: "f", ctrlKey: true });
+    const field = () => document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]');
+    await until(() => field() !== null);
+    field()!.value = "literal";
+    field()!.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => asked.some((f) => f.text === "literal"));
+
+    ws!.showCountedProblems(["d3", "d1"], "Machine");
+    await until(() => messages().length === 2);
+    expect(chips()).toEqual(["Machine"]);
+    expect(document.querySelector(".fchip .fmain")?.getAttribute("title")).toBe("Only the Problems Counted in “Machine”");
+    expect(field()?.value ?? "").toBe("");
+    expect(asked.at(-1)?.text ?? null).toBeNull();
+    const tabs = () => document.querySelector<HTMLButtonElement>('button[aria-label="Filter by the Foreground Tabs"]')!;
+    expect(tabs().getAttribute("aria-pressed")).toBe("false");
+    const eye = document.querySelector<HTMLButtonElement>('button[aria-label="Show in Problems"]')!;
+    expect(eye.classList.contains("on")).toBe(false);
+    eye.click();
+    await tick();
+    const severities = [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].filter((e) => ["Errors", "Warnings", "Weak Warnings", "Information"].includes(e.querySelector(".t")?.textContent ?? ""));
+    expect(severities.map((e) => [e.getAttribute("aria-disabled"), e.getAttribute("aria-checked"), e.title])).toEqual(Array(4).fill(["true", "true", "Does Not Apply with the Filter “Machine”"]));
+    eye.click();
+    await tick();
+    document.querySelector<HTMLButtonElement>('[aria-label="Problems Options"]')!.click();
+    await tick();
+    expect(document.querySelector(".menu-pop .mi")?.getAttribute("aria-disabled")).toBe("true");
+
+    // Without it the others hold again, but for the search, whose text nobody sees any more.
+    document.querySelector<HTMLButtonElement>('.fchip [aria-label="Show Everything"]')!.click();
+    await until(() => chips().length === 3);
+    expect(chips()).toEqual(["Severities", "Foreground Tabs", "Working Ontology"]);
+    // The button for the tabs, which was not pressed, takes the place of the pill.
+    ws!.showCountedProblems(["d3"], "Machine");
+    await until(() => chips().join() === "Machine");
+    tabs().click();
+    await tick();
+    expect(tabs().getAttribute("aria-pressed")).toBe("true");
+    expect(chips()).toContain("Foreground Tabs");
+  });
+
+  it("a_pill_whose_problems_are_gone_says_so", async () => {
+    await mountTool(false);
+    gone = true;
+    ws!.showCountedProblems(["d1"], "Machine");
+    await until(() => document.querySelector(".empty")?.textContent?.trim() === "These Problems Are Gone");
   });
 
   it("the_filter_of_a_pill_ends_with_its_project", async () => {

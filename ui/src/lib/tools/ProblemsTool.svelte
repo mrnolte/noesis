@@ -96,8 +96,11 @@
   const setting = $derived(ws.treeScope("problems"));
   /** The text of the search line (Ctrl+F), as last given to the core. */
   let search = $state("");
+  /** The text in the search line, before the core is asked. */
+  let typed = $state("");
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   function onsearch(text: string) {
+    typed = text;
     if (text) ws.pillFilter = null;
     if (searchTimer !== null) clearTimeout(searchTimer);
     // Typing goes on: the core is asked once it pauses; cleared at once.
@@ -110,8 +113,12 @@
     );
   }
   const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), ...searchOf(search) });
-  /** The pill whose problems the window lists alone. */
+  /** The pill whose problems the window lists alone: the other filters wait until the user removes it. */
   const pill = $derived(ws.pillFilter);
+  // What was searched before does not hold for them, and a text that nobody sees must not filter after them.
+  $effect(() => {
+    if (pill) untrack(() => onsearch(""));
+  });
   /** Whether only the problems of the tabs in the foreground show. */
   const byTabs = $derived(ws.problemsUi.foreground && pill === null);
   /** The question the window asks the core now. */
@@ -125,9 +132,11 @@
       ws.infos().length === 0,
     ),
   );
+  /** Why the other filters are off, while they are. */
+  const instead = $derived(pill === null ? undefined : t("problems-not-with-pill", { name: pill.title }));
   /** The choice of files, as a submenu, whose title the heading of the choices would repeat. */
   const files = $derived<MenuEntry[]>([
-    { kind: "submenu", label: t("problems-choose-files"), items: scopeEntries.slice(1) },
+    { kind: "submenu", label: t("problems-choose-files"), items: scopeEntries.slice(1), disabled: pill !== null, title: instead },
   ]);
   const keyOf = (key: Group["key"]): string => (key.type === "Project" ? "project" : key.type === "Tab" ? `tab:${key.tab}` : key.path);
   const total = (g: Group) => g.counts.error + g.counts.warning + g.counts.weak_warning + g.counts.info;
@@ -747,7 +756,6 @@
   }
 
   function setSeverity(severity: Severity, on: boolean) {
-    ws.pillFilter = null;
     const all = SEVERITIES.map((s) => s.severity);
     const current = ws.problemsUi.severities.length === 0 ? all : ws.problemsUi.severities;
     const next = on ? [...new Set([...current, severity])] : current.filter((s) => s !== severity);
@@ -755,7 +763,7 @@
     if (next.length > 0) ws.problemsUi.severities = next.length === all.length ? [] : next;
   }
 
-  const shows = (severity: Severity) => ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity);
+  const shows = (severity: Severity) => pill !== null || ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity);
 
   const ORDERS: Record<ProblemGrouping, MessageText> = { file: msg("problems-by-file"), severity: msg("problems-by-severity"), entity: msg("problems-by-entity") };
   /** What the eye shows and hides; its menu stays open for the next one. */
@@ -780,6 +788,8 @@
       checked: shows(severity) ? "✓" : "",
       toggle: true,
       keepOpen: true,
+      disabled: pill !== null,
+      title: instead,
       run: () => setSeverity(severity, !shows(severity)),
     })),
     { kind: "separator" },
@@ -795,7 +805,7 @@
   ]);
 
   /** The filters in force, a chip each: a pill alone, else the severities, the foreground tabs, the ontologies. */
-  const filtered = $derived(pill ? [{ label: pill.title, title: pill.title, entries: [], onclear: () => (ws.pillFilter = null) }] : [
+  const filtered = $derived(pill ? [{ label: pill.title, title: t("problems-only-counted", { name: pill.title }), entries: [], onclear: () => (ws.pillFilter = null) }] : [
     ...(ws.problemsUi.severities.length > 0
       ? [
           {
@@ -968,12 +978,13 @@
   filterable
   focus={() => list?.element()}
   found={search === "" ? "" : t("found-count", { count })}
+  query={typed}
   onfilter={onsearch}
   count={count > 0 ? count : null} menuTop={files} {filtered}>
   {#snippet tools()}
     <Popup entries={eyeEntries} label={t("problems-view")}>
       {#snippet button({ open, trigger })}
-        <button type="button" class="ib sm" class:on={open || ws.problemsUi.severities.length > 0} aria-label={t("problems-view")} title={t("problems-view")} {...trigger}
+        <button type="button" class="ib sm" class:on={open || (ws.problemsUi.severities.length > 0 && pill === null)} aria-label={t("problems-view")} title={t("problems-view")} {...trigger}
           >{@html icons.eye}</button
         >
       {/snippet}
@@ -1013,7 +1024,7 @@
     <div class="empty" aria-busy="true"></div>
   {:else if groups.length === 0}
     <div class="empty">
-      {#if ws.problemsUi.foreground && foreground.length === 0}{t("problems-no-tabs")}{:else if busy}{t("problems-check-rules")}{:else if search !== ""}{t("problems-none-found")}{:else if ws.problemsUi.foreground}{t("problems-none-foreground")}{:else}{t("problems-none")}{/if}
+      {#if pill}{t("problems-counted-gone")}{:else if ws.problemsUi.foreground && foreground.length === 0}{t("problems-no-tabs")}{:else if busy}{t("problems-check-rules")}{:else if search !== ""}{t("problems-none-found")}{:else if ws.problemsUi.foreground}{t("problems-none-foreground")}{:else}{t("problems-none")}{/if}
     </div>
   {:else}
     <div class="tree" class:noted={missed} onwheel={drop}>

@@ -1224,6 +1224,7 @@ export interface Messages {
   "problems-checking-dots": never;
   "problems-choose-files": never;
   "problems-count": "count" | "severity";
+  "problems-counted-gone": never;
   "problems-errors": never;
   "problems-fix-gone": never;
   "problems-foreground-tabs": never;
@@ -1242,7 +1243,9 @@ export interface Messages {
   "problems-none-found": never;
   "problems-none-here": never;
   "problems-none-selected": never;
+  "problems-not-with-pill": "name";
   "problems-of-the-project": never;
+  "problems-only-counted": "name";
   "problems-only-files": "what";
   "problems-open": "counts";
   "problems-options": never;
