@@ -98,6 +98,7 @@ problem-several-ranges = { $property } has several ranges
 problem-several-domains-and-ranges = { $property } has several domains and ranges
 problem-class-cycle = Cycle in the class hierarchy: { $classes }
 problem-misused-annotation = Label and comment of { $entity } look swapped or empty
+problem-describing-label = The only label “{ $label }” reads like a description
 problem-naming-convention = { $entities } { $count ->
     [one] is
    *[other] are
@@ -263,6 +264,7 @@ fix-keep-value = { $language ->
    *[other] Delete all labels tagged “{ $language }” except { $value }
     }
 fix-make-comment = Make { $value } a Comment
+fix-make-comment-and-label = Make { $value } a Comment and Set Label “{ $label }”
 value-quoted = “{ $value }”
 value-of-type = “{ $value }” ({ $type })
 fix-loses-annotations = { $count ->
@@ -592,8 +594,8 @@ rule-modeling-multiple-domains-description = A property with more than one domai
 rule-modeling-multiple-domains-why = Several domain or range axioms mean their intersection, not their union: subject or object must belong to all the classes, which usually was not intended.
 
 rule-modeling-misused-annotation = Misused annotation
-rule-modeling-misused-annotation-description = A label longer than the comment, equal to it, or empty.
-rule-modeling-misused-annotation-why = Label and comment have different jobs, a short name and an explanation; swapped, equal or empty texts leave readers without an explanation.
+rule-modeling-misused-annotation-description = A label longer than the comment, equal to it, or empty, or an only label that reads like a description.
+rule-modeling-misused-annotation-why = Label and comment have different jobs, a short name and an explanation; swapped, equal or empty texts leave readers without an explanation, and a description as the only label leaves them without a name.
 
 rule-modeling-miscellaneous-class = Miscellaneous class
 rule-modeling-miscellaneous-class-description = A class for everything its siblings do not cover (“Other…”, “Misc…”).

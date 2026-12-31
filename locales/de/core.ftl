@@ -99,6 +99,7 @@ problem-several-ranges = { $property } hat mehrere Ranges
 problem-several-domains-and-ranges = { $property } hat mehrere Domains und Ranges
 problem-class-cycle = Zyklus in der Klassenhierarchie: { $classes }
 problem-misused-annotation = Label und Kommentar von { $entity } wirken vertauscht oder leer
+problem-describing-label = Das einzige Label „{ $label }“ liest sich wie eine Beschreibung
 problem-naming-convention = { $entities } { $count ->
     [one] ist
    *[other] sind
@@ -264,6 +265,7 @@ fix-keep-value = { $language ->
    *[other] Alle Labels mit Sprachcode „{ $language }“ außer { $value } löschen
     }
 fix-make-comment = { $value } zum Kommentar machen
+fix-make-comment-and-label = { $value } zum Kommentar machen und „{ $label }“ als Label setzen
 value-quoted = „{ $value }“
 value-of-type = „{ $value }“ ({ $type })
 fix-loses-annotations = { $count ->
@@ -593,8 +595,8 @@ rule-modeling-multiple-domains-description = Eine Eigenschaft mit mehr als einem
 rule-modeling-multiple-domains-why = Mehrere Domain- oder Range-Axiome bedeuten ihren Durchschnitt, nicht ihre Vereinigung: Subjekt oder Objekt muss zu allen Klassen gehören, was meist nicht gemeint war.
 
 rule-modeling-misused-annotation = Falsch verwendete Annotation
-rule-modeling-misused-annotation-description = Ein Label, das länger als der Kommentar, ihm gleich oder leer ist.
-rule-modeling-misused-annotation-why = Label und Kommentar haben verschiedene Aufgaben, einen kurzen Namen und eine Erklärung; bei vertauschten, gleichen oder leeren Texten fehlt die Erklärung.
+rule-modeling-misused-annotation-description = Ein Label, das länger als der Kommentar, ihm gleich oder leer ist, oder ein einziges Label, das sich wie eine Beschreibung liest.
+rule-modeling-misused-annotation-why = Label und Kommentar haben verschiedene Aufgaben, einen kurzen Namen und eine Erklärung; bei vertauschten, gleichen oder leeren Texten fehlt die Erklärung, bei einer Beschreibung als einzigem Label der Name.
 
 rule-modeling-miscellaneous-class = Sammelklasse
 rule-modeling-miscellaneous-class-description = Eine Klasse für alles, was ihre Geschwister nicht abdecken („Other…“, „Misc…“).

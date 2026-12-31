@@ -148,6 +148,66 @@ pub fn normalize_label(label: &str) -> String {
         .join(" ")
 }
 
+/// Labels up to this many characters are names. In a large ontology with many descriptions among its labels, the longest
+/// name has 39 characters and the shortest description 43.
+const LONGEST_NAME: usize = 40;
+
+/// `value` on one line.
+pub fn one_line(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Abbreviations at the end of names, of legal forms, titles and parts of an organization.
+const ABBREVIATIONS: &[&str] = &[
+    "abt", "assoc", "bhd", "bros", "co", "comm", "corp", "dept", "dr", "esq", "gen", "hr", "inc",
+    "inst", "intl", "jr", "ltd", "pty", "prof", "sr", "st", "univ",
+];
+
+/// Whether the period at the end of `line` belongs to an abbreviation (`Inc.`, `e.V.`, `e. V.`, `Ph.D.`), so that it
+/// need not end a sentence.
+fn ends_with_abbreviation(line: &str) -> bool {
+    let word = line.rsplit(char::is_whitespace).next().unwrap_or_default();
+    let word = word
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .trim_end_matches('.');
+    let short = |part: &str| {
+        (1..=3).contains(&part.chars().count()) && part.chars().all(char::is_alphabetic)
+    };
+    ABBREVIATIONS.contains(&word.to_lowercase().as_str())
+        || word.chars().count() == 1 && short(word)
+        || word.contains('.') && word.split('.').all(short)
+}
+
+/// How a label that may be a description reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reads {
+    /// Long, but it may be a long name.
+    Long,
+    /// It ends as a sentence or has paragraphs.
+    Described,
+}
+
+/// How the label `text` reads if it may be a description, beside other labels of which the shortest name has
+/// `shortest` characters; without that, only what reads as a description may be one.
+pub fn describes(text: &str, shortest: Option<usize>) -> Option<Reads> {
+    let paragraphs = text
+        .lines()
+        .skip_while(|line| line.trim().is_empty())
+        .any(|line| line.trim().is_empty());
+    let length = one_line(text).chars().count();
+    if !paragraphs && length <= LONGEST_NAME || shortest.is_some_and(|name| length < 2 * name) {
+        return None;
+    }
+    let end = text.trim_end_matches(|c: char| c.is_whitespace() || "\"'”’“»«)]".contains(c));
+    let sentence =
+        end.ends_with(['!', '?', '…', '。']) || end.ends_with('.') && !ends_with_abbreviation(end);
+    match shortest {
+        _ if paragraphs || sentence => Some(Reads::Described),
+        Some(_) => Some(Reads::Long),
+        None => None,
+    }
+}
+
 /// The Levenshtein distance of `a` and `b`, in characters, case-insensitive.
 pub fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().flat_map(char::to_lowercase).collect();

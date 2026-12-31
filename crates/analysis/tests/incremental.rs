@@ -294,6 +294,36 @@ fn excluding_a_library_updates_similar_names() {
     assert_eq!(all(&analysis), all(&rebuilt));
 }
 
+/// A label that describes is one problem of the first ontology of the project that declares its entity.
+#[test]
+fn a_describing_label_moves_to_the_next_ontology_that_declares_its_entity() {
+    let f = fixture(&[
+        (true, "Ontology(<http://e/a> Declaration(Class(:Agent)))"),
+        (
+            true,
+            "Ontology(<http://e/b> Declaration(Class(:Agent)) AnnotationAssertion(rdfs:label :Agent \"Acts for somebody else on their behalf.\n\nOr not.\"@en))",
+        ),
+    ]);
+    let snapshot = f.snapshot();
+    let mut analysis = f.analysis();
+    let keys = |a: &Analysis| -> Vec<String> {
+        common::of(a, analysis::ids::MODELING_MISUSED_ANNOTATION)
+            .into_iter()
+            .map(|finding| finding.key.clone())
+            .collect()
+    };
+    let before = keys(&analysis);
+    assert_eq!(before.len(), 1);
+    let mut context = f.context();
+    context.project.remove(&f.docs[0]);
+    let rebuilt = Analysis::new(context.clone(), &snapshot);
+    analysis.reconcile(context, &snapshot, &snapshot);
+    let after = keys(&analysis);
+    assert_eq!(after.len(), 1);
+    assert_ne!(before, after);
+    assert_eq!(all(&analysis), all(&rebuilt));
+}
+
 #[test]
 fn import_usage_follows_each_branch_of_a_diamond() {
     let f = fixture(&[

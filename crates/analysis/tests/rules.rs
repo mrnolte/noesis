@@ -543,6 +543,101 @@ fn misused_annotation_is_independent_of_component_order() {
     }
 }
 
+/// How often the misuse of the annotations `annotations` of `:RelatedAgent`, declared as `kind`, is reported.
+fn misused(kind: &str, annotations: &str) -> usize {
+    let text =
+        format!("Ontology(<http://e/o> Declaration({kind}(:RelatedAgent))\n{annotations}\n)");
+    of(&single(&text), ids::MODELING_MISUSED_ANNOTATION).len()
+}
+
+const DESCRIPTION: &str = "Relates an agent to its preference quality.";
+
+#[test]
+fn a_single_label_that_describes_is_found() {
+    let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{DESCRIPTION}\"@en)");
+    for kind in [
+        "Class",
+        "ObjectProperty",
+        "DataProperty",
+        "AnnotationProperty",
+        "Datatype",
+        "NamedIndividual",
+    ] {
+        assert_eq!(misused(kind, &label), 1, "{kind}");
+    }
+    for label in [
+        format!("AnnotationAssertion(rdfs:label :RelatedAgent \"  {DESCRIPTION}\n\")"),
+        // Paragraphs are no name, however short.
+        "AnnotationAssertion(rdfs:label :RelatedAgent \"Cuts metal.\n\nTurns.\"@en)".to_owned(),
+        // Beside a longer comment, the same one, and a shorter one that describes too: exchanging would not help.
+        format!(
+            "{label} AnnotationAssertion(rdfs:comment :RelatedAgent \"It relates an agent to all that it prefers.\"@en)"
+        ),
+        format!("{label} AnnotationAssertion(rdfs:comment :RelatedAgent \"{DESCRIPTION}\"@en)"),
+        format!(
+            "{label} AnnotationAssertion(rdfs:comment :RelatedAgent \"Preference qualities.\n\nOf agents.\"@en)"
+        ),
+    ] {
+        let text = format!("Ontology(<http://e/o> Declaration(Class(:RelatedAgent)) {label})");
+        let analysis = single(&text);
+        let found = of(&analysis, ids::MODELING_MISUSED_ANNOTATION);
+        assert_eq!(found.len(), 1, "{label}");
+        assert_eq!(found[0].targets.len(), 1, "only the label: {label}");
+    }
+    // Once for an entity of several kinds, and once where several ontologies of the project declare it.
+    let text = format!(
+        "Declaration(NamedIndividual(:RelatedAgent)) Declaration(Class(:RelatedAgent)) {label}"
+    );
+    let f = fixture(&[
+        (true, &format!("Ontology(<http://e/a> {text})")),
+        (
+            true,
+            "Ontology(<http://e/b> Import(<http://e/a>) Declaration(Class(:RelatedAgent)))",
+        ),
+    ]);
+    assert_eq!(of(&f.analysis(), ids::MODELING_MISUSED_ANNOTATION).len(), 1);
+    // Exchanged with a shorter comment it is told as before, and only so.
+    let text = format!("{text} AnnotationAssertion(rdfs:comment :RelatedAgent \"related\"@en)");
+    let analysis = single(&format!("Ontology(<http://e/a> {text})"));
+    let found = of(&analysis, ids::MODELING_MISUSED_ANNOTATION);
+    assert_eq!(found.len(), 1);
+    assert!(matches!(
+        found[0].kind,
+        FindingKind::MisusedAnnotation { .. }
+    ));
+}
+
+#[test]
+fn a_long_name_is_no_description() {
+    for name in [
+        "Convention on International Trade in Endangered Species of Wild Fauna and Flora",
+        "Consolidated Milling and Turning Machines of Ohio Inc.",
+        "Related agent.",
+        "the milling\n                                        machine\n\n",
+    ] {
+        let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{name}\"@en)");
+        assert_eq!(misused("Class", &label), 0, "{name}");
+    }
+    // The name itself, spelled out, however it ends.
+    let text = "Ontology(<http://e/o> Declaration(Class(:ThisClassIsForAllThatIsLeftOverInTheEnd))\n\
+        AnnotationAssertion(rdfs:label :ThisClassIsForAllThatIsLeftOverInTheEnd \"This class is for all that is left over in the end.\"@en))";
+    assert!(of(&single(text), ids::MODELING_MISUSED_ANNOTATION).is_empty());
+}
+
+#[test]
+fn another_label_leaves_the_description_alone() {
+    let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{DESCRIPTION}\"@en)");
+    for other in [
+        "rdfs:label :RelatedAgent \"related agent\"@en",
+        "rdfs:label :RelatedAgent \"Agent mit Bezug\"@de",
+        "rdfs:label :RelatedAgent \"RA\"",
+        "<http://www.w3.org/2004/02/skos/core#prefLabel> :RelatedAgent \"related agent\"@en",
+    ] {
+        let both = format!("{label} AnnotationAssertion({other})");
+        assert_eq!(misused("Class", &both), 0, "{other}");
+    }
+}
+
 #[test]
 fn functional_labels_cover_untagged_values_and_ontology_headers() {
     for text in [

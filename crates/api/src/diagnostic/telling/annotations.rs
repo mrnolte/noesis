@@ -1,5 +1,6 @@
 //! Annotations: labels, comments, languages, versions and licenses.
 
+use analysis::names::{Reads, describes, one_line};
 use analysis::{FindingKind, ids, names};
 use commands::Command;
 use model::facts::{Shape, Value, build, shape};
@@ -8,24 +9,15 @@ use model::{AxiomId, Comp, Component, DocId, Iri, annotation};
 use super::{Telling, components, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{
-    Action, Fix, FixContext, Then, add, label_of, remove, replace, same_statements,
+    Action, Fix, FixContext, Then, add, label_in_words, label_of, remove, replace, same_statements,
 };
 use crate::message::{Arg, kind_case, msg};
-
-/// Labels up to this many characters are names. In a large ontology with many descriptions among its labels, the longest
-/// name has 39 characters and the shortest description 43.
-const LONGEST_NAME: usize = 40;
 
 /// How much of a value the title of a fix shows, in characters.
 pub(crate) const LONGEST_TITLE: usize = 60;
 
 /// How much of the beginning of a value, and of the text where it differs from another, a title shows with both.
 const LONGEST_PART: usize = 30;
-
-/// `value` on one line.
-fn one_line(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
 
 /// The first `most` characters of `line` up to the end of a word, with an ellipsis where that leaves something out.
 pub(crate) fn beginning(line: &str, most: usize) -> String {
@@ -139,55 +131,21 @@ fn value_text(comp: &Comp) -> Option<(String, Option<Iri>)> {
     }
 }
 
-/// Abbreviations at the end of names, of legal forms, titles and parts of an organization.
-const ABBREVIATIONS: &[&str] = &[
-    "abt", "assoc", "bhd", "bros", "co", "comm", "corp", "dept", "dr", "esq", "gen", "hr", "inc",
-    "inst", "intl", "jr", "ltd", "pty", "prof", "sr", "st", "univ",
-];
-
-/// Whether the period at the end of `line` belongs to an abbreviation (`Inc.`, `e.V.`, `e. V.`, `Ph.D.`), so that it
-/// need not end a sentence.
-fn ends_with_abbreviation(line: &str) -> bool {
-    let word = line.rsplit(char::is_whitespace).next().unwrap_or_default();
-    let word = word
-        .trim_start_matches(|c: char| !c.is_alphanumeric())
-        .trim_end_matches('.');
-    let short = |part: &str| {
-        (1..=3).contains(&part.chars().count()) && part.chars().all(char::is_alphabetic)
-    };
-    ABBREVIATIONS.contains(&word.to_lowercase().as_str())
-        || word.chars().count() == 1 && short(word)
-        || word.contains('.') && word.split('.').all(short)
-}
-
-/// How a label that may be a description reads.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reads {
-    /// Long, but it may be a long name.
-    Long,
-    /// It ends as a sentence or has paragraphs.
-    Described,
-}
-
-/// How the label `text` reads if it may be a description, beside other labels of which the shortest name has
-/// `shortest` characters; without that, only what reads as a description may be one.
-fn describes(text: &str, shortest: Option<usize>) -> Option<Reads> {
-    let paragraphs = text
-        .lines()
-        .skip_while(|line| line.trim().is_empty())
-        .any(|line| line.trim().is_empty());
-    let length = one_line(text).chars().count();
-    if !paragraphs && length <= LONGEST_NAME || shortest.is_some_and(|name| length < 2 * name) {
+/// What makes the label `label`, which describes `iri`, a comment and the name of `iri` its label: the text with its
+/// annotations goes to the comment, the new label has its property and its language or datatype. With the words of
+/// that label; `None` if the name has none, or if comments count as labels.
+fn name_instead(cx: &FixContext<'_>, iri: &Iri, label: AxiomId) -> Option<(String, Vec<Command>)> {
+    if (cx.state.names.properties()).contains(&model::rdfs!("comment")) {
         return None;
     }
-    let end = text.trim_end_matches(|c: char| c.is_whitespace() || "\"'”’“»«)]".contains(c));
-    let sentence =
-        end.ends_with(['!', '?', '…', '。']) || end.ends_with('.') && !ends_with_abbreviation(end);
-    match shortest {
-        _ if paragraphs || sentence => Some(Reads::Described),
-        Some(_) => Some(Reads::Long),
-        None => None,
-    }
+    let words = label_in_words(iri)?;
+    let named = build::with_text(cx.comp(label)?, &words)?;
+    let mut commands = as_comments(cx, &[label])?;
+    commands.push(add(
+        label.doc,
+        annotation::without_row_annotations(&named.component),
+    ));
+    Some((words, commands))
 }
 
 /// A comment as a fix leaves it.
@@ -496,16 +454,38 @@ pub(super) const TELLINGS: &[Telling] = &[
     },
     Telling {
         rule: ids::MODELING_MISUSED_ANNOTATION,
-        words: |finding, _| {
-            let FindingKind::MisusedAnnotation { iri, .. } = &finding.kind else {
-                return None;
+        words: |finding, cx| {
+            let message = match &finding.kind {
+                FindingKind::MisusedAnnotation { iri, .. } => {
+                    msg!("problem-misused-annotation", entity = entity(iri))
+                }
+                // The entity may be shown by this very label.
+                FindingKind::DescribingLabel { label, .. } => {
+                    let (value, _) = value_text(cx.comp(*label)?)?;
+                    msg!(
+                        "problem-describing-label",
+                        label = text(beginning(&one_line(&value), LONGEST_TITLE))
+                    )
+                }
+                _ => return None,
             };
-            Some((
-                msg!("problem-misused-annotation", entity = entity(iri)),
-                reason(finding),
-            ))
+            Some((message, reason(finding)))
         },
         fixes: |finding, cx, out| {
+            if let FindingKind::DescribingLabel { iri, label } = &finding.kind
+                && let Some((value, _)) = cx.comp(*label).and_then(value_text)
+                && let Some((name, commands)) = name_instead(cx, iri, *label)
+            {
+                let value = beginning(&one_line(&value), LONGEST_PART);
+                out.push((
+                    msg!(
+                        "fix-make-comment-and-label",
+                        value = same(Arg::message(msg!("value-quoted", value = text(value)))),
+                        label = text(name)
+                    ),
+                    Action::Commands(commands),
+                ));
+            }
             let FindingKind::MisusedAnnotation { label, comment, .. } = &finding.kind else {
                 return;
             };

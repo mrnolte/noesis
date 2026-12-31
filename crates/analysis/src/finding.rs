@@ -217,7 +217,7 @@ pub enum FindingKind {
         /// The axioms, one per edge.
         axioms: Vec<AxiomId>,
     },
-    /// `modeling.misused-annotation`.
+    /// `modeling.misused-annotation`: a label and a comment that look swapped, are the same or empty.
     MisusedAnnotation {
         /// The entity.
         iri: Iri,
@@ -225,6 +225,13 @@ pub enum FindingKind {
         label: AxiomId,
         /// The comment axiom.
         comment: AxiomId,
+    },
+    /// `modeling.misused-annotation`: the only label of an entity, which describes it.
+    DescribingLabel {
+        /// The entity.
+        iri: Iri,
+        /// The label axiom.
+        label: AxiomId,
     },
     /// `modeling.naming-convention`: the convention most entities follow and the entities that do not.
     NamingConvention {

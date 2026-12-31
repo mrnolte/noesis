@@ -578,6 +578,7 @@ export interface Messages {
   "fix-loses-annotations": "annotations" | "count";
   "fix-make-classes-equivalent": never;
   "fix-make-comment": "value";
+  "fix-make-comment-and-label": "label" | "value";
   "fix-make-symmetric": never;
   "fix-map-to-local-file": never;
   "fix-merge-prefix": "prefix";
@@ -1164,6 +1165,7 @@ export interface Messages {
   "problem-command-read-only": never;
   "problem-deprecated": "entity";
   "problem-deprecated-replaced": "entity" | "replacement";
+  "problem-describing-label": "label";
   "problem-duplicate-annotation": "count" | "entity";
   "problem-duplicate-namespace": "other" | "prefix";
   "problem-duplicate-ontology-iri": "file" | "iris";

@@ -749,6 +749,12 @@ pub(super) fn label_of(iri: &str) -> String {
         .join(" ")
 }
 
+/// [`label_of`] `iri` if its name says something; `None` for one of numbers, or an IRI without a name of its own.
+pub(super) fn label_in_words(iri: &str) -> Option<String> {
+    let named = !names::namespace(iri).is_empty() && has_words(names::local_name(iri));
+    named.then(|| label_of(iri))
+}
+
 /// A name for the inverse of the property `iri`: `hasPart` → `isPartOf`, `isPartOf` → `hasPart`, else `inverseOf…`.
 pub(super) fn inverse_name(iri: &str) -> String {
     let namespace = names::namespace(iri);
