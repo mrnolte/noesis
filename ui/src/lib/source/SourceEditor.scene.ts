@@ -92,6 +92,7 @@ test("a_jump_pins_its_popup_where_the_editor_scrolled_to", async () => {
     if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text: text.text, editable: true, reason: null } };
     if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: [], folds: [], broken: [], problems: text.problems, provisional: false };
     if (cmd === "source_next_problem") return text.problems[0];
+    if (cmd === "diagnostics_by_id") return [];
     return coreMock(cmd, args);
   });
   const ws = new Workspace();
