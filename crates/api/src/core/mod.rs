@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use commands::merge::{External, MergeRejection, Merged, ReadText};
-use commands::save::{FileVersion, SaveJob, SaveOptions, SaveRecord};
+use commands::save::{FileVersion, SaveError, SaveJob, SaveOptions, SaveRecord};
 use commands::{
     Applied, ChangeSet, Coalesce, Command, ExternalApplied, ExternalChange, ExternalRejection,
     PlannedInput, Rejection, Snapshots, Transaction, UndoState, Writer,
@@ -252,7 +252,7 @@ pub(crate) struct Session {
     suppressions_unread: AtomicBool,
     /// Documents with unsaved changes whose files changed on disk and were not reloaded, with what the files held
     /// when the change was seen. Read and changed through [`Session::disk_versions`].
-    externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
+    externally_changed: Mutex<disk_versions::Asked>,
     /// The documents the windows show in tabs ([`Core::show_documents`]).
     tabs: Mutex<BTreeSet<DocId>>,
     /// The documents being saved, each as often as a save of it is under way ([`Session::saving`]).
@@ -492,12 +492,12 @@ enum Request {
         reply: Sender<Result<(ExternalApplied, model::Snapshot), ExternalRejection>>,
     },
     /// Records that a document of the project opening `session` was written, unless its file changed again since;
-    /// answered once that is decided.
+    /// answered with what became of it once that is decided.
     MarkSaved {
         session: Arc<Session>,
         job: Box<SaveJob>,
         file: FileState,
-        reply: Sender<()>,
+        reply: Sender<SaveRecord>,
     },
     /// The version of a document as last read or written: the base of a merge.
     SavedVersion {

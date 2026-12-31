@@ -374,7 +374,7 @@ pub(super) fn run_writer(
                         Follow::Carry,
                     );
                 }
-                let _ = reply.send(());
+                let _ = reply.send(record);
             }
             Request::SavedVersion { doc, reply } => {
                 let _ = reply.send(writer.saved_version(doc));

@@ -895,15 +895,44 @@ impl Unrecorded {
             .unwrap_or_else(|e| panic!("{e}"));
     }
 
-    /// Lets the save be recorded; it reports no failure.
-    fn record(self) -> (Core, Folder, DocId) {
+    /// Lets the save go on to its end.
+    fn end(self) -> (Core, Folder, DocId, SaveReport) {
         drop(self.hold);
         let report = self
             .saver
             .join()
             .unwrap_or_else(|_| panic!("save panicked"));
-        assert!(report.failed.is_empty(), "{:?}", report.failed);
-        (self.core, self.folder, self.a)
+        (self.core, self.folder, self.a, report)
+    }
+
+    /// Lets the save be recorded: it reports the document saved, which no longer differs from its file.
+    fn record(self) -> (Core, Folder, DocId) {
+        let (core, folder, a, report) = self.end();
+        assert_eq!(
+            (&report.saved, codes(&report)),
+            (&vec![a.into()], vec![]),
+            "{report:?}"
+        );
+        assert_eq!(folder.read("a.ttl"), text(&core, a));
+        assert!(!dirty(&core, a));
+        (core, folder, a)
+    }
+
+    /// Lets the save go on, which finds nothing of its own left to save: the user took the file meanwhile.
+    fn taken(self) -> (Core, Folder, DocId) {
+        let (core, folder, a, report) = self.end();
+        assert!(
+            report.saved.is_empty() && report.failed.is_empty(),
+            "{report:?}"
+        );
+        (core, folder, a)
+    }
+
+    /// Lets the save go on, which is not recorded: the user is to decide about the file first.
+    fn refused(self) -> (Core, Folder, DocId) {
+        let (core, folder, a, report) = self.end();
+        assert_not_saved(&core, a, &report);
+        (core, folder, a)
     }
 
     /// Lets the save be recorded while a reload waits at `held`, and the reload go on only then.
@@ -919,6 +948,22 @@ impl Unrecorded {
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         (self.core, self.folder, self.a)
     }
+}
+
+/// `report` says that `doc` was not saved and asks about the version of its file that is to be decided about: whoever
+/// closes the window after the save keeps it open.
+fn assert_not_saved(core: &Core, doc: DocId, report: &SaveReport) {
+    let asked = core.disk_changes();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let code = match asked[0].disk.hash {
+        Some(_) => SaveErrorCode::ExternallyChanged,
+        None => SaveErrorCode::ExternallyDeleted,
+    };
+    assert!(report.saved.is_empty(), "{report:?}");
+    assert_eq!(codes(report), vec![(doc, code)], "{report:?}");
+    assert_eq!(report.failed[0].disk.as_ref(), Some(&asked[0].disk));
+    assert!(dirty(core, doc), "the file does not hold the document");
+    assert_eq!(core.unsaved_documents(), vec![doc]);
 }
 
 /// `doc` is as `file` of `folder` is now, which leaves nothing to save or to decide.
@@ -978,7 +1023,11 @@ fn save_across_external_change(discard_unsaved: bool) -> (Core, Folder, DocId) {
         assert_eq!(core.externally_changed(), vec![a]);
         assert_eq!(text(core, a), mine);
     }
-    let (core, folder, a) = saving.record();
+    let (core, folder, a) = if discard_unsaved {
+        saving.taken()
+    } else {
+        saving.refused()
+    };
     assert_eq!(folder.read("a.ttl"), theirs);
     (core, folder, a)
 }
@@ -1048,7 +1097,7 @@ fn a_record_that_no_longer_counts_announces_no_save() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let events = core.subscribe();
-    saving.record();
+    saving.taken();
     let saved = events
         .try_iter()
         .any(|event| matches!(&event, Event::ModelChanged(c) if c.saved.contains(&a.into())));
@@ -1059,17 +1108,17 @@ fn a_record_that_no_longer_counts_announces_no_save() {
 fn keeping_mine_while_a_save_is_recorded_still_writes_mine() {
     let saving = Unrecorded::new();
     saving.changed_outside(&with_d(A_TTL));
+    let mine = text(&saving.core, saving.a);
     keep_mine(&saving.core, saving.a);
+    // Decided: the same save goes on and writes over it.
     let (core, folder, a) = saving.record();
-    assert_eq!(folder.read("a.ttl"), with_d(A_TTL));
-    assert!(dirty(&core, a), "the file does not hold the document");
-    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
-    assert_eq!(folder.read("a.ttl"), text(&core, a));
-    assert!(!dirty(&core, a));
+    assert_eq!(folder.read("a.ttl"), mine);
+    assert_eq!(text(&core, a), mine);
+    assert!(core.externally_changed().is_empty());
 }
 
 #[test]
-fn a_merge_while_a_save_is_recorded_keeps_its_base() {
+fn a_merge_while_a_save_is_recorded_is_saved_too() {
     let saving = Unrecorded::new();
     let theirs = with_d(A_TTL);
     saving.changed_outside(&theirs);
@@ -1078,11 +1127,11 @@ fn a_merge_while_a_save_is_recorded_keeps_its_base() {
         .merge_external(&[saving.a], &[])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.merged.len(), 1, "{report:?}");
+    let merged = text(&saving.core, saving.a);
+    assert!(merged.contains(":D a owl:Class") && merged.contains("ex:"));
     let (core, folder, a) = saving.record();
-    assert_eq!(known_file(&core, a), ContentHash::of(theirs.as_bytes()));
-    assert!(dirty(&core, a));
-    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
-    assert_eq!(folder.read("a.ttl"), text(&core, a));
+    assert_eq!(folder.read("a.ttl"), merged);
+    assert_eq!(known_file(&core, a), ContentHash::of(merged.as_bytes()));
 }
 
 #[test]
@@ -1101,7 +1150,7 @@ fn a_version_overwritten_that_comes_back_is_asked_about_again() {
     // The decision went with the write: the same version again is another change.
     saving.changed_outside(&theirs);
     assert_eq!(saving.core.externally_changed(), vec![a]);
-    let (core, folder, a) = saving.record();
+    let (core, folder, a) = saving.refused();
     assert_eq!(core.externally_changed(), vec![a]);
     let report = save(&core, &[a]);
     assert_eq!(codes(&report), vec![(a, SaveErrorCode::ExternallyChanged)]);
@@ -1141,7 +1190,7 @@ fn assert_asked_about_what_came_back(
     before(&core, &folder, a);
     let mut mine = text(&core, a);
     let written = tasks::pause::hold("save.written");
-    let settled = tasks::pause::hold("save.settled");
+    let looked = tasks::pause::hold("save.looked");
     let saver = {
         let core = core.clone();
         thread::spawn(move || save(&core, &[a]))
@@ -1154,7 +1203,7 @@ fn assert_asked_about_what_came_back(
         mine = text(&core, a);
     }
     written.release();
-    assert!(settled.reached(GUARD), "never settled");
+    assert!(looked.reached(GUARD), "never looked at the file");
     let asked = vec![DiskChange {
         doc: a.into(),
         disk: FileVersionDto {
@@ -1162,8 +1211,9 @@ fn assert_asked_about_what_came_back(
         },
     }];
     assert_eq!(core.disk_changes(), asked);
-    settled.release();
-    saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    looked.release();
+    let report = saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    assert_not_saved(&core, a, &report);
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(core.disk_changes(), asked);
     assert_eq!(text(&core, a), mine, "the changes of the user went");
@@ -1251,18 +1301,98 @@ fn a_reload_that_ends_after_a_save_was_recorded_reads_the_file_again() {
     assert!(!dirty(&core, a));
 }
 
-#[test]
-fn a_file_put_back_while_a_save_is_recorded_is_read() {
+/// Puts the version the document came from back before the save is recorded, which is not saved then; `decide` leaves
+/// nothing to decide.
+fn put_back_before_the_record(reported: bool, decide: impl FnOnce(&Core, &Folder, DocId)) {
     let saving = Unrecorded::new();
-    saving.changed_outside(A_TTL);
-    assert!(saving.core.externally_changed().is_empty());
-    let (core, folder, a) = saving.record();
+    let mine = text(&saving.core, saving.a);
+    if reported {
+        saving.changed_outside(A_TTL);
+    } else {
+        saving.folder.write("a.ttl", A_TTL);
+    }
+    let (core, folder, a) = saving.refused();
+    assert_eq!(core.disk_changes(), vec![version(a, A_TTL)]);
     assert_eq!(folder.read("a.ttl"), A_TTL);
+    assert_eq!(text(&core, a), mine);
+    // The watcher tells late: that is still to be decided.
+    put_and_reported(&core, &folder, Some(A_TTL));
+    assert_eq!(core.disk_changes(), vec![version(a, A_TTL)]);
+    assert!(dirty(&core, a));
+    decide(&core, &folder, a);
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     assert_as_on_disk(&core, a, &folder, "a.ttl");
 }
 
 #[test]
-fn a_file_put_back_is_read_by_a_reload_that_ends_after_the_record() {
+fn a_file_put_back_before_a_save_is_recorded_is_asked_about() {
+    for reported in [false, true] {
+        put_back_before_the_record(reported, |core, folder, a| {
+            let mine = text(core, a);
+            keep_mine(core, a);
+            assert_eq!(save(core, &[a]).saved, vec![a.into()]);
+            assert_eq!(folder.read("a.ttl"), mine);
+        });
+    }
+    // Saved again without an answer: the file is as the document knows it.
+    put_back_before_the_record(false, |core, folder, a| {
+        let mine = text(core, a);
+        let report = core
+            .save_all(&SaveRequest::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(report.saved, vec![a.into()]);
+        assert_eq!(folder.read("a.ttl"), mine);
+    });
+}
+
+#[test]
+fn a_file_put_back_before_a_save_is_recorded_can_be_taken_or_merged() {
+    put_back_before_the_record(false, |core, _, a| {
+        let discard = ReloadOptions {
+            discard_unsaved: true,
+        };
+        core.reload_documents(&[a], &discard)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(text(core, a), A_TTL);
+    });
+    put_back_before_the_record(false, |core, folder, a| {
+        let mine = text(core, a);
+        let report = core
+            .merge_external(&[a], &[])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(report.merged.len(), 1, "{report:?}");
+        assert!(core.externally_changed().is_empty());
+        assert_eq!(text(core, a), mine);
+        assert_eq!(save(core, &[a]).saved, vec![a.into()]);
+        assert_eq!(folder.read("a.ttl"), mine);
+    });
+}
+
+#[test]
+fn a_file_put_back_during_an_automatic_save_is_asked_about() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let a = doc(&open(&core, &folder), "a.ttl");
+    change(&core, a);
+    let events = core.subscribe();
+    let hold = core.hold_saving();
+    core.focus_lost();
+    wait_written(&folder, "a.ttl", A_TTL);
+    folder.write("a.ttl", A_TTL);
+    drop(hold);
+    let asked = wait_for(&events, |event| match event {
+        Event::ExternallyChanged(told) if !told.changed.is_empty() => Some(told.changed),
+        Event::ModelChanged(changed) if changed.saved.contains(&a.into()) => {
+            panic!("told as saved")
+        }
+        _ => None,
+    });
+    assert_eq!(asked, vec![version(a, A_TTL)]);
+    assert!(dirty(&core, a));
+}
+
+#[test]
+fn a_file_put_back_is_asked_about_by_a_save_that_overtakes_a_reload() {
     let saving = Unrecorded::new();
     let path = saving.folder.write("a.ttl", A_TTL);
     let hold = tasks::pause::hold("reload.started");
@@ -1271,12 +1401,68 @@ fn a_file_put_back_is_read_by_a_reload_that_ends_after_the_record() {
         thread::spawn(move || core.reload(std::slice::from_ref(&path), &ReloadOptions::default()))
     };
     assert!(hold.reached(GUARD), "the reload did not start");
-    let (core, folder, a) = saving.record_during(hold);
+    let mine = text(&saving.core, saving.a);
+    let (core, _folder, a) = saving.refused();
+    hold.release();
     reloading
         .join()
         .unwrap_or_else(|_| panic!("panicked"))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_as_on_disk(&core, a, &folder, "a.ttl");
+    assert_eq!(core.disk_changes(), vec![version(a, A_TTL)]);
+    assert_eq!(text(&core, a), mine);
+    assert!(dirty(&core, a));
+}
+
+/// A client that syncs files deletes the file just written and puts it there again, which is reported or not yet.
+#[test]
+fn a_written_file_deleted_and_there_again_before_the_record_is_saved() {
+    for reported in [false, true] {
+        let saving = Unrecorded::new();
+        let mine = saving.folder.read("a.ttl");
+        put_and_reported(&saving.core, &saving.folder, None);
+        assert_eq!(saving.core.externally_changed(), vec![saving.a]);
+        if reported {
+            saving.changed_outside(&mine);
+        } else {
+            saving.folder.write("a.ttl", &mine);
+        }
+        let (core, folder, a) = saving.record();
+        assert_eq!(folder.read("a.ttl"), mine);
+        assert_as_on_disk(&core, a, &folder, "a.ttl");
+    }
+}
+
+/// Another program holds the file for a moment right after it wrote it.
+#[cfg(windows)]
+#[test]
+fn a_file_locked_right_after_a_save_wrote_it_is_read_once_it_is_free() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let a = doc(&open(&core, &folder), "a.ttl");
+    change(&core, a);
+    let theirs = with_d(A_TTL);
+    put_and_reported(&core, &folder, Some(&theirs));
+    keep_mine(&core, a);
+    let written = tasks::pause::hold("save.written");
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || save(&core, &[a]))
+    };
+    assert!(written.reached(GUARD), "never written");
+    // A reload takes the version for the one still to be written over and tells nothing.
+    put_and_reported(&core, &folder, Some(&theirs));
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(folder.path.join("a.ttl"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    written.release();
+    thread::sleep(Duration::from_millis(100));
+    drop(locked);
+    let report = saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    assert_not_saved(&core, a, &report);
+    assert_eq!(core.disk_changes(), vec![version(a, &theirs)]);
 }
 
 #[test]
@@ -1295,7 +1481,7 @@ fn a_written_file_is_read_if_another_version_was_taken_before_the_record() {
         .unwrap_or_else(|e| panic!("{e}"));
     // What the save wrote is there again: a reload takes it for the write under way.
     saving.changed_outside(&mine);
-    let (core, folder, a) = saving.record();
+    let (core, folder, a) = saving.taken();
     assert_eq!(folder.read("a.ttl"), mine);
     assert_as_on_disk(&core, a, &folder, "a.ttl");
 }
@@ -1477,7 +1663,7 @@ fn a_file_renamed_while_a_save_is_recorded_leaves_mine_to_be_decided_about() {
         .core
         .reload(&[from, to], &ReloadOptions::default())
         .unwrap_or_else(|e| panic!("{e}"));
-    let (core, folder, a) = saving.record();
+    let (core, folder, a) = saving.refused();
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     // The bytes are not those last read or recorded: the renamed file is another document, and the file of this one
     // is gone.

@@ -37,7 +37,7 @@ impl Seen {
     pub(super) fn read(session: &Session, document: &model::Document) -> std::io::Result<Seen> {
         let known = session.disk_versions().known(document.id());
         Ok(Seen {
-            version: FileVersion::read(document.path())?,
+            version: read_version(document.path())?,
             base: document.file().hash,
             known,
         })
@@ -49,9 +49,26 @@ impl Seen {
     }
 }
 
+/// The version of the file `path` now; read again after a pause while another program holds it, as one just written
+/// often is (virus scanners, sync clients).
+fn read_version(path: &Utf8Path) -> std::io::Result<FileVersion> {
+    atomic_file::retry(path, &atomic_file::Policy::PROJECT_FILE, || {
+        FileVersion::read(path)
+    })
+}
+
+/// The versions of files the user is asked about.
+#[derive(Default)]
+pub(super) struct Asked {
+    versions: BTreeMap<DocId, FileVersion>,
+    /// Of these, the documents whose files a save found back as last read or written, though it had just written them:
+    /// a reload that sees the same does not answer for the user.
+    put_back: BTreeSet<DocId>,
+}
+
 /// The versions of the files of a session to be decided about, and those decided, locked together.
 pub(super) struct DiskVersions<'a> {
-    asked: std::sync::MutexGuard<'a, BTreeMap<DocId, FileVersion>>,
+    asked: std::sync::MutexGuard<'a, Asked>,
     choices: std::sync::MutexGuard<'a, Choices>,
 }
 
@@ -71,32 +88,40 @@ impl Session {
 impl DiskVersions<'_> {
     pub(super) fn known(&self, doc: DocId) -> Known {
         Known {
-            asked: self.asked.get(&doc).copied(),
+            asked: self.asked.versions.get(&doc).copied(),
             overwrite: self.choices.overwrite.get(&doc).copied(),
         }
     }
 
     /// The versions to be decided about.
     pub(super) fn asked(&self) -> &BTreeMap<DocId, FileVersion> {
-        &self.asked
+        &self.asked.versions
     }
 
     /// The user is to decide about `version` of the file of `doc`; the change to tell if that is new.
     fn ask(&mut self, doc: DocId, version: FileVersion) -> Option<DiskChange> {
-        (self.asked.insert(doc, version) != Some(version)).then(|| disk_change(doc, version))
+        self.asked.put_back.remove(&doc);
+        (self.asked.versions.insert(doc, version) != Some(version))
+            .then(|| disk_change(doc, version))
     }
 
     /// The next save overwrites `version` of the file of `doc`, if that is the one to be decided about; else the one
     /// that is, to be asked about again.
     pub(super) fn keep_mine(&mut self, doc: DocId, version: FileVersion) -> Option<DiskChange> {
-        match self.asked.get(&doc) {
+        match self.asked.versions.get(&doc) {
             Some(asked) if *asked == version => {
-                self.asked.remove(&doc);
+                self.answered(doc);
                 self.choices.overwrite.insert(doc, version);
                 None
             }
             asked => asked.map(|asked| disk_change(doc, *asked)),
         }
+    }
+
+    /// The user is not asked about the file of `doc` any more.
+    fn answered(&mut self, doc: DocId) {
+        self.asked.versions.remove(&doc);
+        self.asked.put_back.remove(&doc);
     }
 
     /// The next save creates the file of `doc`, which is gone.
@@ -116,7 +141,7 @@ impl DiskVersions<'_> {
             self.choices.overwrite.remove(&doc);
         }
         let asked = known.asked.filter(|version| settled(*version))?;
-        self.asked.remove(&doc);
+        self.answered(doc);
         Some(disk_change(doc, asked))
     }
 }
@@ -149,41 +174,46 @@ impl Core {
             }));
     }
 
-    /// Settles the versions of the file of `doc` that were known as `known`: the save wrote `written` over them.
+    /// Looks at the file of `job` once its save wrote `written` over the versions `known`, which are settled by now.
+    /// Returns the version that came since and that the user is to decide about before the document counts as saved.
     ///
-    /// One of them may have come back since the write. A reload that saw it before this call took it for the version
-    /// still to be written over and told nothing, so the file is read again: another version than `written` is to be
-    /// decided about like any found by a reload. No lock is held for that. From the moment the versions are settled a
-    /// reload judges by itself, and what it told first counts. A file that cannot be read now says nothing.
-    pub(super) fn settle_written(
+    /// A version written over may have come back before it was settled: a reload took it for the one still to be written
+    /// over and told nothing. So may the one the document was last read as, which leaves a reload nothing to decide;
+    /// recorded, the document would follow its file back and lose what was just saved. Any other version is left to
+    /// reloads: before the save is recorded they ask about it, afterwards the document follows its file as ever. No
+    /// lock is held for reading. A file that cannot be read says nothing.
+    pub(super) fn found_after_write(
         &self,
         session: &Session,
-        doc: DocId,
-        known: Known,
+        job: &SaveJob,
         written: ContentHash,
-    ) {
-        self.settle_versions(session, doc, known, None);
-        // Nothing was known: a reload in between kept nothing back.
-        if known == Known::default() {
-            return;
-        }
+        known: Known,
+    ) -> Option<FileVersion> {
         let snapshot = self.inner.snapshots.latest();
-        let Some(document) = snapshot.document(doc) else {
-            return;
-        };
-        match Seen::read(session, document) {
-            Ok(seen) if seen.version == FileVersion::Content(written) => {}
-            // What it gives back needs no other look: whoever knew more has decided, and the save reads the file of a
-            // document without changes of its own again once it is recorded.
-            Ok(seen) => {
-                self.reload_saw(session, BTreeMap::from([(doc, seen)]));
+        let document = snapshot.document(job.doc)?;
+        let seen = match Seen::read(session, document) {
+            Ok(seen) => seen,
+            Err(err) => {
+                logging::warn!(
+                    "cannot read a file just written",
+                    file = document.path(),
+                    why = err
+                );
+                return None;
             }
-            Err(err) => logging::warn!(
-                "cannot read a file just written",
-                file = document.path(),
-                why = err
-            ),
+        };
+        if seen.version == FileVersion::Content(written) {
+            // Whatever was found in between, the file holds the document.
+            self.settle_versions(session, job.doc, seen.known, None);
+            return None;
         }
+        // Decided about since, or to be: that keeps the save from being recorded. So does another base.
+        if seen.known != Known::default() || seen.base != job.expected {
+            return None;
+        }
+        let back = seen.is_base() || known != Known::default();
+        (back && self.save_found(session, job.doc, seen.version, seen.known))
+            .then_some(seen.version)
     }
 
     /// Settles the versions of the file of `doc` that were known as `known` and, with `read`, that one: it was
@@ -202,31 +232,32 @@ impl Core {
     }
 
     /// A save found `found` in the file of `doc`, which it may not replace, when `known` was known: to be decided
-    /// about, unless the document has no changes of its own any more or more is known by now.
+    /// about, unless the document has no changes of its own any more or more is known by now. Returns whether it is.
     pub(super) fn save_found(
         &self,
         session: &Session,
         doc: DocId,
         found: FileVersion,
         known: Known,
-    ) {
+    ) -> bool {
         let mut versions = session.disk_versions();
-        let edited = self
-            .inner
-            .snapshots
-            .latest()
-            .document(doc)
-            .is_some_and(|document| document.edited());
-        if edited && versions.known(doc) == known {
+        let latest = self.inner.snapshots.latest();
+        let edited = latest.document(doc).filter(|document| document.edited());
+        let open = edited.is_some() && versions.known(doc) == known;
+        if open {
             let changed = versions.ask(doc, found);
+            if edited.is_some_and(|d| found == FileVersion::Content(d.file().hash)) {
+                versions.asked.put_back.insert(doc);
+            }
             self.tell_disk_versions(&versions, changed.into_iter().collect(), Vec::new());
         }
+        open
     }
 
     /// Takes over what a reload read of the files of documents with unsaved changes. A file back as last read or
-    /// written leaves nothing to decide, one in the version to be overwritten is decided about; every other is to be
-    /// decided about. Returns the documents to read again, with their files: clean by now, saved or read since, or
-    /// more is known about their files.
+    /// written leaves nothing to decide, unless a save found it back and the user is asked about it; one in the version
+    /// to be overwritten is decided about; every other is to be decided about. Returns the documents to read again, with
+    /// their files: clean by now, saved or read since, or more is known about their files.
     pub(super) fn reload_saw(
         &self,
         session: &Session,
@@ -246,6 +277,8 @@ impl Core {
                 || versions.known(doc) != seen.known
             {
                 again.insert(doc, document.path().to_owned());
+            } else if seen.is_base() && versions.asked.put_back.contains(&doc) {
+                changed.push(disk_change(doc, seen.version));
             } else if seen.is_base() {
                 resolved.extend(versions.settle(doc, |_| true));
             } else if seen.known.overwrite == Some(seen.version) {
@@ -268,7 +301,7 @@ impl Core {
         let Some(document) = snapshot.document(doc) else {
             return true;
         };
-        let Ok(version) = FileVersion::read(document.path()) else {
+        let Ok(version) = read_version(document.path()) else {
             return true;
         };
         let versions = session.disk_versions();
