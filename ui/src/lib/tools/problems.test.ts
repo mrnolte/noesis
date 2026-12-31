@@ -22,6 +22,7 @@ afterEach(() => cleanUp({ afterUnmount: () => {
   pageWaits = lookupWaits = groupWaits = null;
   machine = "Machine";
   gone = false;
+  checked = false;
 } }));
 
 const place = (file: string, line: number) => ({ file, line, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null });
@@ -46,6 +47,8 @@ let noRules = false;
 let stand = 1;
 let pageWaits: Promise<void> | null = null;
 let lookupWaits: Promise<void> | null = null;
+/** Whether the check of a window mounted while it ran is over. */
+let checked = false;
 /** Whether the core knows none of the problems looked up by id. */
 let gone = false;
 
@@ -115,7 +118,7 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         if (!numbers.includes(text)) numbers.push(text);
         const made = numbers.indexOf(text);
         sent.push(made !== known);
-        const answer = { revision: 3 + stand, stand, partial, made, groups: made === known ? null : groups };
+        const answer = { revision: 3 + stand, stand, partial: partial && !checked, made, groups: made === known ? null : groups };
         return groupWaits ? groupWaits.then(() => answer) : answer;
       }
       if (cmd === "view_problem_group") {
@@ -133,7 +136,7 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
           title: file,
           counts: { error: 0, warning, weak_warning: 0, info: 0, ...counts },
         });
-        return { revision: 3 + stand, stand, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
+        return { revision: 3 + stand, stand, partial: partial && !checked, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
       if (cmd === "request_close") return true;
       if (cmd === "rule_catalog" && noRules) return Promise.reject({ code: "Internal", message: foreign("no rules") });
@@ -522,6 +525,90 @@ describe("a problem asked for from an editor", () => {
     expect(seen).toEqual([]);
     expect(messages()).toHaveLength(3);
     expect(looked).toHaveLength(looks);
+  });
+
+  it("the_end_of_a_check_brings_the_rows_of_the_same_groups_anew", async () => {
+    await mountTool(true, [], {}, (n) => ({ ...diagnostic(n), message: foreign(`Problem ${n}${checked ? " checked" : ""}`) }));
+    for (const order of ["severity", "entity"] as const) {
+      checked = false;
+      await changed(4);
+      ws!.problemGrouping = order;
+      await until(() => titles()[0] === { severity: "Warnings", entity: "No Entity" }[order]);
+      await until(() => messages().join() === "Problem 1,Problem 2,Problem 3");
+      await sleep(200);
+      checked = true;
+      await changed(4);
+      await until(() => messages().join() === "Problem 1 checked,Problem 2 checked,Problem 3 checked");
+    }
+  });
+
+  const expanded = () => [...document.querySelectorAll(".grp")].map((group) => group.getAttribute("aria-expanded"));
+  const press = (title: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title.startsWith(title))!.click();
+
+  it("closing_all_groups_of_a_pill_leaves_other_lists_as_they_are", async () => {
+    await mountTool(false, [], {}, (n) => diagnostic(n, n === 1 ? "Error" : "Warning"));
+    ws!.problemGrouping = "severity";
+    await until(() => titles().join() === "Errors,Warnings");
+    document.querySelectorAll<HTMLElement>(".grp")[0].click();
+    await until(() => expanded().join() === "false,true");
+    const saved = JSON.stringify(ws!.problemsUi);
+    // The groups of a pill are open, whatever is closed elsewhere.
+    ws!.showCountedProblems(["d1", "d2"], "Machine");
+    await until(() => messages().join() === "Problem 1,Problem 2");
+    expect(expanded()).toEqual(["true", "true"]);
+    press("Collapse All");
+    await tick();
+    expect(expanded()).toEqual(["false", "false"]);
+    ws!.showCountedProblems(["d1", "d3"], "Asset");
+    await until(() => messages().join() === "Problem 1,Problem 3");
+    expect(expanded()).toEqual(["true", "true"]);
+    document.querySelectorAll<HTMLElement>(".grp")[1].click();
+    await tick();
+    expect(expanded()).toEqual(["true", "false"]);
+    expect(JSON.stringify(ws!.problemsUi)).toBe(saved);
+    ws!.pillFilter = null;
+    await until(() => titles().length === 2 && expanded().join() === "false,true");
+  });
+
+  it("closing_all_groups_of_the_foreground_tabs_leaves_other_lists_as_they_are", async () => {
+    extraGroups = [["b.ttl", 4, 3]];
+    await mountTool(false);
+    ws!.openTab({ type: "file", path: "a.ttl" }, "a.ttl", "File");
+    ws!.problemsUi.foreground = true;
+    await until(() => titles().join() === "a.ttl" && messages().length === 3);
+    press("Collapse All");
+    await tick();
+    expect(expanded()).toEqual(["false"]);
+    expect(ws!.problemsUi).toMatchObject({ collapsed: [], allCollapsed: {} });
+    ws!.problemsUi.foreground = false;
+    await until(() => titles().length === 2);
+    expect(expanded()).toEqual(["true", "true"]);
+    // Nor do all closed there close them here, and it ends with the filter.
+    press("Collapse All");
+    ws!.problemsUi.foreground = true;
+    await until(() => titles().join() === "a.ttl" && expanded().join() === "true");
+    expect(ws!.problemsUi.allCollapsed).toEqual({ file: [] });
+    extraGroups = [];
+  });
+
+  it("all_groups_closed_ends_once_each_is_open_again", async () => {
+    extraGroups = [["b.ttl", 4, 3]];
+    await mountTool(false);
+    await until(() => titles().length === 2);
+    ws!.problemsUi.collapsed = ["/p/a.ttl"];
+    press("Collapse All");
+    await tick();
+    for (const at of [0, 1]) document.querySelectorAll<HTMLElement>(".grp")[at].click();
+    await tick();
+    expect(expanded()).toEqual(["true", "true"]);
+    expect(ws!.problemsUi).toMatchObject({ collapsed: [], allCollapsed: {} });
+    // One that comes now is open.
+    extraGroups = [["b.ttl", 4, 3], ["c.ttl", 5, 3]];
+    stand = 2;
+    await changed(5);
+    await until(() => titles().length === 3);
+    expect(expanded()).toEqual(["true", "true", "true"]);
+    extraGroups = [];
   });
 
   it("all_groups_closed_is_one_state_with_those_opened_again", async () => {

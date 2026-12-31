@@ -132,6 +132,8 @@
   });
   /** Whether only the problems of the tabs in the foreground show. */
   const byTabs = $derived(ws.problemsUi.foreground && pill === null);
+  /** What the list is narrowed to, another one each time it is: a pill, or the tabs in the foreground; `null`: neither. */
+  const narrowed = $derived<object | null>(pill ?? (byTabs ? {} : null));
   /** The question the window asks the core now. */
   const query = $derived(JSON.stringify(filter));
   const scopeEntries = $derived(
@@ -276,8 +278,6 @@
       return;
     }
     if (pill === null && (stand === undefined || answered === null)) return;
-    // The group of another pill, folded by the user, does not hide the problems of this one.
-    if (pill && untrack(() => grouped?.pill !== pill)) untrack(() => unfold(`tab:${PILL}`));
     let live = true;
     void untrack(() => regroup(now, () => live)).catch((err) => {
       if (!live) return;
@@ -505,10 +505,28 @@
 
   /** The grouping the group `id` ({@link keyOf}) is of; that of a pill counts as one by file. */
   const groupingOf = (id: string): ProblemGrouping => (id.startsWith("tab:entity:") ? "entity" : id.startsWith("tab:severity:") ? "severity" : "file");
+  type Folding = Pick<Workspace["problemsUi"], "collapsed" | "allCollapsed">;
+  const UNFOLDED: Folding = { collapsed: [], allCollapsed: {} };
+  /** What the user closed in a narrowed list: it ends with that and is not saved. */
+  let foldedIn = $state.raw<(Folding & { list: object }) | null>(null);
+  /** What is closed in the list that shows. A pill has a folding of its own; the groups of the tabs in the foreground
+   *  close one by one as they do elsewhere, and only all at once for themselves. */
+  const folding = $derived.by((): Folding => {
+    if (narrowed === null) return ws.problemsUi;
+    const own = foldedIn?.list === narrowed ? foldedIn : UNFOLDED;
+    return pill ? own : { collapsed: ws.problemsUi.collapsed, allCollapsed: own.allCollapsed };
+  });
+  function fold({ collapsed, allCollapsed }: Folding) {
+    if (narrowed !== null) foldedIn = { list: narrowed, collapsed, allCollapsed };
+    if (pill) return;
+    ws.problemsUi.collapsed = collapsed;
+    if (narrowed === null) ws.problemsUi.allCollapsed = allCollapsed;
+  }
+
   /** Whether the user closed the group `id`: by itself, or with all of its grouping and did not open it again. */
   const closed = $derived.by(() => {
-    const each = new Set(ws.problemsUi.collapsed);
-    const but = new Map(Object.entries(ws.problemsUi.allCollapsed).map(([grouping, open]) => [grouping, new Set(open)]));
+    const each = new Set(folding.collapsed);
+    const but = new Map(Object.entries(folding.allCollapsed).map(([grouping, open]) => [grouping, new Set(open)]));
     return (id: string) => {
       const open = but.get(groupingOf(id));
       return open ? !open.has(id) : each.has(id);
@@ -817,25 +835,37 @@
   function toggle(group: Group) {
     const id = keyOf(group.key);
     if (unfold(id)) return;
-    const { collapsed, allCollapsed } = ws.problemsUi;
+    const { collapsed, allCollapsed } = folding;
     const but = allCollapsed[groupingOf(id)];
-    if (but) ws.problemsUi.allCollapsed = { ...allCollapsed, [groupingOf(id)]: but.filter((other) => other !== id) };
-    else ws.problemsUi.collapsed = [...collapsed, id];
+    if (but) fold({ collapsed, allCollapsed: { ...allCollapsed, [groupingOf(id)]: but.filter((other) => other !== id) } });
+    else fold({ collapsed: [...collapsed, id], allCollapsed });
   }
 
   /** Opens the group `id`; `false` if it is open. */
   function unfold(id: string): boolean {
     if (!closed(id)) return false;
-    const { collapsed, allCollapsed } = ws.problemsUi;
-    const but = allCollapsed[groupingOf(id)];
-    if (but) ws.problemsUi.allCollapsed = { ...allCollapsed, [groupingOf(id)]: [...but, id] };
-    else ws.problemsUi.collapsed = collapsed.filter((c) => c !== id);
+    const { collapsed, allCollapsed } = folding;
+    const grouping = groupingOf(id);
+    const but = allCollapsed[grouping];
+    if (!but) {
+      fold({ collapsed: collapsed.filter((c) => c !== id), allCollapsed });
+      return true;
+    }
+    const opened = new Set([...but, id]);
+    // With each group open again nothing is left of closing all, and one that comes later is open. What a search leaves
+    // out was not to be seen.
+    if (search === "" && opened.size >= groups.length && groups.every((group) => opened.has(keyOf(group.key)))) {
+      const { [grouping]: _, ...others } = allCollapsed;
+      fold({ collapsed: collapsed.filter((c) => !opened.has(c)), allCollapsed: others });
+    } else fold({ collapsed, allCollapsed: { ...allCollapsed, [grouping]: [...opened] } });
     return true;
   }
 
   function expandAll(open: boolean) {
-    if (open) ws.problemsUi.collapsed = [];
-    ws.problemsUi.allCollapsed = open ? {} : { ...ws.problemsUi.allCollapsed, [ws.problemGrouping]: [] };
+    const { collapsed, allCollapsed } = folding;
+    if (!open) return fold({ collapsed, allCollapsed: { ...allCollapsed, [ws.problemGrouping]: [] } });
+    const shown = new Set(narrowed === null ? collapsed : groups.map((group) => keyOf(group.key)));
+    fold({ collapsed: collapsed.filter((id) => !shown.has(id)), allCollapsed: {} });
   }
 
   function setSeverity(severity: Severity, on: boolean) {
@@ -936,10 +966,11 @@
     return title ? worded(title) : id;
   }
 
-  // The rows were built anew (a group folded, new problems): the pages of the rows in sight come again, as the list
-  // does not tell its range when only the items changed.
+  // The rows were built anew (a group folded, new problems), or the groups they are of are known to be those of now: the
+  // pages of the rows in sight come again, as the list does not tell its range when only the items changed.
   $effect(() => {
     void rows;
+    void settled;
     untrack(() => queueMicrotask(() => fill(sight.start, sight.end)));
   });
 
