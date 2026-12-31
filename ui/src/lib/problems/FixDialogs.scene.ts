@@ -129,6 +129,14 @@ test("long_iris_go_on_in_the_next_line_wherever_they_do_not_fit", async () => {
     await settled();
     whole(document.querySelector(".dlg-h .t"), `Replace with ${next.value}`);
     whole(document.querySelector(".other li"), `Version IRI: ${next.value}`);
+    // A title as long as a paragraph leaves the change and the buttons in sight.
+    ws.dialog.replace({ type: "quickfixPreview", value: { type: "preview", title: foreign("word ".repeat(1500)), preview: change, changed: false, resolve: () => {} } });
+    await tick();
+    await settled();
+    const heading = document.querySelector<HTMLElement>(".dlg-h .t")!;
+    expect(heading.scrollHeight).toBeGreaterThan(heading.clientHeight);
+    expect(document.querySelector(".dlg .btn.pri, .dlg-f button:last-child")!.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(document.querySelector(".other li")!.getBoundingClientRect().height).toBeGreaterThan(30);
   });
   await mounted(Balloons, { notifications: ws.notifications }, async () => {
     ws.notify({ kind: "info", text: title, label: title, action: () => {} });

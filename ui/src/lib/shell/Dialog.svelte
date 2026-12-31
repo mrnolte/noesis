@@ -16,6 +16,9 @@
   import { pushModal, trapTab } from "./modal";
   import { t } from "../i18n/i18n.svelte";
 
+  /** From how many characters on a title could leave no room for what is below it: it scrolls. */
+  const LONG_TITLE = 300;
+
   let {
     title,
     onsubmit,
@@ -87,7 +90,7 @@
 <div class="dlg" class:compact class:wide role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} tabindex="-1" bind:this={box} {onkeydown}>
   {#if !compact}
     <div class="dlg-h">
-      <span class="t">{#if head}{@render head()}{:else}{title}{/if}</span>
+      <span class="t" class:long={title.length > LONG_TITLE}>{#if head}{@render head()}{:else}{title}{/if}</span>
       <button type="button" class="ib sm" aria-label={t("button-close")} title={t("button-close-esc")} onclick={() => onclose("button")}>{@html icons.x}</button>
     </div>
   {/if}
@@ -170,10 +173,12 @@
   .t {
     flex: 1;
     min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .t.long {
     max-height: 40vh;
     overflow: auto;
     overscroll-behavior: none;
-    overflow-wrap: anywhere;
   }
   .dlg-c {
     flex: 1;
