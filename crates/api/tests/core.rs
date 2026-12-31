@@ -206,6 +206,7 @@ fn open_project_reports_progress() {
             | Event::ProjectRenamed(_)
             | Event::EntityIndexReady(_)
             | Event::NamesChanged(_)
+            | Event::ImportsAsked(_)
             | Event::DiagnosticsChanged(_)
             | Event::LanguageChanged(_)
             | Event::ProvisionalColors(_)
@@ -1576,7 +1577,7 @@ fn ontology_view_source_and_popup_annotations() {
     };
     assert_eq!(catalog.path().file_name(), Some("catalog-v001.xml"));
     assert_eq!(file.path().file_name(), Some("bfo-2020.owl"));
-    assert_eq!(view.cached_ms, None);
+    assert_eq!(view.cached, None);
     let patch = open
         .core
         .view_ontology_patch(bfo, &[])

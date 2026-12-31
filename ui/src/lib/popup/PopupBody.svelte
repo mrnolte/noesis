@@ -137,8 +137,8 @@
       <div class="pl"><span class="pk">{t("version-iri")}</span><span class="pv mono"><span class="ref" data-href={view.version_iri}>{view.version_iri}</span></span></div>
     {/if}
     <!-- Where it comes from, as one sentence with the file below. -->
-    <div class="pl"><OriginLine origin={originOf(view.source, view.cached_ms, view.doc.path)} />
-      {#if onrefresh && view.source?.type === "Web" && view.cached_ms !== null}
+    <div class="pl"><OriginLine origin={originOf(view.source, view.cached, view.doc.path)} />
+      {#if onrefresh && view.source?.type === "Web" && view.cached !== null}
         {@const address = view.source.address}<RefreshButton name={address} fetching={fetching(address)} onrefresh={() => onrefresh?.(address)} />
       {/if}
     </div>
@@ -169,8 +169,8 @@
   <span class="pop-iri"><span class="ref pop-self" data-href={view.iri}>{view.iri}</span></span>
   {#if view.cycle}<div class="pop-flag warn">{t("popup-import-cycle")}</div>{/if}
   <div class="pop-lines">
-    <div class="pl"><OriginLine origin={originOf(view.source, view.info.cached_ms, null, view.info.reason && worded(view.info.reason))} />
-      {#if onrefresh && view.source.type === "Web" && view.info.cached_ms !== null}
+    <div class="pl"><OriginLine origin={originOf(view.source, view.info.cached, null, view.info.reason && worded(view.info.reason))} />
+      {#if onrefresh && view.source.type === "Web" && view.info.cached !== null}
         {@const address = view.source.address}<RefreshButton name={view.iri} fetching={fetching(address)} onrefresh={() => onrefresh?.(address)} />
       {/if}
     </div>

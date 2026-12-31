@@ -190,6 +190,7 @@ export interface Messages {
   "button-reload": never;
   "button-retry": never;
   "button-show": never;
+  "cached-stale": "when";
   "catalog-no-attribute": "attribute" | "element";
   "catalog-reference": "reference";
   "catalog-root": "expected" | "name" | "namespace";

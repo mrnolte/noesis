@@ -38,6 +38,8 @@ pub enum Event {
     EntityIndexReady(EntityIndexReady),
     /// The settings name entities in another way: trees and views show their names again.
     NamesChanged(NamesChanged),
+    /// The servers of web imports were asked: views that say how old their copies are ask again.
+    ImportsAsked(ImportsAsked),
     /// The diagnostics changed: views fetch the diagnostics of their documents again.
     DiagnosticsChanged(DiagnosticsChanged),
     /// The expressivity and profiles of an ontology were computed: its view asks for them again.
@@ -126,6 +128,13 @@ pub struct EntityIndexReady {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct NamesChanged {
     /// The latest revision; the change of the rules made none.
+    pub revision: RevisionDto,
+}
+
+/// What is known of how old the copies of web imports are changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ImportsAsked {
+    /// The latest revision; the answers made none.
     pub revision: RevisionDto,
 }
 

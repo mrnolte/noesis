@@ -871,6 +871,14 @@ export type BrokenDto = {
 	message: Message,
 };
 
+/**  The copy of a web import that is loaded. */
+export type CachedCopy = {
+	/**  When its server last gave or confirmed it, in ms since 1970. */
+	checked_ms: number,
+	/**  Whether it may be out of date: past its validity, and its server could not be asked or did not answer. */
+	stale: boolean,
+};
+
 /**  A row of a preview. */
 export type ChangeRow = {
 	/**  What it shows. */
@@ -1067,6 +1075,8 @@ export type CoreEventKind =
 { type: "DiagnosticsChanged"; payload: DiagnosticsChanged } | 
 /**  The settings name entities in another way: trees and views show their names again. */
 { type: "NamesChanged"; payload: NamesChanged } | 
+/**  Views that say how old the copies of web imports are ask again. */
+{ type: "ImportsAsked"; payload: ImportsAsked } | 
 /**  The ontology view asks for the expressivity and profiles again. */
 { type: "LanguageChanged"; payload: LanguageChanged } | 
 /**  The source view of a document being mapped asks for its colors again. */
@@ -1252,8 +1262,8 @@ export type DocumentView = {
 	 *  leads to it (a file of the project).
 	 */
 	source: ImportSource | null,
-	/**  For a web cache entry: when it was last checked, in ms since 1970. */
-	cached_ms: number | null,
+	/**  For a web import: its copy in the cache. */
+	cached: CachedCopy | null,
 	/**  Its ontology annotations of the properties [`POPUP_ANNOTATIONS`], in that order. */
 	annotations: ReferenceAnnotation[],
 };
@@ -1618,8 +1628,8 @@ export type ExternalEntry = {
 	iri: string | null,
 	/**  The catalog it was found through, as [`ShownPath::text`](crate::paths::ShownPath::text) shows it. */
 	via: string | null,
-	/**  When a web import was fetched, in milliseconds since the Unix epoch. */
-	fetched: number | null,
+	/**  The copy of a web import in the cache. */
+	cached: CachedCopy | null,
 	/**  For a web import the address fetched, which [`Core::refresh_import`](crate::Core::refresh_import) takes. */
 	address: string | null,
 };
@@ -1999,8 +2009,8 @@ export type ImportInfo = {
 	title: string | null,
 	/**  The file it resolved to, relative to the project folder with `/` (absolute outside it). */
 	path: string | null,
-	/**  For a web cache entry: when it was last checked, in ms since 1970. */
-	cached_ms: number | null,
+	/**  For a web import: its copy in the cache. */
+	cached: CachedCopy | null,
 	/**  Why it did not resolve. */
 	reason: Message | null,
 	/**  How many entities the imported document declares that this document uses; `None` while it is not loaded. */
@@ -2096,6 +2106,12 @@ export type ImportedFrom = {
 	doc: DocRef,
 	/**  Its title (`dcterms:title` …), else its short name. */
 	title: string,
+};
+
+/**  What is known of how old the copies of web imports are changed. */
+export type ImportsAsked = {
+	/**  The latest revision; the answers made none. */
+	revision: RevisionDto,
 };
 
 /**  An import of the closure that the document does not import itself. */
@@ -2825,8 +2841,8 @@ export type OntologyPatch = {
 	rows: Row[],
 	/**  How the document came into the project. */
 	source: ImportSource | null,
-	/**  For a web cache entry: when it was last checked, in ms since 1970. */
-	cached_ms: number | null,
+	/**  For a web import: its copy in the cache. */
+	cached: CachedCopy | null,
 };
 
 /**  The view of an ontology document. */
@@ -2866,8 +2882,8 @@ export type OntologyView = {
 	 *  to it; `None` if no import leads to it (a file of the project).
 	 */
 	source: ImportSource | null,
-	/**  For a web cache entry: when it was last checked, in ms since 1970. */
-	cached_ms: number | null,
+	/**  For a web import: its copy in the cache. */
+	cached: CachedCopy | null,
 };
 
 /**  The words of an open dialog, in the language of the window that asks for it. */

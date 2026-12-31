@@ -500,6 +500,7 @@ import-itself-tip = Die Ontologie importiert sich selbst; der Import bewirkt nic
 import-cycle = Zyklus
 import-references = Entitäten der importierten Ontologie, die diese hier verwendet
 import-cached = Zwischengespeichert { $when }
+cached-stale = { $when }, womöglich nicht mehr aktuell
 import-open-named = { $name } im Browser öffnen
 import-open-missing = { $file } öffnen: Der Eintrag für die IRI zeigt auf eine fehlende Datei
 import-iri-cached =

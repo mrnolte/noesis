@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use commands::merge::{External, MergeRejection, Merged, ReadText};
@@ -252,6 +252,8 @@ pub(crate) struct Session {
     watcher: Mutex<Option<resolver::watch::Watcher>>,
     /// The group that asks the servers of its web imports after it opened, to cancel.
     asking: Mutex<Option<tasks::TaskId>>,
+    /// What the servers of its web imports last answered about the copies loaded, by the address asked.
+    web_answers: Mutex<BTreeMap<String, asking::WebAnswer>>,
     /// The settings in effect: the user's and the project's, as last read.
     settings: RwLock<Arc<settings::Settings>>,
     /// The suppressions in effect, as last read ([`Core::refresh_suppressions`]): what the check hides, and what a
@@ -337,6 +339,15 @@ impl Session {
         for token in tokens {
             steps.remove(token);
         }
+    }
+
+    /// What the server at `address` last answered about the copy loaded, if it was asked since the project opened.
+    pub(crate) fn web_answer(&self, address: &str) -> Option<asking::WebAnswer> {
+        self.web_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(address)
+            .copied()
     }
 
     /// A session whose settings are `settings`.

@@ -6,8 +6,7 @@
   import Warning from "./icons/Warning.svelte";
   import type { FieldError, FieldTarget, FieldValueDto, ImportInfo, ImportSource } from "../api/bindings";
   import OriginLine from "./OriginLine.svelte";
-  import { sourceName } from "./resolution";
-  import { ago } from "../time";
+  import { age, sourceName } from "./resolution";
   import { commands } from "../api/bindings";
   import { call } from "../api/core";
   import { openFile } from "../popup/links";
@@ -126,7 +125,7 @@
     if (info.reason !== null) return worded(info.reason);
     const file = "file" in src ? src.file.path : info.path;
     if (file === null) return "";
-    return info.cached_ms !== null ? t("import-iri-cached", { iri: file, when: ago(info.cached_ms) }) : file;
+    return info.cached !== null ? t("import-iri-cached", { iri: file, when: age(info.cached) }) : file;
   }
 
   /** The import IRI's last segment, as „Imported Via“ names the imports on the way. */
@@ -182,8 +181,8 @@
   <span class="td from" class:flow={info.reason !== null} title={resolvedTitle(info, src)}>
     {#if info.reason !== null}
       <span class="why">{worded(info.reason)}</span>
-    {:else if info.cached_ms !== null}
-      <span class="cached">{t("import-cached", { when: ago(info.cached_ms) })}</span>
+    {:else if info.cached !== null}
+      <span class="cached">{t("import-cached", { when: age(info.cached) })}</span>
       {#if src.type === "Web"}
         {@const address = src.address}
         <RefreshButton name={iri} fetching={ctx.ws.webFetches.has(address)} onrefresh={() => void refresh(address)} />

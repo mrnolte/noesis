@@ -17,7 +17,7 @@
   import RefreshButton from "../row/RefreshButton.svelte";
   import Avatar from "../shell/Avatar.svelte";
   import { parentOf } from "../paths";
-  import { ago } from "../time";
+  import { age } from "../row/resolution";
   import { dragToEditor } from "../shell/rowdrag";
   import type { Selection, Workspace } from "../shell/workspace.svelte";
   import Hit from "./Hit.svelte";
@@ -259,6 +259,7 @@
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => model.refresh().catch(report), 150);
     });
+    const stopImports = ws.onImportsAsked(() => void model.refresh().catch(report));
     const stopFiles = ws.onFiles((folders) => {
       filesChanged++;
       const changed = new Set(folders);
@@ -274,6 +275,7 @@
       locating.end();
       ws.reveal = null;
       stopModel();
+      stopImports();
       stopFiles();
       if (timer) clearTimeout(timer);
     };
@@ -344,9 +346,9 @@
         <span class="kb kb-Ontology" aria-hidden="true"></span>
         <span class="tt mono ro" data-doc-id={e.doc} title={e.iri ?? e.path}>{e.name}</span>
         <span class="tpath" title={e.path}
-          >{#if item.web}{e.fetched !== null ? t("import-cached", { when: ago(e.fetched) }) : ""}{:else}{parentOf(e.path)}{#if e.via}{" "}{t("project-via", { name: e.via })}{/if}{/if}</span
+          >{#if item.web}{e.cached !== null ? t("import-cached", { when: age(e.cached) }) : ""}{:else}{parentOf(e.path)}{#if e.via}{" "}{t("project-via", { name: e.via })}{/if}{/if}</span
         >
-        {#if item.web && e.address && e.fetched !== null}
+        {#if item.web && e.address && e.cached !== null}
           {@const address = e.address}
           <RefreshButton name={e.iri ?? address} fetching={ws.webFetches.has(address)} onrefresh={() => void refreshWeb(address)} />
         {/if}

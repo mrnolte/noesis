@@ -183,14 +183,6 @@ impl Cache {
         self.entry(&self.target(iri)?)
     }
 
-    /// When the entry for `iri` ([`lookup`](Cache::lookup)) was last checked, by its metadata alone: whether the
-    /// content is whole is not looked at.
-    pub fn checked(&self, iri: &str) -> Option<SystemTime> {
-        let target = self.target(iri)?;
-        let entry = self.place(&target).published().ok()??;
-        Some(entry.checked)
-    }
-
     /// The entry of the resource `iri` itself, like [`lookup`](Cache::lookup) but without following an alias: the one
     /// whose ETag and date a request for `iri` may name.
     pub fn entry(&self, iri: &str) -> Option<CacheEntry> {

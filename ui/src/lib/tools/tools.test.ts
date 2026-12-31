@@ -673,7 +673,7 @@ describe("tool windows", () => {
     row?.closest<HTMLElement>(".tmain")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(ws.tab(ws.active)?.target).toEqual({ type: "ontology", doc: 5 });
     // A web import comes with the next model change.
-    web = [{ name: "http://e/web", path: "/cache/x.ttl", doc: 6, iri: "http://mapped/v2", via: null, fetched: Date.now() - 2 * 3600 * 1000, address: "http://mapped/web" }];
+    web = [{ name: "http://e/web", path: "/cache/x.ttl", doc: 6, iri: "http://mapped/v2", via: null, cached: { checked_ms: Date.now() - 2 * 3600 * 1000, stale: false }, address: "http://mapped/web" }];
     const model = ws.treeModels.get("project") as unknown as { refresh(): Promise<void> } | undefined;
     await model?.refresh();
     await until(() => texts().some((t) => t.startsWith("OnlineResources")));
@@ -684,6 +684,11 @@ describe("tool windows", () => {
     button()?.click();
     await until(() => refreshed.length === 1);
     expect(refreshed).toEqual([{ address: "http://mapped/web" }]);
+    // Its server was asked and not reached: the copy may be out of date.
+    web = [{ ...(web[0] as { cached: object }), cached: { checked_ms: Date.now() - 2 * 3600 * 1000, stale: true } }];
+    await emitCore("ImportsAsked", { revision: 1 });
+    await until(() => texts().some((t) => t.includes("Possibly")));
+    expect(texts().find((t) => t.includes("Possibly"))?.replace(/\W/g, "")).toContain("Cached2HoursAgoPossiblyOutofDate");
   });
 
   it("double_click_other_file_opens_text_tab", async () => {

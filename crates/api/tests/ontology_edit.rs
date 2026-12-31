@@ -1129,7 +1129,6 @@ fn refresh_import() {
 
 #[test]
 fn revalidation_updates_displayed_cache_time() {
-    use std::time::{Duration, SystemTime};
     let server = Server::start(|request| {
         if request.headers.contains_key("if-none-match") {
             Reply::status(304)
@@ -1140,35 +1139,16 @@ fn revalidation_updates_displayed_cache_time() {
     let iri = server.url("/b");
     let dir = folder();
     let project = open_import(&dir, &iri, None, None);
-    let cache = resolver::Cache::new(project._cache.path.join("cache"));
-    let entry = cache
-        .lookup(&iri)
-        .unwrap_or_else(|| panic!("cache missing"));
-    // The same version, last checked an hour ago.
-    fs::remove_dir_all(entry.content.parent().unwrap_or_else(|| panic!("folder")))
-        .unwrap_or_else(|e| panic!("{e}"));
-    cache
-        .store(
-            &resolver::Response {
-                requested: &iri,
-                iri: &iri,
-                bytes: entry.bytes,
-                etag: entry.etag,
-                content_type: entry.content_type,
-                ..resolver::Response::default()
-            },
-            SystemTime::now() - Duration::from_secs(3600),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
     let cached = || {
         view(&project, doc(&project, "o.ttl")).imports[0]
             .info
-            .cached_ms
-            .unwrap_or_default()
+            .cached
+            .map_or(0, |copy| copy.checked_ms)
     };
     let before = cached();
+    std::thread::sleep(std::time::Duration::from_millis(20));
     refresh(&project, "o.ttl").unwrap_or_else(|e| panic!("{e}"));
-    assert!(cached() > before + 3_000_000);
+    assert!(before > 0 && cached() >= before + 20);
 }
 
 #[test]
@@ -1193,7 +1173,7 @@ fn a_view_does_not_wait_for_a_lock_on_the_cache() {
     std::thread::spawn(move || {
         let cached = view(&project, doc(&project, "o.ttl")).imports[0]
             .info
-            .cached_ms;
+            .cached;
         let _ = sent.send(cached);
     });
     let cached = shown.recv_timeout(Duration::from_secs(20));

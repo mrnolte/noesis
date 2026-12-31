@@ -12,7 +12,9 @@ use serde::Serialize;
 use specta::Type;
 use syntax::Sources;
 
-use super::ontology::{all_paths, doc_source, import_info, indirect_imports, source, title};
+use super::ontology::{
+    CachedCopy, all_paths, doc_source, import_info, indirect_imports, source, title,
+};
 use super::{
     AnnotationCell, DocRef, EntityKindDto, ImportInfo, ImportSource, ImportedFrom, Imports,
     NameDto, TokenDto, annotation_cell, document_name, entity_scope_of, name_of, slot_title,
@@ -106,8 +108,8 @@ pub struct DocumentView {
     /// How it came into the project: how an import resolved to it; `None` if no import
     /// leads to it (a file of the project).
     pub source: Option<ImportSource>,
-    /// For a web cache entry: when it was last checked, in ms since 1970.
-    pub cached_ms: Option<u64>,
+    /// For a web import: its copy in the cache.
+    pub cached: Option<CachedCopy>,
     /// Its ontology annotations of the properties [`POPUP_ANNOTATIONS`], in that order.
     pub annotations: Vec<ReferenceAnnotation>,
 }
@@ -385,7 +387,7 @@ pub(crate) fn view_document(
             )
         })
         .unwrap_or_default();
-    let (source, cached_ms) = doc_source(state, document);
+    let (source, cached) = doc_source(state, document);
     let literals = Literals::new(snapshot, &[doc]);
     let store = document.store();
     let mut annotations: Vec<(usize, String, ReferenceAnnotation)> = store
@@ -419,7 +421,7 @@ pub(crate) fn view_document(
         format: document.format().name().to_owned(),
         components: document.store().len(),
         source,
-        cached_ms,
+        cached,
         annotations: annotations.into_iter().map(|(_, _, a)| a).collect(),
     })
 }

@@ -57,13 +57,13 @@ fn external_files_and_web() {
     assert_eq!(lib.path, base.join("lib").join("lib.ttl").as_str());
     assert_eq!(lib.iri.as_deref(), Some("http://e/lib"));
     assert_eq!(lib.via.as_deref(), Some("catalog-v001.xml"));
-    assert_eq!(lib.fetched, None);
+    assert_eq!(lib.cached, None);
     assert_eq!(external.web.len(), 1, "{external:#?}");
     let online = &external.web[0];
     assert_eq!(online.name, web);
     assert_eq!(online.iri.as_deref(), Some(web.as_str()));
     assert_eq!(online.address.as_deref(), Some(web.as_str()));
-    assert!(online.fetched.is_some_and(|t| t > 0));
+    assert!(online.cached.is_some_and(|copy| copy.checked_ms > 0));
     assert!(online.path.starts_with(base.join("cache").as_str()));
     // Without such files, both lists are empty: the roots do not show.
     let alone = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));

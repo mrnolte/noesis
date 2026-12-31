@@ -500,6 +500,7 @@ import-itself-tip = The ontology imports itself; the import has no effect
 import-cycle = Cycle
 import-references = Entities the Imported Ontology Declares That This One Uses
 import-cached = Cached { $when }
+cached-stale = { $when }, Possibly Out of Date
 import-open-named = Open { $name } in the Browser
 import-open-missing = Open { $file }: Its Entry for the IRI Points to a Missing File
 import-iri-cached =

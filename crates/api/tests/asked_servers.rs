@@ -3,14 +3,19 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use api::dto::{CommandDto, DocIdDto, TransactionDto};
+use api::dto::{CommandDto, DocIdDto, TaskStatusDto, TransactionDto};
 use api::logging::{self, Level};
-use api::{AskedServers, CloseOptions, Core, CoreOptions, DocId, Event, OpenOptions, UserSettings};
+use api::view::CachedCopy;
+use api::{
+    AskedServers, CloseOptions, Core, CoreOptions, DocId, Event, OpenOptions, ReloadOptions,
+    UserSettings,
+};
 use common::Folder;
 use model::ContentHash;
 use testkit::LogText;
@@ -27,24 +32,35 @@ fn ontology(path: &str, version: usize) -> String {
     )
 }
 
-/// Servers of web imports that answer only while they are open.
+/// Servers of web imports that answer only while they are open, and no address held back.
 struct Web {
     server: Server,
     version: Arc<AtomicUsize>,
     broken: Arc<AtomicBool>,
-    gate: Arc<(Mutex<bool>, Condvar)>,
+    gate: Arc<(Mutex<Gate>, Condvar)>,
+}
+
+struct Gate {
+    open: bool,
+    held: BTreeSet<String>,
 }
 
 impl Web {
     fn new() -> Web {
         let version = Arc::new(AtomicUsize::new(1));
         let broken = Arc::new(AtomicBool::new(false));
-        let gate = Arc::new((Mutex::new(true), Condvar::new()));
+        let gate = Arc::new((
+            Mutex::new(Gate {
+                open: true,
+                held: BTreeSet::new(),
+            }),
+            Condvar::new(),
+        ));
         let (now, down, door) = (Arc::clone(&version), Arc::clone(&broken), Arc::clone(&gate));
         let server = Server::start(move |request| {
             let (open, changed) = &*door;
-            let open = open.lock().unwrap_or_else(PoisonError::into_inner);
-            drop(changed.wait_while(open, |open| !*open));
+            let gate = open.lock().unwrap_or_else(PoisonError::into_inner);
+            drop(changed.wait_while(gate, |gate| !gate.open || gate.held.contains(&request.path)));
             if down.load(Ordering::SeqCst) {
                 return Reply::status(503);
             }
@@ -63,7 +79,16 @@ impl Web {
 
     /// Whether the servers answer; else they keep whoever asks waiting.
     fn answers(&self, open: bool) {
-        *self.gate.0.lock().unwrap_or_else(PoisonError::into_inner) = open;
+        self.change(|gate| gate.open = open);
+    }
+
+    /// Keeps whoever asks for one of `paths` waiting, and nobody else.
+    fn hold(&self, paths: &[&str]) {
+        self.change(|gate| gate.held = paths.iter().map(|path| (*path).to_owned()).collect());
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Gate)) {
+        change(&mut self.gate.0.lock().unwrap_or_else(PoisonError::into_inner));
         self.gate.1.notify_all();
     }
 
@@ -76,18 +101,24 @@ impl Web {
 
 impl Drop for Web {
     fn drop(&mut self) {
+        self.hold(&[]);
         self.answers(true);
     }
 }
 
-/// A project importing `/a` and `/b` of its servers, both in the cache in version 1, and the settings that ask the
-/// servers at every start.
+/// A project importing `paths` of its servers, all in the cache in version 1, and the settings that ask the servers at
+/// every start.
 struct Case {
     web: Web,
     folder: Folder,
+    paths: Vec<&'static str>,
 }
 
 fn case(more: &str) -> Case {
+    importing(&["/a", "/b"], more)
+}
+
+fn importing(paths: &[&'static str], more: &str) -> Case {
     let web = Web::new();
     let folder = common::folder();
     let at = folder.path.clone();
@@ -95,16 +126,23 @@ fn case(more: &str) -> Case {
         std::fs::write(at.join(path), text).unwrap_or_else(|e| panic!("{path}: {e}"));
     };
     std::fs::create_dir_all(folder.path.join("project")).unwrap_or_else(|e| panic!("{e}"));
+    let imports: Vec<String> = paths
+        .iter()
+        .map(|path| format!("<{}>", web.server.url(path)))
+        .collect();
     write(
         "project/main.ttl",
         &format!(
             "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/main> a owl:Ontology ;\n    \
-             owl:imports <{}>, <{}> .\n",
-            web.server.url("/a"),
-            web.server.url("/b")
+             owl:imports {} .\n",
+            imports.join(", ")
         ),
     );
-    let case = Case { web, folder };
+    let case = Case {
+        web,
+        folder,
+        paths: paths.to_vec(),
+    };
     // The first start fills the cache.
     write("settings.toml", "[cache]\nmax_age_days = 0\n");
     let (core, _events) = case.start(&AskedServers::default());
@@ -144,19 +182,22 @@ impl Case {
         core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     }
 
-    /// Whether both web imports are loaded in `version`.
+    /// Whether all web imports are loaded in `version`.
     fn has(&self, core: &Core, version: usize) -> bool {
-        let snapshot = core.snapshots().latest();
-        ["/a", "/b"].iter().all(|path| {
-            let hash = ContentHash::of(ontology(path, version).as_bytes());
-            snapshot.documents().any(|d| d.file().hash == hash)
-        })
+        self.paths.iter().all(|path| loaded(core, path, version))
     }
 
     #[track_caller]
     fn shows(&self, core: &Core, version: usize) {
         assert!(self.has(core, version), "not version {version}");
     }
+}
+
+/// Whether the web import at `path` is loaded in `version`.
+fn loaded(core: &Core, path: &str, version: usize) -> bool {
+    let hash = ContentHash::of(ontology(path, version).as_bytes());
+    let snapshot = core.snapshots().latest();
+    snapshot.documents().any(|d| d.file().hash == hash)
 }
 
 #[track_caller]
@@ -172,6 +213,41 @@ fn until(what: &str, mut is: impl FnMut() -> bool) {
 fn fetching(core: &Core) -> Vec<String> {
     let tasks = core.tasks().tasks;
     tasks.into_iter().filter_map(|task| task.fetches).collect()
+}
+
+/// Cancels the task `is` finds.
+#[track_caller]
+fn cancel(core: &Core, is: impl Fn(&TaskStatusDto) -> bool) {
+    let task = core.tasks().tasks.into_iter().find(is);
+    let task = task.unwrap_or_else(|| panic!("no such task"));
+    assert!(task.cancellable);
+    core.cancel_task(task.id.into())
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn is_group(task: &TaskStatusDto) -> bool {
+    task.title.id == "task-ask-servers"
+}
+
+/// The copy of the import at `path`, as the ontology view of the project shows it.
+#[track_caller]
+fn copy(core: &Core, path: &str) -> CachedCopy {
+    let view = core
+        .view_ontology(main_document(core))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let import = view
+        .imports
+        .iter()
+        .find(|import| import.iri.ends_with(path));
+    import
+        .and_then(|import| import.info.cached)
+        .unwrap_or_else(|| panic!("{path} is not from the cache"))
+}
+
+/// When that copy was last checked.
+#[track_caller]
+fn checked(core: &Core, path: &str) -> u64 {
+    copy(core, path).checked_ms
 }
 
 fn main_document(core: &Core) -> DocId {
@@ -315,15 +391,7 @@ fn cancelling_a_refresh_keeps_the_cached_copy() {
     case.web.answers(false);
     let (core, _events) = case.start(&AskedServers::default());
     until("both are asked", || fetching(&core).len() == 2);
-    let group = core
-        .tasks()
-        .tasks
-        .into_iter()
-        .find(|task| task.title.id == "task-ask-servers")
-        .unwrap_or_else(|| panic!("no group"));
-    assert!(group.cancellable);
-    core.cancel_task(group.id.into())
-        .unwrap_or_else(|e| panic!("{e}"));
+    cancel(&core, is_group);
     case.web.answers(true);
     until("nothing is fetched any more", || {
         core.tasks().tasks.is_empty()
@@ -356,4 +424,181 @@ fn a_failed_question_at_the_start_keeps_the_cache_and_is_logged() {
         assert!(lines[0].contains(part), "{part}: {lines:?}");
     }
     assert!(!log.text().contains("127.0.0.1"), "{}", log.text());
+}
+
+#[test]
+fn what_came_before_a_cancel_is_loaded_and_only_that_counts_as_checked() {
+    let case = case("");
+    case.web.version.store(2, Ordering::SeqCst);
+    case.web.answers(false);
+    let (core, _events) = case.start(&AskedServers::default());
+    until("both are asked", || fetching(&core).len() == 2);
+    let (a, b) = (checked(&core, "/a"), checked(&core, "/b"));
+    case.web.hold(&["/a"]);
+    case.web.answers(true);
+    until("only one server is left", || fetching(&core).len() == 1);
+    // What shows is the version loaded, whatever the cache has by now.
+    assert!(loaded(&core, "/b", 1));
+    assert_eq!((checked(&core, "/a"), checked(&core, "/b")), (a, b));
+    cancel(&core, is_group);
+    case.web.hold(&[]);
+    until("the newer version that came", || loaded(&core, "/b", 2));
+    until("no task is left", || core.tasks().tasks.is_empty());
+    assert!(loaded(&core, "/a", 1));
+    assert!(checked(&core, "/b") > b);
+    assert_eq!(checked(&core, "/a"), a);
+}
+
+#[test]
+fn an_answer_in_the_cache_is_loaded_though_its_question_was_cancelled() {
+    let case = case("");
+    case.web.version.store(2, Ordering::SeqCst);
+    case.web.hold(&["/b"]);
+    let answered = tasks::pause::hold("asking.answered");
+    let (core, _events) = case.start(&AskedServers::default());
+    assert!(answered.reached(GUARD));
+    cancel(&core, is_group);
+    answered.release();
+    case.web.hold(&[]);
+    until("the newer version", || loaded(&core, "/a", 2));
+}
+
+#[test]
+fn cancelling_one_address_leaves_the_others_asked() {
+    let case = importing(&["/a", "/b", "/c"], "");
+    case.web.version.store(2, Ordering::SeqCst);
+    case.web.answers(false);
+    let (core, _events) = case.start(&AskedServers::default());
+    until("two are asked", || fetching(&core).len() == 2);
+    cancel(&core, |task| {
+        task.fetches.as_ref().is_some_and(|at| at.ends_with("/a"))
+    });
+    case.web.answers(true);
+    until("the newer versions of the others", || {
+        loaded(&core, "/b", 2) && loaded(&core, "/c", 2)
+    });
+    assert!(loaded(&core, "/a", 1));
+}
+
+#[test]
+fn a_slow_server_does_not_hold_up_the_questions_to_others() {
+    let case = importing(&["/a", "/b", "/c", "/d"], "");
+    case.web.hold(&["/a"]);
+    let (core, _events) = case.start(&AskedServers::default());
+    until("all others are asked", || {
+        ["/b", "/c", "/d"]
+            .iter()
+            .all(|path| case.web.asked(path) == 2)
+    });
+    assert!(
+        fetching(&core).iter().any(|at| at.ends_with("/a")),
+        "only after it gave up"
+    );
+}
+
+#[test]
+fn a_server_not_reached_is_asked_again_when_the_project_opens_next() {
+    let case = case("");
+    case.web.version.store(2, Ordering::SeqCst);
+    case.web.broken.store(true, Ordering::SeqCst);
+    let (core, _events) = case.start(&AskedServers::default());
+    until("both failed", || {
+        case.web.asked("/a") == 2 && case.web.asked("/b") == 2 && core.tasks().tasks.is_empty()
+    });
+    // Not over and over: the next opening asks.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!((case.web.asked("/a"), case.web.asked("/b")), (2, 2));
+    case.web.broken.store(false, Ordering::SeqCst);
+    core.close_project(&CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    case.open(&core);
+    until("the newer versions", || case.has(&core, 2));
+}
+
+#[test]
+fn a_window_that_ends_without_closing_its_project_ends_the_questions() {
+    let case = case("");
+    case.web.version.store(2, Ordering::SeqCst);
+    case.web.answers(false);
+    let (core, events) = case.start(&AskedServers::default());
+    until("both are asked", || fetching(&core).len() == 2);
+    while events.try_recv().is_ok() {}
+    // As the app ends the core of a closed window: on a thread of its own, which waits for its tasks.
+    let ended = std::thread::spawn(move || drop(core));
+    std::thread::sleep(Duration::from_millis(300));
+    case.web.answers(true);
+    let changes = events
+        .iter()
+        .filter(|event| matches!(event, Event::ModelChanged(_)))
+        .count();
+    assert_eq!(changes, 0, "a core without a window loads nothing");
+    assert!(ended.join().is_ok());
+}
+
+#[test]
+fn a_view_learns_what_the_servers_said_about_what_it_shows() {
+    let case = case("");
+    case.web.answers(false);
+    let (core, events) = case.start(&AskedServers::default());
+    until("both are asked", || fetching(&core).len() == 2);
+    let before = copy(&core, "/a");
+    assert!(!before.stale);
+    while events.try_recv().is_ok() {}
+    let asked = || {
+        events
+            .try_iter()
+            .any(|event| matches!(event, Event::ImportsAsked(_)))
+    };
+    // Unchanged: as old as the answer.
+    case.web.answers(true);
+    until("the views are told", asked);
+    let confirmed = copy(&core, "/a");
+    assert!(confirmed.checked_ms > before.checked_ms && !confirmed.stale);
+    // Not reached: as old as before, and it may be out of date.
+    case.web.broken.store(true, Ordering::SeqCst);
+    let (core, events) = case.start(&AskedServers::default());
+    let asked = || {
+        events
+            .try_iter()
+            .any(|event| matches!(event, Event::ImportsAsked(_)))
+    };
+    until("the views are told", asked);
+    let unreached = CachedCopy {
+        stale: true,
+        ..confirmed
+    };
+    assert_eq!(copy(&core, "/a"), unreached);
+    // Reading files again asks nobody and knows no more.
+    core.reload(
+        &[case.folder.path.join("project")],
+        &ReloadOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(copy(&core, "/a"), unreached);
+    // The user asks for it: it is confirmed.
+    case.web.broken.store(false, Ordering::SeqCst);
+    core.refresh_import(&case.web.server.url("/a"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let refreshed = copy(&core, "/a");
+    assert!(refreshed.checked_ms > confirmed.checked_ms && !refreshed.stale);
+    assert!(copy(&core, "/b").stale);
+}
+
+#[test]
+fn a_copy_nobody_can_ask_about_may_be_out_of_date() {
+    let case = case("offline = true\n");
+    let (core, _events) = case.start(&AskedServers::default());
+    assert!(copy(&core, "/a").stale);
+    // A reload of files leaves it so.
+    std::fs::write(
+        case.folder.path.join("project/new.ttl"),
+        ontology("/new", 1),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    core.reload(
+        &[case.folder.path.join("project")],
+        &ReloadOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(copy(&core, "/a").stale);
 }

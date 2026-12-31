@@ -506,7 +506,7 @@ describe("ontology view polish", () => {
       resolved: null,
       source: { type: "Web" as const, file: shownAt("/c/web.ttl"), iri: "https://mapped.example/v2", address: "https://mapped.example/web" },
     };
-    web.info = { ...web.info, cached_ms: Date.now() - 3 * 86_400_000, path: "/c/web.ttl" };
+    web.info = { ...web.info, cached: { checked_ms: Date.now() - 3 * 86_400_000, stale: false }, path: "/c/web.ttl" };
     const unresolved = {
       ...view.imports[0],
       row: row(8, []),
@@ -540,18 +540,40 @@ describe("ontology view polish", () => {
     expect(rows[2].querySelector(".from .why")?.textContent).toBe("Offline and not in the cache");
   });
 
+  it("a_view_says_when_the_servers_of_its_imports_were_not_reached", async () => {
+    const first = mfgView();
+    const source = { type: "Web" as const, file: shownAt("/c/web.ttl"), iri: "https://e/web", address: "https://e/web" };
+    const copy = { checked_ms: Date.now() - 3 * 86_400_000, stale: false };
+    const of = (cached: typeof copy) => ({ ...first, source, cached, imports: [{ ...first.imports[0], source, info: { ...first.imports[0].info, cached } }] });
+    let view = of(copy);
+    await mountMfg(view, undefined, (cmd) => (cmd === "view_ontology" ? view : undefined));
+    const cached = () => document.querySelector<HTMLElement>(".from .cached");
+    const origin = () => document.querySelector(".obox")?.textContent;
+    expect(cached()?.textContent).toBe("Cached 3 Days Ago");
+    expect(origin()).toContain("From the Web, Cached 3 Days Ago");
+    view = of({ ...copy, stale: true });
+    await emitCore("ImportsAsked", { revision: first.revision });
+    await until(() => cached()?.textContent === "Cached 3 Days Ago, Possibly Out of Date");
+    expect(cached()?.parentElement?.title).toContain("Possibly Out of Date");
+    expect(origin()).toContain("Cached 3 Days Ago, Possibly Out of Date");
+    // A server that confirmed the copy makes it as young as the answer.
+    view = of({ checked_ms: Date.now(), stale: false });
+    await emitCore("ImportsAsked", { revision: first.revision });
+    await until(() => cached()?.textContent === "Cached Just Now");
+  });
+
   it("a_web_ontology_being_fetched_turns_everywhere", async () => {
     const address = "https://mapped.example/web";
     const view = mfgView();
     const source = { type: "Web" as const, file: shownAt("/c/web.ttl"), iri: "https://mapped.example/v2", address };
-    const web = { ...view.imports[0], row: row(2, []), iri: "https://example.org/web", resolved: null, source, info: { ...view.imports[0].info, cached_ms: Date.now() - 86_400_000, path: "/c/web.ttl" } };
+    const web = { ...view.imports[0], row: row(2, []), iri: "https://example.org/web", resolved: null, source, info: { ...view.imports[0].info, cached: { checked_ms: Date.now() - 86_400_000, stale: false }, path: "/c/web.ttl" } };
     let load!: () => void;
     const loaded = new Promise<number>((done) => (load = () => done(view.revision)));
     let asked = 0;
     await mountMfg({ ...view, imports: [web] }, undefined, (cmd) => {
       if (cmd === "refresh_import") return asked++, loaded;
       if (cmd === "project_files") return { revision: view.revision, folder: "", entries: [] };
-      if (cmd === "project_external") return { revision: view.revision, files: [], web: [{ name: address, path: "/c/web.ttl", doc: 6, iri: "https://mapped.example/v2", via: null, fetched: Date.now() - 86_400_000, address }] };
+      if (cmd === "project_external") return { revision: view.revision, files: [], web: [{ name: address, path: "/c/web.ttl", doc: 6, iri: "https://mapped.example/v2", via: null, cached: { checked_ms: Date.now() - 86_400_000, stale: false }, address }] };
       if (cmd === "view_import_paths") return { revision: view.revision, iri: web.iri, doc: null, source, info: web.info, paths: [], cycle: false };
       return undefined;
     });

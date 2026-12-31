@@ -169,7 +169,7 @@ export function itemTarget(item: Item, element: Element, v: MenuView): MenuTarge
           doc: entry.imp.resolved,
           catalog: source.type === "Catalog" ? source.catalog.path : null,
           web: source.type === "Web",
-          cached: entry.imp.info.cached_ms !== null,
+          cached: entry.imp.info.cached !== null,
           editable,
           order: v.orderFor(item),
         };

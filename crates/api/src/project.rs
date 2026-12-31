@@ -266,7 +266,8 @@ pub(crate) fn load(
     group: &TaskGroup,
 ) -> Result<resolver::Project, ApiError> {
     let mut resolving = resolver_options(options, settings);
-    if options.ask_later && resolving.web.max_age.is_zero() {
+    // Offline nobody asks later: a copy past its validity is one then.
+    if options.ask_later && resolving.web.max_age.is_zero() && !resolving.web.offline {
         resolving.web.max_age = Duration::MAX;
     }
     let mut project = resolver::open(target, &resolving, group).map_err(open_error)?;

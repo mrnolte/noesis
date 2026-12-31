@@ -529,6 +529,7 @@ export class Workspace {
   private readonly fileListeners = this.told<[folders: string[]]>();
   private readonly indexListeners = this.told<[revision: number]>();
   private readonly nameListeners = this.told<[]>();
+  private readonly importListeners = this.told<[]>();
   private readonly diagnosticListeners = this.told<[DiagnosticsChanged]>();
   private readonly languageListeners = this.told<[doc: number]>();
   private readonly colorListeners = this.told<[doc: number]>();
@@ -631,6 +632,9 @@ export class Workspace {
       case "NamesChanged":
         this.nameListeners.tell();
         return;
+      case "ImportsAsked":
+        this.importListeners.tell();
+        return;
       case "DiagnosticsChanged":
         this.diagnosticListeners.tell(event.payload);
         return;
@@ -726,6 +730,12 @@ export class Workspace {
   /** Calls `listener` when the settings name entities in another way; returns the unsubscribe function. */
   onNames(listener: () => void, tab?: string): () => void {
     return this.nameListeners.add(listener, tab);
+  }
+
+  /** Calls `listener` when the servers of web imports said how old their copies are, or were not reached; returns the
+   *  unsubscribe function. */
+  onImportsAsked(listener: () => void, tab?: string): () => void {
+    return this.importListeners.add(listener, tab);
   }
 
   /** Calls `listener` when diagnostics changed; returns the unsubscribe function. */

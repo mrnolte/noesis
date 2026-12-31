@@ -54,8 +54,8 @@ pub struct OntologyView {
     /// How the document came into the project, shown below its IRI: how an import resolved
     /// to it; `None` if no import leads to it (a file of the project).
     pub source: Option<ImportSource>,
-    /// For a web cache entry: when it was last checked, in ms since 1970.
-    pub cached_ms: Option<u64>,
+    /// For a web import: its copy in the cache.
+    pub cached: Option<CachedCopy>,
 }
 
 /// A section with more rows than this sends the content of its first ones only:
@@ -139,6 +139,15 @@ pub struct ImportRow {
     pub info: ImportInfo,
 }
 
+/// The copy of a web import that is loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct CachedCopy {
+    /// When its server last gave or confirmed it, in ms since 1970.
+    pub checked_ms: u64,
+    /// Whether it may be out of date: past its validity, and its server could not be asked or did not answer.
+    pub stale: bool,
+}
+
 /// The columns of an import beyond its IRI and source.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct ImportInfo {
@@ -147,8 +156,8 @@ pub struct ImportInfo {
     pub title: Option<String>,
     /// The file it resolved to, relative to the project folder with `/` (absolute outside it).
     pub path: Option<String>,
-    /// For a web cache entry: when it was last checked, in ms since 1970.
-    pub cached_ms: Option<u64>,
+    /// For a web import: its copy in the cache.
+    pub cached: Option<CachedCopy>,
     /// Why it did not resolve.
     pub reason: Option<Message>,
     /// How many entities the imported document declares that this document uses; `None` while it is not loaded.
@@ -411,11 +420,11 @@ pub(crate) fn view_ontology(
     let mut referred: BTreeSet<DocId> = BTreeSet::from([doc]);
     referred.extend(direct.iter().filter_map(|i| i.resolved.map(DocId::from)));
     referred.extend(indirect.iter().filter_map(|i| i.resolved.map(DocId::from)));
-    let (doc_from, cached_ms) = doc_source(state, document);
+    let (doc_from, cached) = doc_source(state, document);
     Ok(OntologyView {
         partial: false,
         source: doc_from,
-        cached_ms,
+        cached,
         revision: snapshot.revision().into(),
         doc: DocRef::of(state, document),
         format: document.format().name().to_owned(),
@@ -632,7 +641,7 @@ pub(crate) fn import_info(
         .resolution
         .and_then(|r| r.file())
         .map(|file| crate::files::relative(&state.root, file));
-    let cached_ms = cached(edge.resolution);
+    let cached = cached(state, edge.resolution);
     let reason = match edge.resolution {
         Some(resolver::Resolution::Unresolved { attempts }) => Some(if attempts.is_empty() {
             msg!("unresolved-none")
@@ -644,36 +653,48 @@ pub(crate) fn import_info(
     ImportInfo {
         title: target.and_then(|t| title(state, t)),
         path,
-        cached_ms,
+        cached,
         reason,
         referenced: target.map(|t| referenced(t, document)),
     }
 }
 
-/// For a web cache entry: when it was last checked, in ms since 1970.
-pub(crate) fn cached(resolution: Option<&resolver::Resolution>) -> Option<u64> {
-    match resolution {
-        Some(resolver::Resolution::Web { file, source, .. }) => resolver::Cache::holding(file)
-            .and_then(|cache| cache.checked(&source.iri))
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|d| u64::try_from(d.as_millis()).ok()),
-        _ => None,
-    }
+/// The copy of a web import that `resolution` led to: of the version loaded, not of what the cache has by now.
+pub(crate) fn cached(
+    state: &ProjectState,
+    resolution: Option<&resolver::Resolution>,
+) -> Option<CachedCopy> {
+    let Some(resolver::Resolution::Web { fetch, source, .. }) = resolution else {
+        return None;
+    };
+    let (checked, stale) = match state.session.web_answer(fetch) {
+        // Asked since it was loaded.
+        Some(answer) if answer.at > source.checked => match answer.confirmed {
+            true => (answer.at, false),
+            false => (source.checked, true),
+        },
+        _ => (source.checked, source.stale()),
+    };
+    let since = checked.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(CachedCopy {
+        checked_ms: u64::try_from(since.as_millis()).ok()?,
+        stale,
+    })
 }
 
-/// How an import resolved to `document`, with its web cache entry's last check time; `None` if no import leads
+/// How an import resolved to `document`, with its copy in the web cache; `None` if no import leads
 /// to it (a file of the project).
 pub(crate) fn doc_source(
     state: &ProjectState,
     document: &Document,
-) -> (Option<ImportSource>, Option<u64>) {
+) -> (Option<ImportSource>, Option<CachedCopy>) {
     let resolution = state
         .imports
         .leading_to(document.path())
         .map(|i| &i.resolution);
     (
         resolution.map(|r| source(state, Some(r))),
-        cached(resolution),
+        cached(state, resolution),
     )
 }
 

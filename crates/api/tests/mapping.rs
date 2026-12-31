@@ -119,6 +119,7 @@ fn model_events(events: &Receiver<Event>) -> Vec<ModelChanged> {
             | Event::ProjectRenamed(_)
             | Event::EntityIndexReady(_)
             | Event::NamesChanged(_)
+            | Event::ImportsAsked(_)
             | Event::DiagnosticsChanged(_)
             | Event::LanguageChanged(_)
             | Event::ProvisionalColors(_)

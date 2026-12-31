@@ -505,6 +505,10 @@
     const stopIndex = ws.onIndexReady(() => void s.renamed(), id);
     // Every row can hold a name.
     const stopNames = ws.onNames(() => void s.load(), id);
+    // An ontology says how old the copies of its imports are.
+    const stopImports = ws.onImportsAsked(() => {
+      if (current.target.type === "ontology") void s.load();
+    }, id);
     const stopProblems = ws.onDiagnostics(() => problems.changed(), id);
     ws.steppers.set(id, (forward) => void nav.step(forward));
     ws.views.set(id, {
@@ -517,6 +521,7 @@
       stop();
       stopIndex();
       stopNames();
+      stopImports();
       stopProblems();
       ws.steppers.delete(id);
       problems.dispose();

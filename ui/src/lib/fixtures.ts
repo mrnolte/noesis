@@ -181,7 +181,7 @@ export function mfgView(revision = 4): OntologyView {
     format: "Turtle",
     reorder: { type: "Keeps" },
     source: null,
-    cached_ms: null,
+    cached: null,
     header: {
       ontology_iri: "https://w3id.org/acme/mfg",
       version_iri: "https://w3id.org/acme/mfg/2.3.0",
@@ -220,7 +220,7 @@ export function mfgView(revision = 4): OntologyView {
         iri: `${bfo}bfo/2020/bfo.owl`,
         resolved: 0,
         source: { type: "Catalog", file: shownAt("/p/imports/bfo-2020.owl"), catalog: shownAt("/p/catalog-v001.xml"), line: 4 },
-        info: { title: "BFO 2020", path: "imports/bfo-2020.owl", cached_ms: null, reason: null, referenced: 9 },
+        info: { title: "BFO 2020", path: "imports/bfo-2020.owl", cached: null, reason: null, referenced: 9 },
       },
     ],
     indirect_imports: [
@@ -234,7 +234,7 @@ export function mfgView(revision = 4): OntologyView {
         ],
         cycle: false,
         source: { type: "ProjectFile", file: shownAt("/p/c.ttl") },
-        info: { title: "C", path: "c.ttl", cached_ms: null, reason: null, referenced: 2 },
+        info: { title: "C", path: "c.ttl", cached: null, reason: null, referenced: 2 },
       },
       {
         iri: "http://example.org/a",
@@ -243,7 +243,7 @@ export function mfgView(revision = 4): OntologyView {
         paths: [["http://example.org/b", "http://example.org/c", "http://example.org/a"]],
         cycle: true,
         source: { type: "ProjectFile", file: shownAt("/p/ontologies/mfg.ttl") },
-        info: { title: null, path: null, cached_ms: null, reason: null, referenced: null },
+        info: { title: null, path: null, cached: null, reason: null, referenced: null },
       },
     ],
     prefixes: [

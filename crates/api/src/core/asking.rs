@@ -1,16 +1,17 @@
 //! Asking the servers of the web imports again after the project opened, for those who want that at every start.
 
-use std::collections::VecDeque;
+use std::sync::Weak;
 
 use super::*;
+use crate::event::ImportsAsked;
 use resolver::{CacheEntry, Resolution, WebSource};
 
 /// How many servers are asked at once: the tasks that load and save files share the threads, and a server that does
 /// not answer takes its time.
 const AT_ONCE: usize = 2;
 
-/// The addresses whose servers were asked since the program started: at every start each is asked once. A clone is the
-/// same list, so that the cores of an app share it.
+/// The addresses whose servers answered since the program started: at every start each is asked until it does, once per
+/// opening of a project. A clone is the same list, so that the cores of an app share it.
 #[derive(Clone, Default)]
 pub struct AskedServers(Arc<Mutex<BTreeSet<String>>>);
 
@@ -19,7 +20,7 @@ impl AskedServers {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Those asked by now.
+    /// Those that answered by now.
     pub(super) fn so_far(&self) -> BTreeSet<String> {
         self.lock().clone()
     }
@@ -29,9 +30,26 @@ impl AskedServers {
     }
 }
 
+/// What the server of a web import answered about the copy loaded.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WebAnswer {
+    /// When it was asked.
+    pub(crate) at: SystemTime,
+    /// Whether it confirmed the copy; else it was not reached.
+    pub(crate) confirmed: bool,
+}
+
+/// What the servers asked answered.
+#[derive(Default)]
+struct Answers {
+    asked: usize,
+    failed: usize,
+    newer: BTreeMap<String, (CacheEntry, WebSource)>,
+}
+
 impl Core {
     /// Asks the servers of the web imports that `state`, just opened, took from the cache unasked
-    /// ([`OpenOptions::ask_later`]), except those `asked` before it opened, and reloads once if they have something
+    /// ([`OpenOptions::ask_later`]), except those that had answered (`asked`) before it opened, and reloads once if they have something
     /// newer. Returns at once: the group „Ask for Newer Web Imports“ does the work, and closing the project ends it.
     pub(super) fn ask_later(&self, state: &Arc<ProjectState>, asked: &BTreeSet<String>) {
         let access = project::web_options(&state.options, &state.settings());
@@ -70,97 +88,56 @@ impl Core {
             group.cancel();
         }
         let web = resolver::Web::new(resolver::Cache::new(cache), &access.web);
-        let (core, session) = (self.clone(), Arc::clone(&state.session));
+        // Not the core itself: one whose window is gone ends, and with it the questions.
+        let (core, session) = (Arc::downgrade(&self.inner), Arc::clone(&state.session));
         let spawned = thread::Builder::new()
             .name("ask-servers".to_owned())
-            .spawn(move || core.ask_servers(&session, group, &web, addresses));
+            .spawn(move || ask_servers(&core, &session, group, &web, addresses));
         if let Err(err) = spawned {
             logging::warn!("cannot ask the servers of the web imports", why = err);
         }
     }
 
-    /// Asks the servers of `addresses` within `group` and reloads what they have newer than the project opening
-    /// `session` has loaded. A server that does not answer leaves the copy in the cache.
-    fn ask_servers(
+    /// Takes the `answer` of the server at `address` for the project opening `session` into `answers`.
+    fn answered(
         &self,
         session: &Arc<Session>,
-        group: tasks::TaskGroup,
-        web: &resolver::Web,
-        addresses: BTreeSet<String>,
+        address: String,
+        answer: Answer,
+        answers: &Mutex<Answers>,
     ) {
-        let start = Instant::now();
-        let (mut asked, mut failed) = (0_usize, 0_usize);
-        let mut newer = BTreeMap::new();
-        let mut rest = addresses.into_iter();
-        let mut waiting = VecDeque::new();
-        loop {
-            while waiting.len() < AT_ONCE
-                && let Some(address) = rest.next()
-            {
-                let task = Asking {
-                    address: address.clone(),
-                    web: web.clone(),
-                };
-                waiting.push_back((address, group.submit(task, 1)));
-            }
-            let Some((address, handle)) = waiting.pop_front() else {
-                break;
-            };
-            let answer = match crate::task::done(handle.wait()) {
-                Ok(answer) => answer,
-                // What came before counts all the same: the cache has it already.
-                Err(ApiError::Cancelled) => break,
-                Err(err) => Arc::new(Err(err.message())),
-            };
-            asked += 1;
-            self.inner.asked_servers.insert(address.clone());
-            match answer.as_ref() {
-                Ok(fetched) => {
-                    if self.is_newer(session, &address, &fetched.0) {
-                        newer.insert(address, fetched.clone());
-                    }
+        let mut answers = answers.lock().unwrap_or_else(PoisonError::into_inner);
+        answers.asked += 1;
+        let answer = match answer {
+            Ok(fetched) => {
+                self.inner.asked_servers.insert(address.clone());
+                if self.is_newer(session, &address, &fetched.0) {
+                    answers.newer.insert(address, fetched);
+                    return;
                 }
-                Err(why) => {
-                    failed += 1;
-                    logging::debug!(
-                        "a server was not reached",
-                        iri = logging::iri(&address),
-                        why = why
-                    );
+                WebAnswer {
+                    at: fetched.0.checked,
+                    confirmed: true,
                 }
             }
-        }
-        let cancelled = group.is_cancelled();
-        group.finish();
-        let renewed = newer.len();
-        if failed > 0 {
-            logging::warn!(
-                "servers of web imports did not answer; the cached copies stay",
-                asked = asked,
-                renewed = renewed,
-                failed = failed,
-                took = start.elapsed()
-            );
-        } else {
-            logging::info!(
-                "servers of web imports asked",
-                asked = asked,
-                renewed = renewed,
-                failed = failed,
-                cancelled = cancelled,
-                took = start.elapsed()
-            );
-        }
-        if newer.is_empty() {
-            return;
-        }
-        match self.reload_refreshed(Refreshed {
-            session: Arc::clone(session),
-            fetched: newer,
-        }) {
-            Ok(_) | Err(ApiError::NoProject | ApiError::Cancelled | ApiError::Stopped) => {}
-            Err(err) => logging::warn!("newer web imports are not loaded", why = err),
-        }
+            Err(why) => {
+                answers.failed += 1;
+                logging::debug!(
+                    "a server was not reached",
+                    iri = logging::iri(&address),
+                    why = why
+                );
+                WebAnswer {
+                    at: SystemTime::now(),
+                    confirmed: false,
+                }
+            }
+        };
+        session
+            .web_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(address, answer);
     }
 
     /// Whether `entry`, the answer for `address`, is another version than the project opening `session` has loaded;
@@ -187,15 +164,110 @@ impl Core {
     }
 }
 
+/// Asks the servers of `addresses` within `group`, tells the views of `core` what they say about the copies the project
+/// opening `session` has loaded, and reloads what they have newer. A server that does not answer leaves its copy. If the
+/// user cancels, what came before counts all the same: the cache has it already.
+fn ask_servers(
+    core: &Weak<Inner>,
+    session: &Arc<Session>,
+    group: tasks::TaskGroup,
+    web: &resolver::Web,
+    addresses: BTreeSet<String>,
+) {
+    let start = Instant::now();
+    let core = || core.upgrade().map(|inner| Core { inner });
+    let rest = Mutex::new(addresses.into_iter());
+    let answers = Mutex::new(Answers::default());
+    let next = || rest.lock().unwrap_or_else(PoisonError::into_inner).next();
+    // Each asks one server after the other, so that a slow one holds up no more than its own turn.
+    let ask = || {
+        while !group.is_cancelled()
+            && let Some(address) = next()
+        {
+            let answer = Arc::default();
+            let task = Asking {
+                address: address.clone(),
+                web: web.clone(),
+                answer: Arc::clone(&answer),
+            };
+            let answer = match crate::task::settled(&group.submit(task, 1), &answer) {
+                Ok(answer) => answer,
+                Err(ApiError::Cancelled) => continue,
+                Err(err) => Err(err.message()),
+            };
+            let Some(core) = core() else { return };
+            core.answered(session, address, answer, &answers);
+        }
+    };
+    thread::scope(|scope| {
+        for _ in 1..AT_ONCE {
+            let spawned = thread::Builder::new()
+                .name("ask-servers".to_owned())
+                .spawn_scoped(scope, ask);
+            if let Err(err) = spawned {
+                logging::warn!("fewer servers of web imports are asked at once", why = err);
+            }
+        }
+        ask();
+    });
+    let cancelled = group.is_cancelled();
+    group.finish();
+    let Answers {
+        asked,
+        failed,
+        newer,
+    } = answers.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let renewed = newer.len();
+    if failed > 0 {
+        logging::warn!(
+            "servers of web imports did not answer; the cached copies stay",
+            asked = asked,
+            renewed = renewed,
+            failed = failed,
+            took = start.elapsed()
+        );
+    } else {
+        logging::info!(
+            "servers of web imports asked",
+            asked = asked,
+            renewed = renewed,
+            failed = failed,
+            cancelled = cancelled,
+            took = start.elapsed()
+        );
+    }
+    let Some(core) = core() else { return };
+    if asked > renewed && core.project_of(session).is_ok() {
+        core.inner.events.send(&Event::ImportsAsked(ImportsAsked {
+            revision: core.inner.snapshots.latest().revision().into(),
+        }));
+    }
+    if newer.is_empty() {
+        return;
+    }
+    match core.reload_refreshed(Refreshed {
+        session: Arc::clone(session),
+        fetched: newer,
+    }) {
+        Ok(_) | Err(ApiError::NoProject | ApiError::Cancelled | ApiError::Stopped) => {}
+        Err(err) => logging::warn!("newer web imports are not loaded", why = err),
+    }
+}
+
 /// Asking the server of one web import. A server that does not answer is no failure of the task: nobody waits for it,
 /// and the cached copy serves.
 struct Asking {
     address: String,
     web: resolver::Web,
+    /// Takes the answer, also of a question cancelled once the cache had it.
+    answer: Arc<Mutex<Option<Result<Answer, ApiError>>>>,
 }
 
+/// What the server has, or why it did not say.
+type Answer = Result<(CacheEntry, WebSource), Message>;
+
 impl Task for Asking {
-    type Output = Result<(CacheEntry, WebSource), Message>;
+    type Output = ();
 
     fn title(&self) -> tasks::Words {
         refresh_title(&self.address)
@@ -208,7 +280,12 @@ impl Task for Asking {
     fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
         ctx.indeterminate();
         let answer = self.web.refresh(&self.address, &|| ctx.is_cancelled());
-        ctx.checkpoint()?;
-        Ok(answer.map_err(|attempt| crate::view::attempt(&attempt)))
+        tasks::pause::point("asking.answered");
+        if answer.is_err() {
+            ctx.checkpoint()?;
+        }
+        let answer = answer.map_err(|attempt| crate::view::attempt(&attempt));
+        *self.answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(Ok(answer));
+        Ok(())
     }
 }
