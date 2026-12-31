@@ -1158,6 +1158,92 @@ fn the_label_of_an_inverse_follows_the_label_of_its_property() {
     }
 }
 
+/// The IRI of an inverse keeps the escapes of its property's, as the title of the fix shows it; its label has none.
+#[test]
+fn the_iri_of_an_inverse_keeps_the_escapes_of_its_property() {
+    let underscore = "[new_entities]\nseparator = \"underscore\"\n";
+    let german = "\"hat Teil\"@de";
+    let english = "[project]\nlanguages = [\"en\"]\n";
+    for (settings, name, label, inverse, inverse_label) in [
+        (
+            "",
+            "ratio%2FInput",
+            "",
+            "inverseOfRatio%2FInput",
+            "Inverse Of Ratio/input",
+        ),
+        (
+            "",
+            "ratio%2fInput",
+            "",
+            "inverseOfRatio%2fInput",
+            "Inverse Of Ratio/input",
+        ),
+        (
+            underscore,
+            "ratio%2FInput",
+            "",
+            "inverse_Of_Ratio%2F_Input",
+            "Inverse Of Ratio/input",
+        ),
+        (
+            "",
+            "hasGr%C3%B6%C3%9Fe",
+            "",
+            "isGr%C3%B6%C3%9FeOf",
+            "Is Größe Of",
+        ),
+        ("", "isTeil%20EinsOf", "", "hasTeil%20Eins", "Has Teil Eins"),
+        (
+            "",
+            "part%23Of",
+            "",
+            "inverseOfPart%23Of",
+            "Inverse Of Part#of",
+        ),
+        // Whether the name has words of its own is seen without escapes.
+        (
+            english,
+            "%C3%A4",
+            german,
+            "inverseOf%C3%A4",
+            "inverse of hat Teil",
+        ),
+        (
+            english,
+            "%48%61%74",
+            german,
+            "inverseOf%48%61%74",
+            "Inverse Of Hat",
+        ),
+    ] {
+        let labelled = match label {
+            "" => String::new(),
+            label => format!(" ; <http://www.w3.org/2000/01/rdf-schema#label> {label}"),
+        };
+        let text = O_TTL.replace(
+            ":hasPart a owl:ObjectProperty",
+            &format!("<{O}{name}> a owl:ObjectProperty{labelled}"),
+        );
+        let open = open_as(&[("o.ttl", &text), (".noesis/settings.toml", settings)], "");
+        let o = doc(&open, "o.ttl");
+        let before = components(&open, o);
+        let (problem, fix) = create_inverse(&open);
+        let shown = open
+            .core
+            .preview_quick_fix(&problem, &fix, None)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        open.core
+            .apply_quick_fix(&problem, &fix, None, &shown.key)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let after = components(&open, o);
+        let new: Vec<&String> = after.difference(&before).collect();
+        let has = |part: String| new.iter().any(|c| c.contains(&part));
+        assert!(has(format!("\"{O}{inverse}\"")), "{name}: {new:#?}");
+        assert!(has(format!("\"{inverse_label}\"")), "{name}: {new:#?}");
+    }
+}
+
 /// Content languages and the language of the setting are written as they are spelt, where the format keeps that.
 #[test]
 fn the_label_keeps_the_spelling_of_its_language() {

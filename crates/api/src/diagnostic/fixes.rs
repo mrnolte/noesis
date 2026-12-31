@@ -154,8 +154,6 @@ pub(crate) enum Action {
         /// The ontology of `property`, which gets both: another one need not know `property`.
         doc: DocId,
         property: Iri,
-        /// The name of the new one, in words.
-        name: String,
     },
     /// Jump to a target.
     Navigate(Target),
@@ -933,7 +931,7 @@ fn label_for(
         .min()
         .map(|(_, text)| text)
         .or_else(|| {
-            let any = language.is_none() || !has_words(names::local_name(iri));
+            let any = language.is_none() || !has_words(&names::readable_name(iri));
             any.then(|| state.names.pick(&labels)).flatten()
         })
         .map(str::to_owned)
@@ -950,26 +948,29 @@ fn is_word(word: &str) -> bool {
 }
 
 /// What [`Action::Inverse`] makes, the inverse axiom among the commands; made at `created`, or now. The label comes from
-/// the one of `property`, if it has one, else from `name`, as the IRI does. An error if the property cannot be made.
+/// the one of `property`, if it has one, else from its name as it reads; the IRI from that name as it is written, with
+/// its escapes. An error if the property cannot be made.
 pub(crate) fn plan_inverse(
     state: &crate::project::ProjectState,
     snapshot: &Snapshot,
     sources: &syntax::Sources,
-    (doc, property, name): (DocId, &Iri, String),
+    (doc, property): (DocId, &Iri),
     created: Option<String>,
 ) -> Result<crate::refactor::Made, ApiError> {
+    let inverse = inverse_name(property);
     let request = crate::refactor::NewEntityDto {
         kind: crate::view::EntityKindDto::ObjectProperty,
-        name,
+        name: model::names::words(names::local_name(&inverse)).join(" "),
         iri: None,
         parent: None,
         doc: Some(doc.into()),
         created,
     };
-    let mut made = crate::refactor::make(state, snapshot, sources, &request, |language| {
-        Some(inverse_label(&label_for(
-            state, snapshot, property, language,
-        )?))
+    let mut made = crate::refactor::make(state, snapshot, sources, &request, |language, case| {
+        label_for(state, snapshot, property, language).map_or_else(
+            || crate::refactor::label(&label_of(&inverse, None), case),
+            |label| inverse_label(&label),
+        )
     })?;
     let inverse = build::inverse(property, &made.iri);
     made.commands.push(add(doc, inverse));

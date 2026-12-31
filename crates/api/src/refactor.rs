@@ -884,18 +884,18 @@ impl Planned {
 }
 
 /// What makes the new entity `request` on `snapshot` as the settings say, as part of a larger step; an error if a check
-/// blocks it. `named` is its label as it is, given the language that is written in, if it is not made from the name
-/// `request` gives the IRI.
+/// blocks it. `named` makes its label from the language and the case the settings give labels; the name in `request` is
+/// for the IRI.
 pub(crate) fn make(
     state: &ProjectState,
     snapshot: &Snapshot,
     sources: &Sources,
     request: &NewEntityDto,
-    named: impl FnOnce(Option<&str>) -> Option<String>,
+    named: impl FnOnce(Option<&str>, LabelCase) -> String,
 ) -> Result<Made, ApiError> {
     let rules = state.new_entities();
-    let named = named(label_language(state, &rules));
-    plan(state, snapshot, sources, request, named.as_deref(), &rules)?.made()
+    let named = named(label_language(state, &rules), rules.label_case);
+    plan(state, snapshot, sources, request, Some(&named), &rules)?.made()
 }
 
 /// The language the label of a new entity is written in; `None`: without one.
