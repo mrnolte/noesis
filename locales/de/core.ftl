@@ -801,13 +801,16 @@ note-imported = { $files } { $count ->
    *[other] importieren
     } sie ({ $iri }); der Import wird neu aufgelöst, aus dem Web oder gar nicht.
 note-catalog-unused = Derzeit löst kein Import des Projekts darüber auf.
-note-catalog-summary = { $count ->
-    [one] 1 Import
+note-imports-affected = { $count ->
+    [one] { $count } Import
    *[other] { $count } Importe
     } in { $files ->
-    [one] 1 Ontologie
+    [one] { $files } Ontologie
    *[other] { $files } Ontologien
-    } über diesen Katalog. Nach dem Löschen versucht Noesis, die Importe erneut aufzulösen.
+    } { $count ->
+    [one] hängt davon ab. Nach dem Löschen versucht Noesis, ihn erneut aufzulösen.
+   *[other] hängen davon ab. Nach dem Löschen versucht Noesis, sie erneut aufzulösen.
+    }
 note-catalog-used = Der Import von { $iri } in { $files } löst darüber auf; er wird neu aufgelöst, aus einem anderen Katalog, dem Web oder gar nicht.
 note-project-settings = Das sind die Projekteinstellungen: Name, Inhaltssprachen, Darstellung und die Regeln für neue Entitäten gehen auf ihre Standardwerte zurück.
 note-holds = Er enthält { $count ->

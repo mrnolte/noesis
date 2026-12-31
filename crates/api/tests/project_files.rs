@@ -473,6 +473,87 @@ fn a_new_file_whose_place_was_taken_since_its_preview_is_previewed_again() {
     );
 }
 
+/// A catalog that sends each `http://example.org/<name>` to `<name>.ttl`.
+fn catalog_of(names: &[&str]) -> String {
+    let entries: String = names
+        .iter()
+        .map(|name| format!("    <uri name=\"http://example.org/{name}\" uri=\"{name}.ttl\"/>\n"))
+        .collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n\
+        <catalog prefer=\"public\" xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n{entries}</catalog>\n"
+    )
+}
+
+/// An ontology `http://example.org/<name>` that imports others of these names.
+fn importing(name: &str, imports: &[&str]) -> String {
+    let imports: String = imports
+        .iter()
+        .map(|import| {
+            format!("<http://example.org/{name}> owl:imports <http://example.org/{import}> .\n")
+        })
+        .collect();
+    format!(
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<http://example.org/{name}> a owl:Ontology .\n{imports}"
+    )
+}
+
+/// `notes` in English and German.
+fn worded(notes: &[api::Message]) -> [Vec<String>; 2] {
+    api::Language::ALL.map(|language| {
+        notes
+            .iter()
+            .map(|note| note.plain(language, |path| path.to_string()))
+            .collect()
+    })
+}
+
+#[test]
+fn the_imports_a_deletion_affects_are_counted_in_whole_sentences() {
+    let catalog = catalog_of(&["o", "p"]);
+    let (o, p) = (importing("o", &[]), importing("p", &[]));
+    for (importers, english, german) in [
+        (
+            &[("a", &["o"][..])][..],
+            "1 import in 1 ontology depends on it. Noesis will try to resolve it again after deletion.",
+            "1 Import in 1 Ontologie hängt davon ab. Nach dem Löschen versucht Noesis, ihn erneut aufzulösen.",
+        ),
+        (
+            &[("a", &["o", "p"])],
+            "2 imports in 1 ontology depend on it. Noesis will try to resolve them again after deletion.",
+            "2 Importe in 1 Ontologie hängen davon ab. Nach dem Löschen versucht Noesis, sie erneut aufzulösen.",
+        ),
+        (
+            &[("a", &["o", "p"]), ("b", &["o"])],
+            "3 imports in 2 ontologies depend on it. Noesis will try to resolve them again after deletion.",
+            "3 Importe in 2 Ontologien hängen davon ab. Nach dem Löschen versucht Noesis, sie erneut aufzulösen.",
+        ),
+    ] {
+        let importers: Vec<_> = importers
+            .iter()
+            .map(|(name, imports)| (format!("{name}.ttl"), importing(name, imports)))
+            .collect();
+        let mut files = vec![
+            ("catalog-v001.xml", catalog.as_str()),
+            ("o.ttl", &o),
+            ("p.ttl", &p),
+        ];
+        files.extend(
+            importers
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_str())),
+        );
+        let open = open(&files);
+        let preview = open
+            .core
+            .preview_delete_files(&["catalog-v001.xml".to_owned()])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let [en, de] = worded(&preview.files[0].notes);
+        assert!(en.iter().any(|note| note == english), "{en:?}");
+        assert!(de.iter().any(|note| note == german), "{de:?}");
+    }
+}
+
 #[test]
 fn delete_files_consequences() {
     let open = open(&[

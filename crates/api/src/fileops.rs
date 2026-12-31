@@ -1299,7 +1299,7 @@ fn notes_of(
         } else {
             let files: BTreeSet<_> = through.values().flatten().collect();
             notes.push(msg!(
-                "note-catalog-summary",
+                "note-imports-affected",
                 count = number(through.values().map(Vec::len).sum::<usize>()),
                 files = number(files.len())
             ));

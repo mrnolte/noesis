@@ -899,7 +899,6 @@ export interface Messages {
   "none": never;
   "not-found": never;
   "note-become-undeclared": "count" | "names";
-  "note-catalog-summary": "count" | "files";
   "note-catalog-unused": never;
   "note-catalog-used": "files" | "iri";
   "note-current-ontology": never;
@@ -907,6 +906,7 @@ export interface Messages {
   "note-gone-stays-open": "file";
   "note-holds": "count";
   "note-imported": "count" | "files" | "iri";
+  "note-imports-affected": "count" | "files";
   "note-nothing-depends": never;
   "note-of-file": "file" | "note";
   "note-project-settings": never;

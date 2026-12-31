@@ -800,13 +800,16 @@ note-imported = { $files } { $count ->
    *[other] import
     } it ({ $iri }); the import will be resolved anew, from the web or not at all.
 note-catalog-unused = No import of the project resolves through it now.
-note-catalog-summary = { $count ->
-    [one] 1 import
+note-imports-affected = { $count ->
+    [one] { $count } import
    *[other] { $count } imports
     } in { $files ->
-    [one] 1 ontology
+    [one] { $files } ontology
    *[other] { $files } ontologies
-    } use this catalog. Noesis will try to resolve them again after deletion.
+    } { $count ->
+    [one] depends on it. Noesis will try to resolve it again after deletion.
+   *[other] depend on it. Noesis will try to resolve them again after deletion.
+    }
 note-catalog-used = The import of { $iri } in { $files } resolves through it; it will be resolved anew, from another catalog, the web or not at all.
 note-project-settings = These are the project settings: name, content languages, rendering and the rules for new entities go back to their defaults.
 note-holds = It holds { $count ->
