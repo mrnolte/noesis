@@ -638,6 +638,30 @@ fn another_label_leaves_the_description_alone() {
     }
 }
 
+/// `%20` in an IRI is a space of the name.
+#[test]
+fn a_label_that_spells_an_escaped_name_is_no_description() {
+    for (name, label) in [
+        (
+            "This%20class%20is%20for%20all%20that%20is%20left",
+            "This class is for all that is left.\n\n",
+        ),
+        (
+            "Ger%C3%A4te_die_%C3%BCbrig_bleiben_wenn_alles_andere_fertig_ist",
+            "Geräte, die übrig bleiben, wenn alles andere fertig ist.",
+        ),
+    ] {
+        let text = format!(
+            "Ontology(<http://e/o> Declaration(Class(<http://e/{name}>))\n\
+             AnnotationAssertion(rdfs:label <http://e/{name}> \"{label}\"@en))"
+        );
+        assert!(
+            of(&single(&text), ids::MODELING_MISUSED_ANNOTATION).is_empty(),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn functional_labels_cover_untagged_values_and_ontology_headers() {
     for text in [

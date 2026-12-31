@@ -1597,7 +1597,7 @@ const MISUSED: &str = "modeling.misused-annotation";
 const DESCRIPTION: &str = "A program that infers statements from data by counting.";
 
 const COMBINED: &str =
-    "Make “A program that infers…” a Comment and Set Label “Statistical reasoner”";
+    "Make “A program that infers…” a Comment and Set Label “Statistical reasoner”@en";
 
 /// The class `:StatisticalReasoner` with `annotations`.
 fn reasoner(annotations: &str) -> (common::Folder, Core) {
@@ -1633,7 +1633,7 @@ fn the_description_becomes_a_comment_and_the_name_a_label_in_one_undo_step() {
         both(&fix.title),
         [
             COMBINED.to_owned(),
-            "„A program that infers…“ zum Kommentar machen und „Statistical reasoner“ als Label setzen"
+            "„A program that infers…“ zum Kommentar machen und „Statistical reasoner“@en als Label setzen"
                 .to_owned(),
         ]
     );
@@ -1828,35 +1828,45 @@ fn a_description_stays_where_comments_count_as_labels() {
     );
 }
 
-#[test]
-fn a_read_only_label_is_not_changed() {
+/// The class `:StatisticalReasoner` with the annotations `ours`, and `theirs` in a library outside the project.
+fn with_library(ours: &str, theirs: &str) -> (common::Folder, Core) {
     let folder = common::folder();
     let root = folder.path.join("project");
-    let library = folder.path.join("library.ofn");
-    std::fs::create_dir_all(&root).expect("folder");
-    let body = format!(
-        "{PREFIXES}Ontology(<http://e/library>\nDeclaration(Class(:StatisticalReasoner))\n\
-         AnnotationAssertion(rdfs:label :StatisticalReasoner \"{DESCRIPTION}\"@en)\n)"
-    );
-    std::fs::write(&library, &body).expect("library");
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("folder: {e}"));
+    let class = "Declaration(Class(:StatisticalReasoner))";
+    std::fs::write(
+        folder.path.join("library.ofn"),
+        format!("{PREFIXES}Ontology(<http://e/library>\n{class}\n{theirs}\n)"),
+    )
+    .unwrap_or_else(|e| panic!("library: {e}"));
     std::fs::write(
         root.join("main.ofn"),
-        format!("{PREFIXES}Ontology(<http://e/o>\nImport(<http://e/library>)\nDeclaration(Class(:StatisticalReasoner))\n)"),
+        format!("{PREFIXES}Ontology(<http://e/o>\nImport(<http://e/library>)\n{class}\n{ours}\n)"),
     )
-    .expect("main");
+    .unwrap_or_else(|e| panic!("main: {e}"));
     std::fs::write(
         root.join("catalog-v001.xml"),
         "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri name=\"http://e/library\" uri=\"../library.ofn\"/>\n</catalog>",
     )
-    .expect("catalog");
-    let core = Core::new().expect("core");
+    .unwrap_or_else(|e| panic!("catalog: {e}"));
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
     let options = OpenOptions {
         offline: true,
         cache: Some(folder.path.join("cache")),
         ..OpenOptions::default()
     };
-    core.open_project(&root, &options).expect("open");
-    core.wait_for_sources().expect("sources");
+    core.open_project(&root, &options)
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    core.wait_for_sources()
+        .unwrap_or_else(|e| panic!("sources: {e}"));
+    (folder, core)
+}
+
+#[test]
+fn a_read_only_label_is_not_changed() {
+    let label =
+        format!("AnnotationAssertion(rdfs:label :StatisticalReasoner \"{DESCRIPTION}\"@en)");
+    let (_folder, core) = with_library("", &label);
     let fixes = problem(&core, MISUSED).fixes;
     assert!(
         matches!(&fixes[..], [fix] if matches!(fix.kind, api::QuickFixKind::Navigate { .. })),
@@ -1912,8 +1922,153 @@ fn a_label_changed_after_the_preview_is_not_overwritten() {
         };
         let before = all();
         let applied = core.apply_quick_fix(&told.id, &fix.key, None, &preview.key);
-        assert!(applied.is_err(), "{value}: {applied:?}");
+        assert!(
+            matches!(applied, Err(api::ApiError::PreviewChanged)),
+            "{value}: {applied:?}"
+        );
         assert_eq!(all(), before, "{value}");
         assert!(before.len() == 1 && before[0].0.contains(value));
+    }
+}
+
+/// The title in English of the fix that makes the only label of `<http://e/{name}>`, a description, a comment; `None`
+/// without it.
+fn renaming(core: &Core, name: &str) -> Option<String> {
+    let found = core.check().unwrap_or_else(|e| panic!("check: {e}"));
+    let snapshot = core.snapshots().latest();
+    let of_name = |axiom: Option<model::AxiomId>| {
+        axiom
+            .and_then(|id| snapshot.component(id))
+            .is_some_and(|c| format!("{:?}", c.component).contains(&format!("\"http://e/{name}\"")))
+    };
+    let told = (found.diagnostics.iter())
+        .find(|d| d.rule == MISUSED && d.locations.iter().any(|l| of_name(l.axiom)))
+        .unwrap_or_else(|| panic!("no problem of {name}: {:#?}", found.diagnostics));
+    (told.fixes.iter())
+        .map(|fix| fix.title.english())
+        .find(|title| title.contains("a Comment and Set Label"))
+}
+
+/// A core with a class for each of `names`, whose only label describes, with `annotation` for the value's tag or type.
+fn described(names: &[&str], tag: &str) -> (common::Folder, Core) {
+    let body: String = (names.iter())
+        .map(|name| {
+            format!(
+                "Declaration(Class(<http://e/{name}>))\n\
+                 AnnotationAssertion(rdfs:label <http://e/{name}> \"{DESCRIPTION}\"{tag})\n"
+            )
+        })
+        .collect();
+    project(&[("main.ofn", &format!("Ontology(<http://e/o>\n{body})"))])
+}
+
+/// What identifies an entity in a database says nothing to a reader.
+#[test]
+fn an_identifier_in_an_iri_offers_no_label() {
+    let names = [
+        "CHEBI_15377",
+        "CHEBI:15377",
+        "CHEBI15377",
+        "DOID_1234",
+        "DOID_4",
+        "NCIT_C12345",
+        "MESH_D012345",
+        "NCBITaxon_9606",
+        "SNOMED-73211",
+        "R8HzOPdGbRtDWfFqEmFjNjP",
+        "RBGK9SqVtkMwHTLcrTHXm3h",
+        "7f3a1c9e-aabb-4cde-8fab-cdefabcdefab",
+        "OWLClass_7f3a1c9eaabb4cde8fabcdefabcdefab",
+    ];
+    let (_folder, core) = described(&names, "@en");
+    for name in names {
+        assert_eq!(renaming(&core, name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_name_with_digits_offers_a_label() {
+    let names = [
+        ("Reactor4", "Reactor4"),
+        ("Reactor_4", "Reactor 4"),
+        ("Building_1204", "Building 1204"),
+        ("Iso9001Process", "Iso9001 process"),
+        ("ISO9001Process", "ISO9001 process"),
+        ("Iso9001AndIso14001Audit", "Iso9001 and iso14001 audit"),
+        ("H2O", "H2O"),
+        ("H2OContent", "H2O content"),
+        ("CO2", "CO2"),
+        ("CO2Emission", "CO2 emission"),
+        ("COVID-19", "COVID 19"),
+        ("MP3Player", "MP3 player"),
+        ("RS232ToUSBConverter2026", "RS232 to USB converter2026"),
+        ("RDFToXMLAndJSONExporter", "RDF to XML and JSON exporter"),
+        ("ReactorCoolantPumpSeal", "Reactor coolant pump seal"),
+        ("accededFacade", "acceded facade"),
+    ];
+    let (_folder, core) = described(&names.map(|(name, _)| name), "@en");
+    for (name, label) in names {
+        let title = renaming(&core, name).unwrap_or_else(|| panic!("no label for {name}"));
+        assert!(
+            title.ends_with(&format!("Set Label “{label}”@en")),
+            "{name}: {title}"
+        );
+    }
+}
+
+/// Escapes of an IRI are read as the characters they stand for, unless those are no text.
+#[test]
+fn a_label_made_of_an_iri_has_no_escapes() {
+    let names = [
+        ("Milling%20Machine", "Milling machine"),
+        ("gro%C3%9Fe_Fr%c3%a4se", "große fräse"),
+        ("Input%2FOutput", "Input/Output"),
+        ("Half%ffmade", "Half%ffmade"),
+        ("Bell%07sound", "Bell%07sound"),
+    ];
+    let (_folder, core) = described(&names.map(|(name, _)| name), "@en");
+    for (name, label) in names {
+        let title = renaming(&core, name).unwrap_or_else(|| panic!("no label for {name}"));
+        assert!(
+            title.ends_with(&format!("Set Label “{label}”@en")),
+            "{name}: {title}"
+        );
+    }
+    let (_folder, core) = project(&[(
+        "main.ofn",
+        "Ontology(<http://e/o>\nDeclaration(Class(<http://e/Milling%20Machine>))\n)",
+    )]);
+    assert!(apply(
+        &core,
+        "annotation.missing-label",
+        "Add Label “Milling machine”@en"
+    ));
+    let labels = axioms(
+        &core.snapshots().latest(),
+        "main.ofn",
+        ComponentKind::AnnotationAssertion,
+    );
+    assert!(
+        labels.len() == 1 && labels[0].0.contains("\"Milling machine\""),
+        "{labels:#?}"
+    );
+}
+
+/// The title tells the language the label gets; German keeps its capitals.
+#[test]
+fn the_title_names_the_language_of_the_new_label() {
+    for (tag, label) in [
+        ("@en-GB", "“Alte säge”@en-GB"),
+        ("@de", "“Alte Säge”@de"),
+        ("@DE-at", "“Alte Säge”@DE-at"),
+        ("", "“Alte säge”"),
+        ("^^xsd:string", "“Alte säge”"),
+    ] {
+        let (_folder, core) = described(&["AlteSäge"], tag);
+        let title = renaming(&core, "AlteSäge").expect("the fix");
+        assert!(
+            title.ends_with(&format!("Set Label {label}")),
+            "{tag}: {title}"
+        );
     }
 }

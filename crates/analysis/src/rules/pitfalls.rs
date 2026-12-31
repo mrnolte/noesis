@@ -88,7 +88,7 @@ fn is_property(kind: EntityKind) -> bool {
 
 /// Whether the label `text` is the name of `iri` spelled out.
 fn spells_name(text: &str, iri: &Iri) -> bool {
-    names::normalize_label(text) == names::normalize_label(names::local_name(iri))
+    names::normalize_label(text) == names::normalize_label(&names::readable_name(iri))
 }
 
 impl Declared<'_> {

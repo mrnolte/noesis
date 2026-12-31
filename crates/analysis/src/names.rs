@@ -1,6 +1,8 @@
 //! Vocabulary and small text functions the rules share: built-in namespaces, well-known properties, local names,
 //! naming conventions, label normalization, edit distance.
 
+use std::borrow::Cow;
+
 use model::names::words;
 
 const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
@@ -113,6 +115,21 @@ pub fn local_name(iri: &str) -> &str {
     &iri[namespace(iri).len()..]
 }
 
+/// The local name of `iri` as it reads: with its escapes decoded (`Milling%20Machine`), unless they stand for no text.
+pub fn readable_name(iri: &str) -> Cow<'_, str> {
+    let name = local_name(iri);
+    if !name.contains('%') {
+        return Cow::Borrowed(name);
+    }
+    // No file can hold a label with such characters in every format.
+    let text =
+        |c: char| c.is_whitespace() || !c.is_control() && !matches!(c, '\u{FFFE}' | '\u{FFFF}');
+    match model::names::percent_decode(name) {
+        Some(decoded) if decoded.chars().all(text) => Cow::Owned(decoded),
+        _ => Cow::Borrowed(name),
+    }
+}
+
 /// A naming convention (P22).
 pub fn convention(name: &str) -> Option<&'static str> {
     if name.is_empty() || is_identifier(name) {
@@ -135,6 +152,83 @@ pub fn convention(name: &str) -> Option<&'static str> {
 pub fn is_identifier(name: &str) -> bool {
     let digits = name.chars().filter(char::is_ascii_digit).count();
     digits >= 4 && digits * 2 >= name.len()
+}
+
+/// Whether `name` is an identifier of a database or a random one, which tells a reader nothing, even with letters:
+/// `CHEBI_15377`, `NCIT_C12345`, `NCBITaxon_9606`, `R8HzOPdGbRtDWfFqEmFjNjP`. Stricter than [`is_identifier`].
+pub fn is_code(name: &str) -> bool {
+    is_identifier(name) || is_accession(name) || is_random(name)
+}
+
+/// Whether `name` is the short name of a database with a number: capitals with any number after `_` or `:`, else with
+/// one that is no part of a usual name (`COVID-19`, `CO2`).
+fn is_accession(name: &str) -> bool {
+    let before = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = name.len() - before.len();
+    // A letter may begin the number: `NCIT_C12345`.
+    let before = match before.strip_suffix(|c: char| c.is_ascii_uppercase()) {
+        Some(rest) if rest.ends_with(['_', ':', '-']) => rest,
+        _ => before,
+    };
+    let prefix = before.strip_suffix(['_', ':', '-']).unwrap_or(before);
+    let separator = before[prefix.len()..].chars().next();
+    let capitals = prefix
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair.iter().all(u8::is_ascii_uppercase));
+    if !capitals || !prefix.chars().all(char::is_alphanumeric) {
+        return false;
+    }
+    let all_capitals = !prefix.contains(char::is_lowercase);
+    match separator {
+        Some('_' | ':') if all_capitals => digits >= 1,
+        Some(_) if all_capitals => digits >= 3,
+        Some(_) => digits >= 4,
+        None => all_capitals && digits >= 4,
+    }
+}
+
+/// Whether `name` is made at random: a UUID or another long hexadecimal number at its end, or a name as WebProtégé
+/// makes them, `R` with some twenty letters and digits, of which few make words.
+fn is_random(name: &str) -> bool {
+    let hex: Vec<char> = (name.chars().rev())
+        .filter(|c| *c != '-')
+        .take_while(char::is_ascii_hexdigit)
+        .collect();
+    if hex.len() >= 16 && hex.iter().any(char::is_ascii_digit) {
+        return true;
+    }
+    if !name.starts_with('R')
+        || !(20..=24).contains(&name.len())
+        || !name.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return false;
+    }
+    // Words of a capital, two small letters or more, and digits.
+    let bytes = name.as_bytes();
+    let (mut in_words, mut at) = (0, 0);
+    while at < bytes.len() {
+        let run =
+            |from: usize, is: fn(&u8) -> bool| bytes[from..].iter().take_while(|b| is(b)).count();
+        let capital = usize::from(bytes[at].is_ascii_uppercase());
+        let small = run(at + capital, u8::is_ascii_lowercase);
+        let word = capital + small + run(at + capital + small, u8::is_ascii_digit);
+        // So many in a row are a word, hardly chance.
+        if small >= 7 {
+            return false;
+        }
+        if small >= 2 {
+            in_words += word;
+        }
+        at += word.max(1);
+    }
+    let digits = bytes.iter().any(u8::is_ascii_digit);
+    // Without a digit it may be a name of many acronyms.
+    if digits {
+        in_words * 4 < bytes.len() * 3
+    } else {
+        in_words * 2 < bytes.len()
+    }
 }
 
 /// A label made comparable: lowercase, words joined by single spaces; punctuation separates words (`1.2` → `1 2`).
@@ -369,6 +463,21 @@ mod tests {
         );
         assert_eq!(normalize_label("Section 3.1"), "section 3 1");
         assert_eq!(normalize_label("O'Brien, Inc."), "o brien inc");
+    }
+
+    #[test]
+    fn a_name_reads_without_its_escapes() {
+        for (iri, name) in [
+            ("http://e/a%2Fb%23c", "a/b#c"),
+            ("http://e/o#%C3%84ste", "Äste"),
+            ("http://e/50%", "50%"),
+            ("http://e/%C3", "%C3"),
+            ("http://e/a%00b", "a%00b"),
+            ("http://e/a%EF%BF%BFb", "a%EF%BF%BFb"),
+            ("http://e/Plain", "Plain"),
+        ] {
+            assert_eq!(readable_name(iri), name, "{iri}");
+        }
     }
 
     #[test]

@@ -730,14 +730,34 @@ thread_local! {
     pub(crate) static PLANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Local-name words with the first word and acronyms retained, subsequent words lowercased.
-pub(super) fn label_of(iri: &str) -> String {
-    let words = model::names::words(names::local_name(iri));
-    words
+/// The words of `name` for a label: a capital right after a digit stays with it, unless a word begins there (`H2O`).
+fn label_words(name: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    let mut end = 0;
+    for word in model::names::words(name) {
+        let at = end + name[end..].find(word).unwrap_or_default();
+        let one_letter = word.chars().filter(|c| c.is_alphabetic()).count() == 1;
+        match out.last_mut() {
+            Some(before) if at == end && one_letter && before.ends_with(char::is_numeric) => {
+                *before = &name[at - before.len()..at + word.len()];
+            }
+            _ => out.push(word),
+        }
+        end = at + word.len();
+    }
+    out
+}
+
+/// The words of the name of `iri` as a label in `language`: the first word and acronyms as they are, the others in
+/// small letters, except in German, whose nouns have capitals.
+pub(super) fn label_of(iri: &str, language: Option<&str>) -> String {
+    let german = language.is_some_and(|tag| primary(tag) == "de");
+    let name = names::readable_name(iri);
+    label_words(&name)
         .iter()
         .enumerate()
         .map(|(i, w)| {
-            if i == 0 || model::names::is_acronym(w) {
+            if i == 0 || german || model::names::is_acronym(w) {
                 (*w).to_owned()
             } else {
                 w.to_lowercase()
@@ -747,10 +767,19 @@ pub(super) fn label_of(iri: &str) -> String {
         .join(" ")
 }
 
-/// [`label_of`] `iri` if its name says something; `None` for one of numbers, or an IRI without a name of its own.
-pub(super) fn label_in_words(iri: &str) -> Option<String> {
-    let named = !names::namespace(iri).is_empty() && has_words(names::local_name(iri));
-    named.then(|| label_of(iri))
+/// [`label_of`] `iri` if its name says something; `None` for one of numbers or a code, or an IRI without a name of its
+/// own.
+pub(super) fn label_in_words(iri: &str, language: Option<&str>) -> Option<String> {
+    let name = names::readable_name(iri);
+    let named = !names::namespace(iri).is_empty()
+        && !names::is_code(&name)
+        && label_words(&name).into_iter().any(is_word);
+    named.then(|| label_of(iri, language))
+}
+
+/// The language of the tag `tag` without its region and script, in small letters.
+fn primary(tag: &str) -> String {
+    tag.split('-').next().unwrap_or_default().to_lowercase()
 }
 
 /// A name for the inverse of the property `iri`: `hasPart` → `isPartOf`, `isPartOf` → `hasPart`, else `inverseOf…`.
@@ -890,7 +919,6 @@ fn label_for(
         .filter(|label| !label.text.trim().is_empty())
         .map(|label| (label.text.trim().to_owned(), label.lang.map(str::to_owned)))
         .collect();
-    let primary = |tag: &str| tag.split('-').next().unwrap_or_default().to_lowercase();
     // Smaller is closer; `None` in another language.
     let distance = |lang: Option<&str>| match (lang, language) {
         (Some(lang), Some(language)) if lang.eq_ignore_ascii_case(language) => Some(0),
@@ -913,8 +941,12 @@ fn label_for(
 
 /// Whether `name` says something, unlike the ones numbers make (`BFO_0000051`, `P31`).
 fn has_words(name: &str) -> bool {
-    let word = |word: &&str| word.chars().filter(|c| c.is_alphabetic()).count() > 1;
-    !names::is_identifier(name) && model::names::words(name).iter().any(word)
+    !names::is_identifier(name) && model::names::words(name).into_iter().any(is_word)
+}
+
+/// Whether `word` has more than one letter.
+fn is_word(word: &str) -> bool {
+    word.chars().filter(|c| c.is_alphabetic()).count() > 1
 }
 
 /// What [`Action::Inverse`] makes, the inverse axiom among the commands; made at `created`, or now. The label comes from
@@ -1168,11 +1200,16 @@ mod tests {
 
     #[test]
     fn label_from_a_name_keeps_the_first_word_and_acronyms() {
-        assert_eq!(label_of("http://e/o#HTTP2Server"), "HTTP2 server");
-        assert_eq!(
-            label_of("http://e/o#cuttingToolHolder"),
-            "cutting tool holder"
-        );
-        assert_eq!(label_of("http://e/o#Dr.Smith"), "Dr smith");
+        for (name, label) in [
+            ("HTTP2Server", "HTTP2 server"),
+            ("cuttingToolHolder", "cutting tool holder"),
+            ("Dr.Smith", "Dr smith"),
+            ("H2OContent", "H2O content"),
+            ("Tool2AHolder", "Tool2A holder"),
+            ("a1_B", "a1 b"),
+            ("Tool2Holder", "Tool2 holder"),
+        ] {
+            assert_eq!(label_of(&format!("http://e/o#{name}"), None), label);
+        }
     }
 }

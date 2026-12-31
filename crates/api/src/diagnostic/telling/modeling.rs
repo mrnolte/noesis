@@ -356,7 +356,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                 Action::Inverse {
                     doc,
                     property: iri.clone(),
-                    name: label_of(&inverse),
+                    name: label_of(&inverse, None),
                 },
             ));
         },

@@ -578,7 +578,7 @@ export interface Messages {
   "fix-loses-annotations": "annotations" | "count";
   "fix-make-classes-equivalent": never;
   "fix-make-comment": "value";
-  "fix-make-comment-and-label": "label" | "value";
+  "fix-make-comment-and-label": "label" | "language" | "value";
   "fix-make-symmetric": never;
   "fix-map-to-local-file": never;
   "fix-merge-prefix": "prefix";

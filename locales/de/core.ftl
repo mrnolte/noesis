@@ -265,7 +265,10 @@ fix-keep-value = { $language ->
    *[other] Alle Labels mit Sprachcode „{ $language }“ außer { $value } löschen
     }
 fix-make-comment = { $value } zum Kommentar machen
-fix-make-comment-and-label = { $value } zum Kommentar machen und „{ $label }“ als Label setzen
+fix-make-comment-and-label = { $language ->
+    [untagged] { $value } zum Kommentar machen und „{ $label }“ als Label setzen
+   *[other] { $value } zum Kommentar machen und „{ $label }“@{ $language } als Label setzen
+    }
 value-quoted = „{ $value }“
 value-of-type = „{ $value }“ ({ $type })
 fix-loses-annotations = { $count ->

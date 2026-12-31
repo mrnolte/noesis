@@ -264,7 +264,10 @@ fix-keep-value = { $language ->
    *[other] Delete all labels tagged “{ $language }” except { $value }
     }
 fix-make-comment = Make { $value } a Comment
-fix-make-comment-and-label = Make { $value } a Comment and Set Label “{ $label }”
+fix-make-comment-and-label = { $language ->
+    [untagged] Make { $value } a Comment and Set Label “{ $label }”
+   *[other] Make { $value } a Comment and Set Label “{ $label }”@{ $language }
+    }
 value-quoted = “{ $value }”
 value-of-type = “{ $value }” ({ $type })
 fix-loses-annotations = { $count ->

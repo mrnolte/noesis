@@ -131,14 +131,27 @@ fn value_text(comp: &Comp) -> Option<(String, Option<Iri>)> {
     }
 }
 
+/// The language of the annotation `comp`, as its tag is written.
+fn value_language(comp: &Comp) -> Option<String> {
+    match shape(&comp.component) {
+        Shape::AnnotationAssertion { value, .. } => value.lang().map(str::to_owned),
+        _ => None,
+    }
+}
+
 /// What makes the label `label`, which describes `iri`, a comment and the name of `iri` its label: the text with its
 /// annotations goes to the comment, the new label has its property and its language or datatype. With the words of
 /// that label; `None` if the name has none, or if comments count as labels.
-fn name_instead(cx: &FixContext<'_>, iri: &Iri, label: AxiomId) -> Option<(String, Vec<Command>)> {
+fn name_instead(
+    cx: &FixContext<'_>,
+    iri: &Iri,
+    label: AxiomId,
+    language: Option<&str>,
+) -> Option<(String, Vec<Command>)> {
     if (cx.state.names.properties()).contains(&model::rdfs!("comment")) {
         return None;
     }
-    let words = label_in_words(iri)?;
+    let words = label_in_words(iri, language)?;
     let named = build::with_text(cx.comp(label)?, &words)?;
     let mut commands = as_comments(cx, &[label])?;
     commands.push(add(
@@ -357,7 +370,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                     msg!("fix-add-label-in", language = text(lang.clone())),
                     Action::Input {
                         input: InputKind::Text,
-                        initial: label_of(iri),
+                        initial: label_of(iri, Some(lang)),
                         prompt: msg!("prompt-label", language = text(lang.clone())),
                         then: Then::Annotation {
                             doc,
@@ -393,7 +406,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                 return;
             };
             let lang = cx.languages().into_iter().next().unwrap_or_default();
-            let label = label_of(iri);
+            let label = label_of(iri, Some(&lang));
             out.push((
                 msg!(
                     "fix-add-label",
@@ -473,15 +486,18 @@ pub(super) const TELLINGS: &[Telling] = &[
         },
         fixes: |finding, cx, out| {
             if let FindingKind::DescribingLabel { iri, label } = &finding.kind
-                && let Some((value, _)) = cx.comp(*label).and_then(value_text)
-                && let Some((name, commands)) = name_instead(cx, iri, *label)
+                && let Some(comp) = cx.comp(*label)
+                && let Some((value, _)) = value_text(comp)
+                && let language = value_language(comp)
+                && let Some((name, commands)) = name_instead(cx, iri, *label, language.as_deref())
             {
                 let value = beginning(&one_line(&value), LONGEST_PART);
                 out.push((
                     msg!(
                         "fix-make-comment-and-label",
                         value = same(Arg::message(msg!("value-quoted", value = text(value)))),
-                        label = text(name)
+                        label = text(name),
+                        language = case(language.unwrap_or_else(|| "untagged".to_owned()))
                     ),
                     Action::Commands(commands),
                 ));
@@ -552,7 +568,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                 })
                 .unzip();
             // The one label that spells the name of the subject is most likely the one to keep.
-            let name = names::normalize_label(names::local_name(subject));
+            let name = names::normalize_label(&names::readable_name(subject));
             let mut spelled = texts
                 .iter()
                 .filter(|(_, text)| !name.is_empty() && names::normalize_label(text) == name)

@@ -117,11 +117,11 @@ fn bump<K: Ord>(map: &mut BTreeMap<K, u32>, key: K, add: bool) {
 
 /// The label key of a declared IRI's local name, unless the name is an identifier.
 pub fn name_key(iri: &Iri) -> Option<LabelKey> {
-    let local = names::local_name(iri);
-    if names::is_identifier(local) {
+    let name = names::readable_name(iri);
+    if names::is_identifier(&name) {
         return None;
     }
-    let text = names::normalize_label(local);
+    let text = names::normalize_label(&name);
     (!text.is_empty()).then(|| LabelKey {
         lang: "#name".into(),
         text,
