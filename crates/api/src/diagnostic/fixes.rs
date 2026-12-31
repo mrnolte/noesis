@@ -474,7 +474,7 @@ pub(crate) fn lost_annotations(snapshot: &Snapshot, commands: &[Command]) -> Opt
             _ => None,
         })
         .collect();
-    let mut lost: Vec<String> = Vec::new();
+    let mut lost: Vec<Arg> = Vec::new();
     for command in commands {
         let Command::RemoveComponent { id } = command else {
             continue;
@@ -502,18 +502,18 @@ pub(crate) fn lost_annotations(snapshot: &Snapshot, commands: &[Command]) -> Opt
             .unwrap_or_else(|| missing_in(own, &model::Annotations::new()));
         lost.extend(missing.iter().map(|annotation| {
             let tokens = model::tokens::annotation(annotation, document.prefixes());
-            super::telling::title_of(&model::tokens::plain(&tokens))
+            Arg::beginning(&tokens, super::telling::LONGEST_TITLE)
         }));
     }
     let count = lost.len();
-    let mut named: Vec<String> = Vec::new();
+    let mut named: Vec<Arg> = Vec::new();
     for text in lost {
         if named.len() < NAMED && !named.contains(&text) {
             named.push(text);
         }
     }
     let more = count - named.len();
-    let list = Arg::list(named.into_iter().map(Arg::text));
+    let list = Arg::list(named);
     let named = if more == 0 {
         list
     } else {

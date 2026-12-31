@@ -17,6 +17,7 @@
   import { openLocation } from "../problems/navigate";
   import TagPill from "../row/TagPill.svelte";
   import TargetPopup from "../row/TargetPopup.svelte";
+  import { irisInMessage, irisInTokens, withNames } from "../names.svelte";
   import Tokens from "../row/Tokens.svelte";
   import DlName from "../row/DlName.svelte";
   import { PROFILE_TITLES, targetsText, writeTargets } from "../row/targets";
@@ -316,6 +317,14 @@
     }
   }
 
+  /** The entities the items of a page name. */
+  function* irisInItems({ items }: { items: LanguageItem[] }): Generator<string> {
+    for (const { message, row } of items) {
+      if (message) yield* irisInMessage(message);
+      if (row) yield* irisInTokens(row.tokens);
+    }
+  }
+
   /** Asks for page `page` of `group`, once per question and revision; with `again` also when it was asked. Resolves
    *  the items, or `null` when a newer question for the page came meanwhile or the core computes them again. */
   async function loadPage(group: LanguageGroup, page: number, again = false): Promise<LanguageItem[] | null> {
@@ -329,7 +338,7 @@
     const ticket = pageAsks.next(pageId);
     asked.set(pageId, at);
     try {
-      const answer = await call(commands.languagePage(args.doc, args.side, group.key, args.filter, page * PAGE, PAGE));
+      const answer = await withNames(call(commands.languagePage(args.doc, args.side, group.key, args.filter, page * PAGE, PAGE)), irisInItems);
       if (!ticket.current) return null;
       if (answer.pending) {
         // The model changed since the details came: they come again, and the page with them.

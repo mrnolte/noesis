@@ -388,7 +388,7 @@ describe("source editor", () => {
     await markedSource(
       () => [declare("Declare A")],
       (cmd, args) => {
-        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: foreign("Fix"), added: [], removed: [], other: [], confirm: false };
+        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: foreign("Fix"), added: [], removed: [], other: [], warnings: [], confirm: false };
         if (cmd === "apply_quick_fix") applied.push(args);
         return null;
       },

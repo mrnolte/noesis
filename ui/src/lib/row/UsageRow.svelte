@@ -8,6 +8,7 @@
   import { icons } from "../icons";
   import { tab } from "../view/context";
   import { entryKey } from "../view/flatten";
+  import { lineOf, nameOr, shownText } from "../names.svelte";
   import { badgeLetter } from "../kinds";
   import TableRow from "./TableRow.svelte";
   import Tokens from "./Tokens.svelte";
@@ -25,9 +26,9 @@
 
   const PARTS = { GeneralClassAxioms: msg("section-general-class-axioms"), Header: msg("section-header") } as const;
 
-  /** The text of an owner: the entity's short name, or „mfg › General Class Axioms“. */
+  /** The text of an owner: the entity's name, or „mfg › General Class Axioms“. */
   function ownerText(owner: OwnerDto): string {
-    return owner.type === "Entity" ? owner.text : `${owner.name} › ${worded(PARTS[owner.part])}`;
+    return owner.type === "Entity" ? nameOr(owner.iri, owner.text) : `${owner.name} › ${worded(PARTS[owner.part])}`;
   }
 
   /** Opens the tab of `owner`. */
@@ -37,8 +38,7 @@
   }
 
   function remove() {
-    const text = row.tokens.map((t) => t.text).join("");
-    void ctx.run(msg("undo-delete", { name: text }), [{ type: "RemoveComponent", id: row.id }]);
+    void ctx.run(msg("undo-delete", { name: lineOf(row.tokens) }), [{ type: "RemoveComponent", id: row.id }]);
   }
 
   let button: HTMLButtonElement | undefined = $state();
@@ -87,7 +87,7 @@
   onpointerleave={() => (pointer = false)}
   bind:this={element}
 >
-  <TableRow table="usages" cls={[editable ? "" : "ro", row.stale ? "stale" : ""].join(" ")} label={row.tokens.map((t) => t.text).join("")}>
+  <TableRow table="usages" cls={[editable ? "" : "ro", row.stale ? "stale" : ""].join(" ")} label={shownText(row.tokens)}>
     <span class="mk">
       {#if row.stale}
         <span class="warn" title={t("row-source-error", { line: String(row.stale.line) })}><Failed /></span>

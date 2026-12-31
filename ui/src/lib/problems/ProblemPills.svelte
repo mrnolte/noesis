@@ -12,6 +12,7 @@
   import { actionTip } from "../actions/menus";
   import { nextProblem, previousProblem } from "../actions/view";
   import { icons } from "../icons";
+  import { irisInProblems, withNames } from "../names.svelte";
   import Message from "./Message.svelte";
   import { SEVERITIES, SEVERITY_ICON } from "./severity";
   import { oneOf, t } from "../i18n/i18n.svelte";
@@ -76,7 +77,7 @@
     if (have !== null && same(have.wanted, asked)) return;
     const ticket = lists.next();
     // A list that follows its ids, not an action: a failure is no message, the next opening asks again.
-    call(commands.diagnosticsById(asked.ids)).then(
+    withNames(call(commands.diagnosticsById(asked.ids)), irisInProblems).then(
       (items) => {
         if (ticket.current) listed = { wanted: asked, items };
       },

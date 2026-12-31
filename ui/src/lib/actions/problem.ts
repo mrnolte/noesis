@@ -5,7 +5,7 @@
 import { commands, type Diagnostic, type UiSettingChange } from "../api/bindings";
 import { call } from "../api/core";
 import { rulePage } from "../docs";
-import { msg, t, worded } from "../i18n/i18n.svelte";
+import { msg, t, withIris, worded } from "../i18n/i18n.svelte";
 import { icons } from "../icons";
 import { hasSource, openSource } from "../problems/navigate";
 import { NO_QUICK_FIXES, runFix, visibleFixCount, suppress, switchRuleOff } from "../problems/quickfix";
@@ -115,7 +115,7 @@ export const copyMessage = defineAction<ProblemContext>({
   name: msg("action-copy-message"),
   group: msg("menu-problems"),
   scope: "app",
-  run: (c) => void c.ws.copyText(worded(c.d.message)),
+  run: (c) => void c.ws.copyText(withIris(c.d.message)),
 });
 
 /** What to do about the rule of a problem. */

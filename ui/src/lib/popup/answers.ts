@@ -10,6 +10,7 @@ import {
   type TokenDto,
 } from "../api/bindings";
 import { call } from "../api/core";
+import { irisInReference, withNames } from "../names.svelte";
 import type { HoverTarget } from "./hover.svelte";
 import { RevisionCache } from "./revisioned";
 
@@ -74,9 +75,9 @@ function cacheKey(target: HoverTarget): string {
 function ask(target: HoverTarget): Promise<Answer> {
   switch (target.type) {
     case "entity":
-      return call(commands.viewReference(target.iri, fromDoc())).then((view) => ({ type: "entity" as const, view }));
+      return withNames(call(commands.viewReference(target.iri, fromDoc())), irisInReference).then((view) => ({ type: "entity" as const, view }));
     case "doc":
-      return call(commands.viewDocument(target.doc)).then((view) => ({ type: "doc" as const, view }));
+      return withNames(call(commands.viewDocument(target.doc)), irisInReference).then((view) => ({ type: "doc" as const, view }));
     case "import":
       return call(commands.viewImportPaths(target.doc, target.iri)).then((view) => ({ type: "import" as const, view }));
     case "namespace":

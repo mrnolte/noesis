@@ -9,9 +9,11 @@ use camino::{Utf8Path, Utf8PathBuf};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use logging::{HIDDEN, LogValue};
+use model::tokens::Token;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use specta::Type;
 
+use crate::diagnostic::telling::beginning;
 use crate::dto::SharedStr;
 
 /// A language the app speaks.
@@ -148,6 +150,8 @@ pub enum Arg {
     Code(SharedStr),
     /// Several, worded as an enumeration.
     List(Vec<Arg>),
+    /// Pieces that read as one, with nothing between them: an axiom with its entities.
+    Line(Vec<Arg>),
     /// A message within the message.
     Message(Box<Message>),
 }
@@ -193,6 +197,58 @@ impl Arg {
 
     pub fn message(message: Message) -> Arg {
         Arg::Message(Box::new(message))
+    }
+
+    /// The axiom or annotation of `tokens`, its entities by IRI.
+    pub(crate) fn line(tokens: &[Token]) -> Arg {
+        let mut out: Vec<Arg> = Vec::new();
+        for token in tokens {
+            match token {
+                Token::Entity { iri, .. } | Token::Iri { iri, .. } => {
+                    out.push(Arg::entity(iri.clone()));
+                }
+                token => push_words(&mut out, &token.text()),
+            }
+        }
+        Arg::Line(out)
+    }
+
+    /// The beginning of the axiom or annotation of `tokens` on one line, as a title has room for it: up to `most`
+    /// characters as it is written, entities whole.
+    pub(crate) fn beginning(tokens: &[Token], most: usize) -> Arg {
+        let one_line = |text: String| text.split(['\n', '\r', '\t']).collect::<Vec<_>>().join(" ");
+        let mut out: Vec<Arg> = Vec::new();
+        let mut room = most;
+        for token in tokens {
+            let text = one_line(token.text());
+            let length = text.chars().count();
+            let entity = match token {
+                Token::Entity { iri, .. } | Token::Iri { iri, .. } => Some(iri),
+                _ => None,
+            };
+            match entity {
+                Some(iri) if length <= room => out.push(Arg::entity(iri.clone())),
+                None if length <= room => push_words(&mut out, &text),
+                Some(_) => {
+                    push_words(&mut out, "…");
+                    break;
+                }
+                None => {
+                    push_words(&mut out, &beginning(&text, room));
+                    break;
+                }
+            }
+            room -= length;
+        }
+        Arg::Line(out)
+    }
+}
+
+/// Appends `text` to `pieces`, to the text before it if there is one.
+fn push_words(pieces: &mut Vec<Arg>, text: &str) {
+    match pieces.last_mut() {
+        Some(Arg::Text(last)) => *last = format!("{last}{text}").into(),
+        _ => pieces.push(Arg::text(text.to_owned())),
     }
 }
 
@@ -456,6 +512,11 @@ impl Arg {
             Arg::File(path) => out.push(Segment::File(path.clone())),
             Arg::Code(code) => out.push(Segment::Code(code.clone())),
             Arg::Message(message) => message.write(language, digits, out),
+            Arg::Line(pieces) => {
+                for piece in pieces {
+                    piece.write(language, digits, out);
+                }
+            }
             Arg::List(items) => {
                 // `a, b and c`: the last two are joined by the word, those before by the comma.
                 for (at, item) in items.iter().enumerate() {
@@ -503,6 +564,7 @@ impl Arg {
             Arg::Ontology(ontology) => Arg::Ontology(iri(ontology)),
             Arg::File(path) => Arg::file(logging::Shown(path).to_string()),
             Arg::List(items) => Arg::List(items.iter().map(Arg::for_the_log).collect()),
+            Arg::Line(pieces) => Arg::Line(pieces.iter().map(Arg::for_the_log).collect()),
             Arg::Message(message) => Arg::message(message.for_the_log()),
         }
     }

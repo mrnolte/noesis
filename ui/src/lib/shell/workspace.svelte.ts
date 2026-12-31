@@ -34,7 +34,8 @@ import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { type Given, msg, noticeId, sameMessage, t, worded } from "../i18n/i18n.svelte";
+import { heldName } from "../names.svelte";
+import { type Given, msg, noticeId, sameMessage, t, withIris, worded } from "../i18n/i18n.svelte";
 import { runFix } from "../problems/quickfix";
 import type { Pending, Reveal } from "../problems/navigate";
 import type { ToolId } from "../tools/layout.svelte";
@@ -946,7 +947,7 @@ export class Workspace {
         ? [{ label: msg("button-show"), run: () => openLocation(this, first.locations[0], first) }]
         : [];
     // A failed copy of an error message adds no second error.
-    const copy: NotificationAction = { label: msg("action-copy"), secondary: true, run: () => void copyText(worded(message), () => {}) };
+    const copy: NotificationAction = { label: msg("action-copy"), secondary: true, run: () => void copyText(withIris(message), () => {}) };
     return this.notifications.add("error", message, show ? [...place, ...navigate, copy] : [...navigate, ...place, copy]);
   }
 
@@ -1498,7 +1499,7 @@ export class Workspace {
           ? (info === undefined ? t("kind-ontology") : stemOf(info.path.path))
           : target.type === "file"
             ? fileName(target.path)
-            : target.iri.split(/[#/]/).pop() || target.iri),
+            : (heldName(target.iri) ?? (target.iri.split(/[#/]/).pop() || target.iri))),
       kind: target.type === "file" ? "File" : (kind ?? (target.type === "ontology" ? "Ontology" : "Class")),
       readOnly: doc ? !doc.editable : false,
       dirty: doc?.dirty ?? false,

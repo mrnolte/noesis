@@ -6,6 +6,7 @@
 <script lang="ts">
   import type { Message } from "../api/bindings";
   import { segments, type Segment } from "../i18n/i18n.svelte";
+  import { nameOf } from "../names.svelte";
   import { toldApart } from "../paths";
   import Hit from "../tools/Hit.svelte";
   import { hitRanges } from "../tools/hit";
@@ -23,14 +24,8 @@
   /** What makes `value` a reference to follow, under the attribute `kind`. */
   const reference = (kind: "data-ref" | "data-href" | "data-file", value: string) => (plain ? {} : { [kind]: value, title: value });
 
-  /** The short form of an IRI: its last segment. */
-  function short(iri: string): string {
-    const trimmed = iri.replace(/[#/]+$/, "");
-    return trimmed.split(/[#/]/).pop() || iri;
-  }
-
   /** What shows of each piece. */
-  const words = $derived(pieces.map(({ type, value }) => (type === "Entity" ? short(value) : type === "File" ? (files.get(value) ?? value) : value)));
+  const words = $derived(pieces.map(({ type, value }) => (type === "Entity" ? nameOf(value) : type === "File" ? (files.get(value) ?? value) : value)));
   const hits = $derived(hitRanges(words, query));
 </script>
 

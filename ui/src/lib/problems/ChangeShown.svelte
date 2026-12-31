@@ -3,13 +3,14 @@
   import { changedSpans, pairs } from "./changedSpan";
   import type { ChangeRow, QuickFixPreview } from "../api/bindings";
   import { t, worded } from "../i18n/i18n.svelte";
+  import { shownToken } from "../names.svelte";
   import Tokens from "../row/Tokens.svelte";
   import type { Range } from "../tools/hit";
   import Note from "../shell/Note.svelte";
 
   let { preview }: { preview: QuickFixPreview } = $props();
   function text(row: ChangeRow) {
-    return row.tokens.map((token) => token.type === "Space" ? " " : token.text).join("");
+    return row.tokens.map((token) => token.type === "Space" ? " " : shownToken(token)).join("");
   }
   const lines = (rows: ChangeRow[]) => rows.map((row) => ({ text: text(row), depth: row.depth }));
   const removed = $derived(lines(preview.removed));

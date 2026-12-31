@@ -17,7 +17,7 @@ use crate::message::{Arg, kind_case, msg};
 const LONGEST_NAME: usize = 40;
 
 /// How much of a value the title of a fix shows, in characters.
-const LONGEST_TITLE: usize = 60;
+pub(crate) const LONGEST_TITLE: usize = 60;
 
 /// How much of the beginning of a value, and of the text where it differs from another, a title shows with both.
 const LONGEST_PART: usize = 30;
@@ -28,7 +28,7 @@ fn one_line(value: &str) -> String {
 }
 
 /// The first `most` characters of `line` up to the end of a word, with an ellipsis where that leaves something out.
-fn beginning(line: &str, most: usize) -> String {
+pub(crate) fn beginning(line: &str, most: usize) -> String {
     let Some((end, _)) = line.char_indices().nth(most) else {
         return line.to_owned();
     };
@@ -39,11 +39,6 @@ fn beginning(line: &str, most: usize) -> String {
         None => end,
     };
     format!("{}…", &line[..cut])
-}
-
-/// What a title shows of `text`: its beginning on one line.
-pub(crate) fn title_of(text: &str) -> String {
-    beginning(&one_line(text), LONGEST_TITLE)
 }
 
 /// `value` on one line with its space shown, except for single spaces.
@@ -590,13 +585,13 @@ pub(super) const TELLINGS: &[Telling] = &[
                     .collect::<Vec<_>>(),
             );
             // The value in a title, with its datatype where only that tells it from another.
-            let titled = |line: &String, datatype: &Option<Iri>, id: AxiomId| {
+            let titled = |line: &String, datatype: &Option<Iri>| {
                 let alike = lines.iter().filter(|other| *other == line).count() > 1;
-                match (datatype, cx.snapshot.document(id.doc)) {
-                    (Some(datatype), Some(document)) if alike => Arg::message(msg!(
+                match datatype {
+                    Some(datatype) if alike => Arg::message(msg!(
                         "value-of-type",
                         value = text(line.clone()),
-                        type = text(model::tokens::short_name(datatype, document.prefixes()))
+                        type = entity(datatype.to_string())
                     )),
                     _ => Arg::message(msg!("value-quoted", value = text(line.clone()))),
                 }
@@ -606,7 +601,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                 .zip(&types)
                 .zip(&lines)
                 .map(|(((at, text), datatype), line)| {
-                    let title = titled(line, datatype, values[*at][0]);
+                    let title = titled(line, datatype);
                     (*at, text.as_str(), title)
                 })
                 .collect();

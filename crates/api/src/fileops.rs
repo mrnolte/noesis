@@ -8,7 +8,7 @@ use std::io;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use model::hierarchy::declared_entities;
-use model::{DocId, Snapshot, tokens};
+use model::{DocId, Snapshot};
 use resolver::Resolution;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -1103,24 +1103,14 @@ fn delete_targets(
     (out, checks)
 }
 
-/// Short names of up to five of `iris`, „and n more“.
-fn some(iris: &[String], snapshot: &Snapshot) -> Arg {
-    let prefixes = snapshot
-        .documents()
-        .next()
-        .map(|d| d.prefixes().clone())
-        .unwrap_or_default();
-    let names: Vec<String> = iris
-        .iter()
-        .take(5)
-        .map(|i| tokens::short_name(i, &prefixes))
-        .collect();
-    let names = names.join(", ");
+/// Up to five of the entities `iris`, „and n more“.
+fn some(iris: &[String]) -> Arg {
+    let names = Arg::list(iris.iter().take(5).cloned().map(Arg::entity));
     match iris.len() {
-        0..=5 => Arg::text(names),
+        0..=5 => names,
         all => Arg::message(msg!(
             "names-and-more",
-            names = text(names),
+            names = same(names),
             count = number(all - 5)
         )),
     }
@@ -1265,7 +1255,7 @@ fn notes_of(
             notes.push(msg!(
                 "note-become-undeclared",
                 count = number(orphans.len()),
-                names = same(some(&orphans, snapshot))
+                names = same(some(&orphans))
             ));
         }
     } else if state.catalogs.contains_key(file) {

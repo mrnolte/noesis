@@ -674,8 +674,8 @@ describe("saving", () => {
 
   it("a_merge_that_leaves_the_values_of_both_names_them", async () => {
     const both = [
-      { subject: "Machine", property: "rdfs:label", mine: ['"machinery"@en'], theirs: ['"apparatus"@en'] },
-      { subject: null, property: "owl:versionInfo", mine: ['"2"'], theirs: ['"3"'] },
+      { subject: "Machine", subject_iri: "https://w3id.org/acme/mfg#Machine", property: "rdfs:label", property_iri: "http://www.w3.org/2000/01/rdf-schema#label", mine: ['"machinery"@en'], theirs: ['"apparatus"@en'] },
+      { subject: null, subject_iri: null, property: "owl:versionInfo", property_iri: "http://www.w3.org/2002/07/owl#versionInfo", mine: ['"2"'], theirs: ['"3"'] },
     ];
     mockIPC((cmd) => (cmd === "merge_external" ? { revision: 7, merged: [{ doc: 1, conflicts: 0, both }, { doc: 2, conflicts: 0, both: [] }], failed: [], losses: [] } : null));
     const w = opened();

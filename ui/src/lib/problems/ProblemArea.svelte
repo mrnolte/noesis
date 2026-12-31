@@ -20,6 +20,7 @@
   import type { Workspace } from "../shell/workspace.svelte";
   import { relatedLabel, relatedPlaces } from "./place";
   import { openLocation } from "./navigate";
+  import { irisInProblems, withNames } from "../names.svelte";
   import Message from "./Message.svelte";
   import { NO_QUICK_FIXES, runFix, visibleFixCount } from "./quickfix";
   import { oneOf, t, worded } from "../i18n/i18n.svelte";
@@ -118,7 +119,7 @@
     void revision;
     const ticket = loads.next();
     // A list that follows its ids: a failure keeps what showed, and the next revision asks again.
-    void call(commands.diagnosticsById(wantedIds))
+    void withNames(call(commands.diagnosticsById(wantedIds)), irisInProblems)
       .then((found) => {
         if (!ticket.current) return;
         diagnostics = found;

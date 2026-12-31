@@ -25,7 +25,7 @@ function core(asked: (from: unknown) => void, startup: Record<string, unknown>, 
       switch (cmd) {
         case "view_reference":
           asked((args as { from: unknown }).from);
-          return { iri: "http://e/A" };
+          return { iri: "http://e/A", annotations: [], axioms: [] };
         case "select_in_project_window":
           return goal((args as { goal: unknown }).goal);
         case "project_info":

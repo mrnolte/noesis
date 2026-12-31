@@ -472,7 +472,7 @@ fn declare_used(
                     CheckCode::Punning,
                     msg!(
                         "check-punning",
-                        entity = text(tokens::short_name(property, target.prefixes())),
+                        entity = entity((*property).to_owned()),
                         file = text(file),
                         kind = case(kind_case(kind))
                     ),
@@ -609,9 +609,9 @@ fn plan(
                 CheckCode::Exists,
                 msg!(
                     "check-entity-numbered",
-                    entity = text(tokens::short_name(taken, target.prefixes())),
+                    entity = entity(taken.clone()),
                     file = text(document),
-                    new = text(tokens::short_name(&free, target.prefixes()))
+                    new = entity(free.clone())
                 ),
             ));
         }
@@ -666,7 +666,7 @@ fn plan(
                 CheckCode::Exists,
                 msg!(
                     "check-entity-exists",
-                    entity = text(tokens::short_name(&iri, target.prefixes())),
+                    entity = entity(iri.clone()),
                     file = text(document)
                 ),
             ));
@@ -675,7 +675,7 @@ fn plan(
                 CheckCode::Punning,
                 msg!(
                     "check-punning",
-                    entity = text(tokens::short_name(&iri, target.prefixes())),
+                    entity = entity(iri.clone()),
                     file = text(document),
                     kind = case(kind_case(other))
                 ),
@@ -851,7 +851,6 @@ pub(crate) fn preview_key(shown: &str) -> String {
 
 /// What makes a new entity.
 pub(crate) struct Made {
-    pub(crate) doc: DocId,
     pub(crate) iri: String,
     pub(crate) commands: Vec<Command>,
     /// When it says it was made, if the settings have it say so.
@@ -876,7 +875,6 @@ impl Planned {
         };
         let doc = DocId::from(doc);
         Ok(Made {
-            doc,
             iri,
             commands: add_commands(doc, &self.components),
             created: preview.created,
@@ -923,19 +921,13 @@ pub(crate) fn plan_new_entity(
     if new_entity_key(&planned.preview) != key {
         return Err(ApiError::PreviewChanged);
     }
-    let Made {
-        doc, iri, commands, ..
-    } = planned.made()?;
-    let short = snapshot
-        .document(doc)
-        .map(|d| tokens::short_name(&iri, d.prefixes()))
-        .unwrap_or_else(|| iri.clone());
+    let Made { iri, commands, .. } = planned.made()?;
     let kind = EntityKind::from(request.kind);
     Ok((
         Transaction {
             label: msg!(
                 "undo-new-entity",
-                entity = text(short),
+                entity = entity(iri.clone()),
                 kind = case(kind_case(kind))
             )
             .into(),
@@ -989,7 +981,7 @@ pub(crate) fn plan_declare(
     Ok(Transaction {
         label: msg!(
             "undo-declare",
-            entity = text(tokens::short_name(iri, target.prefixes())),
+            entity = entity(iri.to_owned()),
             file = text(document_name(target))
         )
         .into(),
@@ -1343,19 +1335,13 @@ pub(crate) fn plan_delete_entities(
             let kind = snapshot
                 .documents()
                 .find_map(|d| d.store().declarations(&iri).next().map(|(kind, _)| kind));
-            let short = snapshot
-                .current_ontology()
-                .and_then(|doc| snapshot.document(doc))
-                .or_else(|| snapshot.documents().next())
-                .map(|d| tokens::short_name(one, d.prefixes()))
-                .unwrap_or_else(|| one.clone());
             match kind {
                 Some(kind) => msg!(
                     "undo-delete-entity",
-                    entity = text(short),
+                    entity = entity(one.clone()),
                     kind = case(kind_case(kind))
                 ),
-                None => msg!("undo-delete", name = text(short)),
+                None => msg!("undo-delete", name = entity(one.clone())),
             }
         }
         many => msg!("undo-delete-entities", count = number(many.len())),
@@ -1421,11 +1407,6 @@ pub(crate) fn plan_reparent(
     let current = snapshot
         .current_ontology()
         .and_then(|doc| snapshot.document(doc));
-    let prefixes = current
-        .or_else(|| snapshot.documents().next())
-        .map(|d| d.prefixes().clone())
-        .unwrap_or_default();
-    let short = |iri: &str| tokens::short_name(iri, &prefixes);
     let mut commands = Vec::new();
     // A selection can hold an entity at several of its places: what one of them adds to a document is there for the
     // next. Axioms with other annotations are others.
@@ -1450,7 +1431,7 @@ pub(crate) fn plan_reparent(
             if descendants(snapshot, kind, &m.child).contains(to) {
                 return Err(ApiError::Invalid(msg!(
                     "error-below-itself",
-                    entity = text(short(&m.child))
+                    entity = entity(m.child.clone())
                 )));
             }
             let declared = model::iri(to);
@@ -1460,7 +1441,7 @@ pub(crate) fn plan_reparent(
             {
                 return Err(ApiError::Invalid(msg!(
                     "error-other-kind",
-                    entity = text(short(to)),
+                    entity = entity(to.to_owned()),
                     kind = case(kind_case(kind))
                 )));
             }
@@ -1476,8 +1457,8 @@ pub(crate) fn plan_reparent(
                     if document.check_editable().is_err() {
                         return Err(ApiError::Invalid(msg!(
                             "error-below-in-read-only",
-                            entity = text(short(&m.child)),
-                            parent = text(short(from)),
+                            entity = entity(m.child.clone()),
+                            parent = entity(from.to_owned()),
                             file = text(document_name(document))
                         )));
                     }
@@ -1490,8 +1471,8 @@ pub(crate) fn plan_reparent(
             if old.is_empty() {
                 return Err(ApiError::Invalid(msg!(
                     "error-below-by-other-axiom",
-                    entity = text(short(&m.child)),
-                    parent = text(short(from))
+                    entity = entity(m.child.clone()),
+                    parent = entity(from.to_owned())
                 )));
             }
         }
@@ -1520,8 +1501,8 @@ pub(crate) fn plan_reparent(
             if copy {
                 return Err(ApiError::Invalid(msg!(
                     "error-below-already",
-                    entity = text(short(&m.child)),
-                    parent = text(to.map(short).unwrap_or_default())
+                    entity = entity(m.child.clone()),
+                    parent = entity(to.unwrap_or_default().to_owned())
                 )));
             }
             continue;
@@ -1581,19 +1562,19 @@ pub(crate) fn plan_reparent(
     }
     let children: BTreeSet<&String> = moves.iter().map(|m| &m.child).collect();
     let what = match children.first() {
-        Some(one) if children.len() == 1 => msg!("undo-one", name = text(short(one))),
+        Some(one) if children.len() == 1 => msg!("undo-one", name = entity((*one).clone())),
         _ => msg!("undo-entities", count = number(children.len())),
     };
     let label = match (to, copy) {
         (Some(to), true) => msg!(
             "undo-add-under",
             what = message(what),
-            parent = text(short(to))
+            parent = entity(to.to_owned())
         ),
         (Some(to), false) => msg!(
             "undo-move-under",
             what = message(what),
-            parent = text(short(to))
+            parent = entity(to.to_owned())
         ),
         (None, _) => msg!("undo-move-to-top", what = message(what)),
     };

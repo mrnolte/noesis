@@ -1,7 +1,21 @@
 // The names entities show, by IRI: one place for all rows, popups and messages, so that a label renamed anywhere, or
 // another setting, renames the entity everywhere it shows. The core chooses the names; here they are only held.
 
-import { commands, type AnnotationCell, type EntityName, type LiteralText, type NestedAnnotation, type Row, type TextBlock, type TokenDto } from "./api/bindings";
+import {
+  commands,
+  type AnnotationCell,
+  type Arg,
+  type Diagnostic,
+  type EntityName,
+  type LiteralText,
+  type Message,
+  type NestedAnnotation,
+  type QuickFixPreview,
+  type ReferenceView,
+  type Row,
+  type TextBlock,
+  type TokenDto,
+} from "./api/bindings";
 import { call } from "./api/core";
 import { nameEntitiesBy } from "./i18n/i18n.svelte";
 
@@ -47,6 +61,12 @@ export class EntityNames {
     this.missed.add(iri);
     if (!this.asking.has(iri)) this.askSoon(iri);
     return null;
+  }
+
+  /** The name of `iri` if it is there, for what does not follow it. */
+  peek(iri: string): string | null {
+    const name = this.held.get(iri);
+    return name?.own ? name.text : null;
   }
 
   /** Has the names of `iris` there, for what shows them next: resolves when they are, or when the core gives none. */
@@ -164,6 +184,27 @@ export function nameOr(iri: string, written: string): string {
   return name?.own ? name.text : written;
 }
 
+/** The name of the entity `iri` where it is written in no form of its own, as in a message: without a name, its short
+ *  form, and without a prefix for that the end of its IRI. */
+export function nameOf(iri: string): string {
+  const text = current?.of(iri)?.text;
+  if (text !== undefined && !text.startsWith("<")) return text;
+  return iri.replace(/[#/]+$/, "").split(/[#/]/).pop() || iri;
+}
+
+/** The name of `iri` if it is known already, without asking for it. */
+export function heldName(iri: string): string | null {
+  return current?.peek(iri) ?? null;
+}
+
+/** The value of `answer` once the names of the entities `iris` finds in it are there: it shows them from the start. */
+export async function withNames<T>(answer: Promise<T>, iris: (value: NonNullable<T>) => Iterable<string>): Promise<T> {
+  const value = await answer;
+  // Nothing: a window without a core behind it.
+  if (value !== null && value !== undefined) await current?.load(iris(value));
+  return value;
+}
+
 /** `token` as it shows: an entity by its name. */
 export function shownToken(token: TokenDto): string {
   return token.type === "Entity" || token.type === "Iri" ? nameOr(token.iri, token.text) : token.text;
@@ -172,6 +213,12 @@ export function shownToken(token: TokenDto): string {
 /** The axiom of `tokens` as it shows, on one line. */
 export function shownText(tokens: TokenDto[]): string {
   return tokens.map(shownToken).join("");
+}
+
+/** The axiom of `tokens` in a message, which names its entities where it shows. */
+export function lineOf(tokens: TokenDto[]): Arg {
+  const value = tokens.map((token): Arg => (token.type === "Entity" || token.type === "Iri" ? { type: "Entity", value: token.iri } : { type: "Text", value: token.text }));
+  return { type: "Line", value };
 }
 
 /** The axiom of `tokens` as it is written, in a form that reads back: what is edited or copied. */
@@ -210,6 +257,41 @@ function* irisInNested(annotations: NestedAnnotation[]): Generator<string> {
     yield* irisInCell(one.cell);
     yield* irisInNested(one.annotations);
   }
+}
+
+/** The entities `message` names. */
+export function* irisInMessage(message: Message): Generator<string> {
+  for (const arg of Object.values(message.args)) yield* irisInArg(arg);
+}
+
+function* irisInArg(arg: Arg): Generator<string> {
+  if (arg.type === "Entity") yield arg.value;
+  else if (arg.type === "Message") yield* irisInMessage(arg.value);
+  else if (arg.type === "List" || arg.type === "Line") for (const item of arg.value) yield* irisInArg(item);
+}
+
+/** The entities `problems` name: in what is wrong, where, and what would fix it. */
+export function* irisInProblems(problems: Iterable<Diagnostic>): Generator<string> {
+  for (const d of problems) {
+    yield* irisInMessage(d.message);
+    for (const fix of d.fixes) yield* irisInMessage(fix.title);
+    for (const { anchor, view } of [...d.locations, ...d.related]) {
+      if (anchor?.type === "Entity") yield anchor.iri;
+      else if (view?.type === "Entity") yield view.iri;
+    }
+  }
+}
+
+/** The entities the preview of a change names. */
+export function* irisInPreview(preview: QuickFixPreview): Generator<string> {
+  for (const row of [...preview.removed, ...preview.added]) yield* irisInTokens(row.tokens);
+  for (const message of [...preview.other, ...preview.warnings]) yield* irisInMessage(message);
+}
+
+/** The entities the popup of the entity `view` names besides itself. */
+export function* irisInReference(view: Pick<ReferenceView, "annotations"> & Partial<Pick<ReferenceView, "axioms">>): Generator<string> {
+  for (const annotation of view.annotations) yield* irisInCell(annotation.cell);
+  for (const axiom of view.axioms ?? []) yield* irisInTokens(axiom.tokens);
 }
 
 /** The entities `rows` name where they show. */

@@ -450,8 +450,8 @@ fn change(touch: &Touch, document: &Document) -> Option<Message> {
         Touch::Component(at) => {
             let component = document.store().get(at.key)?;
             let tokens = model::tokens::component(component, document.prefixes());
-            let shown = crate::diagnostic::telling::title_of(&model::tokens::plain(&tokens));
-            msg!("conflict-entry", entry = text(shown), file = same(file))
+            let shown = Arg::beginning(&tokens, crate::diagnostic::telling::LONGEST_TITLE);
+            msg!("conflict-entry", entry = same(shown), file = same(file))
         }
         Touch::Header(_) => {
             let id = document.store().ontology_ids().next().map(|(_, id)| id);

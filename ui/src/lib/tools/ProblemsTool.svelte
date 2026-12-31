@@ -29,6 +29,7 @@
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
   import { bulbOf } from "../problems/bulb";
   import FixBulb from "../problems/FixBulb.svelte";
+  import { irisInProblems, withNames } from "../names.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, furtherPlaces, linesOfAlike, placeOf } from "../problems/place";
@@ -315,7 +316,7 @@
       const wanted = unknown(rows, start, sight.end, have, state).filter((id) => !tried.has(id));
       if (wanted.length === 0) return out;
       wanted.forEach((id) => tried.add(id));
-      const items = await call(commands.diagnosticsById(wanted)).catch(() => []);
+      const items = await withNames(call(commands.diagnosticsById(wanted)), irisInProblems).catch(() => []);
       if (!live()) return out;
       for (const d of items ?? []) out.set(d.id, { state, d });
     }
@@ -428,7 +429,7 @@
       await Promise.all(
         wanted.map(async ({ id, key, page }) => {
           tried.add(id);
-          const got = await call(commands.problemPage(key, JSON.parse(made.query), page * PAGE, PAGE)).catch(() => null);
+          const got = await withNames(call(commands.problemPage(key, JSON.parse(made.query), page * PAGE, PAGE)), ({ items }) => irisInProblems(items)).catch(() => null);
           if (got === null || !ticket.current) return;
           if (got.stand !== made.stand) {
             again = true;
@@ -725,7 +726,7 @@
     const wanted = unknown(rows, sight.start, sight.end, known, state).filter((id) => askedIds.get(id) !== state && (settled || !known.has(id)));
     if (wanted.length === 0) return;
     for (const id of wanted) askedIds.set(id, state);
-    void call(commands.diagnosticsById(wanted)).then(
+    void withNames(call(commands.diagnosticsById(wanted)), irisInProblems).then(
       (items) => {
         const next = new Map(known);
         for (const d of items ?? []) {
@@ -752,7 +753,7 @@
     for (const { id, key, page } of missing(rows, start, end)) {
       if (asked.get(id) === at) continue;
       asked.set(id, at);
-      void call(commands.problemPage(key, JSON.parse(now.query), page * PAGE, PAGE))
+      void withNames(call(commands.problemPage(key, JSON.parse(now.query), page * PAGE, PAGE)), ({ items }) => irisInProblems(items))
         .then((answer) => {
           if (asked.get(id) !== at) return;
           // From other lists than the summary's (the places in the texts came meanwhile): not joined with its rows.

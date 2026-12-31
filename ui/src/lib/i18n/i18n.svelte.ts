@@ -121,7 +121,8 @@ function writeArg(arg: Arg, tag: Language, out: Segment[]) {
       if (at > 0) write(msg(at === arg.value.length - 1 ? "list-and" : "list-comma"), tag, out);
       writeArg(item, tag, out);
     });
-  } else out.push(arg);
+  } else if (arg.type === "Line") for (const piece of arg.value) writeArg(piece, tag, out);
+  else out.push(arg);
 }
 
 function write(message: Message, tag: Language, out: Segment[]) {

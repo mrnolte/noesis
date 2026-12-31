@@ -2992,7 +2992,7 @@ fn suppressions_name_their_place() {
         "<http://e/o#Pump>",
         "Ontology",
         "`later:kind`",
-        "<http://e/o#𝔐achine> in `Pump SubClassOf 𝔐achine`",
+        "<http://e/o#𝔐achine> in <http://e/o#Pump> SubClassOf <http://e/o#𝔐achine>",
     ];
     assert_eq!(
         places(&core),
@@ -4472,11 +4472,14 @@ fn a_conflict_names_the_command_its_target_and_how_it_is_now() {
     let delete = || vec![CommandDto::RemoveComponent { id: id.into() }];
     let changed = said("Delete Axiom", old, delete());
     assert!(
-        changed[0].contains("the entry in main.ttl now reads “B SubClassOf C”"),
+        changed[0]
+            .contains("the entry in main.ttl now reads “<http://e/o#B> SubClassOf <http://e/o#C>”"),
         "{changed:?}"
     );
     assert!(
-        changed[1].contains("der Eintrag in main.ttl lautet jetzt „B SubClassOf C“"),
+        changed[1].contains(
+            "der Eintrag in main.ttl lautet jetzt „<http://e/o#B> SubClassOf <http://e/o#C>“"
+        ),
         "{changed:?}"
     );
     let old = revision(&core);

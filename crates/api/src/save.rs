@@ -199,8 +199,12 @@ pub struct MergedDocument {
 pub struct BothValues {
     /// The short name of what it is said of; `None` for the ontology.
     pub subject: Option<String>,
+    /// The IRI of that; `None` for the ontology and for an individual without one.
+    pub subject_iri: Option<String>,
     /// The short name of the property.
     pub property: String,
+    /// The IRI of the property.
+    pub property_iri: String,
     /// The new values of the document.
     pub mine: Vec<String>,
     /// The new values of the file.
@@ -224,10 +228,17 @@ impl BothValues {
         let property = replaced
             .mine
             .first()
-            .map(|annotation| name(&annotation.ap.0));
+            .map(|annotation| annotation.ap.0.to_string())
+            .unwrap_or_default();
         BothValues {
             subject: replaced.subject.as_deref().map(name),
-            property: property.unwrap_or_default(),
+            subject_iri: replaced
+                .subject
+                .as_deref()
+                .filter(|iri| !iri.starts_with("_:"))
+                .map(str::to_owned),
+            property: name(&property),
+            property_iri: property,
             mine: values(&replaced.mine),
             theirs: values(&replaced.theirs),
         }

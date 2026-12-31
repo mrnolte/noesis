@@ -803,6 +803,8 @@ export type Arg =
 { type: "Code"; value: string } | 
 /**  Several, worded as an enumeration. */
 { type: "List"; value: Arg[] } | 
+/**  Pieces that read as one, with nothing between them: an axiom with its entities. */
+{ type: "Line"; value: Arg[] } | 
 /**  A message within the message. */
 { type: "Message"; value: Message };
 
@@ -863,8 +865,12 @@ export type AxiomsNow = {
 export type BothValues = {
 	/**  The short name of what it is said of; `None` for the ontology. */
 	subject: string | null,
+	/**  The IRI of that; `None` for the ontology and for an individual without one. */
+	subject_iri: string | null,
 	/**  The short name of the property. */
 	property: string,
+	/**  The IRI of the property. */
+	property_iri: string,
 	/**  The new values of the document. */
 	mine: string[],
 	/**  The new values of the file. */

@@ -218,7 +218,9 @@ fn a_taken_name_gets_the_smallest_free_number() {
     assert_eq!(blockers(&shown), Vec::<String>::new());
     assert_eq!(
         warnings(&shown),
-        ["Tool already exists in o; the new one becomes Tool3"]
+        [
+            "<http://example.org/o#Tool> already exists in o; the new one becomes <http://example.org/o#Tool3>"
+        ]
     );
     let (_, made) = make(&open, &class("tool"));
     assert_eq!(made, format!("{O}Tool3"));
@@ -249,7 +251,10 @@ fn a_typed_iri_that_exists_blocks_whatever_the_setting() {
     };
     let shown = preview(&open, &typed);
     assert_eq!(shown.iri, Some(format!("{O}Tool")));
-    assert_eq!(blockers(&shown), ["Tool already exists in o"]);
+    assert_eq!(
+        blockers(&shown),
+        ["<http://example.org/o#Tool> already exists in o"]
+    );
     assert_eq!(warnings(&shown), Vec::<String>::new());
 }
 

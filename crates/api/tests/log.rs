@@ -15,7 +15,7 @@ use api::dto::{CommandDto, ErrorDto, TransactionDto};
 use api::edit::{FieldEditDto, FieldTarget, FieldValueDto, HeaderField, OntologyGroup};
 use api::fileops::{NewFileDto, NewFileFormat, NewFileKind};
 use api::logging::{self, Level};
-use api::refactor::NewEntityDto;
+use api::refactor::{NewEntityDto, ReparentDto};
 use api::source::{InputDto, TextEditDto};
 use api::view::{EntityKindDto, EntityScope};
 use api::{
@@ -784,6 +784,51 @@ fn work_through(core: &Core, folder: &Folder, fixes: bool) {
     answered(core.close_project(&CloseOptions {
         discard_unsaved: true,
     }));
+}
+
+/// Labels are what the files say: neither the names a window asks for nor messages about their entities bring them into
+/// the log, which has IRIs.
+#[test]
+fn the_log_never_holds_a_label() {
+    let log = log_at(Level::TRACE);
+    let text = A_TTL.replace(
+        ":A a owl:Class .",
+        ":A a owl:Class ; <http://www.w3.org/2000/01/rdf-schema#label> \"zq7 label\"@en .
+:B a owl:Class ; <http://www.w3.org/2000/01/rdf-schema#subClassOf> :A .",
+    );
+    let folder = project(&[("a.ttl", &text)]);
+    let core = core();
+    open(&core, &folder);
+    let class = |name: &str| format!("http://example.org/a#{name}");
+    let named = || {
+        core.entity_names(&[class("A")])
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    assert_eq!(named().names[0].text, "zq7 label");
+    answered(core.problem_summary(&ProblemFilter {
+        text: Some("zq7 label".to_owned()),
+        ..ProblemFilter::default()
+    }));
+    let below = [ReparentDto {
+        kind: EntityKindDto::Class,
+        child: class("A"),
+        from: None,
+    }];
+    let refused = core
+        .reparent(&below, Some(&class("B")), false, latest(&core))
+        .map(|_| ())
+        .expect_err("below itself");
+    let message = ErrorDto::from(refused).message;
+    assert!(message.english().contains(&format!("<{}>", class("A"))));
+    core.delete_entities(&[class("A")], latest(&core))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    let text = log.text();
+    assert!(
+        text.contains("refused") && text.contains(": undone "),
+        "{text}"
+    );
+    assert!(!text.contains("zq7"), "{text}");
 }
 
 #[test]

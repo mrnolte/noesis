@@ -5,6 +5,7 @@ import { commands, type Diagnostic, type Message, type QuickFixPreview } from ".
 import { call, previewChanged } from "../api/core";
 import { untilGoingOn } from "../async/goingon.svelte";
 import { msg } from "../i18n/i18n.svelte";
+import { irisInPreview, withNames } from "../names.svelte";
 import type { Ticket } from "../async/requests";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
@@ -83,7 +84,7 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       ({ title, key } = same[0]);
       return current();
     };
-    const plan = () => call(commands.previewQuickFix(d.id, key, input));
+    const plan = () => withNames(call(commands.previewQuickFix(d.id, key, input)), irisInPreview);
     // The change, and whether it is another than the one offered; "gone" once the problem has no such fix any more.
     const first = async (): Promise<{ preview: QuickFixPreview; changed: boolean } | "gone"> => {
       try {
