@@ -796,6 +796,38 @@ fn a_deleted_file_checks_again_only_if_the_project_needed_it() {
     assert!(rechecked(&root, &events), "a deleted import counts");
     assert_eq!(builds(), before + 2);
 }
+
+/// The groups of the Problems window name every problem of a project: only those handed out have their fixes planned.
+#[test]
+fn problem_groups_plan_no_fixes() {
+    use crate::diagnostic::fixes::PLANNED;
+    let (_dir, core, _) = checked();
+    let before = PLANNED.get();
+    let mut ids = Vec::new();
+    for order in [
+        ProblemOrder::Given,
+        ProblemOrder::Severity,
+        ProblemOrder::Entity,
+    ] {
+        let listed = core
+            .problem_groups(
+                &ProblemFilter::default(),
+                &[ProblemSource::All],
+                order,
+                None,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        ids = (listed.groups.into_iter().flatten())
+            .flat_map(|group| group.ids)
+            .collect();
+        assert!(!ids.is_empty());
+    }
+    assert_eq!(PLANNED.get(), before);
+    core.diagnostics_by_id(&ids)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(PLANNED.get(), before + ids.len());
+}
+
 /// A search of the Language window looks once for the name of an entity, however many axioms mention it: without a
 /// declaration that takes a look at each of them.
 #[test]

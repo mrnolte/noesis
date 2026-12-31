@@ -290,6 +290,8 @@ impl<'a> Fixer<'a> {
     /// The fixes of `d`, the most relevant first: changes to project files, then those of its origin; a problem
     /// of the resolver, the catalogs or the syntax without any jumps to its place.
     pub(crate) fn plan(&self, d: &Diagnostic) -> Vec<Planned> {
+        #[cfg(test)]
+        PLANNED.with(|planned| planned.set(planned.get() + 1));
         let mut out: Vec<Planned> = super::external::choices(self.state, self.cx.snapshot, d)
             .into_iter()
             .map(|choice| Planned {
@@ -720,6 +722,12 @@ impl FixContext<'_> {
             })
             .collect()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For how many problems this thread planned the fixes.
+    pub(crate) static PLANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Local-name words with the first word and acronyms retained, subsequent words lowercased.
