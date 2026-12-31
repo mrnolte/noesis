@@ -1,0 +1,94 @@
+// The pin of the IRI line stays at its place while the line leaves the list for the bar above it and comes back.
+
+import { afterEach, expect, test } from "vitest";
+import { cdp, page } from "vitest/browser";
+import { mfgView, machineView } from "../fixtures";
+import { coreMock, LOOKS, mockApp, mounted, projectInfo, settled, until } from "../scene";
+import { Workspace } from "../shell/workspace.svelte";
+import { applyMotion } from "../theme/motion.svelte";
+import ViewTab from "./ViewTab.svelte";
+
+/** Draws the page at this scale, as a display of that scale does. */
+const scale = (deviceScaleFactor: number) =>
+  (cdp() as unknown as { send(method: string, params: object): Promise<void> }).send("Emulation.setDeviceMetricsOverride", { width: 0, height: 0, deviceScaleFactor, mobile: false });
+
+afterEach(async () => {
+  applyMotion(true);
+  await scale(1);
+  await page.viewport(1280, 800);
+});
+
+const LONG = `https://example.org/${"a-very-long-path/".repeat(9)}#Machine`;
+
+/** The pin the user sees: that of the bar while it is there, else that of the line in the list. */
+function pin() {
+  const found = document.querySelector(".float .ftools [aria-pressed]") ?? document.querySelector(".cell .iri .ftools [aria-pressed]");
+  if (!found) throw new Error("no pin shows");
+  const { left, top } = found.getBoundingClientRect();
+  return { left, top };
+}
+const inBar = () => document.querySelector(".float .ftools [aria-pressed]") !== null;
+const frame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+
+const WIDTHS = [1100, 420, 300];
+for (const kind of ["entity", "ontology"] as const) {
+  for (const iri of ["short", "long"] as const) {
+    test(`the_pin_stays_in_place_while_an_${kind}_with_a_${iri}_iri_scrolls`, { timeout: 60_000 }, async () => {
+      mockApp(LOOKS[0], (cmd, args) => {
+        if (cmd === "view_ontology") return iri === "long" ? { ...mfgView(), ontology_iri: LONG } : mfgView();
+        if (cmd === "view_entity") return iri === "long" ? { ...machineView(), iri: LONG } : machineView();
+        return coreMock(cmd, args);
+      });
+      const ws = new Workspace();
+      ws.project = projectInfo();
+      ws.current = 3;
+      ws.pinIri = true;
+      ws.openTab(kind === "ontology" ? { type: "ontology", doc: 3 } : { type: "entity", iri: machineView().iri });
+      // Nothing fades: what shows is where the line is.
+      applyMotion(false);
+      await mounted(ViewTab, { ws, tab: ws.tab(ws.active)! }, async () => {
+        const app = document.getElementById("app")!;
+        await until(() => document.querySelector(".cell .iri .ftools [aria-pressed]") !== null, "the IRI line");
+        for (const zoom of [1, 1.25]) {
+          for (const width of WIDTHS) {
+            const place = `${width} px at ${zoom * 100} %`;
+            await scale(zoom);
+            app.style.cssText = `width: ${width}px; height: 160px`;
+            const list = document.querySelector<HTMLElement>('.editor [role="tree"]')!;
+            list.scrollTop = 0;
+            await settled();
+            await frame();
+            expect(inBar(), `${place}: at the top the line is in the list`).toBe(false);
+            const start = pin();
+            const seen = [{ at: 0, bar: false, ...start }];
+            const go = async (at: number) => {
+              list.scrollTop = at;
+              await frame();
+              seen.push({ at, bar: inBar(), ...pin() });
+            };
+            // Slowly over the border and back.
+            let at = 0;
+            while (!inBar() && at < 80) await go(++at);
+            for (const end = at + 3; at < end; ) await go(++at);
+            for (const end = at - 8; at > Math.max(0, end); ) await go(--at);
+            expect(seen.some((s) => s.bar), `${place}: the line goes into the bar`).toBe(true);
+            for (const [i, now] of seen.entries()) {
+              expect(Math.abs(now.left - start.left), `${place}: sideways at ${now.at}`).toBeLessThan(0.6);
+              if (i === 0) continue;
+              // It moves with the text or stands still, never the other way or further.
+              const by = now.top - seen[i - 1].top;
+              const scrolled = seen[i - 1].at - now.at;
+              expect(Math.abs(by - scrolled / 2), `${place}: from ${seen[i - 1].at} to ${now.at} by ${by}`).toBeLessThanOrEqual(Math.abs(scrolled) / 2 + 0.6);
+            }
+            const bar = seen.filter((s) => s.bar).map((s) => s.top);
+            expect(Math.max(...bar) - Math.min(...bar), `${place}: still in the bar`).toBeLessThan(0.1);
+            // Clear of the buttons beside it.
+            await go(80);
+            expect(document.querySelector(".float .ftools")!.getBoundingClientRect().right, place).toBeLessThanOrEqual(document.querySelector(".vtools")!.getBoundingClientRect().left + 0.5);
+          }
+        }
+      });
+      ws.stop();
+    });
+  }
+}

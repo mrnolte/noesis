@@ -585,6 +585,8 @@
     padding: 2px var(--scroll-guard) 4px var(--row-indent, 0);
   }
   .idg {
+    /* The buttons of the IRIs stand where the bar above the content has them, clear of the toolbar there. */
+    --iri-tools-right: calc(var(--beside-tools, var(--scroll-guard)) - var(--scroll-guard));
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     column-gap: 16px;
@@ -594,6 +596,7 @@
     .idg {
       /* The box takes the room its file needs, up to all but the IRIs' least width, before it wraps. */
       grid-template-columns: minmax(380px, 1fr) minmax(240px, max-content);
+      --iri-tools-right: 0px;
     }
   }
   .iris,
