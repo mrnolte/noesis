@@ -45,8 +45,8 @@ test("without a report the step says so and does not fail", () => {
 });
 
 test("a report with a token stays out", () => {
-  // One of letters and digits, one with the id of an app and a web token, and two after an escape.
-  for (const token of [`ghs_${"a".repeat(36)}`, `ghs_12345_eyJhbGciOi.${"b".repeat(30)}.c-d_e`, `\\nghp_${"a".repeat(36)}`, `key%3Dgho_${"a".repeat(36)}`]) {
+  // One of letters and digits, one with the id of an app and a web token, and three after an escape.
+  for (const token of [`ghs_${"a".repeat(36)}`, `ghs_12345_eyJhbGciOi.${"b".repeat(30)}.c-d_e`, `\\nghp_${"a".repeat(36)}`, `key%3Dgho_${"a".repeat(36)}`, `key\\u003dghp_${"a".repeat(36)}`]) {
     const { files, printed } = kept({ "app-1.ips": `{"text": "${token}"}`, "app-2.ips": "{}" });
     assert.deepEqual(files, ["app-2.ips"]);
     assert.match(printed, /left out, as it has a token: app-1\.ips/);

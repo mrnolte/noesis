@@ -26,8 +26,8 @@ if [ ${#found[@]} -eq 0 ]; then
   exit 0
 fi
 mkdir -p "$out"
-# A token stands alone or after an escape (\n, %3D): a function like `right_child_or_parent_kv_of` has none.
-token='(^|[^A-Za-z0-9]|\\[a-z]|%[0-9A-Fa-f]{2})gh[pousr]_[A-Za-z0-9._-]{20}|github_pat_'
+# A token stands alone or after an escape (\n, \u003d, %3D): a function like `right_child_or_parent_kv_of` has none.
+token='(^|[^A-Za-z0-9]|\\[a-z]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})gh[pousr]_[A-Za-z0-9._-]{20}|github_pat_'
 for report in "${found[@]}"; do
   if grep -qE "$token" "$report"; then
     echo "left out, as it has a token: $(basename "$report")"
