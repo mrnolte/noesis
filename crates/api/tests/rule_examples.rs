@@ -38,47 +38,47 @@ fn comes_with(rule: &str) -> &'static [&'static str] {
     }
 }
 
-/// What the correction of `rule` is reported for more often than the example, of what [`LEFT_OUT`] names.
-fn new_once_corrected(rule: &str) -> &'static [&'static str] {
+/// What the correction of `rule` is reported for more often than the example, of what [`LEFT_OUT`] names, and how much more often.
+fn new_once_corrected(rule: &str) -> &'static [(&'static str, usize)] {
     match rule {
         // A symmetric property is its own inverse; one that is not has none here.
-        rules::MODELING_WRONG_SYMMETRIC => &[rules::MODELING_MISSING_INVERSE],
+        rules::MODELING_WRONG_SYMMETRIC => &[(rules::MODELING_MISSING_INVERSE, 1)],
         // Both classes are read only now.
         rules::SYNTAX_PARSE_ERROR => &[
-            rules::ANNOTATION_MISSING_COMMENT,
-            rules::MODELING_MISSING_DISJOINTNESS,
-            rules::MODELING_UNCONNECTED,
+            (rules::ANNOTATION_MISSING_COMMENT, 1),
+            (rules::MODELING_MISSING_DISJOINTNESS, 1),
+            (rules::MODELING_UNCONNECTED, 1),
         ],
         // The local copy is an ontology of the project now.
         rules::CATALOG_NO_LOCAL_COPY => &[
-            rules::ANNOTATION_MISSING_COMMENT,
-            rules::ANNOTATION_MISSING_LABEL,
-            rules::META_NO_LICENSE,
+            (rules::ANNOTATION_MISSING_COMMENT, 1),
+            (rules::ANNOTATION_MISSING_LABEL, 1),
+            (rules::META_NO_LICENSE, 1),
         ],
         // One class becomes two, and nothing says whether they are disjoint.
         rules::MODELING_MERGED_CONCEPTS => &[
-            rules::ANNOTATION_MISSING_COMMENT,
-            rules::ANNOTATION_MISSING_LABEL,
-            rules::MODELING_MISSING_DISJOINTNESS,
-            rules::MODELING_UNCONNECTED,
+            (rules::ANNOTATION_MISSING_COMMENT, 1),
+            (rules::ANNOTATION_MISSING_LABEL, 1),
+            (rules::MODELING_MISSING_DISJOINTNESS, 1),
+            (rules::MODELING_UNCONNECTED, 1),
         ],
         // The inverse is a further property.
         rules::MODELING_MISSING_INVERSE => &[
-            rules::ANNOTATION_MISSING_COMMENT,
-            rules::ANNOTATION_MISSING_LABEL,
-            rules::MODELING_MISSING_DOMAIN_RANGE,
+            (rules::ANNOTATION_MISSING_COMMENT, 1),
+            (rules::ANNOTATION_MISSING_LABEL, 1),
+            (rules::MODELING_MISSING_DOMAIN_RANGE, 1),
         ],
         // The cardinality moves to a further property, a simple one.
         rules::OWL_PROFILE_VIOLATION => &[
-            rules::ANNOTATION_MISSING_COMMENT,
-            rules::ANNOTATION_MISSING_LABEL,
-            rules::MODELING_MISSING_DOMAIN_RANGE,
-            rules::MODELING_MISSING_INVERSE,
+            (rules::ANNOTATION_MISSING_COMMENT, 1),
+            (rules::ANNOTATION_MISSING_LABEL, 1),
+            (rules::MODELING_MISSING_DOMAIN_RANGE, 1),
+            (rules::MODELING_MISSING_INVERSE, 1),
         ],
         // Two classes become one, which no axiom connects any more.
-        rules::MODELING_SYNONYM_CLASSES => &[rules::MODELING_UNCONNECTED],
+        rules::MODELING_SYNONYM_CLASSES => &[(rules::MODELING_UNCONNECTED, 1)],
         // Only an ontology with an IRI is asked for its license.
-        rules::PROJECT_MISSING_ONTOLOGY_IRI => &[rules::META_NO_LICENSE],
+        rules::PROJECT_MISSING_ONTOLOGY_IRI => &[(rules::META_NO_LICENSE, 1)],
         _ => &[],
     }
 }
@@ -338,8 +338,11 @@ fn every_example_is_reported_by_its_rule_and_its_correction_by_none() {
             match &example.corrected {
                 Some(corrected) => {
                     let (its, besides, mut new) = others(corrected, true);
-                    new.retain(|other, count| *count > before.get(other).copied().unwrap_or(0));
-                    let new: Vec<_> = new.into_keys().collect();
+                    new.retain(|other, count| {
+                        *count = count.saturating_sub(before.get(other).copied().unwrap_or(0));
+                        *count > 0
+                    });
+                    let new: Vec<_> = new.iter().map(|(other, n)| (other.as_str(), *n)).collect();
                     if its || !besides.is_empty() || new != new_once_corrected(&rule.id) {
                         wrong.push(format!(
                             "{} corrected: reported {its}, besides {besides:?}, new {new:?}",
