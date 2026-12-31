@@ -124,10 +124,18 @@ describe("UI state", () => {
   it("what_the_problems_window_shows_is_restored", async () => {
     core();
     const { ws, layout } = window();
-    ws.problemsUi = { collapsed: ["project"], severities: ["Error"], foreground: true, rules: true };
+    ws.problemsUi = { collapsed: ["project"], allCollapsed: { entity: ["tab:entity:http://e/#A"] }, severities: ["Error"], foreground: true, rules: true };
     const part = await windowPart(ws, layout);
     const back = await roundtrip(JSON.parse(JSON.stringify(part)) as WindowPart);
     expect(back.ws.problemsUi).toEqual(ws.problemsUi);
+  });
+
+  it("groups_closed_one_by_one_by_an_older_version_stay_closed", async () => {
+    core();
+    const { ws, layout } = window();
+    const part = JSON.parse(JSON.stringify(await windowPart(ws, layout))) as WindowPart;
+    part.problems = { collapsed: ["project", "/p/a.ttl"], severities: [], foreground: false, rules: false, grouping: "file" };
+    expect((await roundtrip(part)).ws.problemsUi).toMatchObject({ collapsed: ["project", "/p/a.ttl"], allCollapsed: {} });
   });
 
   it("what_the_problems_are_grouped_by_is_restored", async () => {

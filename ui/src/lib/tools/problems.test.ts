@@ -524,6 +524,43 @@ describe("a problem asked for from an editor", () => {
     expect(looked).toHaveLength(looks);
   });
 
+  it("all_groups_closed_is_one_state_with_those_opened_again", async () => {
+    extraGroups = [["b.ttl", 4, 3]];
+    await mountTool(false);
+    await until(() => titles().length === 2);
+    const open = () => [...document.querySelectorAll(".grp")].map((group) => group.getAttribute("aria-expanded"));
+    const press = (title: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title.startsWith(title))!.click();
+    press("Collapse All");
+    await tick();
+    expect(open()).toEqual(["false", "false"]);
+    expect(ws!.problemsUi).toMatchObject({ collapsed: [], allCollapsed: { file: [] } });
+    // One that comes later is closed as well.
+    extraGroups = [["b.ttl", 4, 3], ["c.ttl", 5, 3]];
+    stand = 2;
+    await changed(5);
+    await until(() => titles().length === 3);
+    expect(open()).toEqual(["false", "false", "false"]);
+    document.querySelectorAll<HTMLElement>(".grp")[1].click();
+    await tick();
+    expect(open()).toEqual(["false", "true", "false"]);
+    expect(ws!.problemsUi.allCollapsed).toEqual({ file: ["/p/b.ttl"] });
+    document.querySelectorAll<HTMLElement>(".grp")[1].click();
+    await tick();
+    expect(open()).toEqual(["false", "false", "false"]);
+    // Another grouping has its own.
+    ws!.problemGrouping = "severity";
+    await until(() => titles()[0] === "Warnings");
+    expect(open()).toEqual(["true"]);
+    ws!.problemGrouping = "file";
+    await until(() => titles().length === 3);
+    expect(open()).toEqual(["false", "false", "false"]);
+    press("Expand All");
+    await tick();
+    expect(open()).toEqual(["true", "true", "true"]);
+    expect(ws!.problemsUi.allCollapsed).toEqual({});
+    extraGroups = [];
+  });
+
   it("a_pill_loads_only_the_problems_in_sight", async () => {
     await mountTool(false);
     const ids = Array.from({ length: 1000 }, (_, i) => `d${i + 10}`);

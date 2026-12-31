@@ -291,6 +291,9 @@ pub struct ScopePart {
 pub struct ProblemsPart {
     /// The groups the user closed, by key (`project`, or the path of the file).
     pub collapsed: Vec<String>,
+    /// The groupings whose groups the user closed all at once, each with the keys of the groups open nonetheless;
+    /// `collapsed` says nothing of them.
+    pub all_collapsed: std::collections::BTreeMap<String, Vec<String>>,
     /// The severities shown (`Error`, `Warning`, `WeakWarning`, `Info`); empty: all.
     pub severities: Vec<String>,
     /// Only the problems of the tabs in the foreground.

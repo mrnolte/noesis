@@ -3295,6 +3295,11 @@ export type ProblemSummary = {
 export type ProblemsPart = {
 	/**  The groups the user closed, by key (`project`, or the path of the file). */
 	collapsed?: string[],
+	/**
+	 *  The groupings whose groups the user closed all at once, each with the keys of the groups open nonetheless;
+	 *  `collapsed` says nothing of them.
+	 */
+	all_collapsed?: { [key in string]: string[] },
 	/**  The severities shown (`Error`, `Warning`, `WeakWarning`, `Info`); empty: all. */
 	severities?: string[],
 	/**  Only the problems of the tabs in the foreground. */

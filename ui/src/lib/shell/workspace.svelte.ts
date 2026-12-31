@@ -400,10 +400,11 @@ export class Workspace {
   }
   /** What the Problems tool window groups by. */
   problemGrouping = $state<ProblemGrouping>("file");
-  /** The Problems tool window: the groups the user closed, the severities shown, empty: all, and whether problems name
-   *  their rules. */
-  problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean; rules: boolean }>({
+  /** The Problems tool window: the groups the user closed, one by one and all of a grouping at once, with those opened
+   *  again; the severities shown, empty: all, and whether problems name their rules. */
+  problemsUi = $state<{ collapsed: string[]; allCollapsed: { [grouping in ProblemGrouping]?: string[] }; severities: import("../api/bindings").Severity[]; foreground: boolean; rules: boolean }>({
     collapsed: [],
+    allCollapsed: {},
     severities: [],
     foreground: false,
     rules: false,

@@ -503,6 +503,18 @@
     untrack(() => void loadTabs());
   });
 
+  /** The grouping the group `id` ({@link keyOf}) is of; that of a pill counts as one by file. */
+  const groupingOf = (id: string): ProblemGrouping => (id.startsWith("tab:entity:") ? "entity" : id.startsWith("tab:severity:") ? "severity" : "file");
+  /** Whether the user closed the group `id`: by itself, or with all of its grouping and did not open it again. */
+  const closed = $derived.by(() => {
+    const each = new Set(ws.problemsUi.collapsed);
+    const but = new Map(Object.entries(ws.problemsUi.allCollapsed).map(([grouping, open]) => [grouping, new Set(open)]));
+    return (id: string) => {
+      const open = but.get(groupingOf(id));
+      return open ? !open.has(id) : each.has(id);
+    };
+  });
+
   // The keys of the rows. A problem can be in more than one group (two views in the foreground show it): every key
   // names its group.
   const rowKey = {
@@ -515,9 +527,10 @@
   /** The rows of `groups` as `pages` and `known` fill them; what is of another state than `state` is stale. */
   function rowsOf(groups: Group[], pages: Pages, known: Known, query: string | null, state: string): Row[] {
     const out: Row[] = [];
+    const isClosed = closed;
     for (const group of groups) {
       const id = keyOf(group.key);
-      const open = !ws.problemsUi.collapsed.includes(id);
+      const open = !isClosed(id);
       out.push({ type: "group", key: rowKey.group(id), group, open, total: total(group) });
       if (!open) continue;
       // Pages of two states can both have a problem that moved over their border: it shows once, the place of the
@@ -803,19 +816,26 @@
 
   function toggle(group: Group) {
     const id = keyOf(group.key);
-    if (!unfold(id)) ws.problemsUi.collapsed = [...ws.problemsUi.collapsed, id];
+    if (unfold(id)) return;
+    const { collapsed, allCollapsed } = ws.problemsUi;
+    const but = allCollapsed[groupingOf(id)];
+    if (but) ws.problemsUi.allCollapsed = { ...allCollapsed, [groupingOf(id)]: but.filter((other) => other !== id) };
+    else ws.problemsUi.collapsed = [...collapsed, id];
   }
 
   /** Opens the group `id`; `false` if it is open. */
   function unfold(id: string): boolean {
-    const { collapsed } = ws.problemsUi;
-    if (!collapsed.includes(id)) return false;
-    ws.problemsUi.collapsed = collapsed.filter((c) => c !== id);
+    if (!closed(id)) return false;
+    const { collapsed, allCollapsed } = ws.problemsUi;
+    const but = allCollapsed[groupingOf(id)];
+    if (but) ws.problemsUi.allCollapsed = { ...allCollapsed, [groupingOf(id)]: [...but, id] };
+    else ws.problemsUi.collapsed = collapsed.filter((c) => c !== id);
     return true;
   }
 
   function expandAll(open: boolean) {
-    ws.problemsUi.collapsed = open ? [] : groups.map((g) => keyOf(g.key));
+    if (open) ws.problemsUi.collapsed = [];
+    ws.problemsUi.allCollapsed = open ? {} : { ...ws.problemsUi.allCollapsed, [ws.problemGrouping]: [] };
   }
 
   function setSeverity(severity: Severity, on: boolean) {
