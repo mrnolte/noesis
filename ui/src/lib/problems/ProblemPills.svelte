@@ -1,6 +1,6 @@
 <!--
   One pill with the number of problems of each severity, and a hover/focus list of up to 50 of their messages. A click
-  leads to them in the Problems window.
+  has the Problems window list exactly them.
   The skeleton covers the first load; the checking dot marks partial results.
 -->
 <script lang="ts">
@@ -27,7 +27,7 @@
     /** Jump to the problem with this diagnostic id. */
     onjump: (id: string) => void;
     onstep: (forward: boolean) => void;
-    /** Show the first of these the Problems window has. */
+    /** Have the Problems window list exactly these. */
     onopen: (ids: string[]) => void;
     /** Whether `onopen` leads to the Problems window: a window of editors has none. */
     leads?: boolean;

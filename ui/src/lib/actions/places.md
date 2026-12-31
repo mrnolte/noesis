@@ -110,6 +110,7 @@
 | New Entity of a Kind… | `entity.newOfKind` | – | Kind of Entity | yes |
 | View Mode | `tool.viewMode` | – | Tool Window Options | yes |
 | Move To | `tool.moveTo` | – | Tool Window Options | yes |
+| Maximize | `tool.toggleSize` | – | Tool Window Options | yes |
 | Hide | `tool.hide` | Shift+Esc | Tool Window Options | yes |
 | Fixes of the Problem | `problem.fixes` | – | Problem | yes |
 | Go to Source | `problem.goToSource` | – | Problem | yes |

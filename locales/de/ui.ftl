@@ -182,6 +182,8 @@ action-new-of-kind = Neue Entität einer Art …
 action-open-right = Rechts öffnen
 action-view-mode = Anzeigemodus
 action-move-to = Verschieben nach
+action-tool-maximize = Maximieren
+action-tool-restore = Größe wiederherstellen
 action-hide = Ausblenden
 
 ## Die Ansicht

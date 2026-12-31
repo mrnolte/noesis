@@ -182,6 +182,8 @@ action-new-of-kind = New Entity of a Kind…
 action-open-right = Open to the Right
 action-view-mode = View Mode
 action-move-to = Move To
+action-tool-maximize = Maximize
+action-tool-restore = Restore Size
 action-hide = Hide
 
 ## The view

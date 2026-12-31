@@ -351,7 +351,7 @@ describe("one register for every place", () => {
       ["pin, preview, split, move tabs", ["tab.pin", "tab.openPreview", "tab.keepOpen", "tab.splitRight", "tab.splitDown", "tab.moveToOpposite", "tab.moveToNewWindow"]],
       ["copy the IRI or path of a tab, select it in a tool window", ["tab.copyIri", "file.copyPath", "file.selectInProject", "entity.selectInEntities"]],
       ["layout of the window", ["window.maximizeEditor", "tab.toggleSource", "window.hideAllTools", "view.restoreLayout", "view.focusMode"]],
-      ["tool windows", ["view.tool.entities", "view.tool.project", "view.tool.problems", "tool.viewMode", "tool.moveTo", "tool.hide", "edit.find"]],
+      ["tool windows", ["view.tool.entities", "view.tool.project", "view.tool.problems", "tool.viewMode", "tool.moveTo", "tool.toggleSize", "tool.hide", "edit.find"]],
       ["rows of a view", ["row.edit", "row.annotate", "row.valueType", "row.copy", "row.copyValue", "row.copyToCurrent", "axioms.move", "row.moveUp", "row.moveDown", "row.delete"]],
       ["sections and tables", ["section.add", "section.fold", "view.expandAll", "view.collapseAll", "view.wideTables", "view.compactEmptySections", "view.markDeclared", "view.filterByOntology"]],
       ["references and IRIs", ["reference.open", "entity.openRight", "iri.copy", "reference.copyShortName", "iri.pin", "iri.openInBrowser"]],

@@ -295,6 +295,34 @@ describe("tool windows", () => {
     });
   });
 
+  it("the_menu_of_a_tool_window_maximizes_it_and_restores_its_size", () => {
+    mockEntities();
+    const { layout } = mountEntities();
+    const before = { ...layout.sizes };
+    const entry = () => document.querySelector<HTMLElement>('.menu-pop [data-action="tool.toggleSize"]');
+    const open = () => {
+      document.querySelector<HTMLButtonElement>('[aria-label="Entities Options"]')!.click();
+      flushSync();
+    };
+    layout.room = { width: 1200, height: 900 };
+    open();
+    expect(entry()?.textContent?.trim()).toBe("Maximize");
+    entry()!.click();
+    flushSync();
+    expect(layout.sizes.left).toBeGreaterThan(before.left);
+    open();
+    expect(entry()?.textContent?.trim()).toBe("Restore Size");
+    entry()!.click();
+    flushSync();
+    expect(layout.sizes).toEqual(before);
+    // Its own window has the buttons of the system.
+    layout.setMode("entities", "window");
+    flushSync();
+    open();
+    expect(document.querySelector(".menu-pop")).not.toBeNull();
+    expect(entry()).toBeNull();
+  });
+
   describe("an entity moved in the tree", () => {
     /** Machine and Asset with CNC below Machine; after the move CNC is below Asset and, first, still below Machine. */
     async function movable(moved: () => Promise<void> = async () => {}) {

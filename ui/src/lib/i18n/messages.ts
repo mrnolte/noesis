@@ -134,6 +134,8 @@ export interface Messages {
   "action-toggle-maximized": never;
   "action-toggle-pinned": never;
   "action-toggle-source": never;
+  "action-tool-maximize": never;
+  "action-tool-restore": never;
   "action-undo": never;
   "action-unpin": never;
   "action-unpin-tab": never;

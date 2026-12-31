@@ -183,6 +183,17 @@ export const moveTo = defineAction<ToolContext>({
   },
 });
 
+/** As a double click on its head. */
+export const toggleSize = defineAction<ToolContext>({
+  id: "tool.toggleSize",
+  name: msg("action-tool-maximize"),
+  title: (c) => (c.layout.grown(c.id) ? msg("action-tool-restore") : msg("action-tool-maximize")),
+  group: msg("menu-tool-windows"),
+  scope: "tool",
+  shown: (c) => c.layout.sizable(c.id),
+  run: (c) => c.layout.toggleSize(c.id),
+});
+
 export const hide = defineAction<ToolContext>({
   id: "tool.hide",
   name: msg("action-hide"),
@@ -195,7 +206,7 @@ export const hide = defineAction<ToolContext>({
 /** The ⋮ menu of a tool window, after its own entries. */
 export const TOOL_MENU: MenuLayout<ToolContext> = {
   keys: ["tool"],
-  items: [viewMode, moveTo, "-", hide],
+  items: [viewMode, moveTo, toggleSize, "-", hide],
 };
 
 /** The actions of `layouts` whose keys work in `scope`. */
