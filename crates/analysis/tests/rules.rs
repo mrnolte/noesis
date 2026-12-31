@@ -425,7 +425,10 @@ fn importing_an_ontology_hijacks_no_namespace() {
 fn a_term_with_the_iri_of_an_ontology_hijacks_the_namespace() {
     for (body, count) in [
         ("Declaration(Class(<http://lib/o/Robot>))", 1),
-        ("Declaration(Class(:A))\nSubClassOf(:A <http://lib/o/Robot>)", 1),
+        (
+            "Declaration(Class(:A))\nSubClassOf(:A <http://lib/o/Robot>)",
+            1,
+        ),
         (
             "AnnotationAssertion(rdfs:label <http://lib/o/Robot> \"Robots\")",
             0,
