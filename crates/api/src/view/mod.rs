@@ -40,8 +40,8 @@ pub(crate) use entity::{
 };
 pub(crate) use link::link_target;
 pub use link::{LinkTarget, is_web_link};
-pub use name::{Languages, NameDto, NameLang, NameSource, Rendering};
-pub(crate) use name::{Names, keep_spelling, name_of};
+pub use name::{EntityNames, Languages, NameDto, NameLang, NameSource, Rendering};
+pub(crate) use name::{Names, Naming, keep_spelling, name_of};
 pub use ontology::{
     CachedCopy, FIRST, ImportInfo, ImportRow, ImportSource, IndirectImport, LONG, MAX_PATHS,
     Metric, OntologyHeader, OntologyView, PrefixRow, Reorder, RowsView,

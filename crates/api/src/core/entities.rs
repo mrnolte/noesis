@@ -9,6 +9,8 @@ use crate::message::msg;
 pub(super) struct EntityIndexCache {
     state: Mutex<IndexState>,
     built: Condvar,
+    /// Whether a thread waits for the full index because names were asked for.
+    soon: AtomicBool,
     /// Held while an index over some documents is built.
     scoped_build: Mutex<()>,
     /// How often an index over some documents was built, for tests.
@@ -23,6 +25,20 @@ struct IndexState {
     /// The index of the latest revision over some documents only: its revision, the documents, the index. Like the
     /// one above it holds for the names it was built with.
     scoped: Option<(Revision, Vec<DocId>, Arc<EntityIndex>)>,
+}
+
+/// The index over all documents that `state` has for `snapshot` with the names of the settings.
+fn fitting_index(state: &ProjectState, snapshot: &model::Snapshot) -> Option<Arc<EntityIndex>> {
+    let index = state
+        .session
+        .entities
+        .state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .index
+        .clone()?;
+    let fits = index.revision() == snapshot.revision() || index.fits(snapshot);
+    (fits && index.names_as(&state.names)).then_some(index)
 }
 
 /// The build of the entity index under way; ending it, however the builder leaves, lets the next one start and
@@ -181,18 +197,55 @@ impl Core {
         snapshot: &model::Snapshot,
         iri: &str,
     ) -> Option<NameDto> {
-        let index = state
-            .session
-            .entities
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .index
-            .clone()?;
-        let fits = index.revision() == snapshot.revision() || index.fits(snapshot);
-        (fits && index.names_as(&state.names))
-            .then(|| index.name(iri))
-            .flatten()
+        fitting_index(state, snapshot)?.name(iri)
+    }
+
+    /// The names of the entities `iris`, in that order. It does not wait for the entity index: without one that fits,
+    /// names are not told apart yet, and the index is built in the background; [`Event::EntityIndexReady`] says when.
+    pub fn entity_names(&self, iris: &[String]) -> Result<EntityNames, ApiError> {
+        let state = self.project()?;
+        let snapshot = self.inner.snapshots.latest();
+        let naming = self.naming(&state, &snapshot);
+        Ok(EntityNames {
+            revision: snapshot.revision().into(),
+            settled: naming.settled(),
+            names: iris.iter().map(|iri| naming.name(iri)).collect(),
+        })
+    }
+
+    /// What names the entities of `snapshot` now; has the index that tells names apart built if there is none.
+    pub(super) fn naming<'a>(
+        &self,
+        state: &'a ProjectState,
+        snapshot: &'a model::Snapshot,
+    ) -> Naming<'a> {
+        let index = fitting_index(state, snapshot);
+        if index.is_none() {
+            self.entity_index_soon(state);
+        }
+        Naming::new(snapshot, &state.names, index)
+    }
+
+    /// Has the entity index of the latest revision built, on a thread that waits for it; at most one such thread.
+    fn entity_index_soon(&self, state: &ProjectState) {
+        struct Done(Arc<EntityIndexCache>);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                self.0.soon.store(false, Ordering::SeqCst);
+            }
+        }
+        let cache = &state.session.entities;
+        if cache.soon.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let done = Done(Arc::clone(cache));
+        let core = self.clone();
+        thread::spawn(move || {
+            let _done = done;
+            if let Err(err) = core.entity_index() {
+                logging::debug!("no index names the entities", why = err);
+            }
+        });
     }
 
     /// The entity index of the latest revision with the names of the settings: the one built, or built now on a task.

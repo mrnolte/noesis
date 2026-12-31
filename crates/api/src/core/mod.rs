@@ -82,12 +82,12 @@ use crate::source::{
 };
 use crate::view::{
     DerivedCache, DocRef, DocumentView, EntityIndex, EntityKindDto, EntityKinds, EntityMatches,
-    EntityPage, EntityPatch, EntityPath, EntityScope, EntityView, Focus, Follow, ImportPathsView,
-    Imports, LinkTarget, NameDto, NamespaceView, OntologyPatch, OntologyView, PlaceCache,
-    ReferenceView, RowsView, ScopeMode, ViewRef, entity_patch, entity_rows, entity_scope_of,
-    general_class_axiom_rows, link_target, ontology_patch, view_document, view_entity,
-    view_entity_paged, view_entity_rows, view_import_paths, view_namespace, view_ontology,
-    view_reference,
+    EntityNames, EntityPage, EntityPatch, EntityPath, EntityScope, EntityView, Focus, Follow,
+    ImportPathsView, Imports, LinkTarget, NameDto, NamespaceView, Naming, OntologyPatch,
+    OntologyView, PlaceCache, ReferenceView, RowsView, ScopeMode, ViewRef, entity_patch,
+    entity_rows, entity_scope_of, general_class_axiom_rows, link_target, ontology_patch,
+    view_document, view_entity, view_entity_paged, view_entity_rows, view_import_paths,
+    view_namespace, view_ontology, view_reference,
 };
 
 mod asking;

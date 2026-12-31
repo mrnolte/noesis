@@ -14,6 +14,10 @@ use model::wellformed::{is_absolute_iri, is_full_iri};
 use model::{Iri, Prefixes, Snapshot, tokens};
 use serde::Serialize;
 use specta::Type;
+use std::sync::Arc;
+
+use super::EntityIndex;
+use crate::dto::RevisionDto;
 
 /// The name an entity shows, with where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -25,6 +29,18 @@ pub struct NameDto {
     pub source: Message,
     /// The name it shares with other entities, if any; `text` then tells it apart where it can.
     pub ambiguous: Option<String>,
+}
+
+/// The names of the entities a window asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct EntityNames {
+    /// The revision they are of.
+    pub revision: RevisionDto,
+    /// Whether names that entities share are told apart; if not, `EntityIndexReady` says when to ask again.
+    pub settled: bool,
+    /// The name of each entity asked for, in that order; `None` for what no document declares and no label names: it
+    /// keeps the short form it is written in.
+    pub names: Vec<Option<NameDto>>,
 }
 
 /// The content languages of the project, as they are spelt there, and the languages of the system, lower case, in
@@ -495,6 +511,12 @@ pub(crate) fn name_of(
     names: &Names,
     prefixes: &Prefixes,
 ) -> NameDto {
+    let (at, name) = first_of(snapshot, iri, names, prefixes);
+    names.dto(at, &name, prefixes, None)
+}
+
+/// The first name of `iri` from the labels in all documents of `snapshot`: its step and text.
+fn first_of(snapshot: &Snapshot, iri: &str, names: &Names, prefixes: &Prefixes) -> (usize, String) {
     let subject: Iri = model::iri(iri);
     let properties = names.properties();
     let values: Vec<LabelValue> = snapshot
@@ -506,8 +528,56 @@ pub(crate) fn name_of(
         })
         .collect();
     let labels: Vec<&LabelValue> = values.iter().collect();
-    let (at, name) = names.first(iri, &labels, prefixes);
-    names.dto(at, &name, prefixes, None)
+    names.first(iri, &labels, prefixes)
+}
+
+/// The names of the entities of one snapshot as the settings give them: from the entity index where there is one that
+/// fits, else each by itself, not told apart from others.
+pub(crate) struct Naming<'a> {
+    snapshot: &'a Snapshot,
+    names: &'a Names,
+    index: Option<Arc<EntityIndex>>,
+}
+
+impl<'a> Naming<'a> {
+    /// The names of `snapshot` after `names`; `index` fits both.
+    pub(crate) fn new(
+        snapshot: &'a Snapshot,
+        names: &'a Names,
+        index: Option<Arc<EntityIndex>>,
+    ) -> Naming<'a> {
+        Naming {
+            snapshot,
+            names,
+            index,
+        }
+    }
+
+    /// Whether shared names are told apart.
+    pub(crate) fn settled(&self) -> bool {
+        self.index.is_some()
+    }
+
+    /// The name of `iri`; `None` for one that no document declares and no label names.
+    pub(crate) fn name(&self, iri: &str) -> Option<NameDto> {
+        if let Some(name) = self.index.as_ref().and_then(|index| index.name(iri)) {
+            return Some(name);
+        }
+        let entity = model::iri(iri);
+        let declaring = self
+            .snapshot
+            .documents()
+            .find(|document| document.store().declarations(&entity).next().is_some());
+        // Every component that uses it would be looked at for a label the vocabularies do not have.
+        if declaring.is_none() && analysis::names::is_built_in(iri) {
+            return None;
+        }
+        let none = Prefixes::default();
+        let prefixes = declaring.map_or(&none, |document| document.prefixes());
+        let (at, name) = first_of(self.snapshot, iri, self.names, prefixes);
+        let labelled = matches!(self.names.steps.get(at), Some(Step::Annotation { .. }));
+        (declaring.is_some() || labelled).then(|| self.names.dto(at, &name, prefixes, None))
+    }
 }
 
 #[cfg(test)]

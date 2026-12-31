@@ -6,9 +6,12 @@ mod common;
 
 use common::Folder;
 use std::fs;
+use std::time::{Duration, Instant};
 
 use api::dto::{CommandDto, TransactionDto};
-use api::view::{EntityKindDto, EntityNode, EntityScope, NameDto, OWL_THING, ScopeMode};
+use api::view::{
+    EntityKindDto, EntityNames, EntityNode, EntityScope, NameDto, OWL_THING, ScopeMode,
+};
 use api::{Core, OpenOptions, SettingValueDto};
 use camino::Utf8Path;
 
@@ -451,4 +454,89 @@ fn index_ready_event_refreshes_names() {
             .try_iter()
             .any(|event| matches!(event, api::Event::EntityIndexReady(_)))
     );
+}
+
+/// The names of `iris` as texts, once the core has settled them.
+fn settled_names(core: &Core, iris: &[&str]) -> Vec<Option<String>> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let names = names(core, iris);
+        if names.settled {
+            return texts(&names);
+        }
+        assert!(Instant::now() < end, "the names never settle");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn names(core: &Core, iris: &[&str]) -> EntityNames {
+    let iris: Vec<String> = iris.iter().map(|iri| (*iri).to_owned()).collect();
+    core.entity_names(&iris).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn texts(names: &EntityNames) -> Vec<Option<String>> {
+    names
+        .names
+        .iter()
+        .map(|name| name.as_ref().map(|name| name.text.clone()))
+        .collect()
+}
+
+fn some(texts: &[&str]) -> Vec<Option<String>> {
+    texts.iter().map(|text| Some((*text).to_owned())).collect()
+}
+
+/// One question names many entities, in its order, as the settings say; other settings name them otherwise.
+#[test]
+fn names_of_entities_follow_the_settings() {
+    let f = folder(Some(r#"["de", "en"]"#));
+    let core = open(&f.path, &[]);
+    let iris = ["http://e/main#A", "http://e/main#D", "http://e/main#F"];
+    assert_eq!(
+        settled_names(&core, &iris),
+        some(&["Zelle", "D", "membrane"])
+    );
+    change_setting(
+        &core,
+        "rendering.names",
+        SettingValueDto::List(vec!["iri".to_owned()]),
+    );
+    assert_eq!(settled_names(&core, &iris), some(&iris));
+}
+
+/// The first answer does not wait for the index: it names each entity by itself and says that names may still be told
+/// apart. Asking has the index built, though no window lists entities.
+#[test]
+fn names_come_before_the_index_and_settle_after_it() {
+    let f = folder_with(STATES_TTL, None);
+    let core = open(&f.path, &[]);
+    let events = core.subscribe();
+    let iris = ["http://e/soma#State", "http://e/dul#State"];
+    let first = names(&core, &iris);
+    assert!(!first.settled);
+    assert_eq!(texts(&first), some(&["State", "State"]));
+    assert_eq!(
+        settled_names(&core, &iris),
+        some(&["soma:State (State)", "dul:State (State)"])
+    );
+    let ready = |event: &api::Event| matches!(event, api::Event::EntityIndexReady(_));
+    assert_eq!(events.try_iter().filter(ready).count(), 1);
+}
+
+/// What no document declares and no label names has no name of its own: what shows it keeps its short form.
+#[test]
+fn an_undeclared_iri_keeps_its_short_name() {
+    let text = format!("{STATES_TTL}\n<http://e/x#Told> rdfs:label \"told\" .\n");
+    let f = folder_with(&text, None);
+    let core = open(&f.path, &[]);
+    let iris = [
+        "http://www.w3.org/2000/01/rdf-schema#label",
+        "http://www.w3.org/2002/07/owl#Thing",
+        "http://e/x#Unknown",
+        "http://e/x#Told",
+        "no iri at all",
+    ];
+    let expected = vec![None, None, None, Some("told".to_owned()), None];
+    assert_eq!(texts(&names(&core, &iris)), expected, "before the index");
+    assert_eq!(settled_names(&core, &iris), expected);
 }

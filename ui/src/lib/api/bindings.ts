@@ -553,6 +553,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	 */
 	places: number[],
 } | null, ErrorDto>(__TAURI_INVOKE("entity_path", { scope, iri, only })),
+	/**  The names of the entities `iris`, in that order. */
+	entityNames: (iris: string[]) => typedError<EntityNames, ErrorDto>(__TAURI_INVOKE("entity_names", { iris })),
 	/**  Stable keys of the axioms `ids` for the saved UI state; `None` for an id that names nothing. */
 	axiomKeys: (ids: AxiomIdDto[]) => typedError<(string | null)[], ErrorDto>(__TAURI_INVOKE("axiom_keys", { ids })),
 	/**  The axioms the saved `keys` name now; `None` for a key that names nothing any more. */
@@ -1372,6 +1374,19 @@ export type EntityMatches = {
 	 *  the text and the others, each by the name shown.
 	 */
 	nodes: EntityNode[],
+};
+
+/**  The names of the entities a window asked for. */
+export type EntityNames = {
+	/**  The revision they are of. */
+	revision: RevisionDto,
+	/**  Whether names that entities share are told apart; if not, `EntityIndexReady` says when to ask again. */
+	settled: boolean,
+	/**
+	 *  The name of each entity asked for, in that order; `None` for what no document declares and no label names: it
+	 *  keeps the short form it is written in.
+	 */
+	names: (NameDto | null)[],
 };
 
 /**  One entity in the tree. */
