@@ -1,6 +1,6 @@
 <!-- What a quick fix changes, as its confirmation and the preview beside a popup show it. -->
 <script lang="ts">
-  import type { QuickFixPreview } from "../api/bindings";
+  import type { ChangeRow, QuickFixPreview } from "../api/bindings";
   import { t, worded } from "../i18n/i18n.svelte";
   import Tokens from "../row/Tokens.svelte";
   import Note from "../shell/Note.svelte";
@@ -8,12 +8,12 @@
   let { preview }: { preview: QuickFixPreview } = $props();
 </script>
 
-{#each preview.removed as tokens, i (i)}
-  <div class="line rm"><span class="sign">−</span><Tokens {tokens} /></div>
-{/each}
-{#each preview.added as tokens, i (i)}
-  <div class="line ad"><span class="sign">+</span><Tokens {tokens} /></div>
-{/each}
+{#snippet line(row: ChangeRow, cls: string, sign: string)}
+  <div class="line {cls}"><span class="sign">{sign}</span><span class="what" style:padding-left="{row.depth * 16}px"><Tokens tokens={row.tokens} /></span></div>
+{/snippet}
+
+{#each preview.removed as row, i (i)}{@render line(row, "rm", "−")}{/each}
+{#each preview.added as row, i (i)}{@render line(row, "ad", "+")}{/each}
 {#if preview.other.length > 0}
   <ul class="other">
     {#each preview.other as line, i (i)}<li>{worded(line)}</li>{/each}
@@ -31,6 +31,9 @@
     padding: 2px 8px;
     border-radius: var(--radius-control);
     font-family: var(--font-mono);
+  }
+  .what {
+    min-width: 0;
   }
   .rm {
     background: var(--bg-removed);

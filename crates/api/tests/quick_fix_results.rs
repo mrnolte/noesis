@@ -17,8 +17,11 @@ fn project(files: &[(&str, &str)]) -> (common::Folder, Core) {
         } else {
             (*body).to_owned()
         };
-        std::fs::write(folder.path.join(name), text)
-            .unwrap_or_else(|e| panic!("write {name}: {e}"));
+        let path = folder.path.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("folder of {name}: {e}"));
+        }
+        std::fs::write(path, text).unwrap_or_else(|e| panic!("write {name}: {e}"));
     }
     let core = Core::new().unwrap_or_else(|e| panic!("core: {e:?}"));
     core.open_project(
@@ -390,8 +393,8 @@ fn file_fix_preview_lists_a_removed_duplicate_line() {
     let preview = core
         .preview_quick_fix(&diagnostic.id, &diagnostic.fixes[0].key, None)
         .unwrap_or_else(|e| panic!("preview: {e}"));
-    let line = |tokens: &Vec<api::view::TokenDto>| -> String {
-        tokens
+    let line = |row: &api::ChangeRow| -> String {
+        row.tokens
             .iter()
             .map(|t| match t {
                 api::view::TokenDto::Keyword { text } => text.clone(),
@@ -1139,4 +1142,445 @@ fn a_comment_that_counts_as_a_label_is_not_made_a_comment() {
     core.open_project(&folder.path, &options).expect("open");
     assert!(has_rule(&core, LABELS));
     assert!(!apply(&core, LABELS, " a Comment"));
+}
+
+/// The text of the file `file` of the project in `folder`.
+fn text(folder: &common::Folder, file: &str) -> String {
+    std::fs::read_to_string(folder.path.join(file)).unwrap_or_else(|e| panic!("read {file}: {e}"))
+}
+
+/// The problem of `rule` in `core`.
+fn problem(core: &Core, rule: &str) -> api::Diagnostic {
+    let found = core.check().unwrap_or_else(|e| panic!("check: {e}"));
+    let problem = found.diagnostics.iter().find(|d| d.rule == rule);
+    problem
+        .unwrap_or_else(|| panic!("no {rule}: {:#?}", found.diagnostics))
+        .clone()
+}
+
+/// The fix of `problem` whose title contains `title`, with what it would change.
+fn previewed(
+    core: &Core,
+    problem: &api::Diagnostic,
+    title: &str,
+) -> (api::QuickFix, api::QuickFixPreview) {
+    let fix = problem
+        .fixes
+        .iter()
+        .find(|f| f.title.english().contains(title))
+        .unwrap_or_else(|| panic!("no {title}: {:#?}", problem.fixes));
+    let preview = core
+        .preview_quick_fix(&problem.id, &fix.key, None)
+        .unwrap_or_else(|e| panic!("preview {title}: {e}"));
+    (fix.clone(), preview)
+}
+
+/// What a preview says of removed rows, as text.
+fn removed_text(preview: &api::QuickFixPreview) -> String {
+    serde_json::to_string(&preview.removed).unwrap_or_else(|e| panic!("{e}"))
+}
+
+const DUPLICATE: &str = "project.duplicate-annotation";
+
+/// The same statement in two ontologies goes from one without a question only if the other one has all of its
+/// annotations; else the question names those that are nowhere else.
+#[test]
+fn removing_a_duplicate_asks_before_annotations_are_lost() {
+    let note = |name: char| format!("Annotation(rdfs:seeAlso \"note {name}\") ");
+    let nested = "Annotation(Annotation(rdfs:comment \"page 7\"@en) rdfs:seeAlso \"note a\") ";
+    let notes = |names: &str| -> String {
+        names
+            .chars()
+            .map(|name| {
+                if name == 'n' {
+                    nested.to_owned()
+                } else {
+                    note(name)
+                }
+            })
+            .collect()
+    };
+    // The annotations of the statement that stays, those of the one that goes, and what is lost.
+    for (stays, goes, lost) in [
+        ("", "", &[][..]),
+        ("a", "a", &[]),
+        ("ab", "b", &[]),
+        ("", "b", &["note b"]),
+        ("a", "b", &["note b"]),
+        ("a", "ab", &["note b"]),
+        // The same annotation, but only one of them says on which page.
+        ("n", "n", &[]),
+        ("a", "n", &["page 7"]),
+    ] {
+        let of = format!("{stays:?} stays, {goes:?} goes");
+        let (folder, core) = project(&[
+            (
+                "main.ofn",
+                &format!(
+                    "Ontology(<http://e/o> Import(<http://e/lib>)\nDeclaration(Class(:Mill))\nAnnotationAssertion({}rdfs:comment :Mill \"Cuts metal\"@en)\n)",
+                    notes(stays)
+                ),
+            ),
+            (
+                "lib.ofn",
+                &format!(
+                    "Ontology(<http://e/lib>\nAnnotationAssertion({}rdfs:comment :Mill \"Cuts metal\"@en)\n)",
+                    notes(goes)
+                ),
+            ),
+        ]);
+        let bytes = std::fs::read(folder.path.join("lib.ofn")).expect("read");
+        let duplicate = problem(&core, DUPLICATE);
+        let (fix, preview) = previewed(&core, &duplicate, "lib.ofn");
+        let warned: String = preview.warnings.iter().map(|w| w.english()).collect();
+        assert_eq!(preview.confirm, !lost.is_empty(), "{of}: {warned}");
+        assert_eq!(!warned.is_empty(), !lost.is_empty(), "{of}: {warned}");
+        for lost in lost {
+            assert!(warned.contains(lost), "{of}: {warned}");
+        }
+        assert!(
+            !warned.contains("note a") || stays.is_empty(),
+            "{of}: {warned}"
+        );
+        // The preview shows every annotation that goes with it, lost or not.
+        let shown = removed_text(&preview);
+        for (name, text) in [('a', "note a"), ('b', "note b"), ('n', "page 7")] {
+            assert_eq!(
+                goes.contains(name),
+                shown.contains(text) && !(name == 'a' && goes == "n"),
+                "{of}: {shown}"
+            );
+        }
+        core.apply_quick_fix(&duplicate.id, &fix.key, None, &preview.key)
+            .unwrap_or_else(|e| panic!("{of}: {e}"));
+        save_all(&core);
+        assert!(read_anew(&folder, "lib.ofn").is_empty(), "{of}");
+        assert_eq!(read_anew(&folder, "main.ofn").len(), 1, "{of}");
+        core.undo().expect("undo");
+        save_all(&core);
+        assert!(
+            std::fs::read(folder.path.join("lib.ofn")).expect("read") == bytes,
+            "{of}: other bytes after undo"
+        );
+    }
+}
+
+/// The statement that was to stay lost its annotations after the preview: they would be gone without a question.
+#[test]
+fn removing_a_duplicate_is_shown_again_when_the_other_one_changed() {
+    let copy = "AnnotationAssertion(Annotation(rdfs:seeAlso \"note a\") rdfs:comment :Mill \"Cuts metal\"@en)";
+    let (folder, core) = project(&[
+        (
+            "main.ofn",
+            &format!(
+                "Ontology(<http://e/o> Import(<http://e/lib>)\nDeclaration(Class(:Mill))\n{copy}\n)"
+            ),
+        ),
+        ("lib.ofn", &format!("Ontology(<http://e/lib>\n{copy}\n)")),
+    ]);
+    let duplicate = problem(&core, DUPLICATE);
+    let (fix, preview) = previewed(&core, &duplicate, "lib.ofn");
+    assert!(!preview.confirm);
+    let main = folder.path.join("main.ofn");
+    let without = text(&folder, "main.ofn").replace("Annotation(rdfs:seeAlso \"note a\") ", "");
+    std::fs::write(&main, without).expect("write");
+    core.reload(&[main], &api::ReloadOptions::default())
+        .expect("reload");
+    let result = core.apply_quick_fix(&duplicate.id, &fix.key, None, &preview.key);
+    assert!(
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "{result:?}"
+    );
+    assert!(
+        previewed(&core, &problem(&core, DUPLICATE), "lib.ofn")
+            .1
+            .confirm
+    );
+}
+
+/// Every fix that removes statements shows their annotations and asks if they are lost; one that puts them into
+/// another statement loses none.
+#[test]
+fn a_fix_that_removes_statements_shows_their_annotations() {
+    let note = "Annotation(rdfs:seeAlso \"note a\") ";
+    for (rule, title, body, lost) in [
+        (
+            LABELS,
+            "Keep “Mill”",
+            format!(
+                "Declaration(Class(:Mill)) AnnotationAssertion(rdfs:label :Mill \"Mill\"@en) AnnotationAssertion({note}rdfs:label :Mill \"Lathe\"@en)"
+            ),
+            true,
+        ),
+        (
+            "owl.punning",
+            "Class",
+            format!("Declaration({note}Class(:A)) Declaration(Datatype(:A))"),
+            true,
+        ),
+        (
+            "modeling.class-cycle",
+            "Remove",
+            format!(
+                "Declaration(Class(:A)) Declaration(Class(:B)) SubClassOf({note}:A :B) SubClassOf(:B :A)"
+            ),
+            true,
+        ),
+        (
+            "modeling.unconnected",
+            "Delete",
+            format!(
+                "Declaration({note}Class(:A)) Declaration(Class(:B)) Declaration(Class(:C)) SubClassOf(:B :C)"
+            ),
+            true,
+        ),
+        // Both become one statement with the annotations of both.
+        (
+            "modeling.class-cycle",
+            "Equivalent",
+            format!(
+                "Declaration(Class(:A)) Declaration(Class(:B)) SubClassOf(:A :B) SubClassOf({note}:B :A)"
+            ),
+            false,
+        ),
+        // It becomes the one that is there.
+        (
+            "modeling.self-inverse",
+            "Symmetric",
+            format!(
+                "Declaration(ObjectProperty(:p)) InverseObjectProperties({note}:p :p) SymmetricObjectProperty({note}:p)"
+            ),
+            false,
+        ),
+        // The comment there says all the label does.
+        (
+            LABELS,
+            " a Comment",
+            format!(
+                "Declaration(Class(:Mill)) AnnotationAssertion(rdfs:label :Mill \"Mill\"@en) AnnotationAssertion({note}rdfs:label :Mill \"A machine that cuts metal with a tool that turns.\"@en) AnnotationAssertion({note}rdfs:comment :Mill \"A machine that cuts metal with a tool that turns.\"@en)"
+            ),
+            false,
+        ),
+    ] {
+        let (folder, core) = project(&[("main.ofn", &format!("Ontology(<http://e/o>\n{body}\n)"))]);
+        let before = text(&folder, "main.ofn");
+        let found = problem(&core, rule);
+        let (fix, preview) = previewed(&core, &found, title);
+        let shown = removed_text(&preview);
+        assert!(shown.contains("note a"), "{rule} {title}: {shown}");
+        let warned: String = preview.warnings.iter().map(|w| w.english()).collect();
+        assert_eq!(warned.contains("note a"), lost, "{rule} {title}: {warned}");
+        assert!(preview.confirm || !lost, "{rule} {title}");
+        core.apply_quick_fix(&found.id, &fix.key, None, &preview.key)
+            .unwrap_or_else(|e| panic!("{rule} {title}: {e}"));
+        save_all(&core);
+        assert_eq!(
+            text(&folder, "main.ofn").contains("note a"),
+            !lost,
+            "{rule} {title}"
+        );
+        core.undo().expect("undo");
+        save_all(&core);
+        assert_eq!(text(&folder, "main.ofn"), before, "{rule} {title}");
+    }
+}
+
+/// Every copy of the statement in one file goes with one fix, and the files are told apart by their folders.
+#[test]
+fn removing_a_duplicate_names_one_file_each() {
+    let copy = |note: &str| {
+        format!(
+            "AnnotationAssertion(Annotation(rdfs:seeAlso \"{note}\") rdfs:comment :Mill \"Cuts metal\"@en)\n"
+        )
+    };
+    let (folder, core) = project(&[
+        (
+            "main.ofn",
+            "Ontology(<http://e/o> Import(<http://e/a>) Import(<http://e/b>)\nDeclaration(Class(:Mill))\nAnnotationAssertion(rdfs:comment :Mill \"Cuts metal\"@en)\n)",
+        ),
+        (
+            "a/terms.ofn",
+            &format!("Ontology(<http://e/a>\n{})", copy("one")),
+        ),
+        (
+            "b/terms.ofn",
+            &format!("Ontology(<http://e/b>\n{}{})", copy("one"), copy("two")),
+        ),
+    ]);
+    let found = problem(&core, DUPLICATE);
+    let mut titles: Vec<String> = found.fixes.iter().map(|f| f.title.english()).collect();
+    titles.sort();
+    assert_eq!(
+        titles,
+        [
+            "Remove Duplicate in a/terms.ofn",
+            "Remove Duplicate in b/terms.ofn"
+        ]
+    );
+    assert_ne!(found.fixes[0].name, found.fixes[1].name);
+    let (fix, preview) = previewed(&core, &found, "b/terms.ofn");
+    core.apply_quick_fix(&found.id, &fix.key, None, &preview.key)
+        .expect("apply");
+    save_all(&core);
+    let left = |file: &str| text(&folder, file).matches("Cuts metal").count();
+    assert_eq!(
+        (left("main.ofn"), left("a/terms.ofn"), left("b/terms.ofn")),
+        (1, 1, 0)
+    );
+}
+
+/// A name may end with an abbreviation: its period is not the end of a sentence.
+#[test]
+fn a_long_name_that_ends_with_an_abbreviation_is_no_description() {
+    for name in [
+        "Verein zur Förderung der spanenden Fertigungstechnik e.V.",
+        "Verein zur Förderung der spanenden Fertigungstechnik e. V.",
+        "Consolidated Milling and Turning Machines of Ohio Inc.",
+        "Gesellschaft für Fräs- und Drehmaschinen mbH & Co.",
+        "Department of the Interior and of the Territories (U.S.)",
+    ] {
+        let kinds: Vec<bool> = label_fixes("Maker", &["the maker", name])
+            .iter()
+            .map(|title| title.ends_with(" a Comment"))
+            .collect();
+        assert_eq!(kinds, [false, false, true], "{name}");
+    }
+    for sentence in [
+        "Regulates the trade in wild animals and plants of the U.S. since 1975.",
+        "Makes the machines that cut metal for all of the co-operative.",
+    ] {
+        assert!(
+            label_fixes("Maker", &["the maker", sentence])[0].ends_with(" a Comment"),
+            "{sentence}"
+        );
+    }
+}
+
+/// Labels that read alike have titles of their own: by the datatype, or by the space in them.
+#[test]
+fn labels_that_differ_in_datatype_or_space_have_titles_of_their_own() {
+    let long = "A machine that cuts metal with a tool that turns while the work stays where it is, in general";
+    for labels in [
+        vec!["\"Saw\"".to_owned(), "\"Saw\"^^:words".to_owned()],
+        vec!["\"Saw\"^^:words".to_owned(), "\"Saw\"^^:terms".to_owned()],
+        vec!["\"band saw\"@en".to_owned(), "\"band  saw\"@en".to_owned()],
+        vec!["\"band saw\"@en".to_owned(), "\"band\nsaw\"@en".to_owned()],
+        vec![
+            "\"band  saw\"@en".to_owned(),
+            "\"band\nsaw\"@en".to_owned(),
+            "\"band\tsaw\"@en".to_owned(),
+            "\"band\u{a0}saw\"@en".to_owned(),
+        ],
+        vec![format!("\"{long} one\"@en"), format!("\"{long}  one\"@en")],
+    ] {
+        let body: String = labels
+            .iter()
+            .map(|label| format!("AnnotationAssertion(rdfs:label :Thing {label})\n"))
+            .collect();
+        let (_folder, core) = project(&[(
+            "main.ofn",
+            &format!("Ontology(<http://e/o>\nDeclaration(Class(:Thing))\n{body})"),
+        )]);
+        let fixes = problem(&core, LABELS).fixes;
+        let titles: std::collections::BTreeSet<String> =
+            fixes.iter().map(|f| f.title.english()).collect();
+        assert_eq!(titles.len(), fixes.len(), "{labels:?}: {titles:#?}");
+        let names: std::collections::BTreeSet<_> = fixes.iter().map(|f| &f.name).collect();
+        assert_eq!(names.len(), fixes.len(), "{labels:?}");
+    }
+}
+
+/// Tagging the text of an annotation on a statement where the same statement with that text stands already leaves
+/// that one.
+#[test]
+fn tagging_an_annotation_leaves_the_statement_that_is_there() {
+    for (what, statement) in [
+        (
+            "an axiom",
+            "SubClassOf(Annotation(rdfs:comment \"why\"TAG) :A :B)",
+        ),
+        (
+            "an annotation",
+            "AnnotationAssertion(Annotation(rdfs:comment \"why\"TAG) rdfs:seeAlso :A :B)",
+        ),
+        (
+            "the ontology",
+            "Annotation(Annotation(rdfs:comment \"why\"TAG) rdfs:seeAlso :B)",
+        ),
+    ] {
+        let (tagged, plain) = (
+            statement.replace("TAG", "@en"),
+            statement.replace("TAG", ""),
+        );
+        let classes = "Declaration(Class(:A)) Declaration(Class(:B))";
+        let body = if what == "the ontology" {
+            format!("{tagged}\n{plain}\n{classes}")
+        } else {
+            format!("{classes}\n{tagged}\n{plain}")
+        };
+        let (folder, core) = project(&[("main.ofn", &format!("Ontology(<http://e/o>\n{body}\n)"))]);
+        let before = text(&folder, "main.ofn");
+        assert!(apply(&core, "literal.no-language", "Tag as @en"), "{what}");
+        save_all(&core);
+        let after = text(&folder, "main.ofn");
+        assert_eq!(after.matches("\"why\"").count(), 1, "{what}: {after}");
+        assert_eq!(after.matches("\"why\"@en").count(), 1, "{what}: {after}");
+        assert!(!has_rule(&core, "literal.no-language"), "{what}");
+        core.undo().expect("undo");
+        save_all(&core);
+        assert_eq!(text(&folder, "main.ofn"), before, "{what}");
+    }
+}
+
+/// The name of a fix says which it is, not how its title words it: a count or a line in the title does not change it,
+/// and neither does reading the file anew.
+#[test]
+fn a_fix_keeps_its_name_when_its_title_or_the_file_changes() {
+    let names = |core: &Core, rule: &str| -> Vec<(String, String)> {
+        problem(core, rule)
+            .fixes
+            .iter()
+            .map(|f| (f.title.english(), f.name.clone()))
+            .collect()
+    };
+    let with = |uses: &str| {
+        format!(
+            "{PREFIXES}Ontology(<http://e/o>\nDeclaration(Class(:A)) Declaration(Class(:B)) Declaration(Class(:Old)) Declaration(Class(:New))\n\
+             AnnotationAssertion(owl:deprecated :Old \"true\"^^xsd:boolean)\n\
+             AnnotationAssertion(<http://purl.org/dc/terms/isReplacedBy> :Old :New)\n\
+             AnnotationAssertion(rdfs:label :A \"one\"@en)\nAnnotationAssertion(rdfs:label :A \"two\"@en)\n\
+             SubClassOf(:A :Old)\nSubClassOf(:B :Old)\n{uses})"
+        )
+    };
+    let entry = "<uri name=\"http://e/o\" uri=\"main.ofn\"/>";
+    let catalog = |before: &str| {
+        format!(
+            "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n{before}{entry}\n{entry}\n</catalog>\n"
+        )
+    };
+    let (folder, core) = project(&[
+        ("main.ofn", "Ontology(<http://e/o>)"),
+        ("catalog-v001.xml", &catalog("")),
+    ]);
+    let write = |file: &str, text: String| {
+        let path = folder.path.join(file);
+        std::fs::write(&path, text).expect("write");
+        core.reload(&[path], &api::ReloadOptions::default())
+            .unwrap_or_else(|e| panic!("reload: {e}"));
+        core.wait_for_sources().expect("sources");
+    };
+    write("main.ofn", with(""));
+    let rules = ["owl.deprecated-usage", LABELS, "project.catalog-repeated"];
+    let before = rules.map(|rule| names(&core, rule));
+    write("main.ofn", with("SubClassOf(:New :Old)\n"));
+    write("catalog-v001.xml", catalog("<!-- ours -->\n"));
+    let after = rules.map(|rule| names(&core, rule));
+    let only = |fixes: &[Vec<(String, String)>; 3]| {
+        fixes
+            .each_ref()
+            .map(|of| of.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(only(&before), only(&after), "{before:#?} {after:#?}");
+    assert_ne!(before[0], after[0], "the count in the title");
+    assert_ne!(before[2], after[2], "the line in the title");
 }

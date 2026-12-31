@@ -562,6 +562,7 @@ export interface Messages {
   "fix-go-to-setting": never;
   "fix-keep-value": "value";
   "fix-keep-what-rdf-reads": never;
+  "fix-loses-annotations": "annotations" | "count";
   "fix-make-classes-equivalent": never;
   "fix-make-comment": "value";
   "fix-make-symmetric": never;
@@ -1955,6 +1956,8 @@ export interface Messages {
   "unresolved-none": never;
   "unresolved-not-http": never;
   "unresolved-offline": never;
+  "value-of-type": "type" | "value";
+  "value-quoted": "value";
   "value-type": never;
   "value-type-change": never;
   "value-type-named": "name";

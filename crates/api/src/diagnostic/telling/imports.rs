@@ -4,7 +4,7 @@ use analysis::{FindingKind, Target, ids};
 use commands::Command;
 
 use super::{Telling, main_doc};
-use crate::diagnostic::fixes::{Action, Fixes, remove};
+use crate::diagnostic::fixes::{Action, Fix, Fixes, remove};
 use crate::message::msg;
 
 fn remove_import(finding: &analysis::Finding, out: &mut Fixes) {
@@ -124,7 +124,8 @@ pub(super) const TELLINGS: &[Telling] = &[
                 return;
             };
             for (kept, gone) in [(other, name), (name, other)] {
-                out.push((
+                out.push(Fix::about(
+                    kept,
                     msg!("fix-merge-prefix", prefix = code(format!("{kept}:"))),
                     remove_prefix(doc, gone),
                 ));

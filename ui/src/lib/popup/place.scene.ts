@@ -70,7 +70,7 @@ async function stage(
   mockApp(LOOKS[0], (cmd, args) => {
     if (cmd === "view_reference") return view(args.iri as string, args.iri === "urn:a" ? axioms() : 0);
     if (cmd === "diagnostics_by_id") return [{ ...problem, fixes: NAMES.slice(0, fixes).map(fixNamed) }];
-    if (cmd === "preview_quick_fix") return { key: "p", files: [], label: foreign("Fix"), added: Array.from({ length: lines }, () => [{ type: "Keyword", text: "added" }]), removed: [], other: [], warnings: [], confirm: false };
+    if (cmd === "preview_quick_fix") return { key: "p", files: [], label: foreign("Fix"), added: Array.from({ length: lines }, () => ({ tokens: [{ type: "Keyword", text: "added" }], depth: 0 })), removed: [], other: [], warnings: [], confirm: false };
     return coreMock(cmd, args);
   });
   const ws = new Workspace();

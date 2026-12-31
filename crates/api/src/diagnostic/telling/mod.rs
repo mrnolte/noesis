@@ -16,6 +16,8 @@ use model::{AxiomId, DocId, Iri};
 use crate::diagnostic::fixes::{Action, Fix, FixContext, Fixes, Then, once_each};
 use crate::message::{Arg, Message, msg};
 
+pub(super) use annotations::title_of;
+
 /// The message of a finding and more about it.
 type Words = (Message, Option<Message>);
 
@@ -64,11 +66,6 @@ pub(super) fn fixes(finding: &Finding, cx: &FixContext<'_>) -> Vec<Fix> {
         (telling.fixes)(finding, cx, &mut out);
     }
     let mut out = out.0;
-    for fix in &mut out {
-        if let Action::Commands(commands) = &mut fix.action {
-            *commands = once_each(cx.snapshot, std::mem::take(commands));
-        }
-    }
     // A closure may contain read-only assertions. Offer only fixes that can actually be
     // applied; keeping an imported value can still remove conflicting writable assertions.
     let editable = |doc| {
@@ -78,7 +75,7 @@ pub(super) fn fixes(finding: &Finding, cx: &FixContext<'_>) -> Vec<Fix> {
     };
     out.retain(|fix| match &fix.action {
         Action::Commands(commands) => {
-            !commands.is_empty()
+            !once_each(cx.snapshot, commands.clone()).is_empty()
                 && commands
                     .iter()
                     .flat_map(super::rejection::targets)
@@ -131,14 +128,14 @@ fn components(finding: &Finding) -> Vec<AxiomId> {
 
 /// The jump to `iri` in `doc`.
 fn go_to_entity(doc: DocId, iri: &Iri) -> Fix {
-    (
+    Fix::about(
+        iri,
         msg!("fix-go-to-entity", entity = entity(iri)),
         Action::Navigate(Target::Entity {
             doc,
             iri: iri.clone(),
         }),
     )
-        .into()
 }
 
 #[cfg(test)]

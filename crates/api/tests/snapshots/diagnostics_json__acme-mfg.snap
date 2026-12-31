@@ -287,7 +287,7 @@ expression: problems(name)
           "args": {
             "file": {
               "type": "Text",
-              "value": "bfo-2020.owl"
+              "value": "imports/bfo-2020.owl"
             }
           },
           "id": "fix-resolve-imports-from"
@@ -304,7 +304,7 @@ expression: problems(name)
           "args": {
             "file": {
               "type": "Text",
-              "value": "bfo-2020.owl"
+              "value": "imports/bfo-2020.owl"
             }
           },
           "id": "fix-exclude-named"
@@ -5365,7 +5365,7 @@ expression: problems(name)
           "args": {
             "file": {
               "type": "Text",
-              "value": "bfo-core.owl"
+              "value": "imports/bfo-core.owl"
             }
           },
           "id": "fix-resolve-imports-from"
@@ -5382,7 +5382,7 @@ expression: problems(name)
           "args": {
             "file": {
               "type": "Text",
-              "value": "bfo-core.owl"
+              "value": "imports/bfo-core.owl"
             }
           },
           "id": "fix-exclude-named"

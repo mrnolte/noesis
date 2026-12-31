@@ -256,8 +256,14 @@ fix-remove-subclass = { $class } SubClassOf { $parent } entfernen
 fix-make-classes-equivalent = Klassen äquivalent machen
 fix-swap-label-and-comment = Label und Kommentar tauschen
 fix-remove-duplicate-in = Dublette in { $file } entfernen
-fix-keep-value = „{ $value }“ behalten
-fix-make-comment = „{ $value }“ zum Kommentar machen
+fix-keep-value = { $value } behalten
+fix-make-comment = { $value } zum Kommentar machen
+value-quoted = „{ $value }“
+value-of-type = „{ $value }“ ({ $type })
+fix-loses-annotations = { $count ->
+    [one] Damit geht auch diese Annotation verloren: { $annotations }
+   *[other] Damit gehen auch { $count } Annotationen verloren: { $annotations }
+}
 fix-set-ontology-iri = Ontologie-IRI setzen …
 fix-change-ontology-iri = Ontologie-IRI ändern …
 fix-change-version-iri = Versions-IRI ändern …

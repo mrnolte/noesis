@@ -56,7 +56,7 @@ const preview = (key: string, changes = true): QuickFixPreview => ({
   key: `p-${key}`,
   files: [],
   label: foreign("Fix"),
-  added: changes ? [[{ type: "Keyword", text: `added by ${key}` }]] : [],
+  added: changes ? [{ tokens: [{ type: "Keyword", text: `added by ${key}` }], depth: 0 }] : [],
   removed: [],
   other: [],
   warnings: [],

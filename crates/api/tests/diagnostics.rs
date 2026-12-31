@@ -1239,7 +1239,7 @@ fn language_fix_previews_the_changed_annotation() {
             .unwrap();
         for (rows, suffix) in [(&preview.removed, ""), (&preview.added, "@en")] {
             let expected = format!("\"{word}\"{suffix}");
-            assert!(rows.iter().flatten().any(|token| matches!(token, api::view::TokenDto::Literal { text, .. } if text == &expected)), "{rows:?}");
+            assert!(rows.iter().flat_map(|row| &row.tokens).any(|token| matches!(token, api::view::TokenDto::Literal { text, .. } if text == &expected)), "{rows:?}");
         }
     }
 }

@@ -18,3 +18,12 @@ pub fn folder() -> Folder {
     let path = api::absolute_path(&path).unwrap_or_else(|e| panic!("{e}"));
     Folder { _dir: dir, path }
 }
+
+/// Each fix of a problem has a name of its own, by which the UI finds it again.
+pub fn assert_own_names(problems: &[api::Diagnostic]) {
+    for problem in problems {
+        let names: std::collections::BTreeSet<&str> =
+            problem.fixes.iter().map(|fix| fix.name.as_str()).collect();
+        assert_eq!(names.len(), problem.fixes.len(), "{problem:#?}");
+    }
+}

@@ -1,6 +1,8 @@
 //! The problems of the small corpus as the UI receives them: every rule, place, message and quick fix, as JSON.
 //! A change in how diagnostics are held must not change a byte of it.
 
+mod common;
+
 use api::{Core, OpenOptions};
 use camino::Utf8PathBuf;
 use serde_json::Value;
@@ -34,6 +36,7 @@ fn problems(name: &str) -> String {
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     let checked = core.check().unwrap_or_else(|e| panic!("{e}"));
     assert!(!checked.partial, "{name}: source texts not mapped");
+    common::assert_own_names(&checked.diagnostics);
     let mut json = serde_json::to_value(&checked.diagnostics).unwrap_or_else(|e| panic!("{e}"));
     let mut ids = Vec::new();
     collect_ids(&json, &mut ids);

@@ -41,7 +41,7 @@ use crate::view::ViewRef;
 
 /// The rule ids.
 pub use analysis::ids as rules;
-pub use fixes::{InputKind, QuickFix, QuickFixKind, QuickFixPreview};
+pub use fixes::{ChangeRow, InputKind, QuickFix, QuickFixKind, QuickFixPreview};
 pub use suppress::{SuppressScope, SuppressionDto};
 
 /// How severe a problem is.

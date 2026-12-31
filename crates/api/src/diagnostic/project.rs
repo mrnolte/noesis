@@ -83,7 +83,7 @@ impl ProjectState {
         let cx = crate::diagnostic::fixes::FixContext {
             snapshot,
             context: crate::diagnostic::fixes::Imports::Known(analysis.context()),
-            languages: &self.project_languages,
+            state: self,
         };
         for finding in analysis.findings() {
             if !crate::diagnostic::render::shown(finding) {

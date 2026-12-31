@@ -64,7 +64,7 @@ const PREVIEW: QuickFixPreview = {
   files: [location.file],
   key: "k",
   label: INVERSE.fixes[0].title,
-  added: [[token("controls", `${MFG}controls`), { type: "Space", text: " " }, { type: "Keyword", text: "InverseOf" }, { type: "Space", text: " " }, token("controlledBy2", `${MFG}controlledBy2`)]],
+  added: [{ tokens: [token("controls", `${MFG}controls`), { type: "Space", text: " " }, { type: "Keyword", text: "InverseOf" }, { type: "Space", text: " " }, token("controlledBy2", `${MFG}controlledBy2`)], depth: 0 }],
   removed: [],
   other: [],
   warnings: [

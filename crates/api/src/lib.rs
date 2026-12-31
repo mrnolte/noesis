@@ -70,8 +70,8 @@ pub use diagnostic::view::{
     TextProblem, TextProblems, ViewProblem, ViewProblemGroup, ViewProblems,
 };
 pub use diagnostic::{
-    Anchor, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview, Severity,
-    SuppressScope, SuppressionDto, position, rules,
+    Anchor, ChangeRow, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview,
+    Severity, SuppressScope, SuppressionDto, position, rules,
 };
 pub use diff::{ChangedComponent, DiffReport, DiffVerdict, UnreadRegion, diff};
 pub use error::{ApiError, Refused};

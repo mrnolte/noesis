@@ -845,6 +845,17 @@ export type BrokenDto = {
 	message: Message,
 };
 
+/**  A row of a preview. */
+export type ChangeRow = {
+	/**  What it shows. */
+	tokens: TokenDto[],
+	/**
+	 *  How deep it lies below the statement shown before it: 0 for a statement, 1 for an annotation of it, 2 for an
+	 *  annotation of that one.
+	 */
+	depth: number,
+};
+
 /**
  *  A preview finding: blockers prevent execution; warnings do not. The UI tells findings apart by `code`; `message`
  *  is only for the user to read.
@@ -3216,10 +3227,10 @@ export type QuickFixPreview = {
 	files: string[],
 	/**  The label of the transaction (the undo menu). */
 	label: Message,
-	/**  Components it adds or that replace others, as the rows show them. */
-	added: TokenDto[][],
-	/**  Components it removes or replaces. */
-	removed: TokenDto[][],
+	/**  Components it adds or that replace others, as the rows show them, each with the annotations it gains. */
+	added: ChangeRow[],
+	/**  Components it removes or replaces, each with the annotations that go with it. */
+	removed: ChangeRow[],
 	/**  Other changes in words: prefixes, ontology and version IRI. */
 	other: Message[],
 	/**  What the user should know before applying it, such as another IRI than usual. */

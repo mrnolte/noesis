@@ -58,6 +58,14 @@ fn change(title: Message, operation: Operation) -> Choice {
     }
 }
 
+impl Choice {
+    /// This choice as the one about `what` among those of the same words ([`QuickFix::about`]).
+    fn about(mut self, what: &dyn std::fmt::Debug) -> Choice {
+        self.fix = self.fix.about(what);
+        self
+    }
+}
+
 /// File fixes offered for the latest diagnostic, without reading or writing the content of any file.
 pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic) -> Vec<Choice> {
     let mut out = Vec::new();
@@ -87,12 +95,18 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
             } else {
                 usize::MAX
             };
+            let mut seen: Vec<(&Utf8Path, &str)> = Vec::new();
             for location in d.locations.iter().take(only) {
-                if state.catalogs.contains_key(&*location.file)
+                if let Some(catalog) = state.catalogs.get(&*location.file)
                     && let Some(line) = location.line
                     && let Some(range) = &location.range
                 {
-                    out.push(change(
+                    // The entry by its text, as edits before it move its line; the same text twice by its order.
+                    let entry = catalog.get(range.clone()).unwrap_or_default();
+                    let entry = (&*location.file, entry);
+                    let before = seen.iter().filter(|other| **other == entry).count();
+                    seen.push(entry);
+                    let choice = change(
                         msg!(
                             "fix-remove-catalog-entry",
                             file = text(state.shown(&location.file).text().to_owned()),
@@ -102,7 +116,8 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                             file: location.file.to_path_buf(),
                             edit: CatalogEdit::Remove(range.start),
                         },
-                    ));
+                    );
+                    out.push(choice.about(&(entry, before)));
                 }
             }
         }
@@ -188,29 +203,35 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                     .ontology_ids()
                     .find_map(|(_, id)| id.iri.as_ref())
                 {
-                    out.push(change(
-                        msg!(
-                            "fix-resolve-imports-from",
-                            file = text(crate::names::file_label(doc))
-                        ),
-                        Operation::MapKnown {
-                            iri: iri.to_string(),
-                            target: doc.path().to_owned(),
-                            catalog: state.root.join(resolver::CATALOG_FILE),
-                        },
-                    ));
+                    out.push(
+                        change(
+                            msg!(
+                                "fix-resolve-imports-from",
+                                file = text(state.shown(doc.path()).text().to_owned())
+                            ),
+                            Operation::MapKnown {
+                                iri: iri.to_string(),
+                                target: doc.path().to_owned(),
+                                catalog: state.root.join(resolver::CATALOG_FILE),
+                            },
+                        )
+                        .about(&doc.path()),
+                    );
                 }
                 if let Some(root) = state.settings_root() {
-                    out.push(change(
-                        msg!(
-                            "fix-exclude-named",
-                            file = text(crate::names::file_label(doc))
-                        ),
-                        Operation::Exclude {
-                            root: root.to_owned(),
-                            path: doc.path().to_owned(),
-                        },
-                    ));
+                    out.push(
+                        change(
+                            msg!(
+                                "fix-exclude-named",
+                                file = text(state.shown(doc.path()).text().to_owned())
+                            ),
+                            Operation::Exclude {
+                                root: root.to_owned(),
+                                path: doc.path().to_owned(),
+                            },
+                        )
+                        .about(&doc.path()),
+                    );
                 }
             }
         }
@@ -461,9 +482,8 @@ pub(crate) fn preview(step: &FileStep, title: Message) -> super::QuickFixPreview
                 similar::ChangeTag::Insert => &mut added,
                 similar::ChangeTag::Equal => continue,
             };
-            output.push(vec![crate::view::TokenDto::Keyword {
-                text: line.value().to_owned(),
-            }]);
+            let text = line.value().to_owned();
+            output.push(vec![crate::view::TokenDto::Keyword { text }].into());
         }
         other.push(msg!(
             "change-update-file",

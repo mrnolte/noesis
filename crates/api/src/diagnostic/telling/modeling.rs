@@ -7,7 +7,7 @@ use model::{Comp, EntityKind, Iri};
 use super::{Telling, entities, go_to_entity, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{
-    Action, FixContext, Fixes, Then, add, inverse_name, label_of, remove, replace, rewrite,
+    Action, Fix, FixContext, Fixes, Then, add, inverse_name, label_of, remove, replace, rewrite,
 };
 use crate::message::{Message, kind_case, msg};
 
@@ -70,7 +70,8 @@ fn declare_equivalent(
     }
     for target in finding.targets.iter().skip(1).chain(&finding.related) {
         if let Target::Entity { iri, .. } = target {
-            out.push((
+            out.push(Fix::about(
+                target,
                 msg!("fix-go-to-entity", entity = entity(iri)),
                 Action::Navigate(target.clone()),
             ));
@@ -190,7 +191,8 @@ pub(super) const TELLINGS: &[Telling] = &[
             for (at, id) in axioms.iter().enumerate() {
                 let sub = &classes[at];
                 let sup = &classes[(at + 1) % classes.len()];
-                out.push((
+                out.push(Fix::about(
+                    id,
                     msg!(
                         "fix-remove-subclass",
                         class = entity(sub),
