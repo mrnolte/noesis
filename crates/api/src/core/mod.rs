@@ -49,8 +49,9 @@ use crate::task_docs::TaskDocs;
 
 use crate::diagnostic::Diagnostic;
 use crate::diagnostic::view::{
-    DiagnosticIndex, ProblemFilter, ProblemGroupKey, ProblemMark, ProblemPage, ProblemPlace,
-    ProblemSummary, SourcePlace, StripeMark, ViewProblems,
+    DiagnosticIndex, ProblemFilter, ProblemGroupKey, ProblemGroups, ProblemMark, ProblemOrder,
+    ProblemPage, ProblemPlace, ProblemSource, ProblemSummary, SourcePlace, StripeMark,
+    ViewProblems,
 };
 use crate::dto::{
     AppliedDto, AxiomIdDto, DocIdDto, RevisionDto, TaskStatusDto, TransactionDto, UndoStateDto,

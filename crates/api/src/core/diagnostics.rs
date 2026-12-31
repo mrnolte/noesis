@@ -181,6 +181,36 @@ impl Core {
         })
     }
 
+    /// The problems of `sources` in groups by `order`: their ids only, and no quick fix is planned for them.
+    pub fn problem_groups(
+        &self,
+        sources: &[ProblemSource],
+        order: ProblemOrder,
+    ) -> Result<ProblemGroups, ApiError> {
+        let (revision, partial, index) = self.diagnostic_index_soon()?;
+        let mut within = Vec::with_capacity(sources.len());
+        for source in sources {
+            let docs = match source {
+                ProblemSource::Filter { filter } | ProblemSource::Group { filter, .. } => {
+                    self.problem_docs(filter)?
+                }
+                ProblemSource::File { .. } | ProblemSource::Ids { .. } => None,
+            };
+            within.push((source.clone(), docs));
+        }
+        let items = index.of_sources(&within);
+        let state = self.project()?;
+        let snapshot = self.inner.snapshots.latest();
+        Ok(ProblemGroups {
+            revision,
+            partial,
+            stand: index.stand(),
+            groups: index.grouped(&items, order, |entities| {
+                self.naming(&state, &snapshot).each_apart(entities)
+            }),
+        })
+    }
+
     /// Where the Problems window lists the first of the problems `ids` that `filter` lets through, or what of the
     /// filter hides them.
     pub fn problem_spot(

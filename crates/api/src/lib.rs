@@ -67,9 +67,10 @@ pub use core::{
 };
 pub use diagnostic::settings::{RuleDto, RuleExampleDto, RuleGroupDto, rule_catalog};
 pub use diagnostic::view::{
-    ProblemFilter, ProblemFilterPart, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage,
-    ProblemPlace, ProblemSpot, ProblemSummary, SeverityCounts, SourcePlace, StripeMark,
-    TextProblem, TextProblems, ViewProblem, ViewProblemGroup, ViewProblems,
+    ListedGroup, ListedGroupKey, ProblemFilter, ProblemFilterPart, ProblemGroup, ProblemGroupKey,
+    ProblemGroups, ProblemMark, ProblemOrder, ProblemPage, ProblemPlace, ProblemSource,
+    ProblemSpot, ProblemSummary, SeverityCounts, SourcePlace, StripeMark, TextProblem,
+    TextProblems, ViewProblem, ViewProblemGroup, ViewProblems,
 };
 pub use diagnostic::{
     Anchor, ChangeRow, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview,

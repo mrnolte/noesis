@@ -718,6 +718,27 @@ fn go_base_summary_and_page_within_limits() {
     );
     assert!(summarized <= SUMMARY, "{summarized:?}");
     assert!(paged <= PAGE, "{paged:?}");
+    // The other orders name every problem at once: reported, with the size of the answer.
+    let sources = [api::ProblemSource::Filter { filter }];
+    for (what, order) in [
+        ("by severity", api::ProblemOrder::Severity),
+        ("by entity", api::ProblemOrder::Entity),
+        ("by entity, asked again", api::ProblemOrder::Entity),
+    ] {
+        let start = Instant::now();
+        let groups = core
+            .problem_groups(&sources, order)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let took = start.elapsed();
+        let ids: usize = groups.groups.iter().map(|g| g.ids.len()).sum();
+        let bytes = serde_json::to_string(&groups).map_or(0, |json| json.len());
+        println!(
+            "{what}: {took:?}, {} groups, {ids} ids, {bytes} bytes",
+            groups.groups.len()
+        );
+        core.entity_kinds_in(&api::view::EntityScope::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 /// The check of the GO folder (17 files) runs while the source texts are mapped and does

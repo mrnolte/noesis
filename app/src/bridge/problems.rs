@@ -59,6 +59,21 @@ pub async fn problem_page(
     .await
 }
 
+/// The ids of the problems of `sources` in groups by severity or entity, or as given.
+#[tauri::command]
+#[specta::specta]
+pub async fn problem_groups(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    sources: Vec<api::ProblemSource>,
+    order: api::ProblemOrder,
+) -> Result<api::ProblemGroups, ErrorDto> {
+    blocking("problem_groups", &windows, &window, move |core| {
+        core.problem_groups(&sources, order)
+    })
+    .await
+}
+
 /// Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them.
 #[tauri::command]
 #[specta::specta]

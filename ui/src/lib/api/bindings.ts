@@ -462,6 +462,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
+	/**  The ids of the problems of `sources` in groups by severity or entity, or as given. */
+	problemGroups: (sources: ProblemSource[], order: ProblemOrder) => typedError<ProblemGroups, ErrorDto>(__TAURI_INVOKE("problem_groups", { sources, order })),
 	/**  Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them. */
 	problemSpot: (ids: string[], filter: ProblemFilter) => typedError<ProblemPlace, ErrorDto>(__TAURI_INVOKE("problem_spot", { ids, filter })),
 	/**  The marks of the scroll bar of a source text. */
@@ -2449,6 +2451,31 @@ href: string } |
 /**  Nothing that opens. */
 { type: "Nothing" };
 
+/**  A group of problems, which the window loads by their ids as they come into sight. */
+export type ListedGroup = {
+	/**  What it holds. */
+	key: ListedGroupKey,
+	/**  The name its entity shows, unlike that of every other group. Its text alone: there can be ten thousands. */
+	entity: string | null,
+	/**  The problems in it, by severity. */
+	counts: SeverityCounts,
+	/**  Their ids, in the order of the sources. */
+	ids: string[],
+};
+
+/**  What a group of [`ProblemGroups`] holds. */
+export type ListedGroupKey = 
+/**  All problems of the sources. */
+{ type: "All" } | 
+/**  Those of a severity. */
+{ type: "Severity"; 
+/**  The severity. */
+severity: Severity } | 
+/**  Those of an entity. */
+{ type: "Entity"; 
+/**  Its IRI; `None` for the problems that are of no entity. */
+iri: string | null };
+
 /**  A literal as text blocks. */
 export type LiteralText = {
 	/**  Whether the value was read as Markdown; the editor then shows the formatting bar. */
@@ -3129,6 +3156,18 @@ path: string;
 /**  The document, if the file is a loaded one. */
 doc: DocIdDto | null };
 
+/**  Problems in groups other than by file. */
+export type ProblemGroups = {
+	/**  The latest revision. */
+	revision: RevisionDto,
+	/**  As [`ProblemSummary::partial`]. */
+	partial: boolean,
+	/**  As [`ProblemPage::stand`]. */
+	stand: number,
+	/**  The groups with a problem. */
+	groups: ListedGroup[],
+};
+
 /**  A range of a source text with problems, in editor positions. */
 export type ProblemMark = {
 	/**  From. */
@@ -3140,6 +3179,15 @@ export type ProblemMark = {
 	/**  The diagnostics there. */
 	ids: string[],
 };
+
+/**  What problems are grouped by. */
+export type ProblemOrder = 
+/**  By nothing: one group, in the order of the sources. */
+"Given" | 
+/**  Their severity, the most severe first. */
+"Severity" | 
+/**  The entity whose view has their main place, by the names shown. */
+"Entity";
 
 /**  One page of a group. */
 export type ProblemPage = {
@@ -3166,6 +3214,27 @@ export type ProblemPlace = {
 	/**  Where it is. */
 	spot: ProblemSpot,
 };
+
+/**  Problems to group; several sources together have each problem once. */
+export type ProblemSource = 
+/**  What the Problems window lists under a filter. */
+{ type: "Filter"; 
+/**  The filter. */
+filter: ProblemFilter } | 
+/**  One of its groups. */
+{ type: "Group"; 
+/**  The group. */
+key: ProblemGroupKey; 
+/**  The filter. */
+filter: ProblemFilter } | 
+/**  The group of the file of a document, without a filter. */
+{ type: "File"; 
+/**  The document. */
+doc: DocIdDto } | 
+/**  These problems, in this order; those that are gone are left out. */
+{ type: "Ids"; 
+/**  Their ids. */
+ids: string[] };
 
 /**  Where the Problems window has a problem. */
 export type ProblemSpot = 

@@ -11,13 +11,14 @@ use model::annotation::is_language_tag;
 use model::label::{SKOS_PREF_LABEL, labels_of};
 use model::vocab::RDFS_LABEL;
 use model::wellformed::{is_absolute_iri, is_full_iri};
-use model::{Iri, Prefixes, Snapshot, tokens};
+use model::{DocId, Iri, Prefixes, Snapshot, tokens};
 use serde::Serialize;
 use specta::Type;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::EntityIndex;
-use crate::dto::RevisionDto;
+use crate::dto::{RevisionDto, SharedStr};
 
 /// The name an entity shows, with where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -577,6 +578,39 @@ impl<'a> Naming<'a> {
         let (at, name) = first_of(self.snapshot, iri, self.names, prefixes);
         let labelled = matches!(self.names.steps.get(at), Some(Step::Annotation { .. }));
         (declaring.is_some() || labelled).then(|| self.names.dto(at, &name, prefixes, None))
+    }
+
+    /// The names of `entities`, each with a document that mentions it, for a list in which no two may read alike: one
+    /// that no document declares has the name its view shows, and those that share a name although all sources are used
+    /// up, or not looked at yet, have their short name, else their IRI.
+    pub(crate) fn each_apart(&self, entities: &[(SharedStr, Option<DocId>)]) -> Vec<String> {
+        let none = Prefixes::default();
+        let prefixes = |doc: &Option<DocId>| {
+            doc.and_then(|doc| self.snapshot.document(doc))
+                .map_or(&none, |document| document.prefixes())
+        };
+        let mut out: Vec<String> = entities
+            .iter()
+            .map(|(iri, doc)| {
+                self.name(iri)
+                    .unwrap_or_else(|| name_of(self.snapshot, iri, self.names, prefixes(doc)))
+                    .text
+            })
+            .collect();
+        let others: [fn(&str, &Prefixes) -> String; 2] =
+            [tokens::short_name, |iri, _| iri.to_owned()];
+        for other in others {
+            let mut uses: HashMap<String, usize> = HashMap::new();
+            for name in &out {
+                *uses.entry(name.clone()).or_default() += 1;
+            }
+            for (name, (iri, doc)) in out.iter_mut().zip(entities) {
+                if uses.get(name).is_some_and(|uses| *uses > 1) {
+                    *name = other(iri, prefixes(doc));
+                }
+            }
+        }
+        out
     }
 }
 

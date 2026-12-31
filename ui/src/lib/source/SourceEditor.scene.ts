@@ -130,8 +130,7 @@ test("the_text_stays_where_it_is_while_the_problems_are_counted_anew", async () 
     if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text: TURTLE.text, editable: true, reason: null } };
     if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: TURTLE.highlights, folds: [], broken: [], problems: [], provisional: false };
     if (cmd === "input_text") return new Promise((resolve) => (answer = resolve));
-    if (cmd === "problem_summary") return { revision: 4, stand: 1, partial: false, groups: [{ key: { type: "File", doc: 3, path: "main" } }] };
-    if (cmd === "problem_page") return { revision: 4, stand: 1, total: counted.length, items: counted };
+    if (cmd === "problem_groups") return { revision: 4, stand: 1, partial: false, groups: counted.map(({ id, severity }) => ({ key: { type: "Severity", severity }, ids: [id] })) };
     return coreMock(cmd, args);
   });
   const ws = new Workspace();

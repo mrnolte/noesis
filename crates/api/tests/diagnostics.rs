@@ -1581,6 +1581,175 @@ fn problem_page_is_paged_and_sorted() {
     );
 }
 
+/// The groups of `sources` in `order`, once the whole check stands and names are told apart.
+fn problem_groups(
+    core: &Core,
+    sources: &[api::ProblemSource],
+    order: api::ProblemOrder,
+) -> Vec<api::ListedGroup> {
+    summary_of(core, &api::ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    core.entity_kinds_in(&api::view::EntityScope::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let groups = core
+        .problem_groups(sources, order)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!groups.partial);
+    groups.groups
+}
+
+fn everything() -> api::ProblemSource {
+    api::ProblemSource::Filter {
+        filter: api::ProblemFilter::default(),
+    }
+}
+
+/// By severity, each problem stands once, in the order of the files; a file and a list of ids are asked for alike, and
+/// ids that are gone are left out.
+#[test]
+fn problem_groups_list_every_id_once() {
+    use api::{ListedGroupKey, ProblemFilter, ProblemGroupKey, ProblemOrder, ProblemSource};
+    let f = fixture();
+    catalog_project(&f);
+    let (core, _) = open(&f.project);
+    let groups = problem_groups(&core, &[everything(), everything()], ProblemOrder::Severity);
+    let mut ids: Vec<String> = groups.iter().flat_map(|g| g.ids.clone()).collect();
+    let all = check(&core);
+    let severity = |id: &str| {
+        all.iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{id}"))
+            .severity
+    };
+    let mut last = None;
+    for group in &groups {
+        let ListedGroupKey::Severity { severity: of } = &group.key else {
+            panic!("{:?}", group.key);
+        };
+        assert!(last < Some(*of), "the most severe first");
+        last = Some(*of);
+        assert!(group.ids.iter().all(|id| severity(id) == *of));
+        let c = group.counts;
+        assert_eq!(
+            c.error + c.warning + c.weak_warning + c.info,
+            group.ids.len()
+        );
+    }
+    ids.sort();
+    let mut expected: Vec<String> = all.iter().map(|d| d.id.clone()).collect();
+    expected.sort();
+    assert_eq!(ids, expected);
+
+    // A file, as its group of the window has it.
+    let filter = ProblemFilter::default();
+    let key = summary_of(&core, &filter)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .groups
+        .into_iter()
+        .map(|group| group.key)
+        .find(|key| matches!(key, ProblemGroupKey::File { path, .. } if path.ends_with("main.ttl")))
+        .unwrap_or_else(|| panic!("no main.ttl"));
+    let page: Vec<String> = core
+        .problem_page(&key, &filter, 0, 1000)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .items
+        .into_iter()
+        .map(|d| d.id)
+        .collect();
+    let ProblemGroupKey::File { doc: Some(doc), .. } = key else {
+        panic!("{key:?}");
+    };
+    let given = |source| problem_groups(&core, &[source], ProblemOrder::Given);
+    for source in [
+        ProblemSource::File { doc },
+        ProblemSource::Group {
+            key: key.clone(),
+            filter,
+        },
+    ] {
+        let groups = given(source);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].key, ListedGroupKey::All);
+        assert_eq!(groups[0].ids, page);
+    }
+    let two = vec![page[1].clone(), page[0].clone()];
+    let asked = vec![
+        two[0].clone(),
+        "gone".to_owned(),
+        two[1].clone(),
+        two[0].clone(),
+    ];
+    assert_eq!(given(ProblemSource::Ids { ids: asked })[0].ids, two);
+    let gone = vec!["gone".to_owned()];
+    assert_eq!(given(ProblemSource::Ids { ids: gone }), Vec::new());
+}
+
+const NAMED: &str = "@prefix a: <http://e/a#> .
+@prefix b: <http://e/b#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<http://e/main> a owl:Ontology .
+a:X1 a owl:Class ; rdfs:label \"State\" .
+b:X1 a owl:Class ; rdfs:label \"State\" .
+a:X2 a owl:Class ; rdfs:label \"apple\" .
+a:X3 a owl:Class ; rdfs:subClassOf a:Gone .
+";
+
+/// By entity, the groups have the names the rest of the app shows, told apart, and stand in their order.
+#[test]
+fn groups_by_entity_are_named_and_sorted_as_the_settings_say() {
+    use api::{ListedGroupKey, ProblemOrder};
+    let f = fixture();
+    fs::write(f.project.join("main.ttl"), NAMED).unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let named = || -> Vec<(String, String)> {
+        problem_groups(&core, &[everything()], ProblemOrder::Entity)
+            .into_iter()
+            .filter_map(|group| match group.key {
+                ListedGroupKey::Entity { iri: Some(iri) } => {
+                    Some((iri.to_string(), group.entity.unwrap_or_default()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let pair = |iri: &str, text: &str| (iri.to_owned(), text.to_owned());
+    assert_eq!(
+        named(),
+        vec![
+            pair("http://e/a#X1", "a:X1 (State)"),
+            pair("http://e/a#X2", "apple"),
+            pair("http://e/b#X1", "b:X1 (State)"),
+            pair("http://e/a#X3", "X3"),
+        ]
+    );
+    core.set_setting(
+        api::Layer::Project,
+        "rendering.names",
+        Some(SettingValueDto::List(vec!["prefixed".to_owned()])),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let names: Vec<String> = named().into_iter().map(|(_, name)| name).collect();
+    assert_eq!(names, ["a:X1", "a:X2", "a:X3", "b:X1"]);
+}
+
+#[test]
+fn problems_without_an_entity_come_last() {
+    use api::{ListedGroupKey, ProblemOrder};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let groups = problem_groups(&core, &[everything()], ProblemOrder::Entity);
+    let last = groups.last().unwrap_or_else(|| panic!("no groups"));
+    assert_eq!(last.key, ListedGroupKey::Entity { iri: None });
+    assert_eq!(last.entity, None);
+    let others = &groups[..groups.len() - 1];
+    assert!(!others.is_empty());
+    assert!(
+        others
+            .iter()
+            .all(|g| matches!(g.key, ListedGroupKey::Entity { iri: Some(_) }) && g.entity.is_some())
+    );
+}
+
 #[test]
 fn pages_of_one_stand_of_the_problems_agree_while_the_texts_are_mapped() {
     use api::{ProblemFilter, ProblemGroupKey};

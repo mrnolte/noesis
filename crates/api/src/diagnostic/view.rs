@@ -1,7 +1,7 @@
 //! The problems of one view: which diagnostics have a place in the view, in the order
 //! the view shows it, and whether they count.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -305,6 +305,89 @@ pub struct ProblemPage {
     /// the same lines and columns, else different, also within one revision (the places in the texts come after the
     /// check). Pages of different stands do not join. At most 2^53 − 1, so that it stays exact as a JavaScript number.
     pub stand: u64,
+}
+
+/// Problems to group; several sources together have each problem once.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "type")]
+pub enum ProblemSource {
+    /// What the Problems window lists under a filter.
+    Filter {
+        /// The filter.
+        filter: ProblemFilter,
+    },
+    /// One of its groups.
+    Group {
+        /// The group.
+        key: ProblemGroupKey,
+        /// The filter.
+        filter: ProblemFilter,
+    },
+    /// The group of the file of a document, without a filter.
+    File {
+        /// The document.
+        doc: DocIdDto,
+    },
+    /// These problems, in this order; those that are gone are left out.
+    Ids {
+        /// Their ids.
+        ids: Vec<String>,
+    },
+}
+
+/// What problems are grouped by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Type)]
+pub enum ProblemOrder {
+    /// By nothing: one group, in the order of the sources.
+    Given,
+    /// Their severity, the most severe first.
+    Severity,
+    /// The entity whose view has their main place, by the names shown.
+    Entity,
+}
+
+/// What a group of [`ProblemGroups`] holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type")]
+pub enum ListedGroupKey {
+    /// All problems of the sources.
+    All,
+    /// Those of a severity.
+    Severity {
+        /// The severity.
+        severity: Severity,
+    },
+    /// Those of an entity.
+    Entity {
+        /// Its IRI; `None` for the problems that are of no entity.
+        iri: Option<SharedStr>,
+    },
+}
+
+/// A group of problems, which the window loads by their ids as they come into sight.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ListedGroup {
+    /// What it holds.
+    pub key: ListedGroupKey,
+    /// The name its entity shows, unlike that of every other group. Its text alone: there can be ten thousands.
+    pub entity: Option<String>,
+    /// The problems in it, by severity.
+    pub counts: SeverityCounts,
+    /// Their ids, in the order of the sources.
+    pub ids: Vec<String>,
+}
+
+/// Problems in groups other than by file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ProblemGroups {
+    /// The latest revision.
+    pub revision: RevisionDto,
+    /// As [`ProblemSummary::partial`].
+    pub partial: bool,
+    /// As [`ProblemPage::stand`].
+    pub stand: u64,
+    /// The groups with a problem.
+    pub groups: Vec<ListedGroup>,
 }
 
 /// A range of a source text with problems, in editor positions.
@@ -723,6 +806,137 @@ impl DiagnosticIndex {
             all.len(),
             items.map(|i| self.diagnostics[*i].clone()).collect(),
         )
+    }
+
+    /// The problems of `sources`, each with the documents its filter lets through, once each and in their order.
+    pub(crate) fn of_sources(
+        &self,
+        sources: &[(ProblemSource, Option<HashSet<DocId>>)],
+    ) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut taken = vec![false; self.diagnostics.len()];
+        let mut take = |i: usize| {
+            if !std::mem::replace(&mut taken[i], true) {
+                out.push(i);
+            }
+        };
+        for (source, docs) in sources {
+            let (filter, only): (_, Box<dyn Fn(&ProblemGroupKey) -> bool>) = match source {
+                ProblemSource::Ids { ids } => {
+                    ids.iter()
+                        .filter_map(|id| self.by_id.get(id))
+                        .for_each(|i| take(*i));
+                    continue;
+                }
+                ProblemSource::Filter { filter } => (Some(filter), Box::new(|_| true)),
+                ProblemSource::Group { key, filter } => {
+                    (Some(filter), Box::new(move |group| group == key))
+                }
+                ProblemSource::File { doc: of } => (
+                    None,
+                    Box::new(
+                        move |group| matches!(group, ProblemGroupKey::File { doc: Some(doc), .. } if doc == of),
+                    ),
+                ),
+            };
+            let needle = filter.and_then(ProblemFilter::needle);
+            for group in &self.groups {
+                if !only(&group.key) || !group_in(&group.key, docs.as_ref()) {
+                    continue;
+                }
+                group
+                    .items
+                    .iter()
+                    .filter(|i| {
+                        filter.is_none_or(|filter| self.passes(**i, filter, needle.as_deref()))
+                    })
+                    .for_each(|i| take(*i));
+            }
+        }
+        out
+    }
+
+    /// The problems `items` in groups by `order`; `name` names an entity, given a document that has a problem of it.
+    pub(crate) fn grouped(
+        &self,
+        items: &[usize],
+        order: ProblemOrder,
+        name: impl Fn(&[(SharedStr, Option<DocId>)]) -> Vec<String>,
+    ) -> Vec<ListedGroup> {
+        let group = |key, entity, items: &[usize]| {
+            let mut counts = SeverityCounts::default();
+            for i in items {
+                counts.add(self.diagnostics[*i].severity);
+            }
+            ListedGroup {
+                key,
+                entity,
+                counts,
+                ids: items
+                    .iter()
+                    .map(|i| self.diagnostics[*i].id.clone())
+                    .collect(),
+            }
+        };
+        match order {
+            ProblemOrder::Given if items.is_empty() => Vec::new(),
+            ProblemOrder::Given => vec![group(ListedGroupKey::All, None, items)],
+            ProblemOrder::Severity => {
+                let mut by: BTreeMap<Severity, Vec<usize>> = BTreeMap::new();
+                for i in items {
+                    by.entry(self.diagnostics[*i].severity)
+                        .or_default()
+                        .push(*i);
+                }
+                by.into_iter()
+                    .map(|(severity, items)| {
+                        group(ListedGroupKey::Severity { severity }, None, &items)
+                    })
+                    .collect()
+            }
+            ProblemOrder::Entity => {
+                let mut none = Vec::new();
+                let mut by: HashMap<&SharedStr, (Option<DocId>, Vec<usize>)> = HashMap::new();
+                for i in items {
+                    let place = self.diagnostics[*i].location();
+                    match place.and_then(|place| place.view.as_ref()) {
+                        Some(crate::view::ViewRef::Entity { iri }) => by
+                            .entry(iri)
+                            .or_insert_with(|| (place.and_then(|place| place.doc), Vec::new()))
+                            .1
+                            .push(*i),
+                        _ => none.push(*i),
+                    }
+                }
+                let (entities, lists): (Vec<_>, Vec<_>) = by
+                    .into_iter()
+                    .map(|(iri, (doc, items))| ((iri.clone(), doc), items))
+                    .unzip();
+                let mut groups: Vec<(String, ListedGroup)> = name(&entities)
+                    .into_iter()
+                    .zip(entities)
+                    .zip(&lists)
+                    .map(|((shown, (iri, _)), items)| {
+                        let sorted = shown.to_lowercase();
+                        let key = ListedGroupKey::Entity { iri: Some(iri) };
+                        (sorted, group(key, Some(shown), items))
+                    })
+                    .collect();
+                groups.sort_by(|(a, x), (b, y)| {
+                    let iri = |group: &ListedGroup| match &group.key {
+                        ListedGroupKey::Entity { iri } => iri.clone(),
+                        _ => None,
+                    };
+                    a.cmp(b).then_with(|| iri(x).cmp(&iri(y)))
+                });
+                let mut groups: Vec<ListedGroup> =
+                    groups.into_iter().map(|(_, group)| group).collect();
+                if !none.is_empty() {
+                    groups.push(group(ListedGroupKey::Entity { iri: None }, None, &none));
+                }
+                groups
+            }
+        }
     }
 
     /// Where the first of the problems `ids` that `filter` lets through is listed; without one, what hides the first

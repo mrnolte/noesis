@@ -212,6 +212,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             problems::suppress_diagnostic,
             problems::suppressions,
             problems::problem_page,
+            problems::problem_groups,
             problems::problem_spot,
             source::source_problem_marks,
             source::source_place,

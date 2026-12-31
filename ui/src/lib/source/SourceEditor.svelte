@@ -122,24 +122,10 @@
         return;
       }
       if (of.type !== "ontology") return;
-      const filter = { severities: [] };
-      const summary = await call(commands.problemSummary(filter));
+      const { revision, partial, groups } = await call(commands.problemGroups([{ type: "File", doc: of.doc }], "Severity"));
       if (!live) return;
-      const group = summary.groups.find((g) => g.key.type === "File" && g.key.doc === of.doc);
-      const counted: Counted[] = [];
-      if (group) {
-        for (;;) {
-          const page = await call(commands.problemPage(group.key, filter, counted.length, 200));
-          if (!live) return;
-          if (page.stand !== summary.stand) {
-            pillRevision++;
-            return;
-          }
-          for (const { id, severity } of page.items) counted.push({ id, severity });
-          if (counted.length >= page.total || !page.items.length) break;
-        }
-      }
-      counts = { key, counted, viewed: [], revision: summary.revision, checking: summary.partial };
+      const counted = groups.flatMap(({ key, ids }) => (key.type === "Severity" ? ids.map((id) => ({ id, severity: key.severity })) : []));
+      counts = { key, counted, viewed: [], revision, checking: partial };
     }
     const timer = setTimeout(() => void read().catch(() => { if (live) counts = null; }), 120);
     return () => { live = false; clearTimeout(timer); };

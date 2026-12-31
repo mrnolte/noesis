@@ -216,6 +216,10 @@ describe("windows of a project", () => {
         if (cmd === "problem_summary") return { revision: 5, stand: 1, partial: false, positioned: true, failed: null, groups: [] };
         if (cmd === "problem_spot") return { revision: 5, stand: 1, spot: { type: "Hidden", by: ["Text"] } };
         if (cmd === "diagnostics_by_id") return (args as { ids: string[] }).ids.map(found);
+        if (cmd === "problem_groups") {
+          const ids = (args as { sources: { ids: string[] }[] }).sources[0].ids;
+          return { revision: 5, stand: 1, partial: false, groups: [{ key: { type: "All" }, entity: null, counts: { error: 0, warning: ids.length, weak_warning: 0, info: 0 }, ids }] };
+        }
         if (cmd === "take_tool_goal") {
           const taken = goal;
           goal = null;

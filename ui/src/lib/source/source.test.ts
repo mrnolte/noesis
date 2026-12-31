@@ -56,16 +56,16 @@ function mapped(): ModelChanged {
 }
 
 describe("source editor", () => {
-  it("source_pills_count_the_whole_document_and_open_only_its_problems", async () => {
-    mockIPC((cmd) => {
+  it("the_source_pill_asks_once_for_its_file", async () => {
+    const asked: unknown[] = [];
+    mockIPC((cmd, args) => {
       if (cmd === "open_source") return { editor: 1, view: source(false) };
-      if (cmd === "problem_summary") return { revision: 5, stand: 1, partial: false, groups: [
-        { key: { type: "File", doc: 4, path: "other" } },
-        { key: { type: "File", doc: 3, path: "main" } },
-      ] };
-      if (cmd === "problem_page") return { revision: 5, stand: 1, total: 2, items: [
-        { id: "one", severity: "Error" }, { id: "two", severity: "Info" },
-      ] };
+      if (cmd === "problem_groups") {
+        asked.push(args);
+        return { revision: 5, stand: 1, partial: false, groups: [
+          { key: { type: "Severity", severity: "Error" }, ids: ["one"] }, { key: { type: "Severity", severity: "Info" }, ids: ["two"] },
+        ] };
+      }
       return null;
     }, { shouldMockEvents: true });
     mockWindows("main");
@@ -78,6 +78,7 @@ describe("source editor", () => {
     await until(() => !!document.querySelector(".src .pill"));
     document.querySelector<HTMLButtonElement>(".src .pill")!.click();
     expect(ws.pillFilter?.ids).toEqual(["one", "two"]);
+    expect(asked).toEqual([{ sources: [{ type: "File", doc: 3 }], order: "Severity" }]);
   });
 
   /** The source of ontology 3 with two problems; `input` answers what is typed, `found` says what the core counts. */
@@ -86,8 +87,7 @@ describe("source editor", () => {
     mockIPC((cmd) => {
       if (cmd === "open_source") return { editor: 1, view: source(false) };
       if (cmd === "input_text") return input();
-      if (cmd === "problem_summary") return { revision: 5, stand: 1, partial: false, groups: [{ key: { type: "File", doc: 3, path: "main" } }] };
-      if (cmd === "problem_page") return { revision: 5, stand: 1, total: found().length, items: found() };
+      if (cmd === "problem_groups") return { revision: 5, stand: 1, partial: false, groups: found().map(({ id, severity }) => ({ key: { type: "Severity", severity }, ids: [id] })) };
       return null;
     }, { shouldMockEvents: true });
     mockWindows("main");

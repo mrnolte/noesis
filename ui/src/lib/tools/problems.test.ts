@@ -2,7 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { quickFixes } from "../actions/edit";
-import type { Diagnostic, SeverityCounts } from "../api/bindings";
+import type { Diagnostic, ListedGroup, ProblemOrder, ProblemSource, Severity, SeverityCounts } from "../api/bindings";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -19,7 +19,8 @@ afterEach(() => cleanUp({ afterUnmount: () => {
   ws = null;
   noRules = false;
   stand = 1;
-  pageWaits = lookupWaits = null;
+  pageWaits = lookupWaits = groupWaits = null;
+  machine = "Machine";
   gone = false;
 } }));
 
@@ -48,6 +49,37 @@ let lookupWaits: Promise<void> | null = null;
 /** Whether the core knows none of the problems looked up by id. */
 let gone = false;
 
+/** What the core's answer with groups waits for, the name it gives the entity Machine, and the ids looked up. */
+let groupWaits: Promise<void> | null = null;
+let machine = "Machine";
+const looked: string[][] = [];
+
+/** The groups the core makes of `sources`: every file has its three problems, `lookup` says of each what it is. */
+function groupsOf(sources: ProblemSource[], order: ProblemOrder, lookup: typeof diagnostic): ListedGroup[] {
+  const own = (path: string | undefined) => {
+    const base = path === undefined || path === "/p/a.ttl" ? 0 : 100 * (1 + extraGroups.findIndex(([f]) => path === `/p/${f}`));
+    return [1, 2, 3].map((n) => `d${base + n}`);
+  };
+  const ids = sources.flatMap((source) => {
+    if (source.type === "Ids") return gone ? [] : source.ids;
+    if (source.type === "Group") return own(source.key.type === "File" ? source.key.path : undefined);
+    return ["/p/a.ttl", ...extraGroups.map(([f]) => `/p/${f}`)].flatMap(own);
+  });
+  const found = [...new Set(ids)].map((id) => ({ id, d: lookup(Number(id.slice(1))) }));
+  const group = (key: ListedGroup["key"], own: typeof found, name?: string): ListedGroup[] => {
+    const count = (severity: Severity) => own.filter(({ d }) => d.severity === severity).length;
+    const counts = { error: count("Error"), warning: count("Warning"), weak_warning: count("WeakWarning"), info: count("Info") };
+    return own.length > 0 ? [{ key, entity: name ?? null, counts, ids: own.map(({ id }) => id) }] : [];
+  };
+  if (order === "Given") return group({ type: "All" }, found);
+  if (order === "Severity") {
+    return (["Error", "Warning", "WeakWarning", "Info"] as const).flatMap((severity) => group({ type: "Severity", severity }, found.filter(({ d }) => d.severity === severity)));
+  }
+  const iri = (d: Diagnostic) => (d.locations[0].view?.type === "Entity" ? d.locations[0].view.iri : null);
+  const iris = new Set(found.map(({ d }) => iri(d)).filter((of) => of !== null));
+  return [...iris, null].flatMap((of) => group({ type: "Entity", iri: of }, found.filter(({ d }) => iri(d) === of), of === null ? undefined : machine));
+}
+
 /** The filters the window asked the core with. */
 const asked: { text?: string | null }[] = [];
 /** The filters the groups of the foreground tabs were asked with. */
@@ -55,6 +87,7 @@ const tabAsked: { text?: string | null }[] = [];
 
 async function mountTool(partial: boolean, calls: string[] = [], counts: Partial<SeverityCounts> = {}, lookup = diagnostic, before: (space: Workspace) => void = () => {}) {
   spots = 0;
+  looked.length = 0;
   asked.length = 0;
   tabAsked.length = 0;
   mockIPC(
@@ -67,8 +100,14 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
       }
       if (cmd === "diagnostics_by_id") {
         const ids = gone ? [] : (args as { ids: string[] }).ids;
+        looked.push(ids);
         const found = ids.map((id) => lookup(Number(id.slice(1))));
         return lookupWaits ? lookupWaits.then(() => found) : found;
+      }
+      if (cmd === "problem_groups") {
+        const { sources, order } = args as { sources: ProblemSource[]; order: ProblemOrder };
+        const answer = { revision: 3 + stand, stand, partial, groups: groupsOf(sources, order, lookup) };
+        return groupWaits ? groupWaits.then(() => answer) : answer;
       }
       if (cmd === "view_problem_group") {
         // As the core: what the view counts (d6, d5), once each, searched in the message.
@@ -400,10 +439,10 @@ describe("a problem asked for from an editor", () => {
     await until(() => titles().includes("Errors"));
     [...document.querySelectorAll<HTMLElement>(".pr")].find((row) => row.textContent?.includes("Problem 2"))!.click();
     await until(() => selected() === "Problem 2");
-    // The pages of the new state take their time; Problem 2 is an error by then.
+    // The groups of the new state take their time; Problem 2 is an error by then.
     const seen = watched(titles);
     let go!: () => void;
-    pageWaits = new Promise((resolve) => (go = resolve));
+    groupWaits = new Promise((resolve) => (go = resolve));
     stand = 2;
     await changed(5);
     await sleep(250);
@@ -413,7 +452,7 @@ describe("a problem asked for from an editor", () => {
     await until(() => selected() === "Problem 2");
     expect(seen.flat().filter((title) => title === "a.ttl")).toEqual([]);
     // A jump asked for while they are on their way finds its row in the groups that come.
-    pageWaits = new Promise((resolve) => (go = resolve));
+    groupWaits = new Promise((resolve) => (go = resolve));
     stand = 3;
     spot = { type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 };
     await changed(6);
@@ -434,6 +473,43 @@ describe("a problem asked for from an editor", () => {
       await until(() => titles()[0] === { severity: "Warnings", entity: "No Entity", file: "a.ttl" }[order]);
       await until(() => selected() === "Problem 2");
     }
+  });
+
+  it("groups_by_entity_have_the_names_of_the_core_and_follow_them", async () => {
+    await mountTool(false, [], {}, (n) => {
+      const d = diagnostic(n);
+      d.locations[0].view = n === 3 ? null : { type: "Entity", iri: "http://e/#X1" };
+      return d;
+    });
+    machine = "machine tool";
+    ws!.problemGrouping = "entity";
+    await until(() => titles().join() === "machine tool,No Entity");
+    const seen = watched(titles);
+    const before = looked.length;
+    // Told apart once the index is there, and named otherwise with other settings: the rows stay.
+    machine = "machine tool (e)";
+    await emitCore("EntityIndexReady", { revision: 4 });
+    await until(() => titles()[0] === "machine tool (e)");
+    machine = "e:X1";
+    await emitCore("NamesChanged", { revision: 4 });
+    await until(() => titles()[0] === "e:X1");
+    expect(seen.every((now) => now.length === 2)).toBe(true);
+    expect(messages()).toHaveLength(3);
+    expect(looked).toHaveLength(before);
+  });
+
+  it("a_pill_loads_only_the_problems_in_sight", async () => {
+    await mountTool(false);
+    const ids = Array.from({ length: 1000 }, (_, i) => `d${i + 10}`);
+    ws!.showCountedProblems(ids, "Machine");
+    await until(() => messages().includes("Problem 10"));
+    expect(document.querySelector(".grp .cnts")?.textContent).toBe("1000");
+    expect(looked).toEqual([ids.slice(0, 200)]);
+    // A jump to one far below brings its page.
+    ws!.pillFilter = { ids, title: "Machine" };
+    ws!.problemGoal = { ids: ["d905"], root: "/p" };
+    await until(() => selected() === "Problem 905");
+    expect(new Set(looked.flat()).size).toBeLessThanOrEqual(600);
   });
 
   it("the_list_of_a_pill_stays_while_a_new_state_comes", async () => {
@@ -477,7 +553,7 @@ describe("a problem asked for from an editor", () => {
     expect(chips()).toEqual(["Machine"]);
     expect(document.querySelector(".fchip .fmain")?.getAttribute("title")).toBe("Only the Problems Counted in “Machine”");
     expect(field()?.value ?? "").toBe("");
-    expect(asked.at(-1)?.text ?? null).toBeNull();
+    await until(() => (asked.at(-1)?.text ?? null) === null);
     const tabs = () => document.querySelector<HTMLButtonElement>('button[aria-label="Filter by the Foreground Tabs"]')!;
     expect(tabs().getAttribute("aria-pressed")).toBe("false");
     const eye = document.querySelector<HTMLButtonElement>('button[aria-label="Show in Problems"]')!;
