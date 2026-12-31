@@ -223,7 +223,9 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
             .then_some((*label, *comment, l, c))
         })
     });
-    let describes = |text: &str| names::describes(text, None) == Some(names::Reads::Described);
+    let describes = |text: &str| {
+        names::describes(text, names::Beside::Nothing) == Some(names::Reads::Described)
+    };
     // Exchanged with nothing, the same text or another description, the label would still be none that names.
     let helps = |l: &str, c: &str| names::exchangeable(l, c) && !describes(c);
     let is_comment = |id: &AxiomId| {

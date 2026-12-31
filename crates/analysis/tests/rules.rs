@@ -663,6 +663,8 @@ fn a_question_or_a_short_form_at_the_end_is_no_description() {
     for description in [
         "代理人が他の全てのものよりも好むものを表す性質であり、それは常に一つの代理人に関係しているものである！",
         "यह एक ऐसा गुण है जो किसी अभिकर्ता को उसकी पसंद से जोड़ता है।",
+        // The word, not the short form of a number.
+        "It tells whether an agent prefers anything, yes or no.",
         // The question comes with its answer, or in paragraphs.
         "What does an agent prefer? What it chooses first.",
         "What does an agent prefer?\n\nWhat does it choose?",

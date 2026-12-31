@@ -251,17 +251,20 @@ pub fn one_line(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Abbreviations at the end of names: of legal forms, titles, parts of an organization, ranks of living things, volumes
-/// and enumerations.
+/// Abbreviations at the end of names, of legal forms, titles and parts of an organization.
 const ABBREVIATIONS: &[&str] = &[
-    "abt", "al", "assoc", "bhd", "bros", "bzw", "ca", "co", "comm", "corp", "dept", "dr", "esq",
-    "etc", "gen", "hr", "inc", "inst", "intl", "jr", "ltd", "no", "nr", "prof", "pty", "sp", "spp",
-    "sr", "st", "subsp", "univ", "usw", "var", "vol",
+    "abt", "assoc", "bhd", "bros", "co", "comm", "corp", "dept", "dr", "esq", "gen", "hr", "inc",
+    "inst", "intl", "jr", "ltd", "prof", "pty", "sr", "st", "univ",
+];
+
+/// Abbreviations that end titles, but sentences as well: of enumerations, ranks of living things and volumes.
+const TITLE_ABBREVIATIONS: &[&str] = &[
+    "al", "bzw", "ca", "etc", "nr", "sp", "spp", "subsp", "usw", "var", "vol",
 ];
 
 /// Whether the period at the end of `line` belongs to an abbreviation (`Inc.`, `e.V.`, `e. V.`, `Ph.D.`), so that it
-/// need not end a sentence.
-fn ends_with_abbreviation(line: &str) -> bool {
+/// need not end a sentence; with `titles`, also to one that ends titles.
+fn ends_with_abbreviation(line: &str, titles: bool) -> bool {
     let word = line.rsplit(char::is_whitespace).next().unwrap_or_default();
     let word = word
         .trim_start_matches(|c: char| !c.is_alphanumeric())
@@ -269,7 +272,11 @@ fn ends_with_abbreviation(line: &str) -> bool {
     let short = |part: &str| {
         (1..=3).contains(&part.chars().count()) && part.chars().all(char::is_alphabetic)
     };
-    ABBREVIATIONS.contains(&word.to_lowercase().as_str())
+    let small = word.to_lowercase();
+    // In small letters `no` is the word.
+    let title = || word == "No" || TITLE_ABBREVIATIONS.contains(&small.as_str());
+    ABBREVIATIONS.contains(&small.as_str())
+        || titles && title()
         || word.chars().count() == 1 && short(word)
         || word.contains('.') && word.split('.').all(short)
 }
@@ -283,9 +290,26 @@ pub enum Reads {
     Described,
 }
 
-/// How the label `text` reads if it may be a description, beside other labels of which the shortest name has
-/// `shortest` characters; without that, only what reads as a description may be one.
-pub fn describes(text: &str, shortest: Option<usize>) -> Option<Reads> {
+/// What a label that may be a description stands beside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beside {
+    /// No other label: it is the name there is, so what may be a title is none.
+    Nothing,
+    /// Other labels, of which the shortest name has `shortest` characters, if they can be compared: one of the labels
+    /// is to go, and a description taken for a name would be lost.
+    Labels {
+        /// See above.
+        shortest: Option<usize>,
+    },
+}
+
+/// How the label `text` reads if it may be a description, `beside` others or not; only beside others that can be
+/// compared may one be a description for its length alone.
+pub fn describes(text: &str, beside: Beside) -> Option<Reads> {
+    let (alone, shortest) = match beside {
+        Beside::Nothing => (true, None),
+        Beside::Labels { shortest } => (false, shortest),
+    };
     let paragraphs = text
         .lines()
         .skip_while(|line| line.trim().is_empty())
@@ -297,7 +321,8 @@ pub fn describes(text: &str, shortest: Option<usize>) -> Option<Reads> {
     let end = text.trim_end_matches(|c: char| c.is_whitespace() || "\"'”’“»«)]".contains(c));
     // A question may be a title.
     let sentence = end.ends_with(['!', '！', '…', '。', '।'])
-        || end.ends_with('.') && !ends_with_abbreviation(end);
+        || !alone && end.ends_with(['?', '？', '؟'])
+        || end.ends_with('.') && !ends_with_abbreviation(end, alone);
     match shortest {
         _ if paragraphs || sentence => Some(Reads::Described),
         Some(_) => Some(Reads::Long),

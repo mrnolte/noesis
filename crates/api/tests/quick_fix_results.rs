@@ -647,6 +647,27 @@ fn the_length_of_labels_without_a_language_is_not_compared() {
     );
 }
 
+/// Beside other labels a question describes too, and so does a sentence however it ends: made a comment it loses
+/// nothing, so that comes before deleting it.
+#[test]
+fn a_description_beside_other_labels_is_offered_as_a_comment_first() {
+    for description in [
+        "Which of all the other agents does this agent prefer to have?",
+        "代理人が他の全てのものよりも好むものは一体何であり、それは何故そうなのであろうか、誰が知っているのか？",
+        "ما الذي يفضله الوكيل على جميع الوكلاء الآخرين في هذا؟",
+        "Cuts metal with drills, saws, milling machines, lathes etc.",
+        "Tells whether an agent has a preference at all, yes or no.",
+        "Lists what an agent prefers by the number it has, the No.",
+    ] {
+        // An abbreviation says nothing of the length of names, so nothing else would offer it.
+        for name in ["preference", "PRF"] {
+            let titles = label_fixes("Mill", &[name, description]);
+            assert_eq!(titles.len(), 3, "{name}: {titles:#?}");
+            assert!(titles[0].ends_with(" a Comment"), "{name}: {titles:#?}");
+        }
+    }
+}
+
 /// Titles of long labels that begin alike show where they differ.
 #[test]
 fn fixes_for_long_labels_that_begin_alike_have_titles_of_their_own() {

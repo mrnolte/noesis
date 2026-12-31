@@ -1,6 +1,6 @@
 //! Annotations: labels, comments, languages, versions and licenses.
 
-use analysis::names::{Reads, describes, one_line};
+use analysis::names::{Beside, Reads, describes, one_line};
 use analysis::{FindingKind, ids, names};
 use commands::Command;
 use model::facts::{Shape, Value, build, shape};
@@ -622,7 +622,12 @@ pub(super) const TELLINGS: &[Telling] = &[
             let mut comments = Vec::new();
             for (at, value, title) in &shown {
                 if named != Some(*at)
-                    && let Some(reads) = describes(value, shortest(*at))
+                    && let Some(reads) = describes(
+                        value,
+                        Beside::Labels {
+                            shortest: shortest(*at),
+                        },
+                    )
                     && let Some(commands) = as_comments(cx, &values[*at])
                 {
                     let fix = Fix::about(
