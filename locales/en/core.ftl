@@ -597,7 +597,7 @@ rule-modeling-multiple-domains-description = A property with more than one domai
 rule-modeling-multiple-domains-why = Several domain or range axioms mean their intersection, not their union: subject or object must belong to all the classes, which usually was not intended.
 
 rule-modeling-misused-annotation = Misused annotation
-rule-modeling-misused-annotation-description = A label longer than the comment, equal to it, or empty, or an only label that reads like a description.
+rule-modeling-misused-annotation-description = A label longer than the comment, equal to it, or empty, or a sole label that reads like a description.
 rule-modeling-misused-annotation-why = Label and comment have different jobs, a short name and an explanation; swapped, equal or empty texts leave readers without an explanation, and a description as the only label leaves them without a name.
 
 rule-modeling-miscellaneous-class = Miscellaneous class

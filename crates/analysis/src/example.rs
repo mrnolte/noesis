@@ -454,7 +454,7 @@ other:hasPart a owl:ObjectProperty .",
     rdfs:label "machine"@en ;
     rdfs:comment "A device that works on parts."@en .
 :Mill a owl:Class ;
-    rdfs:label "mill"@en ;
+    rdfs:label "Mill"@en ;
     rdfs:comment "A machine that cuts metal with a tool that turns."@en ."#,
         ),
         ids::MODELING_MISCELLANEOUS_CLASS => advice(

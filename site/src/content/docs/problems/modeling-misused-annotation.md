@@ -1,11 +1,11 @@
 ---
 title: "Misused annotation"
-description: "A label longer than the comment, equal to it, or empty, or an only label that reads like a description."
+description: "A label longer than the comment, equal to it, or empty, or a sole label that reads like a description."
 ---
 
 <!-- Generated from the app by `just site-pages`; do not edit. -->
 
-A label longer than the comment, equal to it, or empty, or an only label that reads like a description.
+A label longer than the comment, equal to it, or empty, or a sole label that reads like a description.
 
 - Severity: Info
 - Group: Modeling (OOPS!)

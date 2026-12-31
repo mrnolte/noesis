@@ -1042,7 +1042,7 @@ expression: rules
         },
         "example": {
           "found": ":Machine a owl:Class ;\n    rdfs:label \"A device that works on parts.\"@en ;\n    rdfs:comment \"machine\"@en .\n:Mill a owl:Class ;\n    rdfs:label \"A machine that cuts metal with a tool that turns.\"@en .",
-          "corrected": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en ;\n    rdfs:comment \"A device that works on parts.\"@en .\n:Mill a owl:Class ;\n    rdfs:label \"mill\"@en ;\n    rdfs:comment \"A machine that cuts metal with a tool that turns.\"@en .",
+          "corrected": ":Machine a owl:Class ;\n    rdfs:label \"machine\"@en ;\n    rdfs:comment \"A device that works on parts.\"@en .\n:Mill a owl:Class ;\n    rdfs:label \"Mill\"@en ;\n    rdfs:comment \"A machine that cuts metal with a tool that turns.\"@en .",
           "wrong": true
         },
         "pitfall": "P20",

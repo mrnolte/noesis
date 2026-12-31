@@ -1931,6 +1931,8 @@ fn a_label_changed_after_the_preview_is_not_overwritten() {
     }
 }
 
+const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
+
 /// The title in English of the fix that makes the only label of `<http://e/{name}>`, a description, a comment; `None`
 /// without it.
 fn renaming(core: &Core, name: &str) -> Option<String> {
@@ -2069,6 +2071,138 @@ fn the_title_names_the_language_of_the_new_label() {
         assert!(
             title.ends_with(&format!("Set Label {label}")),
             "{tag}: {title}"
+        );
+    }
+}
+
+/// An empty comment that cannot be changed does not keep the label from being fixed.
+#[test]
+fn an_empty_comment_of_a_library_stays() {
+    let (_folder, core) = with_library(
+        &format!("AnnotationAssertion(rdfs:label :StatisticalReasoner \"{DESCRIPTION}\"@en)"),
+        "AnnotationAssertion(rdfs:comment :StatisticalReasoner \"\"@en)",
+    );
+    assert!(apply(&core, MISUSED, COMBINED));
+    let snapshot = core.snapshots().latest();
+    let theirs = axioms(&snapshot, "library.ofn", ComponentKind::AnnotationAssertion);
+    assert_eq!(theirs.len(), 1, "{theirs:#?}");
+    let ours = axioms(&snapshot, "main.ofn", ComponentKind::AnnotationAssertion);
+    assert_eq!(ours.len(), 2, "{ours:#?}");
+}
+
+/// An empty comment goes with the fix, unless it has annotations.
+#[test]
+fn an_empty_comment_makes_way_for_the_description() {
+    let said = |core: &Core| {
+        axioms(
+            &core.snapshots().latest(),
+            "main.ofn",
+            ComponentKind::AnnotationAssertion,
+        )
+    };
+    for (comments, left) in [
+        (
+            "AnnotationAssertion(rdfs:comment :StatisticalReasoner \"\"@en)",
+            0,
+        ),
+        (
+            "AnnotationAssertion(rdfs:comment :StatisticalReasoner \"\"@en)\n\
+             AnnotationAssertion(rdfs:comment :StatisticalReasoner \" \")",
+            0,
+        ),
+        (
+            "AnnotationAssertion(Annotation(rdfs:seeAlso :a) rdfs:comment :StatisticalReasoner \"\"@en)",
+            1,
+        ),
+        // Of another language: nothing says that the description fills it.
+        (
+            "AnnotationAssertion(rdfs:comment :StatisticalReasoner \"\"@de)",
+            1,
+        ),
+    ] {
+        let (_folder, core) = reasoner(&format!(
+            "AnnotationAssertion(Annotation(rdfs:seeAlso :b) rdfs:label :StatisticalReasoner \"{DESCRIPTION}\"@en)\n{comments}"
+        ));
+        let before = said(&core);
+        let told = problem(&core, MISUSED);
+        assert!(
+            told.fixes
+                .iter()
+                .all(|f| !f.title.english().contains("Swap")),
+            "{comments}: {:#?}",
+            told.fixes
+        );
+        let (fix, preview) = previewed(&core, &told, COMBINED);
+        assert!(preview.warnings.is_empty(), "{comments}: {preview:#?}");
+        core.apply_quick_fix(&told.id, &fix.key, None, &preview.key)
+            .expect("apply");
+        let after = said(&core);
+        assert_eq!(after.len(), 2 + left, "{comments}: {after:#?}");
+        let described: Vec<_> = (after.iter())
+            .filter(|(axiom, _)| axiom.contains(DESCRIPTION))
+            .collect();
+        assert_eq!(described.len(), 1, "{after:#?}");
+        assert!(described[0].0.contains(&format!("{RDFS}comment")));
+        assert!(described[0].1.len() == 1 && described[0].1[0].contains("http://e/b"));
+        core.undo().expect("undo");
+        assert_eq!(said(&core), before);
+    }
+}
+
+/// Exchanging gives the comment the text of the label with its language, and the other way round; the annotations stay.
+#[test]
+fn a_label_and_a_comment_are_exchanged_with_their_languages() {
+    let (_folder, core) = reasoner(&format!(
+        "AnnotationAssertion(Annotation(rdfs:seeAlso :a) rdfs:label :StatisticalReasoner \"{DESCRIPTION}\"@en)\n\
+         AnnotationAssertion(Annotation(rdfs:seeAlso :b) rdfs:comment :StatisticalReasoner \"reasoner\")\n\
+         AnnotationAssertion(rdfs:comment :StatisticalReasoner \"\"@en)"
+    ));
+    let all = || {
+        axioms(
+            &core.snapshots().latest(),
+            "main.ofn",
+            ComponentKind::AnnotationAssertion,
+        )
+    };
+    let before = all();
+    assert!(apply(&core, MISUSED, "Swap Label and Comment"));
+    let after = all();
+    assert_eq!(after.len(), 3, "{after:#?}");
+    let has = |property: &str, literal: &str, note: &str| {
+        after.iter().any(|(axiom, notes)| {
+            axiom.contains(&format!("{RDFS}{property}"))
+                && axiom.contains(literal)
+                && notes.len() == 1
+                && notes[0].contains(note)
+        })
+    };
+    assert!(
+        has("label", "Simple { literal: \"reasoner\" }", "http://e/a"),
+        "{after:#?}"
+    );
+    let text = format!("Language {{ literal: \"{DESCRIPTION}\", lang: \"en\" }}");
+    assert!(has("comment", &text, "http://e/b"), "{after:#?}");
+    core.undo().expect("undo");
+    assert_eq!(all(), before);
+}
+
+#[test]
+fn a_label_is_exchanged_with_no_empty_or_equal_comment() {
+    for (label, comment) in [
+        ("reasoner", ""),
+        ("", "reasoner"),
+        ("", ""),
+        ("reasoner", "Reasoner"),
+        ("reasoner", " reasoner "),
+    ] {
+        let (_folder, core) = reasoner(&format!(
+            "AnnotationAssertion(rdfs:label :StatisticalReasoner \"{label}\"@en)\n\
+             AnnotationAssertion(rdfs:comment :StatisticalReasoner \"{comment}\"@en)"
+        ));
+        let fixes = problem(&core, MISUSED).fixes;
+        assert!(
+            matches!(&fixes[..], [fix] if matches!(fix.kind, api::QuickFixKind::Navigate { .. })),
+            "“{label}”, “{comment}”: {fixes:#?}"
         );
     }
 }

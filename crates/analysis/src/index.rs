@@ -62,6 +62,8 @@ impl Property {
 pub struct Annotations {
     /// Label assertions with their language.
     pub labels: BTreeMap<AxiomId, Option<String>>,
+    /// Assertions of the usual label properties that the settings do not count as labels.
+    pub uncounted_labels: BTreeSet<AxiomId>,
     /// Comment and definition assertions.
     pub comments: BTreeSet<AxiomId>,
     /// `owl:deprecated true` assertions.
@@ -73,6 +75,7 @@ pub struct Annotations {
 impl Annotations {
     fn is_empty(&self) -> bool {
         self.labels.is_empty()
+            && self.uncounted_labels.is_empty()
             && self.comments.is_empty()
             && self.deprecated.is_empty()
             && self.replaced_by.is_empty()
@@ -264,6 +267,7 @@ impl Index {
             } => {
                 let property = &**property;
                 let is_label = self.label_properties.contains(property);
+                let is_uncounted = !is_label && names::LABEL_PROPERTIES.contains(&property);
                 let is_comment = names::COMMENT_PROPERTIES.contains(&property);
                 let is_deprecated = model::facts::deprecates(property, value);
                 let replacement = match value {
@@ -272,7 +276,8 @@ impl Index {
                     }
                     _ => None,
                 };
-                if is_label || is_comment || is_deprecated || replacement.is_some() {
+                if is_label || is_uncounted || is_comment || is_deprecated || replacement.is_some()
+                {
                     let entry = self.annotations.entry(subject.clone()).or_default();
                     if is_label {
                         set(
@@ -281,6 +286,13 @@ impl Index {
                             value.lang().map(str::to_lowercase),
                             add,
                         );
+                    }
+                    if is_uncounted {
+                        if add {
+                            entry.uncounted_labels.insert(id);
+                        } else {
+                            entry.uncounted_labels.remove(&id);
+                        }
                     }
                     if is_comment {
                         if add {

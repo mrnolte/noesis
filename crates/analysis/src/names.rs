@@ -251,10 +251,12 @@ pub fn one_line(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Abbreviations at the end of names, of legal forms, titles and parts of an organization.
+/// Abbreviations at the end of names: of legal forms, titles, parts of an organization, ranks of living things, volumes
+/// and enumerations.
 const ABBREVIATIONS: &[&str] = &[
-    "abt", "assoc", "bhd", "bros", "co", "comm", "corp", "dept", "dr", "esq", "gen", "hr", "inc",
-    "inst", "intl", "jr", "ltd", "pty", "prof", "sr", "st", "univ",
+    "abt", "al", "assoc", "bhd", "bros", "bzw", "ca", "co", "comm", "corp", "dept", "dr", "esq",
+    "etc", "gen", "hr", "inc", "inst", "intl", "jr", "ltd", "no", "nr", "prof", "pty", "sp", "spp",
+    "sr", "st", "subsp", "univ", "usw", "var", "vol",
 ];
 
 /// Whether the period at the end of `line` belongs to an abbreviation (`Inc.`, `e.V.`, `e. V.`, `Ph.D.`), so that it
@@ -293,13 +295,20 @@ pub fn describes(text: &str, shortest: Option<usize>) -> Option<Reads> {
         return None;
     }
     let end = text.trim_end_matches(|c: char| c.is_whitespace() || "\"'”’“»«)]".contains(c));
-    let sentence =
-        end.ends_with(['!', '?', '…', '。']) || end.ends_with('.') && !ends_with_abbreviation(end);
+    // A question may be a title.
+    let sentence = end.ends_with(['!', '！', '…', '。', '।'])
+        || end.ends_with('.') && !ends_with_abbreviation(end);
     match shortest {
         _ if paragraphs || sentence => Some(Reads::Described),
         Some(_) => Some(Reads::Long),
         None => None,
     }
+}
+
+/// Whether a label and a comment, `label` and `comment`, can be exchanged: both say something, and not the same.
+pub fn exchangeable(label: &str, comment: &str) -> bool {
+    let (label, comment) = (label.trim(), comment.trim());
+    !label.is_empty() && !comment.is_empty() && !label.eq_ignore_ascii_case(comment)
 }
 
 /// The Levenshtein distance of `a` and `b`, in characters, case-insensitive.

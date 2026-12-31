@@ -140,13 +140,15 @@ fn value_language(comp: &Comp) -> Option<String> {
 }
 
 /// What makes the label `label`, which describes `iri`, a comment and the name of `iri` its label: the text with its
-/// annotations goes to the comment, the new label has its property and its language or datatype. With the words of
-/// that label; `None` if the name has none, or if comments count as labels.
+/// annotations goes to the comment, the new label has its property and its language or datatype. Of the comments `empty`
+/// go those without annotations that can be changed. With the words of that label; `None` if the name has none, or if
+/// comments count as labels.
 fn name_instead(
     cx: &FixContext<'_>,
     iri: &Iri,
     label: AxiomId,
     language: Option<&str>,
+    empty: &[AxiomId],
 ) -> Option<(String, Vec<Command>)> {
     if (cx.state.names.properties()).contains(&model::rdfs!("comment")) {
         return None;
@@ -158,6 +160,11 @@ fn name_instead(
         label.doc,
         annotation::without_row_annotations(&named.component),
     ));
+    let bare = |id: &&AxiomId| {
+        let editable = (cx.snapshot.document(id.doc)).is_some_and(|d| d.editable().is_editable());
+        editable && (cx.comp(**id)).is_some_and(|c| annotation::row_annotations(c).is_empty())
+    };
+    commands.extend(empty.iter().filter(bare).map(|id| remove(*id)));
     Some((words, commands))
 }
 
@@ -485,11 +492,12 @@ pub(super) const TELLINGS: &[Telling] = &[
             Some((message, reason(finding)))
         },
         fixes: |finding, cx, out| {
-            if let FindingKind::DescribingLabel { iri, label } = &finding.kind
+            if let FindingKind::DescribingLabel { iri, label, empty } = &finding.kind
                 && let Some(comp) = cx.comp(*label)
                 && let Some((value, _)) = value_text(comp)
                 && let language = value_language(comp)
-                && let Some((name, commands)) = name_instead(cx, iri, *label, language.as_deref())
+                && let Some((name, commands)) =
+                    name_instead(cx, iri, *label, language.as_deref(), empty)
             {
                 let value = beginning(&one_line(&value), LONGEST_PART);
                 out.push((
@@ -506,6 +514,8 @@ pub(super) const TELLINGS: &[Telling] = &[
                 return;
             };
             if let (Some(l), Some(c)) = (cx.comp(*label), cx.comp(*comment))
+                && let (Some((said, _)), Some((explained, _))) = (value_text(l), value_text(c))
+                && names::exchangeable(&said, &explained)
                 && let Some((new_label, new_comment)) = build::swapped_values(l, c)
             {
                 out.push((

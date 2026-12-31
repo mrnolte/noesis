@@ -192,7 +192,7 @@ fn missing_language(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Finding>
 }
 
 /// A label longer than the comment, or the same (P20), or an only label that describes. Examines value pairs in
-/// semantic order, never whichever axiom got the first key.
+/// semantic order, never whichever axiom got the first key; of several, it tells one whose exchange helps.
 fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Finding>) {
     let Some(annotations) = p.annotations else {
         return;
@@ -211,7 +211,7 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
     let mut comments: Vec<_> = annotations.comments.iter().filter_map(text).collect();
     labels.sort();
     comments.sort();
-    let mut pairs = labels.iter().flat_map(|(lang, l, label)| {
+    let pairs = labels.iter().flat_map(|(lang, l, label)| {
         comments.iter().filter_map(move |(other_lang, c, comment)| {
             if !lang.is_empty() && !other_lang.is_empty() && lang != other_lang {
                 return None;
@@ -224,14 +224,15 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
         })
     });
     let describes = |text: &str| names::describes(text, None) == Some(names::Reads::Described);
+    // Exchanged with nothing, the same text or another description, the label would still be none that names.
+    let helps = |l: &str, c: &str| names::exchangeable(l, c) && !describes(c);
     if let [(_, text, label)] = &labels[..]
         && annotations.labels.len() == 1
+        && annotations.uncounted_labels.is_empty()
         && describes(text)
         && !spells_name(text, p.iri)
     {
-        // Exchanged with the same text or another description, the label would still be none that names.
-        let swapped =
-            (pairs.clone()).any(|(_, _, l, c)| !l.eq_ignore_ascii_case(c) && !describes(c));
+        let swapped = pairs.clone().any(|(_, _, l, c)| helps(l, c));
         let project: Vec<DocId> = p.analysis.context().project.iter().copied().collect();
         let declared = declarations(p.snapshot, &project, p.iri);
         if !swapped || !declared.iter().any(|(_, kind, _)| is_described(*kind)) {
@@ -247,6 +248,10 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
                     FindingKind::DescribingLabel {
                         iri: p.iri.clone(),
                         label: *label,
+                        empty: pairs
+                            .filter(|(_, _, _, c)| c.is_empty())
+                            .map(|(_, comment, _, _)| comment)
+                            .collect(),
                     },
                 ));
             }
@@ -254,7 +259,8 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
         }
     }
     if p.is_described()
-        && let Some((label, comment, l, c)) = pairs.next()
+        && let Some((label, comment, l, c)) =
+            pairs.min_by_key(|(_, _, l, c)| (!helps(l, c), !names::exchangeable(l, c)))
     {
         out.push(finding(
             rule,

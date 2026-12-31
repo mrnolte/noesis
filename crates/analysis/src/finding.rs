@@ -232,6 +232,8 @@ pub enum FindingKind {
         iri: Iri,
         /// The label axiom.
         label: AxiomId,
+        /// The empty comments in its language or without one.
+        empty: Vec<AxiomId>,
     },
     /// `modeling.naming-convention`: the convention most entities follow and the entities that do not.
     NamingConvention {
