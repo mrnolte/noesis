@@ -30,6 +30,8 @@ pub struct Shell {
     pub user: Arc<UserState>,
     /// The user's settings, one handle for every core and window.
     pub settings: api::UserSettings,
+    /// The servers of web imports asked since the app started, one list for every core.
+    asked_servers: api::AskedServers,
     /// Tells the windows when what they follow of the user's settings changed, here or on disk.
     _ui: std::sync::Arc<dyn Fn() + Send + Sync>,
     /// Whether the start window may close.
@@ -70,6 +72,7 @@ impl Shell {
             })
         };
         Shell {
+            asked_servers: api::AskedServers::default(),
             user: Arc::new(user),
             settings,
             _ui: ui,
@@ -184,6 +187,10 @@ pub(crate) fn new_core(app: &AppHandle) -> Result<AppCore, api::ApiError> {
         user_settings: app
             .try_state::<Shell>()
             .map(|shell| shell.settings.clone())
+            .unwrap_or_default(),
+        asked_servers: app
+            .try_state::<Shell>()
+            .map(|shell| shell.asked_servers.clone())
             .unwrap_or_default(),
     })
     .map(AppCore)

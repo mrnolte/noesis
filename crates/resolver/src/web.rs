@@ -341,6 +341,7 @@ fn obtained(entry: CacheEntry, how: Obtained) -> (CacheEntry, WebSource) {
     let source = WebSource {
         iri: entry.iri.clone(),
         fetched: entry.fetched,
+        checked: entry.checked,
         how,
     };
     (entry, source)

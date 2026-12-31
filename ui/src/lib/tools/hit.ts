@@ -1,8 +1,14 @@
 // Where a filter text is in a name, for its mark. The comparison ignores case by lower case, which can be longer than
 // the name (`İ` has two units in lower case), so its positions are not those of the name.
 
+/** A part of a text. */
+export interface Range {
+  from: number;
+  to: number;
+}
+
 /** The range of the first match of `query` (trimmed) in `text`, in whole characters; `null` without one. */
-export function hitRange(text: string, query: string): { from: number; to: number } | null {
+export function hitRange(text: string, query: string): Range | null {
   const needle = query.trim().toLowerCase();
   if (needle === "") return null;
   const at = text.toLowerCase().indexOf(needle);
@@ -18,6 +24,18 @@ export function hitRange(text: string, query: string): { from: number; to: numbe
     if (lower >= end) break;
   }
   return from === null ? null : { from, to: index };
+}
+
+/** The first match of `query` in `parts`, which read as one text: what of it lies in each, `null` for one it leaves out. */
+export function hitRanges(parts: readonly string[], query: string): (Range | null)[] {
+  const hit = hitRange(parts.join(""), query);
+  let start = 0;
+  return parts.map((part) => {
+    const at = start;
+    start += part.length;
+    if (hit === null || hit.from >= start || hit.to <= at) return null;
+    return { from: Math.max(0, hit.from - at), to: Math.min(part.length, hit.to - at) };
+  });
 }
 
 /** Whether `query` is in one of `texts`; nothing asked for is in all. */

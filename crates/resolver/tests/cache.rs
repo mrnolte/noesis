@@ -112,7 +112,6 @@ fn a_reader_sees_a_published_version_before_it_is_in_its_place() {
     reached(&published, "the writer after it published");
     let read = cache.lookup(IRI).unwrap_or_else(|| panic!("nothing read"));
     assert_eq!(&read.bytes[..], b"new");
-    assert_eq!(cache.checked(IRI), Some(read.checked));
     published.release();
     assert_eq!(joined(writing), read);
     holds(&folder.path, &read, "new");

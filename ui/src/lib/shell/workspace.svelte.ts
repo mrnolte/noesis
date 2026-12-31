@@ -26,6 +26,7 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { logError, sendLog } from "./errors";
 import { call, type Caught, CoreError, Refused, messageOf, newer } from "../api/core";
 import { EventStream } from "../api/stream";
+import { WebFetches } from "./webfetches.svelte";
 import { copyFolding, folding, withIdentity, type Folding } from "../view/flatten";
 import type { AxiomIdDto, EntityKindDto, Message, TabTransfer, WideTables } from "../api/bindings";
 import type { EditorGroups, Side } from "./groups.svelte";
@@ -141,18 +142,23 @@ export interface ClosedTab {
 /** How many closed tabs a window keeps. */
 const CLOSED_MAX = 30;
 
-/** What the window around the editors offers the tab bar, where it has tool windows (the project window). */
-interface EditorShell {
-  /** Whether „Maximize Editor“ hid all tool windows. */
-  maximized(): boolean;
-  /** Maximize Editor / Restore Layout (Ctrl+Shift+F12, double click on a tab). */
-  toggleMaximized(): void;
+/** Where a tab leads to what it shows in the lists of the project window. */
+export interface Lists {
   /** Shows the Project tool window with the file of `doc` selected. */
   selectInProject(doc: number): void;
   /** Shows the Project tool window with the file `path` (absolute) selected. */
   selectFileInProject(path: string): void;
-  /** Shows the Entities tool window with the entity `iri` selected. */
-  selectInEntities(iri: string): void;
+  /** Shows the Entities tool window with the entity `iri` selected; without `front` a window of its own that shows
+   *  already stays where it is. */
+  selectInEntities(iri: string, front?: boolean): void;
+}
+
+/** What the window around the editors offers the tab bar, where it has tool windows (the project window). */
+interface EditorShell extends Lists {
+  /** Whether „Maximize Editor“ hid all tool windows. */
+  maximized(): boolean;
+  /** Maximize Editor / Restore Layout (Ctrl+Shift+F12, double click on a tab). */
+  toggleMaximized(): void;
 }
 
 /** How a window keeps its UI state: read before a project opens (`path`) and again once it is open (`null`: the state
@@ -276,6 +282,8 @@ export class Workspace {
   set tasks(tasks: TaskStatusDto[]) {
     this.#tasks = [...tasks].sort((a, b) => RANK[b.priority] - RANK[a.priority] || a.id - b.id);
   }
+  /** The web imports being fetched anew. */
+  readonly webFetches = new WebFetches(() => this.#tasks);
   get undoState(): UndoStateDto | null {
     return this.session.undoState;
   }
@@ -476,6 +484,12 @@ export class Workspace {
   reveal: ((path: string) => void) | null = null;
   /** The window around the editors, if it has tool windows; `null` in an editor window. */
   shell: EditorShell | null = null;
+  /** In an editor window: the lists of its project window. */
+  remoteLists: Lists | null = null;
+  /** The lists a tab of this window leads to; `null` in a tool window. */
+  get lists(): Lists | null {
+    return this.shell ?? this.remoteLists;
+  }
   /** Documents with unsaved changes whose files changed on disk; the core kept them, `saving` asks. */
   get externallyChanged(): number[] {
     return this.session.externallyChanged;
@@ -526,6 +540,7 @@ export class Workspace {
   private readonly fileListeners = this.told<[folders: string[]]>();
   private readonly indexListeners = this.told<[revision: number]>();
   private readonly nameListeners = this.told<[]>();
+  private readonly importListeners = this.told<[]>();
   private readonly diagnosticListeners = this.told<[DiagnosticsChanged]>();
   private readonly languageListeners = this.told<[doc: number]>();
   private readonly colorListeners = this.told<[doc: number]>();
@@ -628,6 +643,9 @@ export class Workspace {
       case "NamesChanged":
         this.nameListeners.tell();
         return;
+      case "ImportsAsked":
+        this.importListeners.tell();
+        return;
       case "DiagnosticsChanged":
         this.diagnosticListeners.tell(event.payload);
         return;
@@ -723,6 +741,12 @@ export class Workspace {
   /** Calls `listener` when the settings name entities in another way; returns the unsubscribe function. */
   onNames(listener: () => void, tab?: string): () => void {
     return this.nameListeners.add(listener, tab);
+  }
+
+  /** Calls `listener` when the servers of web imports said how old their copies are, or were not reached; returns the
+   *  unsubscribe function. */
+  onImportsAsked(listener: () => void, tab?: string): () => void {
+    return this.importListeners.add(listener, tab);
   }
 
   /** Calls `listener` when diagnostics changed; returns the unsubscribe function. */
@@ -1367,11 +1391,11 @@ export class Workspace {
     if (tab) then?.(tab);
   }
 
-  /** In a tool window in its own window: the one tab the project window shows, for marking its row. */
-  mirrorActive(target: TabTarget | null) {
+  /** In a tool window in its own window: the one tab the project window shows, for „Locate“. */
+  mirrorActive(tab: Selection | null) {
     this.tabs = [];
     this.editors.reset();
-    if (target) this.addTab(target);
+    if (tab) this.addTab(tab.target, tab.title, tab.kind);
   }
 
   /** Opens `target`: a tab that shows it in the focused group, else in another group, becomes active; else a new tab

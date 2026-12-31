@@ -20,6 +20,7 @@ import { type ShowsContext, tabContext } from "./tab";
 import * as tree from "./tree";
 import * as view from "./view";
 import { msg, worded } from "../i18n/i18n.svelte";
+import { foundIn } from "../tools/hit";
 
 /** What the main menu and the keys of a window act on: the window, its active tab and what it shows, the rows a move
  *  would take, and the folder new files go to. */
@@ -222,12 +223,11 @@ export interface ShortcutRow {
  *  first actions; only those whose name or the text of a key contains `filter` (case ignored), and only those of this
  *  build. A list of what exists: an action shows here also where a window does not offer it. */
 export function shortcutList(actions: readonly AnyAction[], platform: Platform, filter = ""): { group: string; rows: ShortcutRow[] }[] {
-  const needle = filter.trim().toLowerCase();
   const groups = new Map<string, { group: string; rows: ShortcutRow[] }>();
   for (const action of actions) {
     if (!action.keys || !inThisBuild(action)) continue;
     const row = { id: action.id, name: nameOf(action, platform), keys: action.keys.map((k) => keyText(k, platform)) };
-    if (needle && ![row.name, ...row.keys].some((t) => t.toLowerCase().includes(needle))) continue;
+    if (!foundIn([row.name, ...row.keys], filter)) continue;
     const group = groups.get(action.group.id) ?? { group: worded(action.group), rows: [] };
     group.rows.push(row);
     groups.set(action.group.id, group);

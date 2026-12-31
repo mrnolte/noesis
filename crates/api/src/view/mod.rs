@@ -7,7 +7,7 @@ mod entity;
 mod link;
 mod name;
 mod ontology;
-pub(crate) use ontology::cached as cached_at;
+pub(crate) use ontology::cached as cached_copy;
 mod patch;
 mod reference;
 
@@ -43,8 +43,8 @@ pub use link::{LinkTarget, is_web_link};
 pub use name::{Languages, NameDto, NameLang, NameSource, Rendering};
 pub(crate) use name::{Names, keep_spelling, name_of};
 pub use ontology::{
-    FIRST, ImportInfo, ImportRow, ImportSource, IndirectImport, LONG, MAX_PATHS, Metric,
-    OntologyHeader, OntologyView, PrefixRow, Reorder, RowsView,
+    CachedCopy, FIRST, ImportInfo, ImportRow, ImportSource, IndirectImport, LONG, MAX_PATHS,
+    Metric, OntologyHeader, OntologyView, PrefixRow, Reorder, RowsView,
 };
 pub(crate) use ontology::{attempt, general_class_axiom_rows, view_ontology};
 pub use patch::{EntityPatch, GroupOrder, OntologyPatch, SectionOrder};

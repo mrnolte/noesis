@@ -192,18 +192,21 @@ impl Core {
             .collect()
     }
 
-    /// Reloads after a refresh of web imports for the project of `refreshed`; refused if another is open by now.
+    /// Reloads once after a refresh of web imports for the project of `refreshed`; refused if another is open by now.
+    /// The views read the ages of the copies again once the project has them, also if no content changed.
     pub(super) fn reload_refreshed(&self, refreshed: Refreshed) -> Result<ReloadReport, ApiError> {
-        self.reload_with(
+        let report = self.reload_with(
             &[],
             BTreeSet::new(),
             Some(refreshed),
             &ReloadOptions::default(),
-        )
+        )?;
+        self.tell_imports_asked();
+        Ok(report)
     }
 
     /// [`reload`](Core::reload), with the files `reread` read again also if their bytes are as before, and the web
-    /// import `refreshed`.
+    /// imports `refreshed`.
     fn reload_with(
         &self,
         paths: &[Utf8PathBuf],
@@ -381,9 +384,7 @@ impl Core {
             .collect();
         let mut previous = reload::previous(&state, &snapshot, reread, keep, held, open);
         if let Some(refreshed) = refreshed {
-            previous
-                .refreshed
-                .insert(refreshed.address, refreshed.fetched);
+            previous.refreshed = refreshed.newest(&state);
         }
         let name = self.display_name(&state);
         let group =

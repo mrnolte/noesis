@@ -340,7 +340,7 @@ describe("problems tool", () => {
 
 describe("a problem asked for from an editor", () => {
   const selected = () => document.querySelector(".pr.sel > .msg")?.textContent ?? null;
-  const note = () => document.querySelector(".hides")?.textContent?.trim() ?? null;
+  const note = () => document.querySelector(".note")?.textContent?.trim() ?? null;
 
   it("its_row_is_selected_once_and_a_closed_group_opens", async () => {
     spot = { type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 };

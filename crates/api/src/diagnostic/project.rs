@@ -785,6 +785,7 @@ mod tests {
         let source = resolver::WebSource {
             iri: "http://e/o".to_owned(),
             fetched,
+            checked: fetched,
             how,
         };
         obtained(&source, fetched + Duration::from_secs(seconds)).english()

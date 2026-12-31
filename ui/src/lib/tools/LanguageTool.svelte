@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
-  import { commands, type LanguageDetails, type LanguageFilter, type LanguageGroup, type LanguageGroupKey, type LanguageItem, type TargetSide, type ViewRef, type Message as MessageText } from "../api/bindings";
+  import { commands, type AxiomMark, type LanguageDetails, type LanguageFilter, type LanguageGroup, type LanguageGroupKey, type LanguageItem, type TargetSide, type ViewRef, type Message as MessageText } from "../api/bindings";
   import { call, messageOf } from "../api/core";
   import { KeyedRequests, Requests } from "../async/requests";
   import { icons } from "../icons";
@@ -28,6 +28,7 @@
   import { TREE_ROW } from "../view/skeleton";
   import { treeKey } from "./treekeys";
   import type { ToolLayout } from "./layout.svelte";
+  import Hit from "./Hit.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
 
@@ -39,15 +40,23 @@
 
   type Row =
     | { type: "group"; key: string; group: LanguageGroup; open: boolean }
-    | { type: "item"; key: string; group: LanguageGroup; index: number; item: LanguageItem; stale: boolean; name: string }
+    | { type: "item"; key: string; group: LanguageGroup; index: number; item: LanguageItem; stale: boolean; outdated: boolean; name: string }
     | { type: "pending"; key: string; group: LanguageGroup; index: number };
 
   let details = $state.raw<LanguageDetails | null>(null);
   let failed = $state.raw<MessageText | null>(null);
   /** The pages loaded, by group and page number, with the question and the revision they answer, and the name of each
    *  item (`namesOf`). A page of another question is no answer to this one and does not show; one of an older revision
-   *  shows until the new one comes. */
-  let pages = $state.raw(new Map<string, { query: string; revision: number; items: LanguageItem[]; names: string[] }>());
+   *  shows until the new one comes; until then its axioms read as they do now, and `outdated` are the places of those
+   *  that state something else by now or are gone. */
+  interface Page {
+    query: string;
+    revision: number;
+    items: LanguageItem[];
+    names: string[];
+    outdated: ReadonlySet<number>;
+  }
+  let pages = $state.raw(new Map<string, Page>());
   /** The question the details shown answer. */
   let shownQuery = $state("");
   /** The document, side and filter of the details shown: their pages are asked with these, also while a new
@@ -62,10 +71,15 @@
    *  answer to the last question for it counts. */
   const asked = new Map<string, string>();
   const pageAsks = new KeyedRequests<string>();
+  /** The same of how the axioms of a page read now. */
+  const askedNow = new Map<string, string>();
+  const nowAsks = new KeyedRequests<string>();
   const loads = new Requests();
   onDestroy(() => {
     loads.end();
     pageAsks.end();
+    nowAsks.end();
+    if (searchTimer !== null) clearTimeout(searchTimer);
     answered();
   });
   /** What the search field holds, as the core is asked with it (a moment after typing). */
@@ -145,6 +159,8 @@
         pages = new Map();
         asked.clear();
         pageAsks.clear();
+        askedNow.clear();
+        nowAsks.clear();
       }
       shownQuery = asks;
       shownArgs = { doc: answer.doc, side, filter };
@@ -218,7 +234,7 @@
         // in two pages, as each names its own.
         const own = `i:${id}:${name}`;
         const key = holders.get(own) === page ? own : `${own}@${page}`;
-        out.push({ type: "item", key, group, index, item, stale, name });
+        out.push({ type: "item", key, group, index, item, stale, outdated: stale && (answers.outdated.has(index % PAGE) || (details?.pending === true && item.row === null)), name });
       }
     };
     if (profileGroup) {
@@ -252,14 +268,51 @@
   });
 
   /** The pages of the rows in sight come from the core: those not there and those of an older revision. While the
-   *  details are computed, the core has none. */
+   *  details are computed, the core has none, only how the axioms shown read now. */
   function fill(start: number, end: number) {
     sight = { start, end };
-    if (doc === null || details === null || details.pending) return;
+    if (doc === null || details === null) return;
     for (let i = Math.max(0, start - 20); i < Math.min(rows.length, end + 20); i++) {
       const row = rows[i];
       if (row.type !== "pending" && !(row.type === "item" && row.stale)) continue;
-      loadPage(row.group, Math.floor(row.index / PAGE)).catch((err: unknown) => console.debug("language page", err));
+      const page = Math.floor(row.index / PAGE);
+      const loading = !details.pending ? loadPage(row.group, page) : row.type === "item" ? readNow(row.group, page) : Promise.resolve(null);
+      loading.catch((err: unknown) => console.debug("language page", err));
+    }
+  }
+
+  /** Asks how the axioms of page `page` of `group` read now, once per revision: the items keep what they say, counts and
+   *  places of the older revision, and take the names of now. */
+  async function readNow(group: LanguageGroup, page: number): Promise<void> {
+    const pageId = `${keyOf(group.key)}:${page}`;
+    const from = pages.get(pageId);
+    if (from === undefined || details === null) return;
+    const at = `${from.query}#${from.revision}#${details.revision}`;
+    if (askedNow.get(pageId) === at) return;
+    const marks: AxiomMark[] = [];
+    const places: number[] = [];
+    from.items.forEach((item, place) => {
+      if (item.row === null || item.mark === null) return;
+      marks.push({ id: item.row.id, mark: item.mark });
+      places.push(place);
+    });
+    if (marks.length === 0) return;
+    const ticket = nowAsks.next(pageId);
+    askedNow.set(pageId, at);
+    try {
+      const answer = await call(commands.languageAxiomsNow(marks));
+      // A page that came meanwhile is newer than what this one says.
+      if (!ticket.current || pages.get(pageId) !== from) return;
+      const items = [...from.items];
+      const outdated = new Set<number>();
+      answer.axioms.forEach((now, i) => {
+        if (now === null) outdated.add(places[i]);
+        else items[places[i]] = { ...items[places[i]], ...now };
+      });
+      pages = new Map(pages).set(pageId, { ...from, items, outdated });
+    } catch (err) {
+      if (ticket.current) askedNow.delete(pageId);
+      throw err;
     }
   }
 
@@ -285,7 +338,7 @@
         return null;
       }
       const next = new Map(pages);
-      next.set(pageId, { query, revision: answer.revision, items: answer.items, names: namesOf(answer.items) });
+      next.set(pageId, { query, revision: answer.revision, items: answer.items, names: namesOf(answer.items), outdated: new Set() });
       pages = next;
       return answer.items;
     } catch (err) {
@@ -617,12 +670,13 @@
                 >
                   <!-- As in the Problems window: what it is, where, and its kind small and grey at the end. -->
                   {#if r.item.message}
-                    <span class="msg"><Message text={r.item.message} /></span>
-                    {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} /></span>{/if}
+                    <span class="msg"><Message text={r.item.message} query={search} /></span>
+                    {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>{/if}
                   {:else if r.item.row}
-                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} /></span>
+                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>
                   {/if}
-                  {#if r.item.category}<span class="rule">{worded(r.item.category)}</span>{/if}
+                  {#if r.outdated}<span class="rule" title={t("language-item-outdated-tip")}>{t("language-item-outdated")}</span>{/if}
+                  {#if r.item.category}<span class="rule"><Hit text={worded(r.item.category)} query={search} /></span>{/if}
                 </div>
               {:else}
                 <div class="it" class:flat={profileGroup !== null} class:sel={selected === r.key} {...told(r)} aria-busy="true"><span class="bone"></span></div>
@@ -765,17 +819,10 @@
     cursor: default;
     color: var(--text-muted);
   }
-  .grp:hover:not(:disabled),
+  /* `:where`: no stronger than the ground of a selected row (`.rows`). */
+  .grp:hover:where(:not(:disabled)),
   .it:hover {
     background: var(--hover-tint);
-  }
-  .grp.sel,
-  .it.sel {
-    background: var(--bg-select);
-  }
-  .tree:focus-within .grp.sel,
-  .tree:focus-within .it.sel {
-    box-shadow: inset 0 0 0 1px var(--focus);
   }
   .car {
     display: inline-flex;

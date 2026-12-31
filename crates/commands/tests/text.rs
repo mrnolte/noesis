@@ -419,6 +419,150 @@ fn prefix_changes_write_out_names() {
     assert_eq!(text_of(&writer, doc), TURTLE);
 }
 
+/// Removes the prefixes `gone` of `text` and sets as many others, in one transaction, the new ones first with `first`;
+/// checks the text, undo and redo. The problem, if there is one.
+fn replace_prefixes(format: Format, text: &str, gone: &[&str], first: bool) -> Option<String> {
+    let mut writer = Writer::new();
+    let doc = input::read_document(&mut writer, format, text);
+    let removed = gone.iter().map(|name| Command::RemovePrefix {
+        doc,
+        prefix: (*name).to_owned(),
+    });
+    let set = (0..gone.len()).map(|i| Command::SetPrefix {
+        doc,
+        prefix: format!("new{i}"),
+        namespace: format!("http://example.org/new{i}#"),
+    });
+    let commands: Vec<Command> = if first {
+        set.chain(removed).collect()
+    } else {
+        removed.chain(set).collect()
+    };
+    let transaction = tx(&writer, commands);
+    if let Err(rejection) = writer.apply(transaction) {
+        return Some(format!("{format:?} {gone:?}: {rejection}"));
+    }
+    let snapshot = writer.snapshot();
+    let prefixes = some(snapshot.document(doc), "document").prefixes();
+    for (i, name) in gone.iter().enumerate() {
+        assert_eq!(prefixes.get(name), None, "{format:?} {gone:?}");
+        let namespace = format!("http://example.org/new{i}#");
+        assert_eq!(
+            prefixes.get(&format!("new{i}")),
+            Some(namespace.as_str()),
+            "{format:?} {gone:?}"
+        );
+    }
+    let after = text_of(&writer, doc);
+    assert_eq!(after.matches("example.org/new").count(), gone.len());
+    assert_text_is_model(&writer, doc, format);
+    ok(writer.undo());
+    assert_eq!(text_of(&writer, doc), text, "{format:?} {gone:?}");
+    ok(writer.redo());
+    assert_eq!(text_of(&writer, doc), after, "{format:?} {gone:?}");
+    None
+}
+
+#[test]
+fn a_prefix_gives_way_to_another_wherever_it_stands() {
+    let mut wrong = Vec::new();
+    for (format, text) in [
+        (Format::Turtle, TURTLE),
+        (Format::Manchester, MANCHESTER),
+        (Format::Functional, FUNCTIONAL),
+        (Format::RdfXml, RDF_XML),
+    ] {
+        // The first and the last declaration, and all but those of the vocabularies RDF/XML needs.
+        for gone in [&[""][..], &["rdfs"], &["", "rdfs"]] {
+            for text in [text.to_owned(), text.replace('\n', "\r\n")] {
+                for first in [false, true] {
+                    wrong.extend(replace_prefixes(format, &text, gone, first));
+                }
+            }
+        }
+    }
+    // The only declaration, also as all there is before the end of the text.
+    for text in [
+        "@prefix a: <http://example.org/a#> .",
+        "@prefix a: <http://example.org/a#> .\n",
+        "\n@prefix a: <http://example.org/a#> . # why\n\n<http://example.org/o> a <http://www.w3.org/2002/07/owl#Ontology> .\n",
+    ] {
+        wrong.extend(replace_prefixes(Format::Turtle, text, &["a"], false));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `text` with its prefix `a`, declared last, replaced by `new0`, after the checks of [`replace_prefixes`].
+fn with_a_replaced(text: &str) -> String {
+    let problem = replace_prefixes(Format::Turtle, text, &["a"], false);
+    assert_eq!(problem, None, "{text}");
+    let mut writer = Writer::new();
+    let doc = input::read_document(&mut writer, Format::Turtle, text);
+    apply(
+        &mut writer,
+        vec![
+            Command::RemovePrefix {
+                doc,
+                prefix: "a".to_owned(),
+            },
+            Command::SetPrefix {
+                doc,
+                prefix: "new0".to_owned(),
+                namespace: "http://example.org/new0#".to_owned(),
+            },
+        ],
+    );
+    text_of(&writer, doc)
+}
+
+#[test]
+fn a_replaced_last_prefix_leaves_what_stands_beside_it() {
+    const REST: &str = "<http://example.org/o> a <http://www.w3.org/2002/07/owl#Ontology> .\n";
+    for (before, after) in [
+        // The base before and behind it, by which nothing is resolved anew.
+        (
+            "@base <http://example.org/b/> .\n@prefix a: <http://example.org/a#> .\n\n",
+            "@base <http://example.org/b/> .\n@prefix new0: <http://example.org/new0#> .\n\n",
+        ),
+        (
+            "@prefix a: <http://example.org/a#> .\n@base <http://example.org/b/> .\n\n",
+            "@prefix new0: <http://example.org/new0#> .\n@base <http://example.org/b/> .\n\n",
+        ),
+        // Several on a line, also with the base. A new one goes above those that stay.
+        (
+            "@prefix b: <http://example.org/b#> . @prefix a: <http://example.org/a#> . # two\n\n",
+            "@prefix new0: <http://example.org/new0#> .\n@prefix b: <http://example.org/b#> . # two\n\n",
+        ),
+        (
+            "@prefix a: <http://example.org/a#> . @base <http://example.org/b/> .\n",
+            "@prefix new0: <http://example.org/new0#> . @base <http://example.org/b/> .\n",
+        ),
+        // Written as in SPARQL, in either case, which the new one keeps to.
+        (
+            "PREFIX b: <http://example.org/b#>\nPREFIX a: <http://example.org/a#>\n\n",
+            "PREFIX new0: <http://example.org/new0#>\nPREFIX b: <http://example.org/b#>\n\n",
+        ),
+        (
+            "BASE <http://example.org/b/>\nprefix a: <http://example.org/a#> # why\n\n",
+            "BASE <http://example.org/b/>\nPREFIX new0: <http://example.org/new0#> # why\n\n",
+        ),
+        (
+            "PREFIX b: <http://example.org/b#> PREFIX a: <http://example.org/a#> # two\n",
+            "PREFIX new0: <http://example.org/new0#>\nPREFIX b: <http://example.org/b#> # two\n",
+        ),
+    ] {
+        assert_eq!(
+            with_a_replaced(&format!("{before}{REST}")),
+            format!("{after}{REST}")
+        );
+        let crlf = |text: &str| text.replace('\n', "\r\n");
+        assert_eq!(
+            with_a_replaced(&crlf(&format!("{before}{REST}"))),
+            crlf(&format!("{after}{REST}"))
+        );
+    }
+}
+
 /// RDF/XML as the OWL API writes it, with a comment inside a node element.
 const RDF_XML: &str = r#"<?xml version="1.0"?>
 <rdf:RDF xmlns="http://example.org/"

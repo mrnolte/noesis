@@ -5,7 +5,7 @@
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount } from "svelte";
-  import { commands, events, type Message, type RecentProject, type Theme, type ViewRef } from "./lib/api/bindings";
+  import { commands, events, type Goal, type Message, type RecentProject, type Theme, type ViewRef } from "./lib/api/bindings";
   import { call, CoreError, messageOf } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
   import Dialog from "./lib/shell/Dialog.svelte";
@@ -27,7 +27,7 @@
   import ToolArea from "./lib/tools/ToolArea.svelte";
   import ToolView from "./lib/tools/ToolView.svelte";
   import ToolWindow from "./lib/tools/ToolWindow.svelte";
-  import { applyChange, targetOfTab, ToolWindows } from "./lib/tools/windowed.svelte";
+  import { applyChange, ListGoals, targetOfTab, toolOf, ToolWindows } from "./lib/tools/windowed.svelte";
   import Skeleton from "./lib/view/Skeleton.svelte";
   import type { ProjectWindow } from "./lib/actions/context";
   import { app } from "./lib/actions/platform.svelte";
@@ -46,10 +46,10 @@
     failed: (id, error) => {
       ws.notify({ kind: "warning", reported: error instanceof CoreError, text: msg("notify-stays-in-window", { name: toolTitle(id), why: messageOf(error) }) });
       // Docked again, it goes where its window was to go.
-      if (id === "problems")
-        void commands.takeProblemGoal().then((goal) => {
-          if (goal) ws.problemGoal = { ids: goal.ids, root: goal.project };
-        }, () => {});
+      void commands.takeToolGoal(id).then((asked) => {
+        if (asked?.goal.type === "Problems") ws.problemGoal = { ids: asked.goal.ids, root: asked.project };
+        else if (asked) goals.ask(asked);
+      }, () => {});
     },
   });
   const opening = new Opening(ws);
@@ -67,10 +67,15 @@
   /** Whether a change of the recent projects was heard: newer than the answer to the first question. */
   let recentHeard = false;
   const theme: Theme = $derived(uiSettings.current?.theme ?? "System");
-  /** „Select in Project Window“ from a tab: the document whose file the Project tool window selects. */
-  let locate: { doc: number } | { path: string } | null = $state(null);
-  /** „Select in Entities Window“ from a tab: the entity the Entities tool window selects. */
-  let locateEntity: { iri: string } | null = $state(null);
+  /** „Select in Project/Entities Window“ from a tab: what the docked lists select. */
+  const goals = new ListGoals(() => ws.project?.root ?? null);
+  /** Another project, not what else is told of the one that is open. */
+  const root = $derived(ws.project?.root ?? null);
+  $effect(() => {
+    void root;
+    // What the lists of a closed project did not take is gone, also when it opens again.
+    return () => goals.clear();
+  });
 
   /** The UI state of this window: read before its project opens, the layout
    *  at once, the tabs once the documents are known; sent to the app whenever it changes. */
@@ -80,18 +85,9 @@
   ws.shell = {
     maximized: () => layout.maximized,
     toggleMaximized: () => layout.toggleMaximized(),
-    selectInProject: (doc) => {
-      if (!layout.tools.project.visible) layout.show("project");
-      locate = { doc };
-    },
-    selectFileInProject: (path) => {
-      if (!layout.tools.project.visible) layout.show("project");
-      locate = { path };
-    },
-    selectInEntities: (iri) => {
-      if (!layout.tools.entities.visible) layout.show("entities");
-      locateEntity = { iri };
-    },
+    selectInProject: (doc) => selectIn({ type: "Document", doc }),
+    selectFileInProject: (path) => selectIn({ type: "File", path }),
+    selectInEntities: (iri, front) => selectIn({ type: "Entity", iri }, front),
   };
 
   const active = $derived(ws.tab(ws.active));
@@ -145,13 +141,30 @@
     else area?.toggle(id);
   }
 
+  /** The tool window that lists `goal`, in a window of its own, goes there, also one that opens only now. */
+  function send(project: string, goal: Goal) {
+    void call(commands.setToolGoal({ project, goal })).catch((err) => ws.report(err));
+  }
+
+  /** Shows the list that has `goal` with it selected; without `front` a window of its own that shows already stays
+   *  where it is. */
+  function selectIn(goal: Goal, front = true) {
+    const project = ws.project?.root;
+    if (project === undefined) return;
+    const id = toolOf(goal);
+    if (layout.tools[id].mode === "window") send(project, goal);
+    else goals.ask({ project, goal });
+    // One that was hidden comes to the front as it opens.
+    if (!layout.tools[id].visible) layout.show(id);
+    else if (front && windowed(id)) void toolWindows.show(id);
+  }
+
   /** Something in the editors leads to the tool window `id`: it shows with the focus. */
   function openTool(id: ToolId) {
-    // Its own window goes there, also one that opens only now.
     const goal = id === "problems" && layout.tools[id].mode === "window" ? ws.problemGoal : null;
     if (goal) {
       ws.problemGoal = null;
-      if (goal.root !== null) void call(commands.setProblemGoal({ project: goal.root, ids: goal.ids })).catch((err) => ws.report(err));
+      if (goal.root !== null) send(goal.root, { type: "Problems", ids: goal.ids });
     }
     if (windowed(id)) void toolWindows.show(id);
     else void layout.open(id);
@@ -221,6 +234,10 @@
       if (payload.change.type === "Dock") toolWindows.gone(payload.id);
       applyChange(layout, payload.id, payload.change);
     });
+    // „Select in …“ in an editor window.
+    const selectInList = events.selectInListEvent(getCurrentWebviewWindow()).listen(({ payload: { asked } }) => {
+      if (asked.project === ws.project?.root) selectIn(asked.goal);
+    });
     const recentChanged = events.recentChangedEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
       recentHeard = true;
       recent = payload;
@@ -256,6 +273,7 @@
       void toolOpen.then((stop) => stop()).catch(() => {});
       void toolSelect.then((stop) => stop()).catch(() => {});
       void toolChange.then((stop) => stop()).catch(() => {});
+      void selectInList.then((stop) => stop()).catch(() => {});
       ws.stop();
     };
   });
@@ -290,7 +308,7 @@
             <EditorArea {ws} />
           {/snippet}
           {#snippet tool(id)}
-            <ToolView {ws} {layout} {id} {locate} onlocated={() => (locate = null)} {locateEntity} onlocatedEntity={() => (locateEntity = null)} />
+            <ToolView {ws} {layout} {id} locate={goals.locate} onlocated={() => goals.fileTaken()} locateEntity={goals.locateEntity} onlocatedEntity={() => goals.entityTaken()} />
           {/snippet}
         </ToolArea>
       {/key}

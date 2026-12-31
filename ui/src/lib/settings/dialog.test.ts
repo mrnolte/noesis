@@ -27,11 +27,11 @@ const text = (value: string): SettingValueDto => ({ type: "Text", value });
 /** An option with the messages of the core for `key`. */
 function spec(key: string, kind: string, value: SettingValueDto, more: Partial<SettingSpecDto> = {}): SettingSpecDto {
   const id = `option-${key.replaceAll(/[._]/g, "-")}`;
-  return { key, kind, range: null, unit: null, choices: [], names: [], default: value, title: { id: `${id}-title`, args: {} }, description: { id, args: {} }, warning: null, levels: ["User"], when: null, applies: "on-read", ...more };
+  return { key, kind, range: null, unit: null, named: null, choices: [], names: [], default: value, title: { id: `${id}-title`, args: {} }, description: { id, args: {} }, warning: null, levels: ["User"], when: null, applies: "on-read", ...more };
 }
 const both: SettingLayer[] = ["User", "Project"];
 const SPECS: SettingSpecDto[] = [
-  spec("popups.tooltip", "millis", int(550), { range: [0, 5000], unit: { id: "setting-unit-millis", args: {} } }),
+  spec("popups.tooltip", "millis", int(550), { range: [0, 5000], unit: { id: "setting-unit-millis", args: {} }, named: { value: int(0), label: foreign("at once") } }),
   spec("save.after_idle", "bool", bool(false)),
   spec("save.idle_seconds", "int", int(15), { range: [1, 3600], when: "save.after_idle" }),
   spec("cache.offline", "bool", bool(false), { applies: "restart" }),
@@ -549,6 +549,19 @@ it("a_number_outside_its_range_cannot_be_saved", async () => {
   show("editor-general");
   write(input("popups.tooltip"), " 5000 ");
   expect(button("Apply").disabled).toBe(false);
+});
+
+it("a_number_with_a_meaning_of_its_own_says_it_instead_of_its_unit", async () => {
+  const files = new Files();
+  files.user = { "popups.tooltip": int(0) };
+  await opened(files);
+  show("editor-general");
+  const says = () => row("popups.tooltip")?.querySelector(".unit")?.textContent;
+  expect(says()).toBe("at once");
+  write(input("popups.tooltip"), "700");
+  expect(says()).toBe("ms");
+  write(input("popups.tooltip"), "0");
+  expect(says()).toBe("at once");
 });
 
 it("an_invalid_value_in_a_file_shows_and_can_be_removed", async () => {

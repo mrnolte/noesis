@@ -14,9 +14,10 @@
   import { call } from "../api/core";
   import { Requests } from "../async/requests";
   import { icons } from "../icons";
+  import RefreshButton from "../row/RefreshButton.svelte";
   import Avatar from "../shell/Avatar.svelte";
   import { parentOf } from "../paths";
-  import { ago } from "../time";
+  import { age } from "../row/resolution";
   import { dragToEditor } from "../shell/rowdrag";
   import type { Selection, Workspace } from "../shell/workspace.svelte";
   import Hit from "./Hit.svelte";
@@ -46,17 +47,11 @@
   } = $props();
   /** The project folder shows: the tree can open down to a file. */
   let loaded = $state(false);
-  let refreshing: string[] = $state([]);
   async function refreshWeb(address: string) {
-    if (refreshing.includes(address)) return;
-    refreshing = [...refreshing, address];
     try {
-      await call(commands.refreshImport(address));
-      await model.refresh();
+      if (await ws.webFetches.refresh(address)) await model.refresh();
     } catch (err) {
       ws.report(err);
-    } finally {
-      refreshing = refreshing.filter((item) => item !== address);
     }
   }
 
@@ -204,7 +199,8 @@
 
   /** The selection of the tree, as its menu and its keys see it. */
   function treeContext(): TreeContext {
-    return filesContext(ws, selectedEntries(), model.selected !== null && model.nodeOf(model.selected)?.type === "root");
+    const chosen = model.selectedRows();
+    return filesContext(ws, selectedEntries(), chosen.length === 1 && chosen[0].node?.type === "root");
   }
 
   function openMenu(_row: TreeRow<Item>, point: { x: number; y: number } | null, element: HTMLElement) {
@@ -263,6 +259,7 @@
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => model.refresh().catch(report), 150);
     });
+    const stopImports = ws.onImportsAsked(() => void model.refresh().catch(report));
     const stopFiles = ws.onFiles((folders) => {
       filesChanged++;
       const changed = new Set(folders);
@@ -278,6 +275,7 @@
       locating.end();
       ws.reveal = null;
       stopModel();
+      stopImports();
       stopFiles();
       if (timer) clearTimeout(timer);
     };
@@ -330,11 +328,6 @@
     }}
     onmenu={openMenu}
     keyContext={treeContext}
-    current={(item) =>
-      (item.type === "external" && active?.type === "ontology" && active.doc === item.entry.doc) ||
-      (item.type === "file" &&
-      ((item.entry.doc !== null && active?.type === "ontology" && active.doc === item.entry.doc) ||
-        (item.entry.doc === null && active?.type === "file" && active.path === item.entry.path)))}
     target={(item) =>
       ws.dropFolder !== null &&
       (item.type === "root" ? ws.dropFolder === "" : item.type === "file" && item.entry.kind === "Folder" && item.entry.path === ws.dropFolder)}
@@ -353,12 +346,11 @@
         <span class="kb kb-Ontology" aria-hidden="true"></span>
         <span class="tt mono ro" data-doc-id={e.doc} title={e.iri ?? e.path}>{e.name}</span>
         <span class="tpath" title={e.path}
-          >{#if item.web}{e.fetched !== null ? t("import-cached", { when: ago(e.fetched) }) : ""}{:else}{parentOf(e.path)}{#if e.via}{" "}{t("project-via", { name: e.via })}{/if}{/if}</span
+          >{#if item.web}{e.cached !== null ? t("import-cached", { when: age(e.cached) }) : ""}{:else}{parentOf(e.path)}{#if e.via}{" "}{t("project-via", { name: e.via })}{/if}{/if}</span
         >
-        {#if item.web && e.address && e.fetched !== null}
+        {#if item.web && e.address && e.cached !== null}
           {@const address = e.address}
-          <button type="button" class="ib sm" aria-label={t("refresh-something", { name: e.iri ?? address })} title={t("refresh-web")}
-            disabled={refreshing.includes(address)} onclick={(event) => { event.stopPropagation(); void refreshWeb(address); }}>{@html icons.refresh}</button>
+          <RefreshButton name={e.iri ?? address} fetching={ws.webFetches.has(address)} onrefresh={() => void refreshWeb(address)} />
         {/if}
         <span class="tright"><span class="lk" title={t("read-only")} role="img" aria-label={t("read-only")}>{@html icons.lock}</span></span>
       {:else}

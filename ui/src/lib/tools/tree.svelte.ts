@@ -119,7 +119,7 @@ export class TreeModel<N> {
   ready = $state(false);
   /** The row with the focus: the keys move it, a click sets it. */
   selected: string | null = $state(null);
-  /** The selected rows; one row is selected with the focus. */
+  /** The selected rows; without Ctrl/Cmd the row in focus is one of them. */
   readonly selection = new Selection();
   /** Counts the rows opened up to and selected from outside (Locate, Select in …): the tree scrolls to them. */
   revealed = $state(0);
@@ -268,9 +268,10 @@ export class TreeModel<N> {
     this.selected = key;
   }
 
-  /** The selected rows with their nodes, in the order of the tree; the focused row if none is selected. */
+  /** The selected rows with their nodes, in the order of the tree: none if none shows as selected, wherever the keys
+   *  are. */
   selectedRows(): TreeRow<N>[] {
-    const keys = new Set(this.selection.keys.length > 0 ? this.selection.keys : this.selected !== null ? [this.selected] : []);
+    const keys = new Set(this.selection.keys);
     return this.rows.filter((r) => r.node !== null && keys.has(r.key));
   }
 
@@ -388,7 +389,7 @@ export class TreeModel<N> {
     }
     if (fresh.size === 0) return false;
     this.followLoaded();
-    this.settle();
+    this.settle(false);
     return true;
   }
 
@@ -414,11 +415,13 @@ export class TreeModel<N> {
     return this.find(key);
   }
 
-  /** The selection and the focus keep to the rows that show: a row folded or filtered away leaves them; the focus goes
-   *  to the nearest row above it that shows. */
-  private settle() {
+  /** The selection and the focus keep to the rows that show: a row that is folded or filtered away or gone leaves them;
+   *  the focus goes to the nearest row above it that shows, and the selection with it where nothing else is selected.
+   *  Without `select` it does not: after the selected row was deleted, a second Delete must not mean another. */
+  private settle(select = true) {
     // A row still loading shows too.
     const keys = this.rows.map((r) => r.key);
+    const { size } = this.selection;
     this.selection.retain(keys);
     const there = new Set(keys);
     if (this.selected !== null && !there.has(this.selected)) {
@@ -427,6 +430,7 @@ export class TreeModel<N> {
         .reverse()
         .find((key) => there.has(key));
       this.selected = above ?? null;
+      if (select && above !== undefined && size > 0 && this.selection.size === 0) this.selection.only(above);
     }
     if (this.selection.focus !== null && !there.has(this.selection.focus)) this.selection.focus = this.selected;
   }

@@ -8,7 +8,7 @@ use serde::Serialize;
 use specta::Type;
 use syntax::Sources;
 
-use super::ontology::Reorder;
+use super::ontology::{CachedCopy, Reorder};
 use super::{
     DocRef, EntityKindDto, FieldKind, ImportRow, ImportSource, IndirectImport, Metric, NameDto,
     PrefixRow, Row, general_class_axiom_rows, view_entity_rows, view_ontology,
@@ -104,8 +104,8 @@ pub struct OntologyPatch {
     pub rows: Vec<Row>,
     /// How the document came into the project.
     pub source: Option<ImportSource>,
-    /// For a web cache entry: when it was last checked, in ms since 1970.
-    pub cached_ms: Option<u64>,
+    /// For a web import: its copy in the cache.
+    pub cached: Option<CachedCopy>,
 }
 
 /// The patch of the view of entity `iri` with the rows of `ids`.
@@ -213,6 +213,6 @@ pub(crate) fn ontology_patch(
         documents: view.documents,
         rows,
         source: view.source,
-        cached_ms: view.cached_ms,
+        cached: view.cached,
     })
 }

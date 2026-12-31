@@ -71,7 +71,7 @@ const document_: DocumentView = {
   format: "RDF/XML",
   components: 908,
   source: { type: "Catalog", file: shownAt("/p/imports/bfo-2020.owl"), catalog: shownAt("/p/catalog-v001.xml"), line: 4 },
-  cached_ms: null,
+  cached: null,
   annotations: [
     {
       id: { doc: 0, key: 1 },
@@ -91,7 +91,7 @@ const paths: ImportPathsView = {
   iri: "http://e/a",
   doc: null,
   source: { type: "ProjectFile", file: shownAt("/p/a.ttl") },
-  info: { title: null, path: "a.ttl", cached_ms: null, reason: null, referenced: null },
+  info: { title: null, path: "a.ttl", cached: null, reason: null, referenced: null },
   paths: [
     [
       { iri: "http://e/b", doc: 1, name: "b" },

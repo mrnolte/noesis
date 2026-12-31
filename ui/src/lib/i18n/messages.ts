@@ -190,6 +190,7 @@ export interface Messages {
   "button-reload": never;
   "button-retry": never;
   "button-show": never;
+  "cached-stale": "when";
   "catalog-no-attribute": "attribute" | "element";
   "catalog-reference": "reference";
   "catalog-root": "expected" | "name" | "namespace";
@@ -707,6 +708,8 @@ export interface Messages {
   "language-incomplete": never;
   "language-incomplete-tip": never;
   "language-item-gone": never;
+  "language-item-outdated": never;
+  "language-item-outdated-tip": never;
   "language-met": never;
   "language-met-none": never;
   "language-met-tip": "name";
@@ -947,6 +950,7 @@ export interface Messages {
   "option-cache-max-age-days": never;
   "option-cache-max-age-days-title": never;
   "option-cache-max-age-days-unit": never;
+  "option-cache-max-age-days-zero": never;
   "option-cache-offline": never;
   "option-cache-offline-title": never;
   "option-cache-timeout": never;
@@ -1792,6 +1796,7 @@ export interface Messages {
   "target-no-name": "text" | "why";
   "target-several-names": never;
   "task-add-loaded": never;
+  "task-ask-servers": "count";
   "task-check": "file";
   "task-check-model": never;
   "task-check-problems": never;
@@ -1885,6 +1890,7 @@ export interface Messages {
   "tree-expand-selected": never;
   "tree-filter-ontology": never;
   "tree-folders": never;
+  "tree-hidden-by-filter": never;
   "tree-locate-entity": never;
   "tree-move-under": "name";
   "tree-no-match": never;

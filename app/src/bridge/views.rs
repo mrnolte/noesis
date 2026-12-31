@@ -82,6 +82,20 @@ pub async fn language_page(
     .await
 }
 
+/// How axioms shown by an earlier page of the Language window read now.
+#[tauri::command]
+#[specta::specta]
+pub async fn language_axioms_now(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    marks: Vec<api::language_details::AxiomMark>,
+) -> Result<api::language_details::AxiomsNow, ErrorDto> {
+    blocking("language_axioms_now", &windows, &window, move |core| {
+        core.language_axioms_now(&marks)
+    })
+    .await
+}
+
 /// Reads `text` as a target while it is typed: the target as Noesis writes it, or why it is none.
 #[tauri::command]
 #[specta::specta]
@@ -285,7 +299,7 @@ pub async fn entity_filter(
 }
 
 /// Where `iri` is in the tree of the Entities tool window: its kind and the IRIs from the top down to it
-/// („Select in Entities Window“); `None` if it is no listed entity.
+/// („Select in Entities Window“); `None` if it is no listed entity. With `only` as that kind.
 #[tauri::command]
 #[specta::specta]
 pub async fn entity_path(
@@ -293,9 +307,10 @@ pub async fn entity_path(
     windows: State<'_, Windows>,
     scope: EntityScope,
     iri: String,
+    only: Option<EntityKindDto>,
 ) -> Result<Option<EntityPath>, ErrorDto> {
     blocking("entity_path", &windows, &window, move |core| {
-        core.entity_path_in(&scope, &iri)
+        core.entity_path_in(&scope, &iri, only)
     })
     .await
 }

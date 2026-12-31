@@ -1,7 +1,8 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
-import type { LanguageDetails, LanguagePage } from "../api/bindings";
+import type { AxiomMark, LanguageDetails, LanguagePage } from "../api/bindings";
+import { entity, row } from "../fixtures";
 import { foreign } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -46,8 +47,8 @@ const PAGE: LanguagePage = {
   pending: false,
   total: 2,
   items: [
-    { message: foreign("Uses an inverse property"), row: null, location: LOCATION, category: foreign("Inverse Property") },
-    { message: foreign("Is an axiom the profile does not allow"), row: null, location: LOCATION, category: foreign("Axiom Kind") },
+    { message: foreign("Uses an inverse property"), row: null, location: LOCATION, category: foreign("Inverse Property"), mark: null },
+    { message: foreign("Is an axiom the profile does not allow"), row: null, location: LOCATION, category: foreign("Axiom Kind"), mark: null },
   ],
 };
 
@@ -255,6 +256,7 @@ describe("pages of the language window as the model changes", () => {
     row: null,
     location: { ...LOCATION, line, axiom: { doc: 3, key } },
     category: foreign("Axiom Kind"),
+    mark: null,
   });
 
   /** The EL tab of a document with one violation; `core` says what the core answers now. */
@@ -291,6 +293,150 @@ describe("pages of the language window as the model changes", () => {
     await until(() => shown().includes("new axiom"));
   });
 
+
+  /** A violation of the axiom `key`, whose row reads `name`. */
+  const violating = (name: string, key: number, mark = `m${key}`) => ({
+    message: foreign("Uses an inverse property"),
+    row: axiomRow(name, key),
+    location: { ...LOCATION, axiom: { doc: 3, key } },
+    category: foreign("Axiom Kind"),
+    mark,
+  });
+  const axiomRow = (name: string, key: number) => row(key, [entity(name, `http://e/${key}`)]);
+  const readings = () => qa(".it .ax").map((axiom) => axiom.textContent);
+
+  /** The EL tab with `items`, which the core computes again from revision 5 on, and how it answers for the axioms then. */
+  function mountComputing(items: () => ReturnType<typeof violating>[], axiomsNow: (marks: AxiomMark[]) => unknown) {
+    const core = { revision: 4, pending: false };
+    const asked: AxiomMark[][] = [];
+    mockIPC(
+      (cmd, args) => {
+        const count = items().length;
+        if (cmd === "language_details") return { ...details(5, false), revision: core.revision, pending: core.pending, groups: [{ key: { type: "Profile", profile: "EL" }, title: foreign("OWL 2 EL"), detail: foreign("Not Met"), met: false, count, total: count }] };
+        if (cmd === "language_page") return core.pending ? { revision: core.revision, pending: true, total: 0, items: [] } : { revision: core.revision, pending: false, total: count, items: items() };
+        if (cmd === "language_axioms_now") {
+          const { marks } = args as { marks: AxiomMark[] };
+          asked.push(marks);
+          return axiomsNow(marks);
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    const ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 5, name: "p", has_settings: true };
+    ws.current = 5;
+    ws.languageUi = { ...ws.languageUi, tab: "EL" };
+    mountTest(LanguageTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+    flushSync();
+    /** The model changed; the core computes. */
+    const change = () => {
+      core.revision++;
+      core.pending = true;
+      ws.revision++;
+    };
+    const done = async () => {
+      core.pending = false;
+      await emitCore("LanguageChanged", { doc: 5 });
+    };
+    return { ws, asked, change, done };
+  }
+
+  const now = (name: string, key: number) => ({ row: axiomRow(name, key), location: { ...LOCATION, axiom: { doc: 3, key } } });
+
+  it("a_violation_names_the_renamed_entity_without_emptying_the_list", async () => {
+    let items = [violating("Machine", 1), violating("Process", 2), violating("Asset", 3)];
+    // The first has a new name, the second states something else now, the third is gone.
+    const { ws, asked, change, done } = mountComputing(() => items, () => ({ revision: 5, axioms: [now("machine tool", 1), null, null] }));
+    try {
+      await until(() => readings().length === 3);
+      expect(readings()).toEqual(["Machine", "Process", "Asset"]);
+      change();
+      await until(() => readings()[0] === "machine tool");
+      expect(asked).toEqual([[1, 2, 3].map((key) => ({ id: { doc: 3, key }, mark: `m${key}` }))]);
+      expect(readings()).toEqual(["machine tool", "Process", "Asset"]);
+      // What the old figures say of an axiom that is another one now is named as such.
+      expect(qa(".it").map((it) => it.textContent?.includes("out of date"))).toEqual([false, true, true]);
+      expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+      items = [violating("machine tool", 1)];
+      await done();
+      await until(() => readings().length === 1);
+      expect(q(".it")?.textContent).not.toContain("out of date");
+      expect(asked).toHaveLength(1);
+    } finally {
+      ws.stop();
+    }
+  });
+
+  it("a_violation_without_an_axiom_may_be_out_of_date_while_computing", async () => {
+    const about = { message: foreign("Uses a reserved IRI"), row: null, location: { ...LOCATION, axiom: null }, category: foreign("IRI"), mark: null };
+    const items = [violating("Machine", 1), about as never];
+    const { ws, change, done } = mountComputing(() => items, () => ({ revision: 5, axioms: [now("Machine", 1)] }));
+    try {
+      const marks = () => qa(".it").map((it) => it.textContent?.includes("out of date"));
+      await until(() => marks().length === 2);
+      expect(marks()).toEqual([false, false]);
+      change();
+      await until(() => marks().includes(true));
+      expect(marks()).toEqual([false, true]);
+      await done();
+      await until(() => !marks().includes(true));
+    } finally {
+      ws.stop();
+    }
+  });
+
+  it("a_late_answer_for_the_names_leaves_a_newer_page", async () => {
+    let items = [violating("Machine", 1)];
+    const late = deferred<unknown>();
+    const { ws, asked, change, done } = mountComputing(() => items, () => late.promise);
+    try {
+      await until(() => readings().length === 1);
+      change();
+      await until(() => asked.length === 1);
+      items = [violating("Tool", 1)];
+      await done();
+      await until(() => readings()[0] === "Tool");
+      late.resolve({ revision: 5, axioms: [now("in between", 1)] });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(readings()).toEqual(["Tool"]);
+    } finally {
+      ws.stop();
+    }
+  });
+
+  it("renaming_a_file_keeps_the_rows_the_selection_and_the_scroll", async () => {
+    const items = Array.from({ length: 80 }, (_, key) => violating(`C${key}`, key));
+    const { ws, asked, change, done } = mountComputing(() => items, (marks) => ({ revision: 5, axioms: marks.map(({ id }) => now(`C${id.key}`, id.key)) }));
+    try {
+      await until(() => readings().length > 20);
+      const list = q('[role="tree"]')!;
+      qa(".it")[3].click();
+      list.scrollTop = 240;
+      list.dispatchEvent(new Event("scroll"));
+      await tick();
+      const before = { rows: readings(), chosen: list.getAttribute("aria-activedescendant") };
+      const same = () => {
+        expect({ rows: readings(), chosen: list.getAttribute("aria-activedescendant") }).toEqual(before);
+        expect(q('.it[aria-selected="true"] .ax')?.textContent).toBe("C3");
+        expect(q('[role="tree"]')).toBe(list);
+        expect(list.scrollTop).toBe(240);
+      };
+      // A document with another path is another version of it: everything is computed again.
+      change();
+      await until(() => asked.length === 1);
+      await tick();
+      same();
+      await done();
+      await until(() => q(".tree:not(.pending)") !== null);
+      await new Promise((r) => setTimeout(r, 20));
+      same();
+    } finally {
+      ws.stop();
+    }
+  });
 
   it("the_selection_stays_on_its_entry_as_others_come_and_go", async () => {
     const core = { revision: 4, count: 3, page: (): unknown => ({ revision: 4, pending: false, total: 3, items: [item("first", 5, 1), item("second", 6, 2), item("third", 7, 3)] }) };

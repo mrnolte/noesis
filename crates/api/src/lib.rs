@@ -62,7 +62,9 @@ pub use app_settings::{
     ExternalDrop, LanguageChoice, Theme, UiSettingChange, UiSettingsDto, WideTables,
     unsaved_on_close,
 };
-pub use core::{Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList};
+pub use core::{
+    AskedServers, Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList,
+};
 pub use diagnostic::settings::{RuleDto, RuleExampleDto, RuleGroupDto, rule_catalog};
 pub use diagnostic::view::{
     ProblemFilter, ProblemFilterPart, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage,
@@ -77,7 +79,7 @@ pub use diff::{ChangedComponent, DiffReport, DiffVerdict, UnreadRegion, diff};
 pub use error::{ApiError, Refused};
 pub use event::{
     AxiomChanges, DiagnosticsChanged, EntityIndexReady, EntriesFollowed, Event, ExternallyChanged,
-    FilesChanged, LanguageChanged, ModelChanged, MovedFile, NamesChanged, PrefixRef,
+    FilesChanged, ImportsAsked, LanguageChanged, ModelChanged, MovedFile, NamesChanged, PrefixRef,
     ProjectRenamed, ProvisionalColors, SettingsChanged,
 };
 pub use format::{FormatOutcome, FormatRequest};

@@ -1,13 +1,16 @@
 <!--
   Render a message of the core, or its pieces, as text and delegated reference attributes, without interpreting HTML.
   `plain`: in a button, whose words they are, the names only look like references; the button takes the pointer and the keys.
+  `query`: the text of a filter, highlighted where it is in the words that show, also across the pieces.
 -->
 <script lang="ts">
   import type { Message } from "../api/bindings";
   import { segments, type Segment } from "../i18n/i18n.svelte";
   import { toldApart } from "../paths";
+  import Hit from "../tools/Hit.svelte";
+  import { hitRanges } from "../tools/hit";
 
-  let { text, plain = false }: { text: Message | Segment[]; plain?: boolean } = $props();
+  let { text, plain = false, query = "" }: { text: Message | Segment[]; plain?: boolean; query?: string } = $props();
   const pieces = $derived(Array.isArray(text) ? text : segments(text));
 
   /** The names of its files, those of one name told apart. */
@@ -25,15 +28,19 @@
     const trimmed = iri.replace(/[#/]+$/, "");
     return trimmed.split(/[#/]/).pop() || iri;
   }
+
+  /** What shows of each piece. */
+  const words = $derived(pieces.map(({ type, value }) => (type === "Entity" ? short(value) : type === "File" ? (files.get(value) ?? value) : value)));
+  const hits = $derived(hitRanges(words, query));
 </script>
 
 <span class="msg"
-  >{#each pieces as segment, i (i)}{#if segment.type === "Text"}{segment.value}{:else if segment.type === "Entity"}<span
+  >{#each pieces as segment, i (i)}{@const shown = words[i]}{@const part = hits[i]}{#if segment.type === "Text"}<Hit text={shown} {part} />{:else if segment.type === "Entity"}<span
         class="ref k-Iri"
-        {...reference("data-ref", segment.value)}>{short(segment.value)}</span
-      >{:else if segment.type === "Ontology"}<span class="ref k-Iri" {...reference("data-href", segment.value)}>{segment.value}</span
-      >{:else if segment.type === "File"}<span class="ref file" {...reference("data-file", segment.value)}>{files.get(segment.value)}</span
-      >{:else}<code>{segment.value}</code>{/if}{/each}</span
+        {...reference("data-ref", segment.value)}><Hit text={shown} {part} /></span
+      >{:else if segment.type === "Ontology"}<span class="ref k-Iri" {...reference("data-href", segment.value)}><Hit text={shown} {part} /></span
+      >{:else if segment.type === "File"}<span class="ref file" {...reference("data-file", segment.value)}><Hit text={shown} {part} /></span
+      >{:else}<code><Hit text={shown} {part} /></code>{/if}{/each}</span
 >
 
 <style>

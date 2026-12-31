@@ -2,7 +2,7 @@
 // view below its IRI, the popups of ontologies and imports, and the columns of the import tables. The core says how
 // it resolved (`ImportSource`); this only words it.
 
-import type { ImportSource, ShownPath } from "../api/bindings";
+import type { CachedCopy, ImportSource, ShownPath } from "../api/bindings";
 import { ago } from "../time";
 import { t } from "../i18n/i18n.svelte";
 
@@ -24,6 +24,12 @@ export function sourceName(source: ImportSource): string {
   }
 }
 
+/** How old the copy of a web import is, and whether it may be out of date because its server did not say. */
+export function age(copy: CachedCopy): string {
+  const when = ago(copy.checked_ms);
+  return copy.stale ? t("cached-stale", { when }) : when;
+}
+
 /** Where an ontology comes from: the sentence, the catalog it resolved through and the file it was read from (both
  *  open with Ctrl+click), or why it was not loaded. */
 export interface Origin {
@@ -35,10 +41,10 @@ export interface Origin {
 
 /**
  * Where an ontology comes from: `source` is how an import resolved to it (`null` if no import
- * leads to it: a file of the project, read from `path`), `cachedMs` when a web import went into the cache, `reason` why
+ * leads to it: a file of the project, read from `path`), `cached` the copy of a web import, `reason` why
  * it did not resolve.
  */
-export function originOf(source: ImportSource | null, cachedMs: number | null, path: ShownPath | null, reason: string | null = null): Origin {
+export function originOf(source: ImportSource | null, cached: CachedCopy | null, path: ShownPath | null, reason: string | null = null): Origin {
   const origin = (text: string, file: ShownPath | null, catalog: ShownPath | null = null): Origin => ({ text, catalog, file, reason: null });
   if (source === null) return origin(t("resolved-project"), path);
   switch (source.type) {
@@ -49,7 +55,7 @@ export function originOf(source: ImportSource | null, cachedMs: number | null, p
     case "File":
       return origin(t("resolved-local"), source.file);
     case "Web":
-      return origin(cachedMs === null ? t("resolved-web") : t("resolved-web-cached", { when: ago(cachedMs) }), source.file);
+      return origin(cached === null ? t("resolved-web") : t("resolved-web-cached", { when: age(cached) }), source.file);
     case "Unresolved":
       return { text: t("resolved-failed"), catalog: null, file: null, reason };
     case "NotLoaded":

@@ -6,6 +6,8 @@
   import { composing, plainEnter } from "./keys";
   import type { MenuEntry } from "./menu";
   import { t } from "../i18n/i18n.svelte";
+  import Hit from "../tools/Hit.svelte";
+  import { foundIn } from "../tools/hit";
 
   /** An entry: an ontology with its color class. `pending` while what it would do is not known yet; `blocked` says
    *  why it cannot be picked; `sign` marks it (an import would be needed); `note` is muted text at the right. */
@@ -40,7 +42,7 @@
   let active = $state(0);
   let list: HTMLDivElement | undefined = $state();
 
-  const shown = $derived(targets.filter((t) => t.name.toLowerCase().includes(filter.trim().toLowerCase())));
+  const shown = $derived(targets.filter((t) => foundIn([t.name], filter)));
   const usable = $derived(shown.filter((t) => t.blocked === undefined));
 
   $effect(() => {
@@ -89,7 +91,7 @@
           disabled={target.blocked !== undefined}
           title={target.blocked ?? target.sign}
           onclick={() => pick(target)}
-          ><span class="od {target.tag}"></span><span class="name">{target.name}</span>{#if target.note}<span class="note">{target.note}</span>{/if}{#if target.sign}<span
+          ><span class="od {target.tag}"></span><span class="name"><Hit text={target.name} query={filter} /></span>{#if target.note}<span class="note">{target.note}</span>{/if}{#if target.sign}<span
               class="imp"
               role="img"
               aria-label={target.sign}>{@html icons.arrowSquareIn}</span

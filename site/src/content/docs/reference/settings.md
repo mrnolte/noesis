@@ -88,7 +88,7 @@ No network access: web imports come from the cache only. Going online loads the 
 
 <h3 id="cache-max-age-days">Ask Servers Again After</h3>
 
-How long a cached web import is used without asking its server; 0 asks every time.
+How long a cached web import is used without asking its server. With 0, every start of Noesis asks: the project opens from the cache, and what is newer loads afterwards.
 
 - Key: `cache.max_age_days`
 - Value: a whole number from 0 to 3650 days

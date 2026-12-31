@@ -185,6 +185,7 @@ fn made_by_name() -> BTreeSet<String> {
                 Some(spec.description),
                 spec.unit,
                 spec.warning.map(|warning| warning.message),
+                spec.named.map(|named| named.label),
             ])
             .collect::<Vec<_>>()
     });

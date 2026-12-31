@@ -55,7 +55,7 @@ pub(crate) fn previous(
                 .collect();
             Some(resolver::Known {
                 path: info.path.clone(),
-                origin: resolver_origin(&info.origin),
+                origin: resolver_origin(state, info),
                 parsed: Arc::new(ParsedOntology {
                     format: document.format(),
                     components,
@@ -95,16 +95,25 @@ fn is_header(comp: &Comp) -> bool {
     ) || model::declared(&comp.component).is_some()
 }
 
-/// The resolver's origin of a document; a web document counts as taken from the cache, which it is when reloading.
-fn resolver_origin(origin: &Origin) -> resolver::Origin {
-    match origin {
+/// The resolver's origin of a document; a web document counts as taken from the cache, which it is when reloading, and
+/// stays as old as it was.
+fn resolver_origin(state: &ProjectState, info: &DocumentRecord) -> resolver::Origin {
+    match &info.origin {
         Origin::Project => resolver::Origin::Project,
         Origin::External => resolver::Origin::External,
-        Origin::Web { iri, fetched } => resolver::Origin::Web(resolver::WebSource {
-            iri: iri.clone(),
-            fetched: *fetched,
-            how: resolver::Obtained::Cached { stale: false },
-        }),
+        Origin::Web { iri, fetched } => {
+            let before = state.imports.web_leading_to(&info.path);
+            let (checked, stale) = match before.map(|import| &import.resolution) {
+                Some(resolver::Resolution::Web { source, .. }) => (source.checked, source.stale()),
+                _ => (*fetched, false),
+            };
+            resolver::Origin::Web(resolver::WebSource {
+                iri: iri.clone(),
+                fetched: *fetched,
+                checked,
+                how: resolver::Obtained::Cached { stale },
+            })
+        }
     }
 }
 
@@ -275,7 +284,7 @@ impl Plan {
             let Some(document) = snapshot.document(info.id) else {
                 continue;
             };
-            let by_file = resolver::editable(&info.path, &resolver_origin(&info.origin))
+            let by_file = resolver::editable(&info.path, &resolver_origin(state, info))
                 .unwrap_or_else(|_| document.editable());
             let editable = lock(&info.path, by_file);
             if editable != document.editable() {

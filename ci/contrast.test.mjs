@@ -34,14 +34,14 @@ const AREAS = ["--bg-env", "--bg-island", "--bg-editor", "--bg-popup", "--bg-pop
 /** Rows with a color of their own: nested, out of date, added, with the focus, of a cycle. */
 const ROWS = ["--bg-child", "--bg-stale", "--bg-add", "--bg-focus", "--bg-warning"];
 /** Boxes, fields and marked text; a chosen row takes no tint of the pointer. */
-const BOXES = ["--bg-select", "--bg-hover", "--bg-control", "--bg-sunken", "--bg-edit", "--bg-hit"];
+const BOXES = ["--bg-select", "--bg-select-idle", "--bg-hover", "--bg-control", "--bg-sunken", "--bg-edit", "--bg-hit"];
 /** The rows of a fix preview, in a dialog. */
 const CHANGED = ["--bg-island + --bg-removed", "--bg-island + --bg-added"];
 
 const EVERYWHERE = [...hovered(...AREAS, ...ROWS), ...BOXES, ...AREAS.map((area) => `${area} + --bg-pill`), "--bg-tabbar"];
 const CONTENT = [...hovered("--bg-island", "--bg-editor", "--bg-popup", "--bg-popup-problem", ...ROWS), ...BOXES, ...CHANGED];
 /** Where problems are listed and explained. */
-const PROBLEMS = [...hovered("--bg-island", "--bg-popup", "--bg-popup-problem"), "--bg-select", "--bg-hover"];
+const PROBLEMS = [...hovered("--bg-island", "--bg-popup", "--bg-popup-problem"), "--bg-select", "--bg-select-idle", "--bg-hover"];
 
 const KINDS = ["class", "object", "data", "individual", "annotation", "datatype", "literal", "keyword", "punct", "iri"].map((kind) => `--kind-${kind}`);
 
@@ -93,7 +93,7 @@ const MARKS = [
   // Progress, and where a drag would land.
   { colors: ["--accent"], grounds: AREAS },
   { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: [...CONTENT, "--bg-error"] },
-  { colors: ["--folder-fill", "--file-catalog", "--file-other"], grounds: [...hovered("--bg-island", "--bg-popup"), "--bg-env", "--bg-select"] },
+  { colors: ["--folder-fill", "--file-catalog", "--file-other"], grounds: [...hovered("--bg-island", "--bg-popup"), "--bg-env", "--bg-select", "--bg-select-idle"] },
   // The edges of the fields.
   { colors: ["--border-input"], grounds: [...AREAS, "--bg-hover"] },
 ];
@@ -102,6 +102,8 @@ const MARKS = [
 const SURFACES = [
   { above: "--bg-tabbar", beneath: ["--bg-env"], limit: SURFACE_LIMIT },
   { above: "--bg-select", beneath: ["--bg-env", "--bg-island", "--bg-editor", "--bg-popup", "--bg-popup-problem"], limit: SURFACE_LIMIT },
+  // The tool windows, whose lists have it, stand on the island.
+  { above: "--bg-select-idle", beneath: ["--bg-island"], limit: SURFACE_LIMIT },
   { above: "--hover-tint", beneath: [...AREAS, "--bg-tabbar"], limit: HOVER_LIMIT },
   { above: "--bg-control-hover", beneath: ["--bg-env"], limit: HOVER_LIMIT },
 ];

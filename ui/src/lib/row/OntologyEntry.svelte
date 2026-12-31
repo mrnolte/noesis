@@ -6,12 +6,10 @@
   import Warning from "./icons/Warning.svelte";
   import type { FieldError, FieldTarget, FieldValueDto, ImportInfo, ImportSource } from "../api/bindings";
   import OriginLine from "./OriginLine.svelte";
-  import { sourceName } from "./resolution";
-  import { ago } from "../time";
+  import { age, sourceName } from "./resolution";
   import { commands } from "../api/bindings";
   import { call } from "../api/core";
   import { openFile } from "../popup/links";
-  import { motion } from "../shell/tabbar";
   import type { Entry } from "../view/model";
   import { tab, type FieldText } from "../view/context";
   import { entryKey } from "../view/flatten";
@@ -19,6 +17,7 @@
   import FieldBox from "./FieldBox.svelte";
   import IriLine from "./IriLine.svelte";
   import LanguageFigures from "./LanguageFigures.svelte";
+  import RefreshButton from "./RefreshButton.svelte";
   import TableRow from "./TableRow.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";
   import { language, msg, t, worded } from "../i18n/i18n.svelte";
@@ -111,19 +110,13 @@
     return null;
   }
 
-  /** The addresses of web imports being fetched anew: their button turns until the reload is done. */
-  let refreshing: string[] = $state([]);
+  /** Fetches the web import of `address` anew. */
   async function refresh(address: string) {
-    if (refreshing.includes(address)) return;
-    refreshing = [...refreshing, address];
     try {
-      await call(commands.refreshImport(address));
       // The file in the cache is new even when its content is not: the view reads when it was written.
-      ctx.reload();
+      if (await ctx.ws.webFetches.refresh(address)) ctx.reload();
     } catch (err) {
       ctx.ws.report(err);
-    } finally {
-      refreshing = refreshing.filter((i) => i !== address);
     }
   }
 
@@ -132,7 +125,7 @@
     if (info.reason !== null) return worded(info.reason);
     const file = "file" in src ? src.file.path : info.path;
     if (file === null) return "";
-    return info.cached_ms !== null ? t("import-iri-cached", { iri: file, when: ago(info.cached_ms) }) : file;
+    return info.cached !== null ? t("import-iri-cached", { iri: file, when: age(info.cached) }) : file;
   }
 
   /** The import IRI's last segment, as „Imported Via“ names the imports on the way. */
@@ -188,20 +181,11 @@
   <span class="td from" class:flow={info.reason !== null} title={resolvedTitle(info, src)}>
     {#if info.reason !== null}
       <span class="why">{worded(info.reason)}</span>
-    {:else if info.cached_ms !== null}
-      <span class="cached">{t("import-cached", { when: ago(info.cached_ms) })}</span>
+    {:else if info.cached !== null}
+      <span class="cached">{t("import-cached", { when: age(info.cached) })}</span>
       {#if src.type === "Web"}
         {@const address = src.address}
-        <button
-          type="button"
-          class="ib sm refresh"
-          class:turning={refreshing.includes(address)}
-          class:still={motion() === 0}
-          disabled={refreshing.includes(address)}
-          title={t("refresh-web")}
-          aria-label={t("refresh-something", { name: iri })}
-          onclick={() => void refresh(address)}>{@html icons.refresh}</button
-        >
+        <RefreshButton name={iri} fetching={ctx.ws.webFetches.has(address)} onrefresh={() => void refresh(address)} />
       {/if}
     {:else if info.path !== null}
       <span class="mono">{info.path}</span>
@@ -298,9 +282,7 @@
     <div class="obox" role="group" aria-label={t("column-source")}><OriginLine origin={entry.origin} fileLink={false} />
       {#if entry.refreshAddress}
         {@const address = entry.refreshAddress}
-        <button type="button" class="ib sm refresh" class:turning={refreshing.includes(address)} class:still={motion() === 0}
-          disabled={refreshing.includes(address)} title={t("refresh-web")} aria-label={t("refresh-something", { name: address })}
-          onclick={() => void refresh(address)}>{@html icons.refresh}</button>
+        <RefreshButton name={address} fetching={ctx.ws.webFetches.has(address)} onrefresh={() => void refresh(address)} />
       {/if}
     </div>
     </div>
@@ -487,6 +469,10 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  /* „Possibly Out of Date“ is longer than the column of a narrow view. */
+  .from .cached {
+    white-space: normal;
+  }
   .chip.link {
     border: 0;
     font-family: inherit;
@@ -497,22 +483,6 @@
   }
   .chip.warn.link:hover {
     box-shadow: inset 0 0 0 1px var(--warning);
-  }
-  /* Two arrows chasing each other; they turn while the import is fetched anew. */
-  .refresh.turning :global(svg) {
-    animation: turn 0.9s linear infinite;
-  }
-  .refresh.turning.still :global(svg) {
-    animation: none;
-    opacity: 0.5;
-  }
-  .refresh:disabled {
-    cursor: default;
-  }
-  @keyframes turn {
-    to {
-      transform: rotate(360deg);
-    }
   }
   .via {
     color: var(--text-soft);

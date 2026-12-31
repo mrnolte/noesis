@@ -9,8 +9,6 @@
   import { onDestroy, untrack } from "svelte";
   import { overlayScroll } from "../scroll/overlay";
   import { answerFor, cachedAnswer, invalidateAnswers, type Answer } from "./answers";
-  import { commands } from "../api/bindings";
-  import { call } from "../api/core";
   import { Requests } from "../async/requests";
   import type { Hover } from "./hover.svelte";
   import { CONTEXT, holding, inside, place, widths, type Placed } from "./layout";
@@ -47,12 +45,9 @@
   /** The answers asked for what the popup shows: only the one for its target and revision now counts. */
   const loads = new Requests();
   onDestroy(() => loads.end());
-  let refreshing = $state(false);
   async function refresh(address: string) {
-    if (refreshing) return;
-    refreshing = true;
     try {
-      await call(commands.refreshImport(address));
+      if (!(await ws?.webFetches.refresh(address))) return;
       invalidateAnswers();
       const target = hover.target;
       if (target) {
@@ -61,7 +56,6 @@
         if (ticket.current) answer = next;
       }
     } catch (error) { onerror?.(error); }
-    finally { refreshing = false; }
   }
 
   const REFERENCES = "[data-ref],[data-href],[data-doc],[data-import],[data-ns]";
@@ -256,7 +250,7 @@
           {/key}
         {/if}
         {#key answer}
-          <PopupBody {answer} {tagClass} onrefresh={refresh} {refreshing} />
+          <PopupBody {answer} {tagClass} onrefresh={ws ? refresh : undefined} fetching={(address) => ws?.webFetches.has(address) ?? false} />
         {/key}
         {#if answer.type !== "none"}
           <div class="pop-f">{hover.click ? t("popup-click-opens") : t("popup-click-shows")}</div>

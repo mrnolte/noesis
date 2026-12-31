@@ -431,7 +431,7 @@
 <div
   class="viewport"
   class:wide={width > 0}
-  class:held={active !== undefined}
+  class:rows={active !== undefined}
   bind:this={viewport}
   use:overlayScroll={{ marks, onmark }}
   use:holdFocus={active !== undefined}
@@ -477,10 +477,6 @@
     overflow-x: hidden;
     position: relative;
     overflow-anchor: none;
-  }
-  /* The row the keys are at shows the focus. */
-  .viewport.held {
-    outline: none;
   }
   .viewport.wide {
     overflow-x: auto;

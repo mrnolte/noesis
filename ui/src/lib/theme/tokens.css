@@ -70,6 +70,8 @@
   --bg-control-hover: #393b40;
   --bg-sunken: #1f2023;
   --bg-select: #2a3d64;
+  /* What is selected in a list while the keyboard is elsewhere. */
+  --bg-select-idle: #2f3440;
   --bg-warning: #332c1d;
   --bg-error: #3a2326;
   --bg-info: #2f2638;
@@ -181,6 +183,7 @@
     --bg-control-hover: #e1e3e7;
     --bg-sunken: #f2f3f5;
     --bg-select: #d6dff0;
+    --bg-select-idle: #e2e6ee;
     --bg-warning: #f4efe3;
     --bg-error: #f4e3e5;
     --bg-info: #ece3f4;
@@ -269,6 +272,7 @@
   --bg-control-hover: #e1e3e7;
   --bg-sunken: #f2f3f5;
   --bg-select: #d6dff0;
+  --bg-select-idle: #e2e6ee;
   --bg-warning: #f4efe3;
   --bg-error: #f4e3e5;
   --bg-info: #ece3f4;
@@ -366,6 +370,27 @@ button {
 :focus-visible {
   outline: 1px solid var(--focus);
   outline-offset: -1px;
+}
+
+/* The lists of the tool windows, which hold the focus for their rows. The ground of a row says that it is selected, paler
+   while the keyboard is elsewhere, and wins over the tint of the pointer, but not over the mark of the folder files are
+   dropped into (`drop`). A frame shows the row the keys are at (`sel`)
+   only where that one is not selected; a list without such a row shows the focus itself. */
+.rows {
+  outline: none;
+}
+.rows[role="tree"] [role="treeitem"][aria-selected="true"]:not(.drop) {
+  background: var(--bg-select-idle);
+}
+.rows[role="tree"]:focus-within [role="treeitem"][aria-selected="true"]:not(.drop) {
+  background: var(--bg-select);
+}
+.rows[role="tree"]:focus-within [role="treeitem"].sel[aria-selected="false"] {
+  box-shadow: inset 0 0 0 1px var(--focus);
+  border-radius: var(--radius-small);
+}
+.rows[role="tree"]:focus-visible:not([aria-activedescendant]) {
+  outline: 1px solid var(--focus);
 }
 
 /* Icon buttons without text: 26 px, 4-px grid. */

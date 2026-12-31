@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use commands::merge::{External, MergeRejection, Merged, ReadText};
@@ -90,12 +90,15 @@ use crate::view::{
     view_reference,
 };
 
+mod asking;
+pub use asking::AskedServers;
 mod diagnostics;
 mod disk_versions;
 mod entities;
 mod language;
 mod lifecycle;
 mod project_files;
+pub(crate) use project_files::fetched_address;
 mod quick_fix;
 mod reloading;
 mod saving;
@@ -110,7 +113,7 @@ use diagnostics::{IndexKey, Shown};
 use disk_versions::{Known, Seen};
 use entities::EntityIndexCache;
 use lifecycle::{open_session, outside};
-use project_files::Refreshed;
+use project_files::{Refreshed, refresh_title};
 use saving::run_auto_save;
 use steps::Waiting;
 use writer::{deliver_to_writer, run_writer};
@@ -196,6 +199,8 @@ struct Inner {
     turns: Arc<crate::save::Turns>,
     /// The user's settings.
     user_settings: crate::UserSettings,
+    /// The servers of web imports asked since the program started.
+    asked_servers: AskedServers,
     /// Hears changes of the user's settings while the core lives.
     _user_listener: Arc<dyn Fn() + Send + Sync>,
     /// The settings whose pushed values the parts have, and which count without a project; `None` until the core
@@ -235,6 +240,8 @@ pub struct CoreOptions {
     pub trash: Option<Arc<dyn crate::trash::Trash>>,
     /// The user's settings; the default has none, so only the defaults and the project's settings count.
     pub user_settings: crate::UserSettings,
+    /// The servers asked since the program started: the cores of an app share it. The default is a list of its own.
+    pub asked_servers: AskedServers,
 }
 
 /// What belongs to one opening of a project and ends with it: dropped when the last holder lets go, so a late
@@ -243,6 +250,10 @@ pub struct CoreOptions {
 pub(crate) struct Session {
     /// Watches the files of the project, if asked to.
     watcher: Mutex<Option<resolver::watch::Watcher>>,
+    /// The group that asks the servers of its web imports after it opened, to cancel.
+    asking: Mutex<Option<tasks::TaskId>>,
+    /// What the servers of its web imports last answered about the copies loaded, by the address asked.
+    web_answers: Mutex<BTreeMap<String, asking::WebAnswer>>,
     /// The settings in effect: the user's and the project's, as last read.
     settings: RwLock<Arc<settings::Settings>>,
     /// The suppressions in effect, as last read ([`Core::refresh_suppressions`]): what the check hides, and what a
@@ -328,6 +339,15 @@ impl Session {
         for token in tokens {
             steps.remove(token);
         }
+    }
+
+    /// What the server at `address` last answered about the copy loaded, if it was asked since the project opened.
+    pub(crate) fn web_answer(&self, address: &str) -> Option<asking::WebAnswer> {
+        self.web_answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(address)
+            .copied()
     }
 
     /// A session whose settings are `settings`.
@@ -672,6 +692,7 @@ impl Core {
                 own_writes: OwnWrites::default(),
                 turns: Arc::default(),
                 user_settings: options.user_settings.clone(),
+                asked_servers: options.asked_servers,
                 _user_listener: Arc::clone(&user_listener),
                 in_effect: Mutex::new(None),
                 auto_saving: Mutex::new(()),

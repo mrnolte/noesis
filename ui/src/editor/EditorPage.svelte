@@ -5,7 +5,7 @@
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
-  import { commands, type TabDropAnswer } from "../lib/api/bindings";
+  import { commands, type Goal, type TabDropAnswer } from "../lib/api/bindings";
   import { call } from "../lib/api/core";
   import EditorArea from "../lib/shell/EditorArea.svelte";
   import { Persister, restoreLook, restoreTabs, windowPart } from "../lib/shell/persist.svelte";
@@ -33,6 +33,20 @@
   $effect(() => {
     if (started && ws.tabs.length === 0) void getCurrentWebviewWindow().close().catch(() => {});
   });
+
+  /** Its project window selects `goal` in the list that has it. */
+  function selectIn(goal: Goal) {
+    const project = ws.project?.root;
+    if (project !== undefined) void call(commands.selectInProjectWindow({ project, goal })).catch((err) => ws.report(err));
+  }
+  ws.remoteLists = {
+    selectInProject: (doc) => selectIn({ type: "Document", doc }),
+    selectFileInProject: (path) => selectIn({ type: "File", path }),
+    selectInEntities: (iri, front = true) => {
+      // The project window comes to the front with it: not while the user goes on here.
+      if (front) selectIn({ type: "Entity", iri });
+    },
+  };
 
   onMount(() => {
     void (async () => {

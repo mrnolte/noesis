@@ -547,6 +547,30 @@ fn an_edit_of_one_part_of_a_prefix_leaves_the_other() {
     assert_eq!(namespace("one"), None);
 }
 
+/// The row of a prefix takes another name wherever its declaration stands, also the last one.
+#[test]
+fn any_prefix_can_be_renamed() {
+    for name in ["owl", "rdfs"] {
+        let (_dir, project, o) = turtle_project();
+        let target = FieldTarget::Prefix {
+            doc: o.into(),
+            name: Some(name.to_owned()),
+        };
+        let value = FieldValueDto::Prefix {
+            name: Some("other".to_owned()),
+            namespace: None,
+        };
+        edit(&project, &view(&project, o), target, value).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let names: Vec<String> = view(&project, o)
+            .prefixes
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert!(names.contains(&"other".to_owned()), "{names:?}");
+        assert!(!names.contains(&name.to_owned()), "{names:?}");
+    }
+}
+
 #[test]
 fn prefix_add_needs_name() {
     let (_dir, project, o) = turtle_project();
@@ -1047,6 +1071,15 @@ fn a_late_refresh_does_not_reach_the_next_project() {
     arrival
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("the refresh asks the server");
+    // Every window sees what is fetched.
+    let fetched: Vec<Option<String>> = project
+        .core
+        .tasks()
+        .tasks
+        .into_iter()
+        .map(|task| task.fetches)
+        .collect();
+    assert_eq!(fetched, [Some(iri.clone())]);
     let second = folder();
     write_import(&second.path, "o.ttl", "http://example.org/none", None);
     project
@@ -1096,7 +1129,6 @@ fn refresh_import() {
 
 #[test]
 fn revalidation_updates_displayed_cache_time() {
-    use std::time::{Duration, SystemTime};
     let server = Server::start(|request| {
         if request.headers.contains_key("if-none-match") {
             Reply::status(304)
@@ -1107,35 +1139,16 @@ fn revalidation_updates_displayed_cache_time() {
     let iri = server.url("/b");
     let dir = folder();
     let project = open_import(&dir, &iri, None, None);
-    let cache = resolver::Cache::new(project._cache.path.join("cache"));
-    let entry = cache
-        .lookup(&iri)
-        .unwrap_or_else(|| panic!("cache missing"));
-    // The same version, last checked an hour ago.
-    fs::remove_dir_all(entry.content.parent().unwrap_or_else(|| panic!("folder")))
-        .unwrap_or_else(|e| panic!("{e}"));
-    cache
-        .store(
-            &resolver::Response {
-                requested: &iri,
-                iri: &iri,
-                bytes: entry.bytes,
-                etag: entry.etag,
-                content_type: entry.content_type,
-                ..resolver::Response::default()
-            },
-            SystemTime::now() - Duration::from_secs(3600),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
     let cached = || {
         view(&project, doc(&project, "o.ttl")).imports[0]
             .info
-            .cached_ms
-            .unwrap_or_default()
+            .cached
+            .map_or(0, |copy| copy.checked_ms)
     };
     let before = cached();
+    std::thread::sleep(std::time::Duration::from_millis(20));
     refresh(&project, "o.ttl").unwrap_or_else(|e| panic!("{e}"));
-    assert!(cached() > before + 3_000_000);
+    assert!(before > 0 && cached() >= before + 20);
 }
 
 #[test]
@@ -1160,7 +1173,7 @@ fn a_view_does_not_wait_for_a_lock_on_the_cache() {
     std::thread::spawn(move || {
         let cached = view(&project, doc(&project, "o.ttl")).imports[0]
             .info
-            .cached_ms;
+            .cached;
         let _ = sent.send(cached);
     });
     let cached = shown.recv_timeout(Duration::from_secs(20));

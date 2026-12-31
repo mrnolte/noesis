@@ -190,8 +190,7 @@ impl Core {
         let fetched = crate::task::done(handle.wait())?.as_ref().clone();
         self.reload_refreshed(Refreshed {
             session: Arc::clone(&state.session),
-            address: address.to_owned(),
-            fetched,
+            fetched: BTreeMap::from([(address.to_owned(), fetched)]),
         })
     }
 
@@ -545,14 +544,47 @@ impl Core {
 /// files alike: unique for the process, so that no token of an earlier project names a step of the next.
 pub(super) static NEXT_FILE_STEP: AtomicU64 = AtomicU64::new(1);
 
-/// What refreshing a web import fetched, for the reload that takes it over.
+/// What refreshing web imports fetched, for the reload that takes it over.
 pub(super) struct Refreshed {
-    /// The opening of the project it was fetched for.
+    /// The opening of the project they were fetched for.
     pub(super) session: Arc<Session>,
-    /// The address fetched.
-    pub(super) address: String,
-    /// The cache entry it led to.
-    pub(super) fetched: (resolver::CacheEntry, resolver::WebSource),
+    /// The cache entry each address fetched led to.
+    pub(super) fetched: BTreeMap<String, (resolver::CacheEntry, resolver::WebSource)>,
+}
+
+impl Refreshed {
+    /// What was fetched, without what `state` has loaded from the same address since: an answer that waited for others
+    /// does not bring back an older version. Only times of this run of the program are compared; one in the cache may
+    /// be from before the clock was set.
+    pub(super) fn newest(
+        mut self,
+        state: &ProjectState,
+    ) -> BTreeMap<String, (resolver::CacheEntry, resolver::WebSource)> {
+        for import in state.imports.iter() {
+            if let resolver::Resolution::Web { fetch, source, .. } = &import.resolution
+                && !matches!(source.how, resolver::Obtained::Cached { .. })
+                && let Some((_, fetched)) = self.fetched.get(fetch)
+                && fetched.checked < source.checked
+            {
+                self.fetched.remove(fetch);
+            }
+        }
+        self.fetched
+    }
+}
+
+/// The title of a task that fetches the web import at `address`.
+pub(super) fn refresh_title(address: &str) -> tasks::Words {
+    msg!("task-refresh", address = text(address.to_owned())).into()
+}
+
+/// The address a task titled `title` ([`refresh_title`]) fetches a web import at; `None` if it does something else.
+/// From the title, which a task has from its first event on.
+pub(crate) fn fetched_address(title: &crate::message::Message) -> Option<&str> {
+    match title.args.get("address") {
+        Some(crate::message::Arg::Text(address)) if title.id == "task-refresh" => Some(address),
+        _ => None,
+    }
 }
 
 /// Fetching a web import anew into the cache.
@@ -565,7 +597,7 @@ impl Task for Refreshing {
     type Output = (resolver::CacheEntry, resolver::WebSource);
 
     fn title(&self) -> tasks::Words {
-        msg!("task-refresh", address = text(self.address.clone())).into()
+        refresh_title(&self.address)
     }
 
     fn kind(&self) -> TaskKind {

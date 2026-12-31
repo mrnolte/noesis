@@ -74,6 +74,8 @@ pub async fn open_project(
                     system_languages: languages,
                     // Files changed on disk are reloaded.
                     watch: true,
+                    // Opening waits for no server that only confirms the cache.
+                    ask_later: true,
                     cache,
                     ..OpenOptions::default()
                 },

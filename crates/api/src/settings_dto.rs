@@ -414,6 +414,8 @@ pub struct SettingSpecDto {
     pub range: Option<(i32, i32)>,
     /// What its number counts, for `int` and `millis`: „ms“, „days“.
     pub unit: Option<Message>,
+    /// The number that means something of its own instead of an amount, and what.
+    pub named: Option<SettingNamedDto>,
     /// What to choose from, for `choice` and `theme`, and for the values of `kind-cases`.
     pub choices: Vec<SettingChoiceDto>,
     /// The names the entries of a table can have, for `kind-cases` and `kind-ontologies`; empty where any can be.
@@ -442,6 +444,18 @@ pub struct SettingChoiceDto {
     /// Its name.
     pub label: Message,
 }
+
+/// A number with a meaning of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingNamedDto {
+    /// The number.
+    pub value: SettingValueDto,
+    /// What it means.
+    pub label: Message,
+}
+
+/// The options whose 0 is no amount but means something of its own; the words are `option-…-zero`.
+const NAMED_ZERO: &[&str] = &[settings::options::CACHE_MAX_AGE_DAYS.key()];
 
 /// A value that risks something.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -922,6 +936,10 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
             Kind::Int { .. } => Some(words(spec, "-unit")),
             _ => None,
         },
+        named: NAMED_ZERO.contains(&spec.key).then(|| SettingNamedDto {
+            value: SettingValueDto::Int(0),
+            label: words(spec, "-zero"),
+        }),
         choices,
         names: match kind {
             "kind-cases" | "kind-ontologies" => crate::new_entity::kinds()

@@ -688,12 +688,13 @@ impl EntityIndex {
     }
 
     /// The first place of `iri` in the tree, in the order the tree shows (depth first, children by name): under its
-    /// first kind in the order of the Entities window. `None` if it is no listed entity.
-    pub(crate) fn path(&self, iri: &str) -> Option<EntityPath> {
+    /// first kind in the order of the Entities window, or as `only`. `None` if it is no listed entity.
+    pub(crate) fn path(&self, iri: &str, only: Option<EntityKind>) -> Option<EntityPath> {
         let iri = model::iri(iri);
         let (kind, index) = KINDS
             .iter()
             .zip(self.kinds.iter())
+            .filter(|(kind, _)| only.is_none_or(|only| **kind == only))
             .find(|(_, index)| index.by_iri.contains_key(&iri))?;
         let wanted = *index.by_iri.get(&iri)?;
         // Depth first from the roots in order; the first visit of `wanted` gives the path. An entity under several

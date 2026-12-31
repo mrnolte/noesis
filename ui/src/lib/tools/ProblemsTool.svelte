@@ -37,6 +37,8 @@
   import Popup from "../shell/Popup.svelte";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import type { ToolLayout } from "./layout.svelte";
+  import Hit from "./Hit.svelte";
+  import ListNote from "./ListNote.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
   import { TREE_ROW } from "../view/skeleton";
@@ -310,6 +312,7 @@
       stop();
       stopModel();
       if (timer !== null) clearTimeout(timer);
+      if (searchTimer !== null) clearTimeout(searchTimer);
       loads.end();
       tabLoads.end();
       goals.end();
@@ -812,7 +815,7 @@
   {#if busy}
     <div class="chk"><ProgressBar value={checking?.progress ?? null} label={t("problems-check-project")} track={false} /></div>
   {/if}
-  {#if missed}<div class="hides" role="status" title={missed}>{missed}</div>{/if}
+  {#if missed}<ListNote text={missed} />{/if}
   {#if summary?.failed}
     <!-- The check stopped: what it says, and a way to try again. -->
     <div class="empty failed" role="alert">
@@ -855,7 +858,7 @@
               }}
             >
               <span class="car" class:rot={r.open}>{@html icons.caretRight}</span>
-              <span class="gt">{r.group.key.type === "Project" ? t("problems-of-the-project") : r.group.title}</span>
+              <span class="gt"><Hit text={r.group.key.type === "Project" ? t("problems-of-the-project") : r.group.title} query={search} /></span>
               <span class="cnts">
                 {#each SEVERITIES as { severity } (severity)}
                   {@const count = r.group.counts[COUNT_OF[severity]]}
@@ -884,17 +887,17 @@
                 {#if bulb}<FixBulb error={bulb.error} onopen={(element) => void menuFor(r, below(element), element)} />{/if}
               {/if}
               <span class="sev s-{r.d.severity}" role="img" aria-label={severityName(r.d.severity)}>{@html SEVERITY_ICON[r.d.severity]}</span>
-              <span class="msg"><Message text={r.d.message} /></span>
+              <span class="msg"><Message text={r.d.message} query={search} /></span>
               <!-- Where it is in the model, as the views show it; the line only for places without one. -->
               <span class="where"
-                >{#if r.d.locations[0]?.anchor}<Message text={placeOf(r.d.locations[0])} />{r.line}{:else}{r.d.locations[0]?.line ?? ""}{r.d.locations[0]?.column
+                >{#if r.d.locations[0]?.anchor}<Message text={placeOf(r.d.locations[0])} query={search} />{r.line}{:else}{r.d.locations[0]?.line ?? ""}{r.d.locations[0]?.column
                     ? `:${r.d.locations[0].column}`
                     : ""}{/if}</span
               >
-              {#if ws.problemsUi.rules && ruleTitles !== null}<span class="rule">{ruleName(r.d.rule)}</span>{/if}
+              {#if ws.problemsUi.rules && ruleTitles !== null}<span class="rule"><Hit text={ruleName(r.d.rule)} query={search} /></span>{/if}
             </div>
           {:else if r.type === "also"}
-            <div class="also"><Message text={alsoAt(r.at, r.d.locations[0])} /></div>
+            <div class="also"><Message text={alsoAt(r.at, r.d.locations[0])} query={search} /></div>
           {:else}
             <div class="pr" class:sel={selected === r.key} {...told(r)} aria-busy="true"><span class="bone"></span></div>
           {/if}
@@ -907,15 +910,6 @@
 
 <style>
   /* A line above the tree, which fills the rest. */
-  .hides {
-    height: 26px;
-    padding: 5px 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text-muted);
-    font-size: var(--size-small);
-  }
   .empty {
     padding: 16px;
     color: var(--text-faint);
@@ -1059,10 +1053,6 @@
   }
   .pr:hover {
     background: var(--hover-tint);
-  }
-  .pr.sel,
-  .grp.sel {
-    background: var(--bg-select);
   }
   .sev {
     display: inline-flex;

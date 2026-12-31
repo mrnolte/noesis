@@ -3,7 +3,7 @@ source: crates/api/tests/core.rs
 expression: json(&view)
 ---
 {
-  "cached_ms": null,
+  "cached": null,
   "doc": {
     "dirty": false,
     "editable": true,
@@ -2275,7 +2275,7 @@ expression: json(&view)
   "imports": [
     {
       "info": {
-        "cached_ms": null,
+        "cached": null,
         "path": "imports/bfo-2020.owl",
         "reason": null,
         "referenced": 9,
@@ -2327,7 +2327,7 @@ expression: json(&view)
     },
     {
       "info": {
-        "cached_ms": null,
+        "cached": null,
         "path": null,
         "reason": {
           "args": {},
@@ -2374,7 +2374,7 @@ expression: json(&view)
     },
     {
       "info": {
-        "cached_ms": null,
+        "cached": null,
         "path": null,
         "reason": {
           "args": {},
@@ -2421,7 +2421,7 @@ expression: json(&view)
     },
     {
       "info": {
-        "cached_ms": null,
+        "cached": null,
         "path": null,
         "reason": {
           "args": {

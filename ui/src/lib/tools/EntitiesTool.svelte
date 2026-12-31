@@ -1,6 +1,6 @@
 <!--
   Entity trees show the core's asserted hierarchy, grouped by kind or with one kind at the top. A click previews an
-  entity; double click or Enter opens its tab. The active tab is marked, imported entities show a lock, and origin
+  entity; double click or Enter opens its tab. Imported entities show a lock, and origin
   styling follows the current ontology. Filters search labels and short names; menus create, open or delete entities.
 -->
 <script lang="ts">
@@ -13,7 +13,9 @@
   import { badgeLetter, pluralOf } from "../kinds";
   import { shownName } from "../view/model";
   import { TOOLS, type ToolId, type ToolLayout } from "./layout.svelte";
+  import { Requests, type Ticket } from "../async/requests";
   import Hit from "./Hit.svelte";
+  import ListNote from "./ListNote.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import TreeView from "./TreeView.svelte";
   import { TreeModel, type TreeRow } from "./tree.svelte";
@@ -99,7 +101,6 @@
     },
   });
 
-  const active = $derived(ws.tab(ws.active)?.target);
   /** The entity of the active tab, if this tree shows its kind: what „Locate“ finds. */
   const locatable = $derived.by(() => {
     const tab = ws.tab(ws.active);
@@ -242,12 +243,69 @@
     ws.report(err);
   }
 
-  /** Opens the tree down to the first place of `iri` (as the core gives it) and selects it; a filter goes first. */
+  /** The newest reading of the list. */
+  let reading: Promise<void> = Promise.resolve();
+
+  /** Reads the list again, and waits until it shows what the core has now: a reading that a newer one overtook brings
+   *  nothing itself. */
+  async function read() {
+    let newest: Promise<void> | null = null;
+    reading = model.refresh();
+    while (newest !== reading) await (newest = reading);
+  }
+
+  const reveals = new Requests();
+  /** The entity to select that the ontology filter leaves out. */
+  let hidden: string | null = $state(null);
+
+  /** Opens the tree down to the first place of `iri` (as the core gives it) and selects it; a text filter goes first.
+   *  The filter by ontology stays, as it was chosen: a line says that it hides the entity. */
   async function reveal(iri: string) {
-    const where = await call(commands.entityPath(scope, iri));
-    if (!where) return;
-    if (only === null) await model.revealPlaces([`kind:${where.kind}`, ...where.path], [0, ...where.places]);
-    else if (where.kind === only) await model.revealPlaces(where.path, where.places);
+    const ticket = reveals.next();
+    hidden = null;
+    if (await open(iri, ticket)) return;
+    // The core knows its place and the list has no row there: it was read before the entity was made.
+    await read();
+    if (ticket.current) await open(iri, ticket);
+  }
+
+  /** Selects `iri` where the core has it, or says that the filter hides it; `false` if the list lacks its row. */
+  async function open(iri: string, ticket: Ticket): Promise<boolean> {
+    const where = await call(commands.entityPath(scope, iri, only));
+    if (!ticket.current) return true;
+    if (where) {
+      const key =
+        only === null
+          ? await model.revealPlaces([`kind:${where.kind}`, ...where.path], [0, ...where.places])
+          : await model.revealPlaces(where.path, where.places);
+      return key !== null;
+    }
+    if (filters(setting) && (await exists(iri)) && ticket.current) hidden = iri;
+    return true;
+  }
+
+  /** Whether a tree without the filter by ontology has `iri`. */
+  async function exists(iri: string): Promise<boolean> {
+    return (await call(commands.entityPath(entityScope(everything(), ws.current), iri, only))) !== null;
+  }
+
+  /** The line about an entity the filter hides goes once the entity is gone, or shows. */
+  async function checkHidden() {
+    const iri = hidden;
+    if (iri === null) return;
+    const hides = (await call(commands.entityPath(scope, iri, only))) === null && (await exists(iri));
+    if (!hides && hidden === iri) hidden = null;
+  }
+
+  /** Ends the filter by ontology of this tool window and goes to the entity it hid. */
+  async function showHidden(iri: string) {
+    ws.setToolScope(id, everything());
+    listed = JSON.stringify(scope);
+    // The line goes, and the focus with it.
+    treeView?.element()?.focus();
+    hidden = null;
+    await read();
+    await reveal(iri);
   }
 
   $effect(() => {
@@ -264,7 +322,9 @@
     const before = listed;
     listed = now;
     if (before === null || now === before) return;
-    if (loaded) void model.refresh().catch(report);
+    reveals.drop();
+    hidden = null;
+    if (loaded) void read().catch(report);
   });
 
   onMount(() => {
@@ -283,13 +343,14 @@
     // The index follows the model; many quick changes (typing) are one refresh.
     const later = () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => model.refresh().catch(report), 150);
+      timer = setTimeout(() => Promise.all([read(), checkHidden()]).catch(report), 150);
     };
     const stop = ws.subscribe(later);
     const stopNames = ws.onNames(later);
     return () => {
       ws.trees[id] = model.snapshot();
       ws.treeModels.delete(id);
+      reveals.end();
       model.dispose();
       stop();
       stopNames();
@@ -332,41 +393,54 @@
       >{@html icons.collapseAll}</button
     >
   {/snippet}
-  <TreeView
-    bind:this={treeView}
-    {model}
-    label={title}
-    empty={filters(setting) ? t("tree-no-match") : ""}
-    onactivate={activate}
-    onselect={(row) => {
-      const shown = opened(row);
-      if (row.node?.type === "entity") ws.lastKind = row.node.node.kind;
-      if (shown) ws.select(shown.target, shown.title, shown.kind);
-    }}
-    ondragrow={drag}
-    onmenu={openMenu}
-    keyContext={treeContext}
-    current={(item) => item.type === "entity" && active?.type === "entity" && active.iri === item.node.iri}
-  >
-    {#snippet content(item)}
-      {#if item.type === "kind"}
-        <span class="tt grp">{worded(pluralOf(item.kind))}</span>
-        <span class="tright"><span class="n">{item.count}</span></span>
-      {:else}
-        <span class="kb kb-{item.node.kind}" aria-hidden="true">{badgeLetter(item.node.kind)}</span>
-        <span class="tt" class:ro={item.node.imported} class:own={ws.markDeclared && item.node.origin === "Current"} class:out={ws.markDeclared && item.node.origin === "Outside"} data-iri={item.node.iri} data-tip={item.node.shown.text === item.node.name ? undefined : item.node.name}
-          ><Hit text={shownName(item.node)} query={model.filtered?.text} /></span
-        >
-        {#if item.node.imported}<span class="tright"
-            ><span class="lk" title={t("read-only-imported")} role="img" aria-label={t("read-only-imported")}>{@html icons.lock}</span></span
-          >{/if}
-      {/if}
-    {/snippet}
-  </TreeView>
+  {#if hidden !== null}
+    {@const iri = hidden}
+    <ListNote text={t("tree-hidden-by-filter")} button={t("show-everything")} onclick={() => void showHidden(iri).catch(report)} />
+  {/if}
+  <div class="list" class:noted={hidden !== null}>
+    <TreeView
+      bind:this={treeView}
+      {model}
+      label={title}
+      empty={filters(setting) ? t("tree-no-match") : ""}
+      onactivate={activate}
+      onselect={(row) => {
+        hidden = null;
+        const shown = opened(row);
+        if (row.node?.type === "entity") ws.lastKind = row.node.node.kind;
+        if (shown) ws.select(shown.target, shown.title, shown.kind);
+      }}
+      ondragrow={drag}
+      onmenu={openMenu}
+      keyContext={treeContext}
+    >
+      {#snippet content(item)}
+        {#if item.type === "kind"}
+          <span class="tt grp">{worded(pluralOf(item.kind))}</span>
+          <span class="tright"><span class="n">{item.count}</span></span>
+        {:else}
+          <span class="kb kb-{item.node.kind}" aria-hidden="true">{badgeLetter(item.node.kind)}</span>
+          <span class="tt" class:ro={item.node.imported} class:own={ws.markDeclared && item.node.origin === "Current"} class:out={ws.markDeclared && item.node.origin === "Outside"} data-iri={item.node.iri} data-tip={item.node.shown.text === item.node.name ? undefined : item.node.name}
+            ><Hit text={shownName(item.node)} query={model.filtered?.text} /></span
+          >
+          {#if item.node.imported}<span class="tright"
+              ><span class="lk" title={t("read-only-imported")} role="img" aria-label={t("read-only-imported")}>{@html icons.lock}</span></span
+            >{/if}
+        {/if}
+      {/snippet}
+    </TreeView>
+  </div>
 </ToolWindow>
 {#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
 
 <style>
+  /* Below the line about the filter, if there is one; the tree scrolls in it. */
+  .list {
+    height: 100%;
+  }
+  .list.noted {
+    height: calc(100% - 26px);
+  }
   .tt {
     overflow: hidden;
     text-overflow: ellipsis;

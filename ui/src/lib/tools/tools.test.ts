@@ -5,6 +5,7 @@ import type { EntityNode } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import EntitiesTool from "./EntitiesTool.svelte";
 import { ToolLayout } from "./layout.svelte";
+import { ListGoals } from "./windowed.svelte";
 import ProjectTool from "./ProjectTool.svelte";
 import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
@@ -391,8 +392,13 @@ describe("tool windows", () => {
     expect(ws.tab(ws.active)?.target).toEqual({ type: "entity", iri: "http://e/Machine" });
     expect(ws.tab(ws.active)?.title).toBe("Machine");
     flushSync();
-    // The row of the active tab is marked.
-    expect(document.querySelector('[data-iri="http://e/Machine"]')?.closest(".trow")?.classList.contains("cur")).toBe(true);
+    // What is selected tells the rows apart, not the active tab: the row looks as before once another one is selected.
+    const row = () => document.querySelector('[data-iri="http://e/Machine"]')?.closest(".trow");
+    expect(row()?.getAttribute("aria-selected")).toBe("true");
+    document.querySelector<HTMLElement>('[data-iri="owl:Thing"]')?.closest<HTMLButtonElement>(".tmain")?.click();
+    flushSync();
+    expect(row()?.getAttribute("aria-selected")).toBe("false");
+    expect([...(row()?.classList ?? [])].filter((name) => !name.startsWith("svelte-"))).toEqual(["trow"]);
   });
 
   it("select_in_entities_window_opens_the_path", async () => {
@@ -424,6 +430,158 @@ describe("tool windows", () => {
     expect(rows()).toEqual(["Classes3", "Cowl:Thing", "CMachine", "CCNC", "CProcess"]);
     expect(document.querySelector('[data-tool="entities"] [aria-selected="true"]')?.textContent).toContain("CNC");
     expect(located).toBe(1);
+  });
+
+  it("selecting_an_entity_the_ontology_filter_hides_says_so", async () => {
+    const all = (args: Record<string, unknown>) => (args.scope as { mode: string }).mode === "All";
+    mockIPC((cmd, raw) => {
+      const args = raw as Record<string, unknown>;
+      const nodes = [entity("Process"), ...(all(args ?? {}) ? [entity("Machine")] : [])];
+      switch (cmd) {
+        case "entity_kinds":
+          return { revision: 1, kinds: [{ kind: "Class", count: nodes.length }] };
+        case "entity_children":
+          return { revision: 1, total: nodes.length, offset: 0, nodes };
+        case "entity_path":
+          // The filter hides the machine; no list has the other one.
+          return args.iri === "http://e/Machine" && all(args) ? { kind: "Class", path: ["http://e/Machine"], places: [1] } : null;
+        default:
+          return null;
+      }
+    });
+    mockWindows("main");
+    const ws = new Workspace();
+    ws.setToolScope("entities", { mode: "Current", chosen: [] });
+    const select = async (iri: string) => {
+      if (component) await unmountTest(component);
+      component = mountTest(EntitiesTool, { target: document.body, props: { ws, layout: new ToolLayout(), locate: { iri } } });
+    };
+    await select("http://e/Machine");
+    const note = () => document.querySelector('[data-tool="entities"] .note');
+    await until(() => note() !== null);
+    expect(note()?.textContent).toContain("Hidden by the filter");
+    // The filter stays as it was chosen, until the button ends it.
+    expect(ws.treeScope("entities").mode).toBe("Current");
+    note()?.querySelector("button")?.click();
+    await until(() => document.querySelector('[data-tool="entities"] [aria-selected="true"]')?.textContent?.includes("Machine") === true);
+    expect(ws.treeScope("entities").mode).toBe("All");
+    expect(note()).toBeNull();
+    expect(document.activeElement?.getAttribute("role")).toBe("tree");
+    // Another filter says nothing about it any more, and neither does an entity that no filter hides.
+    ws.setToolScope("entities", { mode: "Current", chosen: [] });
+    await select("http://e/Machine");
+    await until(() => note() !== null);
+    ws.setToolScope("entities", { mode: "Closure", chosen: [] });
+    flushSync();
+    expect(note()).toBeNull();
+    await select("http://e/Gone");
+    await until(() => rows().length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(note()).toBeNull();
+  });
+
+  /** A core whose classes are `classes()` at the top, and what it says about changes. */
+  function mockClasses(classes: () => string[], calls: string[] = []) {
+    mockIPC(
+      (cmd, raw) => {
+        const args = raw as Record<string, unknown>;
+        calls.push(cmd);
+        const hidden = (args?.scope as { mode?: string } | undefined)?.mode === "Current";
+        switch (cmd) {
+          case "entity_kinds":
+            return { revision: 1, kinds: [{ kind: "Class", count: classes().length }] };
+          case "entity_children":
+            return { revision: 1, total: classes().length, offset: 0, nodes: hidden ? [] : classes().map((name) => entity(name)) };
+          case "entity_path": {
+            const at = classes().findIndex((name) => `http://e/${name}` === args.iri);
+            return at < 0 || hidden ? null : { kind: "Class", path: [args.iri], places: [at] };
+          }
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+  }
+  const chosen = () => [...document.querySelectorAll('[data-tool="entities"] [aria-selected="true"]')].map((row) => row.textContent?.trim());
+  const changed = (revision: number) =>
+    emitCore("ModelChanged", {
+      revision, label: foreign("Change"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
+      axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: null,
+    });
+
+  it("an_entity_made_just_now_is_selected_in_a_list_that_shows", async () => {
+    let classes = ["Machine"];
+    mockClasses(() => classes);
+    const ws = new Workspace();
+    const goals = new ListGoals(() => "/p");
+    const props = { ws, layout: new ToolLayout(), get locate() { return goals.locateEntity; }, onlocated: () => goals.entityTaken() };
+    const select = (iri: string) => goals.ask({ project: "/p", goal: { type: "Entity", iri } });
+    ws.listen();
+    component = mountTest(EntitiesTool, { target: document.body, props });
+    await until(() => rows().length === 1);
+    document.querySelector<HTMLButtonElement>('[data-tool="entities"] .tchev')?.click();
+    await until(() => rows().includes("CMachine"));
+    // Asked as soon as the core has it, before the list hears of the change.
+    classes = ["Drill", "Machine"];
+    select("http://e/Drill");
+    flushSync();
+    await until(() => chosen().length === 1);
+    expect(chosen()[0]).toContain("Drill");
+    expect(rows()).toEqual(["Classes2", "CDrill", "CMachine"]);
+    // And while a reading the change caused is still under way.
+    classes = ["Bolt", "Drill", "Machine"];
+    await changed(2);
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    select("http://e/Bolt");
+    flushSync();
+    await until(() => chosen()[0]?.includes("Bolt") === true);
+  });
+
+  it("nothing_is_said_of_an_entity_that_is_gone", async () => {
+    let classes = ["Drill", "Machine"];
+    mockClasses(() => classes);
+    const ws = new Workspace();
+    ws.listen();
+    ws.setToolScope("entities", { mode: "Current", chosen: [] });
+    component = mountTest(EntitiesTool, { target: document.body, props: { ws, layout: new ToolLayout(), locate: { iri: "http://e/Drill" } } });
+    const note = () => document.querySelector('[data-tool="entities"] .note');
+    await until(() => note() !== null);
+    // Another change leaves the line.
+    classes = ["Drill"];
+    await changed(2);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(note()).not.toBeNull();
+    classes = [];
+    await changed(3);
+    await until(() => note() === null);
+  });
+
+  it("deleting_the_selected_entity_selects_no_other", async () => {
+    let classes = ["Drill", "Machine"];
+    mockClasses(() => classes);
+    const { ws } = mountEntities();
+    ws.listen();
+    const deleted: string[][] = [];
+    vi.spyOn(ws, "requestDelete").mockImplementation((iris) => void deleted.push(iris));
+    await until(() => rows().length === 1);
+    document.querySelector<HTMLButtonElement>('[data-tool="entities"] .tchev')?.click();
+    await until(() => rows().includes("CDrill"));
+    const tree = document.querySelector<HTMLElement>('[data-tool="entities"] [role="tree"]')!;
+    [...document.querySelectorAll('[data-tool="entities"] [role="treeitem"]')][1].querySelector(".tmain")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    flushSync();
+    key(tree, "Delete");
+    expect(deleted).toEqual([["http://e/Drill"]]);
+    classes = ["Machine"];
+    await changed(2);
+    await until(() => !rows().includes("CDrill"));
+    // The keys go on from the row above, which is not selected.
+    expect(chosen()).toEqual([]);
+    expect(tree.getAttribute("aria-activedescendant")).toBe(document.querySelector('[data-tool="entities"] [role="treeitem"]')?.id);
+    key(tree, "Delete");
+    expect(deleted).toHaveLength(1);
   });
 
   it("tree_expansion_survives_mode_change", async () => {
@@ -475,6 +633,72 @@ describe("tool windows", () => {
     expect(document.activeElement).toBe(tree);
     document.querySelector<HTMLButtonElement>('[data-tool="entities"] .tchev')?.focus();
     expect(document.activeElement).toBe(tree);
+  });
+
+  it("nothing_is_deleted_that_is_not_selected", async () => {
+    mockIPC((cmd, args) => {
+      if (cmd === "entity_kinds") return { revision: 1, kinds: [{ kind: "Class", count: 2 }] };
+      if (cmd === "entity_children") return { revision: 1, total: 2, offset: 0, nodes: [entity("Machine"), entity("Process")] };
+      if (cmd === "project_files") {
+        const file = (name: string) => ({ name, path: name, kind: "Other", doc: null, editable: false, current: false, has_children: false, new_file_folder: "" });
+        return { revision: 1, folder: (args as { folder: string }).folder ?? "", entries: [file("a.md"), file("b.md")] };
+      }
+      return null;
+    });
+    mockWindows("main");
+    const ws = new Workspace();
+    ws.project = { revision: 1, root: "/p", documents: [], current: null, name: "p", has_settings: true };
+    const deleted: string[][] = [];
+    vi.spyOn(ws, "requestDelete").mockImplementation((iris) => void deleted.push(iris));
+    vi.spyOn(ws.dialog, "replace").mockImplementation((next) => {
+      if (next.type === "deleteFiles") deleted.push(next.value);
+      return next;
+    });
+    for (const [tool, name, one, other] of [
+      [EntitiesTool, "entities", "http://e/Machine", "http://e/Process"],
+      [ProjectTool, "project", "a.md", "b.md"],
+    ] as const) {
+      component = mountTest(tool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+      const all = () => [...document.querySelectorAll<HTMLElement>(`[data-tool="${name}"] [role="treeitem"]`)];
+      await until(() => all().length > 0);
+      if (name === "entities") all()[0].querySelector<HTMLElement>(".tchev")?.click();
+      await until(() => all().length === 3);
+      const tree = document.querySelector<HTMLElement>(`[data-tool="${name}"] [role="tree"]`)!;
+      const press = (at: number, ctrlKey = false) => {
+        all()[at].querySelector(".tmain")?.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey }));
+        flushSync();
+      };
+      const chosen = () => all().flatMap((row, i) => (row.getAttribute("aria-selected") === "true" ? [i] : []));
+      const menus = () => document.querySelectorAll('[role="menu"]').length;
+      deleted.length = 0;
+      press(1);
+      key(tree, "Delete");
+      expect(deleted).toEqual([[one]]);
+      // Taken out of the selection again: the frame shows where the keys are, and nothing is selected.
+      press(1, true);
+      expect(chosen()).toEqual([]);
+      key(tree, "Delete");
+      expect(deleted).toEqual([[one]]);
+      // The menu key and a right click select the row they are for.
+      expect(menus()).toBe(0);
+      key(tree, "ContextMenu");
+      flushSync();
+      expect(chosen()).toEqual([1]);
+      await until(() => menus() === 1);
+      key(document.querySelector('[role="menu"]')!, "Escape");
+      await until(() => menus() === 0);
+      press(1, true);
+      all()[2].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(chosen()).toEqual([2]);
+      await until(() => menus() === 1);
+      key(document.querySelector('[role="menu"]')!, "Escape");
+      await until(() => menus() === 0);
+      key(tree, "Delete");
+      expect(deleted).toEqual([[one], [other]]);
+      await unmountTest(component);
+      component = null;
+    }
   });
 
   it("project_files_with_icons_lock_and_current", async () => {
@@ -602,7 +826,7 @@ describe("tool windows", () => {
     row?.closest<HTMLElement>(".tmain")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(ws.tab(ws.active)?.target).toEqual({ type: "ontology", doc: 5 });
     // A web import comes with the next model change.
-    web = [{ name: "http://e/web", path: "/cache/x.ttl", doc: 6, iri: "http://mapped/v2", via: null, fetched: Date.now() - 2 * 3600 * 1000, address: "http://mapped/web" }];
+    web = [{ name: "http://e/web", path: "/cache/x.ttl", doc: 6, iri: "http://mapped/v2", via: null, cached: { checked_ms: Date.now() - 2 * 3600 * 1000, stale: false }, address: "http://mapped/web" }];
     const model = ws.treeModels.get("project") as unknown as { refresh(): Promise<void> } | undefined;
     await model?.refresh();
     await until(() => texts().some((t) => t.startsWith("OnlineResources")));
@@ -613,6 +837,11 @@ describe("tool windows", () => {
     button()?.click();
     await until(() => refreshed.length === 1);
     expect(refreshed).toEqual([{ address: "http://mapped/web" }]);
+    // Its server was asked and not reached: the copy may be out of date.
+    web = [{ ...(web[0] as { cached: object }), cached: { checked_ms: Date.now() - 2 * 3600 * 1000, stale: true } }];
+    await emitCore("ImportsAsked", { revision: 1 });
+    await until(() => texts().some((t) => t.includes("Possibly")));
+    expect(texts().find((t) => t.includes("Possibly"))?.replace(/\W/g, "")).toContain("Cached2HoursAgoPossiblyOutofDate");
   });
 
   it("double_click_other_file_opens_text_tab", async () => {

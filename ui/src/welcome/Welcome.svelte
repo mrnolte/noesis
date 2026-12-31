@@ -22,6 +22,7 @@
   import { openDialogWords } from "../lib/shell/opendialog";
   import { firstOpenable, matching } from "../lib/shell/recent";
   import { ago } from "../lib/time";
+  import Hit from "../lib/tools/Hit.svelte";
   import ThemeCards from "../lib/settings/ThemeCards.svelte";
   import { changeUiSetting, uiSettings } from "../lib/settings.svelte";
 
@@ -186,7 +187,7 @@
                 onclick={() => void open(project)}
               >
                 <Avatar {name} size="lg" />
-                <span class="wpt"><span class="wpn">{name}</span><span class="wpp">{project.path}</span></span>
+                <span class="wpt"><span class="wpn"><Hit text={name} {query} /></span><span class="wpp"><Hit text={project.path} {query} /></span></span>
                 <span class="wpw">{project.missing ? t("not-found") : ago(project.opened_ms)}</span>
               </button>
               <button

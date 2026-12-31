@@ -310,8 +310,8 @@ pub struct ExternalEntry {
     pub iri: Option<String>,
     /// The catalog it was found through, as [`ShownPath::text`](crate::paths::ShownPath::text) shows it.
     pub via: Option<String>,
-    /// When a web import was fetched, in milliseconds since the Unix epoch.
-    pub fetched: Option<u64>,
+    /// The copy of a web import in the cache.
+    pub cached: Option<crate::view::CachedCopy>,
     /// For a web import the address fetched, which [`Core::refresh_import`](crate::Core::refresh_import) takes.
     pub address: Option<String>,
 }
@@ -352,8 +352,14 @@ pub(crate) fn external(state: &ProjectState, snapshot: &Snapshot) -> ExternalFil
                 doc: info.id.into(),
                 iri: Some(iri.clone()),
                 via: None,
-                fetched: crate::view::cached_at(import.map(|i| &i.resolution))
-                    .or_else(|| Some(millis(fetched))),
+                cached: crate::view::cached_copy(state, import.map(|i| &i.resolution)).or_else(
+                    || {
+                        Some(crate::view::CachedCopy {
+                            checked_ms: millis(fetched),
+                            stale: false,
+                        })
+                    },
+                ),
                 address: import.and_then(|i| match &i.resolution {
                     resolver::Resolution::Web { fetch, .. } => Some(fetch.clone()),
                     _ => None,
@@ -370,7 +376,7 @@ pub(crate) fn external(state: &ProjectState, snapshot: &Snapshot) -> ExternalFil
                     }
                     _ => None,
                 }),
-                fetched: None,
+                cached: None,
                 address: None,
             }),
         }

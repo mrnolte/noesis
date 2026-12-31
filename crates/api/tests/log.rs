@@ -773,6 +773,7 @@ fn no_content_reaches_the_log() {
             outside.path.join("trash"),
         ))),
         user_settings: UserSettings::at(user.path.join("settings.toml")),
+        ..CoreOptions::default()
     })
     .unwrap_or_else(|e| panic!("core: {e}"));
     work_through(&core, &folder, true);

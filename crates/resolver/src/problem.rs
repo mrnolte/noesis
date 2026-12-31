@@ -173,8 +173,17 @@ pub struct WebSource {
     pub iri: String,
     /// When the content was fetched.
     pub fetched: SystemTime,
+    /// When the server last gave or confirmed this content, as the cache knew when it was taken from there.
+    pub checked: SystemTime,
     /// How it was obtained this time.
     pub how: Obtained,
+}
+
+impl WebSource {
+    /// Whether the content is past its validity and its server did not confirm it.
+    pub fn stale(&self) -> bool {
+        self.how == Obtained::Cached { stale: true }
+    }
 }
 
 /// How the content of a web import was obtained.

@@ -25,6 +25,7 @@ function task(id: number, title: string, parent: number | null, progress: number
     step: null,
     eta_ms: null,
     docs: [],
+    fetches: null,
   };
 }
 

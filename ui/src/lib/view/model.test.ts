@@ -97,7 +97,7 @@ describe("arranged views", () => {
       documents: view.documents,
       rows: [],
       source: view.source,
-      cached_ms: view.cached_ms,
+      cached: view.cached,
     };
     const after = patchOntology(before, patch);
     expect(group(after, "header.annotations")).toBe(group(before, "header.annotations"));
@@ -211,7 +211,7 @@ describe("items after a patch", () => {
       documents: dto.documents,
       rows: [],
       source: dto.source,
-      cached_ms: dto.cached_ms,
+      cached: dto.cached,
     };
     const after = patchOntology(before, patch);
     const item = flatten(after, state).find((i) => i.key === "r:3:99002");
