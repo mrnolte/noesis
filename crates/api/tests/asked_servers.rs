@@ -602,3 +602,58 @@ fn a_copy_nobody_can_ask_about_may_be_out_of_date() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(copy(&core, "/a").stale);
 }
+
+/// Whether the views were told since the last look, and that the ages they read then are `now`.
+fn told(events: &Receiver<Event>, now: impl Fn() -> bool) -> bool {
+    let told = events
+        .try_iter()
+        .any(|event| matches!(event, Event::ImportsAsked(_)));
+    assert!(!told || now(), "told before the project has it");
+    told
+}
+
+#[test]
+fn a_view_learns_the_age_of_what_a_reload_loaded() {
+    // Every server has something newer: nothing is told before it is loaded.
+    let case = case("");
+    case.web.version.store(2, Ordering::SeqCst);
+    case.web.answers(false);
+    let (core, events) = case.start(&AskedServers::default());
+    until("both are asked", || fetching(&core).len() == 2);
+    let before = checked(&core, "/a");
+    while events.try_recv().is_ok() {}
+    case.web.answers(true);
+    until("the views are told of the newer versions", || {
+        told(&events, || {
+            case.has(&core, 2) && checked(&core, "/a") > before
+        })
+    });
+    // The user asks one server again, which has nothing newer.
+    until("no task is left", || core.tasks().tasks.is_empty());
+    while events.try_recv().is_ok() {}
+    let before = checked(&core, "/a");
+    core.refresh_import(&case.web.server.url("/a"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(told(&events, || checked(&core, "/a") > before));
+}
+
+#[test]
+fn an_answer_that_waited_does_not_replace_what_was_fetched_since() {
+    let case = case("");
+    case.web.version.store(2, Ordering::SeqCst);
+    case.web.hold(&["/b"]);
+    let (core, _events) = case.start(&AskedServers::default());
+    until("one answered, and the other is asked", || {
+        case.web.asked("/a") == 2 && fetching(&core).len() == 1
+    });
+    case.web.version.store(3, Ordering::SeqCst);
+    core.refresh_import(&case.web.server.url("/a"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(loaded(&core, "/a", 3));
+    let fetched = checked(&core, "/a");
+    case.web.hold(&[]);
+    until("the other server's version", || loaded(&core, "/b", 3));
+    until("no task is left", || core.tasks().tasks.is_empty());
+    assert!(loaded(&core, "/a", 3), "the older answer came over it");
+    assert_eq!(checked(&core, "/a"), fetched);
+}

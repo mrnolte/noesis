@@ -140,6 +140,13 @@ impl Core {
             .insert(address, answer);
     }
 
+    /// Has the views read again how old the copies of web imports are.
+    pub(super) fn tell_imports_asked(&self) {
+        self.inner.events.send(&Event::ImportsAsked(ImportsAsked {
+            revision: self.inner.snapshots.latest().revision().into(),
+        }));
+    }
+
     /// Whether `entry`, the answer for `address`, is another version than the project opening `session` has loaded;
     /// `false` once nothing there is fetched at `address`.
     fn is_newer(&self, session: &Arc<Session>, address: &str, entry: &CacheEntry) -> bool {
@@ -237,10 +244,9 @@ fn ask_servers(
         );
     }
     let Some(core) = core() else { return };
+    // What is reloaded tells for itself.
     if asked > renewed && core.project_of(session).is_ok() {
-        core.inner.events.send(&Event::ImportsAsked(ImportsAsked {
-            revision: core.inner.snapshots.latest().revision().into(),
-        }));
+        core.tell_imports_asked();
     }
     if newer.is_empty() {
         return;

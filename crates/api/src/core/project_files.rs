@@ -552,6 +552,27 @@ pub(super) struct Refreshed {
     pub(super) fetched: BTreeMap<String, (resolver::CacheEntry, resolver::WebSource)>,
 }
 
+impl Refreshed {
+    /// What was fetched, without what `state` has loaded from the same address since: an answer that waited for others
+    /// does not bring back an older version. Only times of this run of the program are compared; one in the cache may
+    /// be from before the clock was set.
+    pub(super) fn newest(
+        mut self,
+        state: &ProjectState,
+    ) -> BTreeMap<String, (resolver::CacheEntry, resolver::WebSource)> {
+        for import in state.imports.iter() {
+            if let resolver::Resolution::Web { fetch, source, .. } = &import.resolution
+                && !matches!(source.how, resolver::Obtained::Cached { .. })
+                && let Some((_, fetched)) = self.fetched.get(fetch)
+                && fetched.checked < source.checked
+            {
+                self.fetched.remove(fetch);
+            }
+        }
+        self.fetched
+    }
+}
+
 /// The title of a task that fetches the web import at `address`.
 pub(super) fn refresh_title(address: &str) -> tasks::Words {
     msg!("task-refresh", address = text(address.to_owned())).into()
