@@ -69,11 +69,15 @@ describe("windows of a project", () => {
     const entity = (name: string) => ({ type: "Entity", iri: `http://e/${name}`, name, kind: "Class" });
     const calls: string[] = [];
     mockIPC(
-      async (cmd) => {
+      async (cmd, args) => {
         calls.push(cmd);
         if (cmd === "project_info") return project;
         if (cmd === "undo_state") return { revision: 5, undo: null, redo: null, undo_len: 0, redo_len: 0 };
         if (cmd === "stream_state") return { seq: 0, tasks: { revision: 5, tasks: [] } };
+        if (cmd === "entity_path") {
+          const { iri } = args as { iri: string };
+          return { kind: "Class", path: [iri], places: [iri === "http://e/A" ? 0 : 1] };
+        }
         if (cmd === "entity_kinds") return { revision: 5, kinds: [{ kind: "Class", count: 2 }] };
         if (cmd === "entity_children") return { revision: 5, total: 2, offset: 0, nodes: [node("A"), node("B")] };
         if (cmd !== "tool_startup") return null;
@@ -86,18 +90,24 @@ describe("windows of a project", () => {
     mountTest(ToolPage, { target: document.body });
     return { calls, entity };
   }
-  const marked = () => [...document.querySelectorAll('[role="treeitem"].cur')].map((row) => row.textContent?.trim());
+  /** The class „Locate“ selects: the one the active tab of the project window shows. */
+  async function located() {
+    const locate = () => document.querySelector<HTMLButtonElement>('button[aria-label="Locate Current Entity"]');
+    await until(() => locate()?.disabled === false && document.querySelectorAll('[role="treeitem"]').length > 0);
+    locate()?.click();
+    const selected = () => [...document.querySelectorAll('[role="treeitem"][aria-selected="true"]')].map((row) => row.textContent?.trim());
+    await until(() => selected().length > 0);
+    return selected();
+  }
 
   it("a_tool_window_starts_with_the_active_tab_of_its_project_window", async () => {
     classesTool(async () => {});
-    await until(() => marked().length > 0);
-    expect(marked()).toEqual([expect.stringContaining("A")]);
+    expect(await located()).toEqual([expect.stringContaining("A")]);
   });
 
   it("a_change_of_the_active_tab_while_a_tool_window_starts_counts", async () => {
     const tool = classesTool(() => emit("active-target-event", { target: tool.entity("B") }));
-    await until(() => marked().length > 0);
-    expect(marked()).toEqual([expect.stringContaining("B")]);
+    expect(await located()).toEqual([expect.stringContaining("B")]);
   });
 
   it("problems_asked_for_reach_a_window_that_shows_and_one_that_starts", async () => {
