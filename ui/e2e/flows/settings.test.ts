@@ -199,7 +199,8 @@ test("the_text_selected_in_an_example_of_a_rule_is_that_of_its_file", async () =
     }, `${rules} [data-rule="${rule}"] pre`);
     expect(texts.length, rule).toBe(2);
     for (const [selected, written] of texts) {
-      expect(selected, rule).toBe(written);
+      // WebKit ends the last block with one more line break; nothing else may differ.
+      expect([written, `${written}\n`], rule).toContain(selected);
       if (written.includes("\n\n")) empty++;
     }
   }
