@@ -478,7 +478,7 @@ fn texts(names: &EntityNames) -> Vec<Option<String>> {
     names
         .names
         .iter()
-        .map(|name| name.as_ref().map(|name| name.text.clone()))
+        .map(|name| name.own.then(|| name.text.clone()))
         .collect()
 }
 
@@ -523,7 +523,8 @@ fn names_come_before_the_index_and_settle_after_it() {
     assert_eq!(events.try_iter().filter(ready).count(), 1);
 }
 
-/// What no document declares and no label names has no name of its own: what shows it keeps its short form.
+/// What no document declares and no label names has no name of its own: what shows it keeps its short form, and a
+/// message, which is written in none, shows the one the answer has.
 #[test]
 fn an_undeclared_iri_keeps_its_short_name() {
     let text = format!("{STATES_TTL}\n<http://e/x#Told> rdfs:label \"told\" .\n");
@@ -537,6 +538,16 @@ fn an_undeclared_iri_keeps_its_short_name() {
         "no iri at all",
     ];
     let expected = vec![None, None, None, Some("told".to_owned()), None];
-    assert_eq!(texts(&names(&core, &iris)), expected, "before the index");
+    let first = names(&core, &iris);
+    assert_eq!(texts(&first), expected, "before the index");
+    let shown: Vec<&str> = first.names.iter().map(|name| name.text.as_str()).collect();
+    let short = [
+        "rdfs:label",
+        "owl:Thing",
+        "<http://e/x#Unknown>",
+        "told",
+        "<no iri at all>",
+    ];
+    assert_eq!(shown, short, "what a message shows");
     assert_eq!(settled_names(&core, &iris), expected);
 }

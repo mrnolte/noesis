@@ -153,12 +153,33 @@ export function segments(message: Message, tag: Language = language()): Segment[
   return out;
 }
 
-/** `message` as text without markup, in the language of the page: IRIs in angle brackets and code in backticks, as the
- *  core writes them. */
-export function worded(message: Message, tag: Language = language()): string {
-  return segments(message, tag)
-    .map(({ type, value }) => (type === "Entity" || type === "Ontology" ? `<${value}>` : type === "Code" ? `\`${value}\`` : value))
+/** The name entities show, by IRI; `null` for one not known (yet). */
+let nameOf: (iri: string) => string | null = () => null;
+
+/** Messages name entities by `by` from now on. */
+export function nameEntitiesBy(by: (iri: string) => string | null): void {
+  nameOf = by;
+}
+
+function joined(pieces: Segment[], entity: (iri: string) => string | null): string {
+  return pieces
+    .map(({ type, value }) => {
+      if (type === "Entity") return entity(value) ?? `<${value}>`;
+      return type === "Ontology" ? `<${value}>` : type === "Code" ? `\`${value}\`` : value;
+    })
     .join("");
+}
+
+/** `message` as text without markup for the page, in its language: entities by the names they show, ontologies as IRIs
+ *  in angle brackets, code in backticks. */
+export function worded(message: Message, tag: Language = language()): string {
+  return joined(segments(message, tag), nameOf);
+}
+
+/** `message` as text for elsewhere (what is copied, the text of an error): with the IRIs of entities in angle brackets,
+ *  as the core writes them. A name is one of this page and may be text of the user's files. */
+export function withIris(message: Message, tag: Language = language()): string {
+  return joined(segments(message, tag), () => null);
 }
 
 /** The words of the message `id` with its arguments, in the language of the page. */

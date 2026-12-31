@@ -1378,17 +1378,27 @@ export type EntityMatches = {
 	nodes: EntityNode[],
 };
 
+/**  The name of one entity a window asked for. */
+export type EntityName = {
+	/**  What shows. */
+	text: string,
+	/**  The name it shares with other entities, if any: what `text` would be before names are told apart. */
+	shared: string | null,
+	/**
+	 *  Whether it is a name after the settings. If not, no document declares the entity and no label names it: `text`
+	 *  is its short form, and where it is written in a short form of its own, it keeps that.
+	 */
+	own: boolean,
+};
+
 /**  The names of the entities a window asked for. */
 export type EntityNames = {
 	/**  The revision they are of. */
 	revision: RevisionDto,
 	/**  Whether names that entities share are told apart; if not, `EntityIndexReady` says when to ask again. */
 	settled: boolean,
-	/**
-	 *  The name of each entity asked for, in that order; `None` for what no document declares and no label names: it
-	 *  keeps the short form it is written in.
-	 */
-	names: (NameDto | null)[],
+	/**  The name of each entity asked for, in that order. */
+	names: EntityName[],
 };
 
 /**  One entity in the tree. */
@@ -4591,7 +4601,9 @@ kind: EntityKindDto;
 /**  Its IRI. */
 iri: string; 
 /**  The text as written. */
-text: string };
+text: string; 
+/**  Whether the author chose the text (that of a link): it shows as it is, not as the name of the entity. */
+own_text: boolean };
 
 /**  The color theme of every window. */
 export type Theme = 

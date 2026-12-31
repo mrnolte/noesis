@@ -131,6 +131,8 @@ pub enum TextRun {
         iri: String,
         /// The text as written.
         text: String,
+        /// Whether the author chose the text (that of a link): it shows as it is, not as the name of the entity.
+        own_text: bool,
     },
 }
 
@@ -310,6 +312,7 @@ impl<'a> Literals<'a> {
                                 kind: kind.into(),
                                 iri,
                                 text,
+                                own_text: true,
                             },
                             None => TextRun::Link { text, href },
                         });
@@ -411,6 +414,7 @@ impl<'a> Literals<'a> {
                 kind: kind.into(),
                 iri,
                 text: text[range.clone()].to_owned(),
+                own_text: false,
             });
             at = range.end;
         }

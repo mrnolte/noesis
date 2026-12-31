@@ -645,9 +645,11 @@ export class Workspace {
         this.settingsListeners.tell();
         return;
       case "EntityIndexReady":
+        this.session.names.renew();
         this.indexListeners.tell(event.payload.revision);
         return;
       case "NamesChanged":
+        this.session.names.renew();
         this.nameListeners.tell();
         return;
       case "ImportsAsked":
@@ -702,6 +704,7 @@ export class Workspace {
       if (session.alive) void this.loadCurrent();
     });
     void this.loadUndo();
+    session.names.renew();
     for (const target of this.shownTargets()) if (target.type === "ontology") void this.loadDocument(target.doc);
     // Which files changed is lost: the texts of the whole project are read again.
     void session.texts.filesChanged([""]);
@@ -799,6 +802,7 @@ export class Workspace {
     if (event.label.id === EXTERNAL_CHANGE) this.external(event);
     // Written to their files: the dirty marks go.
     for (const doc of event.saved) void this.loadDocument(doc);
+    this.session.names.changed(event.changed_iris);
     this.listeners.tell(event);
     // Set here or in another window of the project: every window shows the new one.
     if (event.current_ontology) {

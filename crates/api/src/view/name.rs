@@ -39,9 +39,20 @@ pub struct EntityNames {
     pub revision: RevisionDto,
     /// Whether names that entities share are told apart; if not, `EntityIndexReady` says when to ask again.
     pub settled: bool,
-    /// The name of each entity asked for, in that order; `None` for what no document declares and no label names: it
-    /// keeps the short form it is written in.
-    pub names: Vec<Option<NameDto>>,
+    /// The name of each entity asked for, in that order.
+    pub names: Vec<EntityName>,
+}
+
+/// The name of one entity a window asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct EntityName {
+    /// What shows.
+    pub text: String,
+    /// The name it shares with other entities, if any: what `text` would be before names are told apart.
+    pub shared: Option<String>,
+    /// Whether it is a name after the settings. If not, no document declares the entity and no label names it: `text`
+    /// is its short form, and where it is written in a short form of its own, it keeps that.
+    pub own: bool,
 }
 
 /// The content languages of the project, as they are spelt there, and the languages of the system, lower case, in
@@ -578,6 +589,32 @@ impl<'a> Naming<'a> {
         let (at, name) = first_of(self.snapshot, iri, self.names, prefixes);
         let labelled = matches!(self.names.steps.get(at), Some(Step::Annotation { .. }));
         (declaring.is_some() || labelled).then(|| self.names.dto(at, &name, prefixes, None))
+    }
+
+    /// The name of `iri` for a window, which has to show something in any case.
+    pub(crate) fn shown(&self, iri: &str) -> EntityName {
+        match self.name(iri) {
+            Some(name) => EntityName {
+                text: name.text,
+                shared: name.ambiguous,
+                own: true,
+            },
+            None => EntityName {
+                text: self.short(iri),
+                shared: None,
+                own: false,
+            },
+        }
+    }
+
+    /// The short form of `iri` with the prefixes of the first document that has one for it.
+    fn short(&self, iri: &str) -> String {
+        let none = Prefixes::default();
+        self.snapshot
+            .documents()
+            .map(|document| tokens::short_name(iri, document.prefixes()))
+            .find(|short| !short.starts_with('<'))
+            .unwrap_or_else(|| tokens::short_name(iri, &none))
     }
 
     /// The names of `entities`, each with a document that mentions it, for a list in which no two may read alike: one

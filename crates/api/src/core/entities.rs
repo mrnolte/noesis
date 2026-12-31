@@ -209,7 +209,7 @@ impl Core {
         Ok(EntityNames {
             revision: snapshot.revision().into(),
             settled: naming.settled(),
-            names: iris.iter().map(|iri| naming.name(iri)).collect(),
+            names: iris.iter().map(|iri| naming.shown(iri)).collect(),
         })
     }
 

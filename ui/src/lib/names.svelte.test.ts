@@ -1,0 +1,161 @@
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { flushSync } from "svelte";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { cleanUp } from "../test/helpers";
+import type { EntityName } from "./api/bindings";
+import { Refused } from "./api/core";
+import { msg, withIris, worded } from "./i18n/i18n.svelte";
+import { endNames, EntityNames, HELD, nameOr, showNames } from "./names.svelte";
+
+const [CELL, STATE] = ["http://e/#A", "http://e/#State"];
+const named = (text: string, shared: string | null = null): EntityName => ({ text, shared, own: true });
+
+/** The questions the core got; each waits for its answer. */
+let asked: { iris: string[]; answer: (names: Record<string, EntityName>, settled?: boolean) => Promise<void>; refuse: () => Promise<void> }[];
+let names: EntityNames;
+
+const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+  asked = [];
+  mockIPC((command, args) => {
+    if (command !== "entity_names") return null;
+    const { iris } = args as { iris: string[] };
+    return new Promise((resolve, reject) => {
+      asked.push({
+        iris,
+        answer: (known, settled = true) => {
+          resolve({ revision: 1, settled, names: iris.map((iri) => known[iri] ?? { text: `<${iri}>`, shared: null, own: false }) });
+          return turn() as Promise<void>;
+        },
+        refuse: () => {
+          reject(new Error("gone"));
+          return turn() as Promise<void>;
+        },
+      });
+    });
+  });
+  names = new EntityNames();
+  showNames(names);
+});
+
+afterEach(() => cleanUp({ afterUnmount: () => endNames(names) }));
+
+/** Everything `read` gives, from now on until `stop`. */
+function following<T>(read: () => T): { seen: T[]; stop: () => void } {
+  const seen: T[] = [];
+  const stop = $effect.root(() => {
+    $effect(() => void seen.push(read()));
+  });
+  flushSync();
+  return { seen, stop };
+}
+
+it("what_reads_a_name_follows_it_and_many_ask_once", async () => {
+  const { seen, stop } = following(() => `${nameOr(CELL, ":A")} ${nameOr(STATE, ":State")}`);
+  expect(seen).toEqual([":A :State"]);
+  await turn();
+  expect(asked.map((one) => one.iris)).toEqual([[CELL, STATE]]);
+  await asked[0].answer({ [CELL]: named("cell") });
+  expect(seen).toEqual([":A :State", "cell :State"]);
+  names.changed(["http://e/#other", CELL]);
+  expect(asked[1].iris, "only what is held").toEqual([CELL]);
+  await asked[1].answer({ [CELL]: named("Zelle") });
+  expect(seen.at(-1)).toBe("Zelle :State");
+  stop();
+});
+
+it("names_loaded_first_show_at_once", async () => {
+  const loaded = names.load([CELL, CELL, STATE]);
+  const again = names.load([STATE]);
+  expect(asked.map((one) => one.iris)).toEqual([[CELL, STATE]]);
+  await asked[0].answer({ [CELL]: named("cell") });
+  await Promise.all([loaded, again]);
+  const { seen, stop } = following(() => nameOr(CELL, ":A"));
+  await turn();
+  expect(seen).toEqual(["cell"]);
+  await names.load([CELL, STATE]);
+  expect(asked.length).toBe(1);
+  stop();
+});
+
+it("a_name_told_apart_stays_until_the_core_knows_better", async () => {
+  const loaded = names.load([STATE]);
+  await asked[0].answer({ [STATE]: named("State") }, false);
+  await loaded;
+  names.renew();
+  await asked[1].answer({ [STATE]: named("soma:State (State)", "State") });
+  const { seen, stop } = following(() => nameOr(STATE, ":State"));
+  // An axiom with it changed, and the core has not looked at all names again yet.
+  names.changed([STATE]);
+  await asked[2].answer({ [STATE]: named("State") }, false);
+  expect(seen).toEqual(["soma:State (State)"]);
+  names.changed([STATE]);
+  await asked[3].answer({ [STATE]: named("Condition") }, false);
+  expect(seen).toEqual(["soma:State (State)", "Condition"]);
+  stop();
+});
+
+it("a_name_on_its_way_is_asked_again_when_names_change", async () => {
+  const loaded = names.load([STATE]);
+  names.renew();
+  expect(asked.map((one) => one.iris)).toEqual([[STATE], [STATE]]);
+  await asked[1].answer({ [STATE]: named("dul:State", "State") });
+  await asked[0].answer({ [STATE]: named("State") }, false);
+  await loaded;
+  expect(names.of(STATE)?.text).toBe("dul:State");
+});
+
+it("an_answer_after_the_project_ended_names_nothing", async () => {
+  const loaded = names.load([CELL]);
+  const next = new EntityNames();
+  showNames(next);
+  endNames(names);
+  await asked[0].answer({ [CELL]: named("old") });
+  await loaded;
+  expect(names.of(CELL)).toBeNull();
+  expect(nameOr(CELL, ":A")).toBe(":A");
+  await turn();
+  expect(asked.length, "the next project asks for itself").toBe(2);
+  names.changed([CELL]);
+  names.renew();
+  await names.load([STATE]);
+  expect(asked.length).toBe(2);
+  endNames(next);
+});
+
+it("without_an_answer_the_short_form_stays_and_is_asked_for_again", async () => {
+  const loaded = names.load([CELL]);
+  await asked[0].refuse();
+  await loaded;
+  expect(nameOr(CELL, ":A")).toBe(":A");
+  await turn();
+  expect(asked.length).toBe(2);
+});
+
+it("the_names_read_longest_ago_make_room", async () => {
+  const many = Array.from({ length: HELD }, (_, i) => `http://e/#n${i}`);
+  const loading = names.load([CELL, STATE, ...many.slice(2)]);
+  await Promise.all(asked.map((one) => one.answer({})));
+  await loading;
+  names.of(CELL);
+  const more = names.load(["http://e/#more"]);
+  await asked.at(-1)?.answer({});
+  await more;
+  const before = asked.length;
+  await names.load([CELL]);
+  expect(asked.length).toBe(before);
+  void names.load([STATE]);
+  expect(asked.length).toBe(before + 1);
+});
+
+it("a_message_shows_names_but_an_error_and_what_is_copied_have_iris", async () => {
+  const message = msg("undo-delete", { name: { type: "Entity", value: CELL } });
+  expect(worded(message)).toContain(`<${CELL}>`);
+  const loaded = names.load([CELL]);
+  await asked[0].answer({ [CELL]: named("Geheim") });
+  await loaded;
+  expect(worded(message)).toContain("Geheim");
+  expect(withIris(message)).toContain(`<${CELL}>`);
+  expect(new Refused(message).message).not.toContain("Geheim");
+});

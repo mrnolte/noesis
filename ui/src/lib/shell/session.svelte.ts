@@ -6,6 +6,7 @@
 import type { TreeSnapshot } from "../tools/tree.svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { AxiomIdDto, Diagnostic, DocRef, ProjectInfo, UndoStateDto } from "../api/bindings";
+import { endNames, EntityNames, showNames } from "../names.svelte";
 import { OnItsWay } from "../async/goingon.svelte";
 import { Requests } from "../async/requests";
 import { clearAnswers } from "../popup/answers";
@@ -31,6 +32,8 @@ export class ProjectSession {
   /** Whether the window still shows this session; an ended one takes no part any more. */
   alive = true;
   readonly dialogs = new DialogRequests();
+  /** The names its entities show. */
+  readonly names = new EntityNames();
   /** Resolves when the session ends: what waits for an answer about the project stops waiting. */
   readonly ended: Promise<void>;
   private finish: () => void = () => {};
@@ -110,6 +113,7 @@ export class ProjectSession {
 
   constructor(ws: Workspace) {
     this.ended = new Promise((resolve) => (this.finish = resolve));
+    showNames(this.names);
     this.saving = new Saving(ws, this);
     this.declarations = new MissingDeclarations((err) => {
       if (this.alive) ws.report(err);
@@ -147,6 +151,7 @@ export class ProjectSession {
   end() {
     this.alive = false;
     this.dialogs.end();
+    endNames(this.names);
     this.places.end();
     this.pendingReveal.value = null;
     this.pendingLine.value = null;
