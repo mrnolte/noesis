@@ -55,9 +55,14 @@
     revision: number;
     items: LanguageItem[];
     names: string[];
+    /** What `renamed` was when the page was asked for. */
+    renamed: number;
     outdated: ReadonlySet<number>;
   }
   let pages = $state.raw(new Map<string, Page>());
+  /** How often entities got other names during a search: the pages of before are asked for again, at the same revision
+   *  too, and show until the new ones come. */
+  let renamed = $state(0);
   /** The question the details shown answer. */
   let shownQuery = $state("");
   /** The document, side and filter of the details shown: their pages are asked with these, also while a new
@@ -187,11 +192,24 @@
     void load();
   });
 
-  onMount(() =>
-    ws.onLanguage((changed) => {
-      if (changed === doc) void load();
-    }),
-  );
+  onMount(() => {
+    // The search finds entities by their names: other names can find other items.
+    const otherNames = () => {
+      if (filter.text === null) return;
+      renamed++;
+      void load();
+    };
+    const stops = [
+      ws.onLanguage((changed) => {
+        if (changed === doc) void load();
+      }),
+      ws.onNames(otherNames),
+      ws.onIndexReady(otherNames),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  });
 
   /** The tabs: the name, then each profile with whether it is met and how many violations it has. */
   const tabs = $derived.by(() => {
@@ -226,7 +244,7 @@
         const answers = loaded?.query === shownQuery ? loaded : undefined;
         const item = answers?.items[index % PAGE];
         const name = answers?.names[index % PAGE] ?? "";
-        const stale = answers !== undefined && details !== null && answers.revision < details.revision;
+        const stale = answers !== undefined && details !== null && (answers.revision < details.revision || answers.renamed !== renamed);
         if (!item) {
           out.push({ type: "pending", key: pendingKey(id, index), group, index });
           continue;
@@ -332,7 +350,8 @@
     if (args === null || details === null) return null;
     const pageId = `${keyOf(group.key)}:${page}`;
     const query = shownQuery;
-    const at = `${query}#${details.revision}`;
+    const names = renamed;
+    const at = `${query}#${details.revision}#${names}`;
     if (asked.get(pageId) === at && !again) return null;
     // Each ask is its own: a second one for the same page and revision makes the first one stale too.
     const ticket = pageAsks.next(pageId);
@@ -347,7 +366,7 @@
         return null;
       }
       const next = new Map(pages);
-      next.set(pageId, { query, revision: answer.revision, items: answer.items, names: namesOf(answer.items), outdated: new Set() });
+      next.set(pageId, { query, revision: answer.revision, items: answer.items, names: namesOf(answer.items), renamed: names, outdated: new Set() });
       pages = next;
       return answer.items;
     } catch (err) {

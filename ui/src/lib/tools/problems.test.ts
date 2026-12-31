@@ -929,6 +929,33 @@ describe("pages of the problems as the content changes", () => {
   const at = (file: string) => ({ ...place(file, 1), doc: null });
   const problem = (id: string, text: string, file = "/p/a.ttl"): Diagnostic => ({ ...diagnostic(1), id, message: foreign(text), locations: [at(file)] });
 
+  async function searchFor(text: string): Promise<void> {
+    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]'), { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
+    await until(() => document.querySelector('[data-tool="problems"] input') !== null);
+    const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
+    if (!input) throw new Error("no field");
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  it("other_names_ask_again_only_while_something_is_searched", async () => {
+    await mountTool(false);
+    await new Promise((r) => setTimeout(r, 300));
+    const before = asked.length;
+    await emitCore("NamesChanged", { revision: 4 });
+    await emitCore("EntityIndexReady", { revision: 4 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(asked).toHaveLength(before);
+    await searchFor("machine");
+    await until(() => asked.at(-1)?.text === "machine");
+    for (const event of ["NamesChanged", "EntityIndexReady"] as const) {
+      const now = asked.length;
+      await emitCore(event, { revision: 4 });
+      await until(() => asked.length > now);
+      expect(asked.at(-1)?.text).toBe("machine");
+    }
+  });
+
   it("another_language_asks_again_only_while_something_is_searched", async () => {
     uiSettings.current = uiSettingsOf({ language: "English" });
     const core = { revision: 4, text: null, summaries: 0, page: () => ({ revision: 4, total: 1, items: [problem("d1", "a problem")] }) };
@@ -939,12 +966,7 @@ describe("pages of the problems as the content changes", () => {
     await tick();
     expect(core.summaries).toBe(before);
     expect(shown()).toEqual(["a problem"]);
-    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]'), { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
-    await until(() => document.querySelector('[data-tool="problems"] input') !== null);
-    const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
-    if (!input) throw new Error("no field");
-    input.value = "a";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await searchFor("a");
     await until(() => core.summaries === before + 1);
     uiSettings.current = uiSettingsOf({ language: "English" });
     await until(() => core.summaries === before + 2);

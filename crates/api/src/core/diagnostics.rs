@@ -66,14 +66,15 @@ impl Core {
             .as_ref()
             .filter(|(at, _)| *at == key)
             .map(|(_, why)| why.clone());
+        let sieve = index.sieve(filter, || self.naming(&state, &snapshot));
         Ok(ProblemSummary {
             revision,
             partial,
-            groups: index.groups(filter, docs.as_ref()),
+            groups: index.groups(&sieve, docs.as_ref()),
             mapping: self.partial(&sources, state.documents.iter().map(|d| d.id)),
             positioned: index.positioned(),
             failed,
-            stand: index.stand(),
+            stand: index.stand(Some(&sieve)),
         })
     }
 
@@ -162,6 +163,17 @@ impl Core {
         })
     }
 
+    /// What `filter` lets through of `index`, searched with the names entities show now.
+    fn sieve<'f>(
+        &self,
+        index: &DiagnosticIndex,
+        filter: &'f ProblemFilter,
+    ) -> Result<crate::diagnostic::view::Sieve<'f>, ApiError> {
+        let state = self.project()?;
+        let snapshot = self.inner.snapshots.latest();
+        Ok(index.sieve(filter, || self.naming(&state, &snapshot)))
+    }
+
     /// `limit` problems of the group `key` from `offset` under `filter`, by severity, then line and column.
     pub fn problem_page(
         &self,
@@ -172,42 +184,35 @@ impl Core {
     ) -> Result<ProblemPage, ApiError> {
         let (revision, _, index) = self.diagnostic_index_soon()?;
         let docs = self.problem_docs(filter)?;
-        let (total, items) = index.page(key, filter, docs.as_ref(), offset, limit);
+        let sieve = self.sieve(&index, filter)?;
+        let (total, items) = index.page(key, &sieve, docs.as_ref(), offset, limit);
         Ok(ProblemPage {
             revision,
             total,
             items: self.with_fixes(items)?,
-            stand: index.stand(),
+            stand: index.stand(Some(&sieve)),
         })
     }
 
     /// The problems of `sources` in groups by `order`: their ids only, and no quick fix is planned for them.
     pub fn problem_groups(
         &self,
+        filter: &ProblemFilter,
         sources: &[ProblemSource],
         order: ProblemOrder,
     ) -> Result<ProblemGroups, ApiError> {
         let (revision, partial, index) = self.diagnostic_index_soon()?;
-        let mut within = Vec::with_capacity(sources.len());
-        for source in sources {
-            let docs = match source {
-                ProblemSource::Filter { filter } | ProblemSource::Group { filter, .. } => {
-                    self.problem_docs(filter)?
-                }
-                ProblemSource::File { .. } | ProblemSource::Ids { .. } => None,
-            };
-            within.push((source.clone(), docs));
-        }
-        let items = index.of_sources(&within);
         let state = self.project()?;
         let snapshot = self.inner.snapshots.latest();
+        let naming = || self.naming(&state, &snapshot);
+        let docs = self.problem_docs(filter)?;
+        let sieve = index.sieve(filter, naming);
+        let items = index.of_sources(sources, &sieve, docs.as_ref());
         Ok(ProblemGroups {
             revision,
             partial,
-            stand: index.stand(),
-            groups: index.grouped(&items, order, |entities| {
-                self.naming(&state, &snapshot).each_apart(entities)
-            }),
+            stand: index.stand(Some(&sieve)),
+            groups: index.grouped(&items, order, |entities| naming().each_apart(entities)),
         })
     }
 
@@ -220,10 +225,11 @@ impl Core {
     ) -> Result<ProblemPlace, ApiError> {
         let (revision, _, index) = self.diagnostic_index_soon()?;
         let docs = self.problem_docs(filter)?;
+        let sieve = self.sieve(&index, filter)?;
         Ok(ProblemPlace {
             revision,
-            stand: index.stand(),
-            spot: index.spot(ids, filter, docs.as_ref()),
+            stand: index.stand(Some(&sieve)),
+            spot: index.spot(ids, &sieve, docs.as_ref()),
         })
     }
 
@@ -631,7 +637,7 @@ impl Core {
     ) -> Result<crate::diagnostic::view::ViewProblemGroup, ApiError> {
         let (revision, partial, index) = self.diagnostic_index_soon()?;
         let problems = self.problems_in_view(&index, view)?;
-        let (counts, items) = index.listed(&problems, filter);
+        let (counts, items) = index.listed(&problems, &self.sieve(&index, filter)?);
         Ok(crate::diagnostic::view::ViewProblemGroup {
             revision,
             partial,

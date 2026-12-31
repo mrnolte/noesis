@@ -395,7 +395,7 @@ fn show_nothing_early(core: &Core, other: bool) {
 /// language findings that come late put the same problems into a new one.
 fn assert_shows(shown: &DiagnosticIndex, whole: &DiagnosticIndex) {
     assert!(shown.positioned());
-    assert_eq!(shown.stand(), whole.stand());
+    assert_eq!(shown.stand(None), whole.stand(None));
 }
 
 #[test]

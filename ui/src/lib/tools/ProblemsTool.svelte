@@ -256,10 +256,9 @@
    *  everywhere. */
   function sourcesOf(now: Omit<Grouped, "listed">): ProblemSource[] {
     if (now.pill) return [{ type: "Ids", ids: now.pill.ids }];
-    const filter = JSON.parse(now.query ?? "{}");
-    if (!byTabs) return [{ type: "Filter", filter }];
+    if (!byTabs) return [{ type: "All" }];
     return now.source.flatMap(({ key, items }): ProblemSource[] =>
-      items ? [{ type: "Ids", ids: items.map((d) => d.id) }] : key.type === "Tab" ? [] : [{ type: "Group", key, filter }],
+      items ? [{ type: "Ids", ids: items.map((d) => d.id) }] : key.type === "Tab" ? [] : [{ type: "Group", key }],
     );
   }
 
@@ -289,7 +288,7 @@
   const ORDER = { file: "Given", severity: "Severity", entity: "Entity" } as const;
   /** Asks for the groups of `now`. They show together with the problems in sight: the rows there stay until then. */
   async function regroup(now: Omit<Grouped, "listed">, live: () => boolean) {
-    const got = await call(commands.problemGroups(sourcesOf(now), ORDER[now.order]));
+    const got = await call(commands.problemGroups(now.pill ? { severities: [] } : JSON.parse(now.query ?? "{}"), sourcesOf(now), ORDER[now.order]));
     // No answer at all: a window without a core behind it.
     if (!live() || got === null) return;
     const made: Grouped = { ...now, stand: now.stand === undefined ? undefined : got.stand, listed: got.groups };
@@ -455,9 +454,14 @@
     const stop = ws.onDiagnostics(() => later());
     // Source texts mapped after opening end with a model event; the problems of their syntax come with it.
     const stopModel = ws.subscribe(() => later());
-    const stopNames = ws.onNames(() => renamed++);
+    // The search finds entities by their names: other names can find other problems.
+    const otherNames = () => {
+      renamed++;
+      if (filter.text !== null) later();
+    };
+    const stopNames = ws.onNames(otherNames);
     // Names that entities share are told apart from now on.
-    const stopIndex = ws.onIndexReady(() => renamed++);
+    const stopIndex = ws.onIndexReady(otherNames);
     return () => {
       stop();
       stopModel();

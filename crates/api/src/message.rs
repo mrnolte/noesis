@@ -491,6 +491,24 @@ pub fn plain(segments: &[Segment], file: impl Fn(&Utf8Path) -> String) -> String
     out
 }
 
+/// `segments` as the window shows them: files as `file` writes them, entities as `entity` names them.
+pub(crate) fn shown(
+    segments: &[Segment],
+    file: impl Fn(&Utf8Path) -> String,
+    mut entity: impl FnMut(&str) -> String,
+) -> String {
+    let mut out = String::new();
+    for segment in segments {
+        match segment {
+            Segment::Text(text) => out.push_str(text),
+            Segment::Code(text) | Segment::Ontology(text) => out.push_str(text),
+            Segment::Entity(iri) => out.push_str(&entity(iri)),
+            Segment::File(path) => out.push_str(&file(path)),
+        }
+    }
+    out
+}
+
 /// Appends `text`, to the text before it if there is one.
 fn push_text(out: &mut Vec<Segment>, text: &str) {
     if text.is_empty() {
@@ -615,6 +633,40 @@ mod tests {
         assert_eq!(of(&["a"]), "<a>");
         assert_eq!(of(&["a", "b"]), "<a> und <b>");
         assert_eq!(of(&["a", "b", "c"]), "<a>, <b> und <c>");
+    }
+
+    #[test]
+    fn a_line_keeps_its_entities_whole_and_ends_where_the_room_does() {
+        let entity = |text: &str| Token::Entity {
+            kind: model::EntityKind::Class,
+            iri: format!("http://e/o#{text}"),
+            text: text.to_owned(),
+        };
+        let tokens = [
+            entity("A"),
+            Token::Space,
+            Token::Keyword("SubClassOf"),
+            Token::Space,
+            entity("Longer"),
+        ];
+        let words = |arg: Arg| {
+            let mut out = Vec::new();
+            arg.write(Language::English, Digits::Grouped, &mut out);
+            plain(&out, |p| p.to_string())
+        };
+        let whole = "<http://e/o#A> SubClassOf <http://e/o#Longer>";
+        assert_eq!(words(Arg::line(&tokens)), whole);
+        assert_eq!(words(Arg::beginning(&tokens, 19)), whole);
+        // An entity without room is left out, never cut; other words are cut.
+        assert_eq!(
+            words(Arg::beginning(&tokens, 18)),
+            "<http://e/o#A> SubClassOf …"
+        );
+        assert_eq!(words(Arg::beginning(&tokens, 5)), "<http://e/o#A> Sub…");
+        // The log takes the entities and hides the words around them, which may be content.
+        let logged = words(Arg::line(&tokens).for_the_log());
+        assert!(logged.contains("http://e/o#Longer"), "{logged}");
+        assert!(!logged.contains("SubClassOf"), "{logged}");
     }
 
     #[test]

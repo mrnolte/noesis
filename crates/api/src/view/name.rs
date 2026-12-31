@@ -551,6 +551,14 @@ pub(crate) struct Naming<'a> {
     index: Option<Arc<EntityIndex>>,
 }
 
+/// See [`Naming::key`].
+#[derive(PartialEq, Eq)]
+pub(crate) struct NamingKey {
+    revision: model::Revision,
+    names: Names,
+    settled: bool,
+}
+
 impl<'a> Naming<'a> {
     /// The names of `snapshot` after `names`; `index` fits both.
     pub(crate) fn new(
@@ -563,6 +571,11 @@ impl<'a> Naming<'a> {
             names,
             index,
         }
+    }
+
+    /// The index it names from, if there is one.
+    pub(crate) fn index(&self) -> Option<Arc<EntityIndex>> {
+        self.index.clone()
     }
 
     /// Whether shared names are told apart.
@@ -607,8 +620,29 @@ impl<'a> Naming<'a> {
         }
     }
 
+    /// The axiom of `tokens` as rows show it, with the names of its entities.
+    pub(crate) fn words(&self, tokens: &[tokens::Token]) -> String {
+        let named = |token: &tokens::Token| match token {
+            tokens::Token::Entity { iri, .. } | tokens::Token::Iri { iri, .. } => self.name(iri),
+            _ => None,
+        };
+        tokens
+            .iter()
+            .map(|token| named(token).map_or_else(|| token.text(), |name| name.text))
+            .collect()
+    }
+
+    /// What its names depend on: equal for namings that name every entity alike.
+    pub(crate) fn key(&self) -> NamingKey {
+        NamingKey {
+            revision: self.snapshot.revision(),
+            names: self.names.clone(),
+            settled: self.settled(),
+        }
+    }
+
     /// The short form of `iri` with the prefixes of the first document that has one for it.
-    fn short(&self, iri: &str) -> String {
+    pub(crate) fn short(&self, iri: &str) -> String {
         let none = Prefixes::default();
         self.snapshot
             .documents()

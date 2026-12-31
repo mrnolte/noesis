@@ -1591,16 +1591,10 @@ fn problem_groups(
     core.entity_kinds_in(&api::view::EntityScope::default())
         .unwrap_or_else(|e| panic!("{e}"));
     let groups = core
-        .problem_groups(sources, order)
+        .problem_groups(&api::ProblemFilter::default(), sources, order)
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!groups.partial);
     groups.groups
-}
-
-fn everything() -> api::ProblemSource {
-    api::ProblemSource::Filter {
-        filter: api::ProblemFilter::default(),
-    }
 }
 
 /// By severity, each problem stands once, in the order of the files; a file and a list of ids are asked for alike, and
@@ -1611,7 +1605,11 @@ fn problem_groups_list_every_id_once() {
     let f = fixture();
     catalog_project(&f);
     let (core, _) = open(&f.project);
-    let groups = problem_groups(&core, &[everything(), everything()], ProblemOrder::Severity);
+    let groups = problem_groups(
+        &core,
+        &[api::ProblemSource::All, api::ProblemSource::All],
+        ProblemOrder::Severity,
+    );
     let mut ids: Vec<String> = groups.iter().flat_map(|g| g.ids.clone()).collect();
     let all = check(&core);
     let severity = |id: &str| {
@@ -1661,10 +1659,7 @@ fn problem_groups_list_every_id_once() {
     let given = |source| problem_groups(&core, &[source], ProblemOrder::Given);
     for source in [
         ProblemSource::File { doc },
-        ProblemSource::Group {
-            key: key.clone(),
-            filter,
-        },
+        ProblemSource::Group { key: key.clone() },
     ] {
         let groups = given(source);
         assert_eq!(groups.len(), 1);
@@ -1702,7 +1697,7 @@ fn groups_by_entity_are_named_and_sorted_as_the_settings_say() {
     fs::write(f.project.join("main.ttl"), NAMED).unwrap_or_else(|e| panic!("{e}"));
     let (core, _) = open(&f.project);
     let named = || -> Vec<(String, String)> {
-        problem_groups(&core, &[everything()], ProblemOrder::Entity)
+        problem_groups(&core, &[api::ProblemSource::All], ProblemOrder::Entity)
             .into_iter()
             .filter_map(|group| match group.key {
                 ListedGroupKey::Entity { iri: Some(iri) } => {
@@ -1732,12 +1727,70 @@ fn groups_by_entity_are_named_and_sorted_as_the_settings_say() {
     assert_eq!(names, ["a:X1", "a:X2", "a:X3", "b:X1"]);
 }
 
+/// The search finds an entity by the name it shows, by its short form and by its IRI. Another name is found from then on,
+/// and the lists say that they are others.
+#[test]
+fn problems_are_found_by_the_name_shown_and_by_the_short_name() {
+    use api::{Layer, ProblemFilter};
+    let f = fixture();
+    fs::write(f.project.join("main.ttl"), NAMED).unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let found = |text: &str| {
+        let filter = ProblemFilter {
+            text: Some(text.to_owned()),
+            ..ProblemFilter::default()
+        };
+        let summary = summary_of(&core, &filter).unwrap_or_else(|e| panic!("{e}"));
+        let mut ids = Vec::new();
+        for group in summary.groups {
+            let page = core
+                .problem_page(&group.key, &filter, 0, 100)
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(page.stand, summary.stand);
+            ids.extend(page.items.into_iter().map(|d| d.id));
+        }
+        (summary.stand, ids)
+    };
+    let (stand, by_name) = found("APPLE");
+    assert!(!by_name.is_empty());
+    for text in ["a:X2", "http://e/a#X2"] {
+        assert_eq!(found(text).1, by_name, "{text}");
+    }
+    core.set_setting(
+        Layer::Project,
+        "rendering.names",
+        Some(SettingValueDto::List(vec!["prefixed".to_owned()])),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (other, none) = found("apple");
+    assert_eq!(none, Vec::<String>::new());
+    assert_ne!(other, stand);
+    assert_eq!(found("a:x2").1, by_name);
+    // The groups are of the same lists.
+    let filter = ProblemFilter {
+        text: Some("a:x2".to_owned()),
+        ..ProblemFilter::default()
+    };
+    for source in [
+        api::ProblemSource::All,
+        api::ProblemSource::Ids {
+            ids: by_name.clone(),
+        },
+    ] {
+        let groups = core
+            .problem_groups(&filter, &[source], api::ProblemOrder::Given)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(groups.stand, found("a:x2").0);
+        assert_eq!(groups.groups[0].ids, by_name);
+    }
+}
+
 #[test]
 fn problems_without_an_entity_come_last() {
     use api::{ListedGroupKey, ProblemOrder};
     let f = fixture();
     let (core, _) = open(&f.project);
-    let groups = problem_groups(&core, &[everything()], ProblemOrder::Entity);
+    let groups = problem_groups(&core, &[api::ProblemSource::All], ProblemOrder::Entity);
     let last = groups.last().unwrap_or_else(|| panic!("no groups"));
     assert_eq!(last.key, ListedGroupKey::Entity { iri: None });
     assert_eq!(last.entity, None);

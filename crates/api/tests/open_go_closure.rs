@@ -718,8 +718,27 @@ fn go_base_summary_and_page_within_limits() {
     );
     assert!(summarized <= SUMMARY, "{summarized:?}");
     assert!(paged <= PAGE, "{paged:?}");
+    for (what, text) in [
+        ("search", "membrane"),
+        ("search for more", "membrane p"),
+        ("search for less", "membrane"),
+    ] {
+        let filter = api::ProblemFilter {
+            text: Some(text.to_owned()),
+            ..filter.clone()
+        };
+        let start = Instant::now();
+        let found = core
+            .problem_summary(&filter)
+            .unwrap_or_else(|e| panic!("{e}"));
+        println!(
+            "{what}: {:?}, {} groups",
+            start.elapsed(),
+            found.groups.len()
+        );
+    }
     // The other orders name every problem at once: reported, with the size of the answer.
-    let sources = [api::ProblemSource::Filter { filter }];
+    let sources = [api::ProblemSource::All];
     for (what, order) in [
         ("by severity", api::ProblemOrder::Severity),
         ("by entity", api::ProblemOrder::Entity),
@@ -727,7 +746,7 @@ fn go_base_summary_and_page_within_limits() {
     ] {
         let start = Instant::now();
         let groups = core
-            .problem_groups(&sources, order)
+            .problem_groups(&filter, &sources, order)
             .unwrap_or_else(|e| panic!("{e}"));
         let took = start.elapsed();
         let ids: usize = groups.groups.iter().map(|g| g.ids.len()).sum();

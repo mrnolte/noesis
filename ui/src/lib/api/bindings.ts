@@ -462,8 +462,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
-	/**  The ids of the problems of `sources` in groups by severity or entity, or as given. */
-	problemGroups: (sources: ProblemSource[], order: ProblemOrder) => typedError<ProblemGroups, ErrorDto>(__TAURI_INVOKE("problem_groups", { sources, order })),
+	/**  The ids of the problems of `sources` under `filter` in groups by severity or entity, or as given. */
+	problemGroups: (filter: ProblemFilter, sources: ProblemSource[], order: ProblemOrder) => typedError<ProblemGroups, ErrorDto>(__TAURI_INVOKE("problem_groups", { filter, sources, order })),
 	/**  Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them. */
 	problemSpot: (ids: string[], filter: ProblemFilter) => typedError<ProblemPlace, ErrorDto>(__TAURI_INVOKE("problem_spot", { ids, filter })),
 	/**  The marks of the scroll bar of a source text. */
@@ -3233,21 +3233,17 @@ export type ProblemPlace = {
 
 /**  Problems to group; several sources together have each problem once. */
 export type ProblemSource = 
-/**  What the Problems window lists under a filter. */
-{ type: "Filter"; 
-/**  The filter. */
-filter: ProblemFilter } | 
+/**  All the Problems window lists under the filter. */
+{ type: "All" } | 
 /**  One of its groups. */
 { type: "Group"; 
 /**  The group. */
-key: ProblemGroupKey; 
-/**  The filter. */
-filter: ProblemFilter } | 
-/**  The group of the file of a document, without a filter. */
+key: ProblemGroupKey } | 
+/**  The group of the file of a document. */
 { type: "File"; 
 /**  The document. */
 doc: DocIdDto } | 
-/**  These problems, in this order; those that are gone are left out. */
+/**  These problems, in this order, whatever the filter; those that are gone are left out. */
 { type: "Ids"; 
 /**  Their ids. */
 ids: string[] };

@@ -12,7 +12,8 @@ use specta::Type;
 use crate::diagnostic::{Anchor, Diagnostic, Location, Severity};
 use crate::dto::{DocIdDto, RevisionDto, SharedStr};
 use crate::edit::HeaderField;
-use crate::message::{Language, Message, msg};
+use crate::message::{Language, Message, Segment, msg, plain, shown};
+use crate::view::{Naming, NamingKey};
 
 /// One place of one diagnostic in a view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -103,15 +104,57 @@ impl ProblemFilter {
     }
 }
 
-/// What the search of the Problems window looks in for a diagnostic, in lower case: the message in `language`, the
-/// rule, the file names and the places in the model of its places.
-fn searchable(d: &Diagnostic, language: Language) -> String {
+/// What the search of the Problems window looks in, for all diagnostics of an index.
+struct Searched {
+    language: Language,
+    names: NamingKey,
+    /// Per diagnostic, in lower case.
+    texts: Vec<String>,
+    /// Another number for other texts: the lists found with them are others then.
+    stand: u64,
+}
+
+/// The names of entities as the search finds them, each made once: a project has far more problems than entities.
+struct SearchedNames<'a> {
+    naming: &'a Naming<'a>,
+    made: HashMap<SharedStr, (String, String)>,
+}
+
+impl SearchedNames<'_> {
+    /// The name `iri` shows and its short form.
+    fn of(&mut self, iri: &str) -> &(String, String) {
+        let naming = self.naming;
+        self.made
+            .entry(iri.to_owned().into())
+            .or_insert_with(|| (naming.shown(iri).text, naming.short(iri)))
+    }
+}
+
+/// What the search looks in for `d`, in lower case: the message in `language`, the rule, the file names and the places
+/// in the model of its places; entities by the name they show, by their short form and by their IRI.
+fn searchable(d: &Diagnostic, language: Language, names: &mut SearchedNames<'_>) -> String {
     let place = |message: Message| message.plain(language, |path| path.to_string());
-    let mut out = d
-        .message
-        .plain(language, |p| p.file_name().unwrap_or_default().to_owned());
+    let file = |path: &Utf8Path| path.file_name().unwrap_or_default().to_owned();
+    let segments = d.message.segments(language);
+    let mut out = plain(&segments, file);
+    if segments
+        .iter()
+        .any(|segment| matches!(segment, Segment::Entity(_)))
+    {
+        out.push(' ');
+        out.push_str(&shown(&segments, file, |iri| names.of(iri).0.clone()));
+        out.push(' ');
+        out.push_str(&shown(&segments, file, |iri| names.of(iri).1.clone()));
+    }
     out.push(' ');
     out.push_str(d.rule);
+    let mut entity = |out: &mut String, iri: &str| {
+        let (name, short) = names.of(iri);
+        for text in [iri, name, short] {
+            out.push(' ');
+            out.push_str(text);
+        }
+    };
     for l in &d.locations {
         out.push(' ');
         out.push_str(l.file.file_name().unwrap_or_default());
@@ -130,18 +173,13 @@ fn searchable(d: &Diagnostic, language: Language) -> String {
                     crate::edit::HeaderField::VersionIri => msg!("prompt-version-iri"),
                 }));
             }
-            Some(Anchor::Entity { iri, .. }) => {
-                out.push(' ');
-                out.push_str(iri);
-            }
+            Some(Anchor::Entity { iri, .. }) => entity(&mut out, iri),
             Some(Anchor::Row { iri, .. }) => {
                 if let Some(crate::view::ViewRef::Entity { iri }) = &l.view {
-                    out.push(' ');
-                    out.push_str(iri);
+                    entity(&mut out, iri);
                 }
                 if let Some(iri) = iri {
-                    out.push(' ');
-                    out.push_str(iri);
+                    entity(&mut out, iri);
                 }
             }
             Some(Anchor::Document { .. }) => {
@@ -152,6 +190,29 @@ fn searchable(d: &Diagnostic, language: Language) -> String {
         }
     }
     out.to_lowercase()
+}
+
+/// What a filter lets through of one index: its severities, and its text with what that is looked for in.
+pub(crate) struct Sieve<'a> {
+    filter: &'a ProblemFilter,
+    search: Option<(String, Arc<Searched>)>,
+}
+
+impl Sieve<'_> {
+    /// Whether everything passes.
+    fn open(&self) -> bool {
+        self.filter.severities.is_empty() && self.search.is_none()
+    }
+
+    /// Whether the text of the filter is in what is searched for diagnostic `i`.
+    fn finds(&self, i: usize) -> bool {
+        self.search.as_ref().is_none_or(|(needle, searched)| {
+            searched
+                .texts
+                .get(i)
+                .is_some_and(|text| text.contains(needle))
+        })
+    }
 }
 
 /// Whether a group of the Problems window passes the ontology filter: the project's own, and files of `docs`.
@@ -311,24 +372,19 @@ pub struct ProblemPage {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
 #[serde(tag = "type")]
 pub enum ProblemSource {
-    /// What the Problems window lists under a filter.
-    Filter {
-        /// The filter.
-        filter: ProblemFilter,
-    },
+    /// All the Problems window lists under the filter.
+    All,
     /// One of its groups.
     Group {
         /// The group.
         key: ProblemGroupKey,
-        /// The filter.
-        filter: ProblemFilter,
     },
-    /// The group of the file of a document, without a filter.
+    /// The group of the file of a document.
     File {
         /// The document.
         doc: DocIdDto,
     },
-    /// These problems, in this order; those that are gone are left out.
+    /// These problems, in this order, whatever the filter; those that are gone are left out.
     Ids {
         /// Their ids.
         ids: Vec<String>,
@@ -479,8 +535,8 @@ pub(crate) struct DiagnosticIndex {
     groups: Vec<Group>,
     /// The source texts the places were found in, `None` without them.
     texts: Option<TextsKey>,
-    /// What the search looks in, per diagnostic; made at the first search in each language.
-    search: [std::sync::OnceLock<Vec<String>>; Language::ALL.len()],
+    /// What the search looks in, as the last search made it.
+    searched: std::sync::Mutex<Option<Arc<Searched>>>,
     /// The stand of the lists: see [`ProblemPage::stand`].
     stand: u64,
 }
@@ -645,9 +701,11 @@ impl DiagnosticIndex {
         index
     }
 
-    /// The stand of the lists, which pages and summaries name.
-    pub(crate) fn stand(&self) -> u64 {
-        self.stand
+    /// The stand of the lists under `sieve`, which pages and summaries name: another one also when a search finds other
+    /// texts, as after a label was renamed.
+    pub(crate) fn stand(&self, sieve: Option<&Sieve<'_>>) -> u64 {
+        let searched = sieve.and_then(|sieve| sieve.search.as_ref());
+        self.stand ^ searched.map_or(0, |(_, searched)| searched.stand)
     }
 
     /// The index with the problems of `rules` replaced by `new` (settled and sorted like the rest), the rest and
@@ -729,36 +787,72 @@ impl DiagnosticIndex {
         self.texts.as_ref() == Some(texts)
     }
 
-    /// Whether diagnostic `i` passes `filter` with the search text `needle` (lower case).
-    fn passes(&self, i: usize, filter: &ProblemFilter, needle: Option<&str>) -> bool {
-        filter.allows(self.diagnostics[i].severity)
-            && needle.is_none_or(|needle| {
-                self.search[filter.language as usize]
-                    .get_or_init(|| {
-                        self.diagnostics
-                            .iter()
-                            .map(|d| searchable(d, filter.language))
-                            .collect()
-                    })
-                    .get(i)
-                    .is_some_and(|text| text.contains(needle))
-            })
+    /// What `filter` lets through of the index; its text is also looked for in the names `naming` gives entities.
+    pub(crate) fn sieve<'f, 'n>(
+        &self,
+        filter: &'f ProblemFilter,
+        naming: impl FnOnce() -> Naming<'n>,
+    ) -> Sieve<'f> {
+        Sieve {
+            filter,
+            search: filter
+                .needle()
+                .map(|needle| (needle, self.searched(filter.language, &naming()))),
+        }
     }
 
-    /// The groups of the Problems window under `filter`.
+    fn searched(&self, language: Language, naming: &Naming<'_>) -> Arc<Searched> {
+        use std::hash::{Hash, Hasher};
+        let mut kept = self
+            .searched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let names = naming.key();
+        if let Some(kept) = &*kept
+            && kept.language == language
+            && kept.names == names
+        {
+            return Arc::clone(kept);
+        }
+        let mut made = SearchedNames {
+            naming,
+            made: HashMap::new(),
+        };
+        let texts: Vec<String> = self
+            .diagnostics
+            .iter()
+            .map(|d| searchable(d, language, &mut made))
+            .collect();
+        let mut hasher = std::hash::DefaultHasher::new();
+        texts.hash(&mut hasher);
+        let searched = Arc::new(Searched {
+            language,
+            names,
+            texts,
+            stand: exact(hasher.finish()),
+        });
+        *kept = Some(Arc::clone(&searched));
+        searched
+    }
+
+    /// Whether diagnostic `i` passes `sieve`, which is of this index.
+    fn passes(&self, i: usize, sieve: &Sieve<'_>) -> bool {
+        sieve.filter.allows(self.diagnostics[i].severity) && sieve.finds(i)
+    }
+
+    /// The groups of the Problems window under `sieve`.
     pub(crate) fn groups(
         &self,
-        filter: &ProblemFilter,
+        sieve: &Sieve<'_>,
         docs: Option<&std::collections::HashSet<DocId>>,
     ) -> Vec<ProblemGroup> {
-        let needle = filter.needle();
         self.groups
             .iter()
             .filter(|g| group_in(&g.key, docs))
             .filter_map(|g| {
                 let mut counts = SeverityCounts::default();
                 for i in &g.items {
-                    if self.passes(*i, filter, needle.as_deref()) {
+                    if self.passes(*i, sieve) {
                         counts.add(self.diagnostics[*i].severity);
                     }
                 }
@@ -771,11 +865,11 @@ impl DiagnosticIndex {
             .collect()
     }
 
-    /// `limit` diagnostics of group `key` under `filter`, from `offset`, and how many there are.
+    /// `limit` diagnostics of group `key` under `sieve`, from `offset`, and how many there are.
     pub(crate) fn page(
         &self,
         key: &ProblemGroupKey,
-        filter: &ProblemFilter,
+        sieve: &Sieve<'_>,
         docs: Option<&std::collections::HashSet<DocId>>,
         offset: usize,
         limit: usize,
@@ -787,8 +881,7 @@ impl DiagnosticIndex {
         else {
             return (0, Vec::new());
         };
-        let needle = filter.needle();
-        if filter.severities.is_empty() && needle.is_none() {
+        if sieve.open() {
             let items = group.items.iter().skip(offset).take(limit);
             return (
                 group.items.len(),
@@ -799,7 +892,7 @@ impl DiagnosticIndex {
             .items
             .iter()
             .copied()
-            .filter(|i| self.passes(*i, filter, needle.as_deref()))
+            .filter(|i| self.passes(*i, sieve))
             .collect();
         let items = all.iter().skip(offset).take(limit);
         (
@@ -808,10 +901,12 @@ impl DiagnosticIndex {
         )
     }
 
-    /// The problems of `sources`, each with the documents its filter lets through, once each and in their order.
+    /// The problems of `sources` that `sieve` lets through, in the files of `docs`, once each and in their order.
     pub(crate) fn of_sources(
         &self,
-        sources: &[(ProblemSource, Option<HashSet<DocId>>)],
+        sources: &[ProblemSource],
+        sieve: &Sieve<'_>,
+        docs: Option<&HashSet<DocId>>,
     ) -> Vec<usize> {
         let mut out = Vec::new();
         let mut taken = vec![false; self.diagnostics.len()];
@@ -820,36 +915,28 @@ impl DiagnosticIndex {
                 out.push(i);
             }
         };
-        for (source, docs) in sources {
-            let (filter, only): (_, Box<dyn Fn(&ProblemGroupKey) -> bool>) = match source {
+        for source in sources {
+            let only: Box<dyn Fn(&ProblemGroupKey) -> bool> = match source {
                 ProblemSource::Ids { ids } => {
                     ids.iter()
                         .filter_map(|id| self.by_id.get(id))
                         .for_each(|i| take(*i));
                     continue;
                 }
-                ProblemSource::Filter { filter } => (Some(filter), Box::new(|_| true)),
-                ProblemSource::Group { key, filter } => {
-                    (Some(filter), Box::new(move |group| group == key))
-                }
-                ProblemSource::File { doc: of } => (
-                    None,
-                    Box::new(
-                        move |group| matches!(group, ProblemGroupKey::File { doc: Some(doc), .. } if doc == of),
-                    ),
+                ProblemSource::All => Box::new(|_| true),
+                ProblemSource::Group { key } => Box::new(move |group| group == key),
+                ProblemSource::File { doc: of } => Box::new(
+                    move |group| matches!(group, ProblemGroupKey::File { doc: Some(doc), .. } if doc == of),
                 ),
             };
-            let needle = filter.and_then(ProblemFilter::needle);
             for group in &self.groups {
-                if !only(&group.key) || !group_in(&group.key, docs.as_ref()) {
+                if !only(&group.key) || !group_in(&group.key, docs) {
                     continue;
                 }
                 group
                     .items
                     .iter()
-                    .filter(|i| {
-                        filter.is_none_or(|filter| self.passes(**i, filter, needle.as_deref()))
-                    })
+                    .filter(|i| self.passes(**i, sieve))
                     .for_each(|i| take(*i));
             }
         }
@@ -939,15 +1026,14 @@ impl DiagnosticIndex {
         }
     }
 
-    /// Where the first of the problems `ids` that `filter` lets through is listed; without one, what hides the first
+    /// Where the first of the problems `ids` that `sieve` lets through is listed; without one, what hides the first
     /// there is.
     pub(crate) fn spot(
         &self,
         ids: &[String],
-        filter: &ProblemFilter,
+        sieve: &Sieve<'_>,
         docs: Option<&HashSet<DocId>>,
     ) -> ProblemSpot {
-        let needle = filter.needle();
         // Once for all ids: a text can have ten thousands of problems.
         let mut group_of: Vec<Option<&Group>> = vec![None; self.diagnostics.len()];
         for group in &self.groups {
@@ -960,7 +1046,7 @@ impl DiagnosticIndex {
             let Some(&i) = self.by_id.get(id) else {
                 continue;
             };
-            let passes = self.passes(i, filter, needle.as_deref());
+            let passes = self.passes(i, sieve);
             if !passes && hidden.is_some() {
                 continue;
             }
@@ -973,7 +1059,7 @@ impl DiagnosticIndex {
                     .items
                     .iter()
                     .take_while(|other| **other != i)
-                    .filter(|other| self.passes(**other, filter, needle.as_deref()))
+                    .filter(|other| self.passes(**other, sieve))
                     .count();
                 return ProblemSpot::Listed {
                     id: id.clone(),
@@ -983,17 +1069,13 @@ impl DiagnosticIndex {
             }
             hidden.get_or_insert_with(|| {
                 let mut by = Vec::new();
-                if !filter.allows(self.diagnostics[i].severity) {
+                if !sieve.filter.allows(self.diagnostics[i].severity) {
                     by.push(ProblemFilterPart::Severities);
                 }
                 if !inside {
                     by.push(ProblemFilterPart::Scope);
                 }
-                let text_only = ProblemFilter {
-                    severities: Vec::new(),
-                    ..filter.clone()
-                };
-                if !self.passes(i, &text_only, needle.as_deref()) {
+                if !sieve.finds(i) {
                     by.push(ProblemFilterPart::Text);
                 }
                 ProblemSpot::Hidden { by }
@@ -1037,14 +1119,13 @@ impl DiagnosticIndex {
     }
 
     /// The problems of a view that the Problems window lists for its tab: those of `problems` that count, once each and
-    /// in their order, that pass the severities and the search of `filter` as a group of the window does. The
+    /// in their order, that pass the severities and the search of `sieve` as a group of the window does. The
     /// ontology filter does not apply: the tab shows what it shows.
     pub(crate) fn listed(
         &self,
         problems: &[ViewProblem],
-        filter: &ProblemFilter,
+        sieve: &Sieve<'_>,
     ) -> (SeverityCounts, Vec<Diagnostic>) {
-        let needle = filter.needle();
         let mut seen = HashSet::new();
         let mut counts = SeverityCounts::default();
         let mut items = Vec::new();
@@ -1055,7 +1136,7 @@ impl DiagnosticIndex {
             let Some(&i) = self.by_id.get(&p.id) else {
                 continue;
             };
-            if self.passes(i, filter, needle.as_deref()) {
+            if self.passes(i, sieve) {
                 counts.add(self.diagnostics[i].severity);
                 items.push(self.diagnostics[i].clone());
             }
@@ -1211,6 +1292,10 @@ fn stand_of(groups: &[Group], diagnostics: &[Diagnostic]) -> u64 {
             d.location().map(|l| (l.line, l.column)).hash(&mut hasher);
         }
     }
-    // Exact as a JavaScript number.
-    hasher.finish() & ((1 << 53) - 1)
+    exact(hasher.finish())
+}
+
+/// As much of `hash` as a JavaScript number holds exactly.
+fn exact(hash: u64) -> u64 {
+    hash & ((1 << 53) - 1)
 }
