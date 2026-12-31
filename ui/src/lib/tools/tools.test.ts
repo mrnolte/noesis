@@ -279,6 +279,20 @@ describe("tool windows", () => {
       pull("b", 30, 30);
       expect(layout.floats.entities).toMatchObject({ x: 130, y: 80 });
     });
+
+    it("a_hand_that_trembles_in_a_double_click_keeps_the_size_to_go_back_to", () => {
+      const { layout, resize } = float(100, 50);
+      resize(1000, 600);
+      const double = () => {
+        pull("b", 1, 1);
+        document.querySelector(".float b")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        flushSync();
+      };
+      double();
+      expect(layout.floats.entities).toEqual({ x: 0, y: 0, w: 1000, h: 600 });
+      double();
+      expect(layout.floats.entities).toEqual({ x: 100, y: 50, w: 340, h: 440 });
+    });
   });
 
   describe("an entity moved in the tree", () => {

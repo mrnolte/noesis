@@ -140,6 +140,35 @@ export interface Held {
   room: number;
 }
 
+/** The area `slot` is in. */
+function areaOf(slot: Slot): Area {
+  return slot[0] === "l" ? "left" : slot[0] === "r" ? "right" : "bottom";
+}
+
+/** The share between the two places of an area. */
+const splitOf = (area: Area) => `${area}Split` as const;
+
+/** What a tool window in `slot` shares its room with: those at both sides, or those at the bottom. */
+const rowOf = (slot: Slot) => (areaOf(slot) === "bottom" ? "bottom" : "sides");
+
+/** What sets how large a docked tool window shows. */
+interface DockedSize {
+  size: number;
+  split: number;
+  held: Held | null;
+}
+
+/** A docked tool window as large as it gets: the sizes from before, and those it was given. */
+interface Grown {
+  id: ToolId;
+  slot: Slot;
+  area: Area;
+  before: DockedSize;
+  after: DockedSize;
+}
+
+const sameBox = (a: Box, b: Box) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
 /** How large the areas show in a work area of the size `room`, and how large each can get there: the editor keeps its
  *  room, whatever was set in a larger window. */
 export function fitted(
@@ -211,7 +240,7 @@ export class ToolLayout {
   tools: Record<ToolId, ToolState> = $state(defaultTools());
   sizes: Sizes = $state({ ...DEFAULT_SIZES });
   /** The side that stays as it shows. */
-  held: Held | null = $state(null);
+  held: Held | null = $state.raw(null);
   floats: Partial<Record<ToolId, Box>> = $state({});
   /** Where a tool window dragged out of the project window gets its own window, on the screen. */
   windowAt: Partial<Record<ToolId, { x: number; y: number }>> = $state({});
@@ -354,43 +383,81 @@ export class ToolLayout {
     this.windowAt = { ...this.windowAt, [id]: at };
   }
 
-  private previousSize: { id: ToolId; slot: Slot; sizes: Sizes; held: Held | null } | null = null;
-  private previousBox: { id: ToolId; box: Box } | null = null;
+  /** The size of the work area, as laid out; `null` before it is measured, and in a window without one. */
+  room = $state.raw<Room>(null);
 
-  /** Maximize within the limits of the dividers. A manual resize starts a new pair of clicks. */
-  toggleSize(id: ToolId, room: Room, beside: Beside) {
-    if (!room) return;
-    const { slot, mode } = this.tools[id];
+  /** Which sides show tool windows. */
+  get beside(): Beside {
+    const any = (...slots: Slot[]) => slots.some((slot) => this.docked(slot) !== null);
+    return { left: any("lt", "lb"), right: any("rt", "rb") };
+  }
+
+  /** The tool window grown at the sides, which share their room, and the one at the bottom. */
+  private grownSizes = $state.raw<Partial<Record<"sides" | "bottom", Grown>>>({});
+  /** The floating tool windows grown: where they were, and where they are since. */
+  private grownBoxes = $state.raw<Partial<Record<ToolId, { before: Box; after: Box }>>>({});
+
+  /** Whether `toggleSize` can do something for `id`: its own window has the buttons of the system. */
+  sizable(id: ToolId): boolean {
+    const { mode } = this.tools[id];
+    return this.room !== null && mode !== "window" && (mode !== "float" || this.floats[id] !== undefined);
+  }
+
+  /** Whether `toggleSize` made `id` as large as it gets, and nothing changed its size since. */
+  grown(id: ToolId): boolean {
+    const { mode, slot } = this.tools[id];
     if (mode === "float") {
-      const box = this.floats[id];
-      if (!box) return;
-      const saved = this.previousBox;
-      if (saved?.id === id) {
-        this.setFloat(id, saved.box);
-        this.previousBox = null;
-      } else {
-        this.setFloat(id, { x: 0, y: 0, w: room.width, h: room.height });
-        this.previousBox = { id, box };
-      }
-      return;
+      const [grown, box] = [this.grownBoxes[id], this.floats[id]];
+      return grown !== undefined && box !== undefined && sameBox(grown.after, box);
     }
-    const saved = this.previousSize;
-    if (saved) {
-      this.sizes = saved.sizes;
-      this.held = saved.held;
-      this.previousSize = null;
-      if (saved.id === id && saved.slot === slot) return;
-    }
-    this.previousSize = { id, slot, sizes: { ...this.sizes }, held: this.held };
-    const area = slot[0] === "l" ? "left" : slot[0] === "r" ? "right" : "bottom";
-    const split = `${area}Split` as const;
-    const max = fitted(this.sizes, room, beside, this.held).max[area];
+    const grown = this.grownSizes[rowOf(slot)];
+    return mode !== "window" && grown?.id === id && grown.slot === slot && this.stays(grown);
+  }
+
+  /** Whether the sizes are still those `grown` was given. */
+  private stays({ area, after }: Grown): boolean {
+    return this.sizes[area] === after.size && this.sizes[splitOf(area)] === after.split;
+  }
+
+  /** Makes `id` as large as the dividers allow, or gives it back the size from before. A size the user set meanwhile is
+   *  the one it goes back to next time. */
+  toggleSize(id: ToolId) {
+    if (!this.sizable(id)) return;
+    const back = this.grown(id);
+    const { slot, mode } = this.tools[id];
+    if (mode === "float") return this.toggleBox(id, back);
+    const row = rowOf(slot);
+    const other = this.grownSizes[row];
+    // One that shares its room gives it back first.
+    if (other && this.stays(other)) this.giveBack(other);
+    this.grownSizes = { ...this.grownSizes, [row]: undefined };
+    if (back) return;
+    const area = areaOf(slot);
+    const split = splitOf(area);
+    const before = { size: this.sizes[area], split: this.sizes[split], held: this.held };
+    const at = { room: this.room, beside: this.beside };
+    this.hold(area, at);
+    const size = fitted(this.sizes, at.room, at.beside, this.held).max[area];
     const share = slot[1] === "t" || slot === "bl" ? 1 - MIN_SPLIT : MIN_SPLIT;
-    this.sizes = { ...this.sizes, [area]: max, [split]: share };
+    this.sizes = { ...this.sizes, [area]: size, [split]: share };
+    this.grownSizes = { ...this.grownSizes, [row]: { id, slot, area, before, after: { size, split: share, held: this.held } } };
+  }
+
+  private giveBack({ area, before, after }: Grown) {
+    this.sizes = { ...this.sizes, [area]: before.size, [splitOf(area)]: before.split };
+    // Unless a divider holds a side since.
+    if (this.held === after.held) this.held = before.held;
+  }
+
+  private toggleBox(id: ToolId, back: boolean) {
+    const [box, room, grown] = [this.floats[id], this.room, this.grownBoxes[id]];
+    if (!box || !room) return;
+    const after = { x: 0, y: 0, w: room.width, h: room.height };
+    this.grownBoxes = { ...this.grownBoxes, [id]: back ? undefined : { before: { ...box }, after } };
+    this.setFloat(id, back && grown ? grown.before : after);
   }
 
   setFloat(id: ToolId, box: Box) {
-    if (this.previousBox?.id === id) this.previousBox = null;
     this.floats = { ...this.floats, [id]: box };
   }
 
@@ -405,7 +472,6 @@ export class ToolLayout {
       if (next === fit.sizes[which]) return;
       this.hold(which, at);
     }
-    if (this.sizes[which] !== next) this.previousSize = null;
     this.sizes = { ...this.sizes, [which]: next };
   }
 
@@ -419,8 +485,8 @@ export class ToolLayout {
   /** View ▸ Restore Default Layout: the tool windows back in their slots, modes, sizes and visibility of
    *  the default; floating ones and own windows dock. */
   restoreDefault() {
-    this.previousSize = null;
-    this.previousBox = null;
+    this.grownSizes = {};
+    this.grownBoxes = {};
     this.tools = defaultTools();
     this.order = defaultOrder();
     this.sizes = { ...DEFAULT_SIZES };

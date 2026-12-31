@@ -4,7 +4,7 @@
   import type { Snippet } from "svelte";
   import { onMount } from "svelte";
   import { icons } from "../icons";
-  import { followPress, startDrag } from "../drag/drag.svelte";
+  import { followPress, startDrag, THRESHOLD } from "../drag/drag.svelte";
   import Splitter from "../drag/Splitter.svelte";
   import { applyToolDrop, toolTarget, type WorkGeometry } from "./drop";
   import { afterFocus } from "./focusleft";
@@ -43,11 +43,10 @@
 
   let center: HTMLDivElement | undefined = $state();
   let work: HTMLDivElement | undefined = $state();
-  /** The size of `center` as laid out; `null` before the first measurement. */
-  let room = $state.raw<{ width: number; height: number } | null>(null);
+  const room = $derived(layout.room);
   onMount(() => {
     if (!center || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => (room = { width: entry.contentRect.width, height: entry.contentRect.height }));
+    const observer = new ResizeObserver(([entry]) => (layout.room = { width: entry.contentRect.width, height: entry.contentRect.height }));
     observer.observe(center);
     return () => observer.disconnect();
   });
@@ -78,7 +77,7 @@
   const br = $derived(layout.docked("br"));
 
   /** The areas as they show: what was set, as far as the editor keeps its room. */
-  const beside = $derived({ left: !!(lt || lb), right: !!(rt || rb) });
+  const beside = $derived(layout.beside);
   const fit = $derived(fitted(layout.sizes, room, beside, layout.held));
   const sizes = $derived(fit.sizes);
   /** The most `which` can be set to now. */
@@ -139,15 +138,16 @@
     );
   }
 
-  /** A press on the head of a docked or undocked tool window may become a drag; a floating one
-   *  moves by its head instead (`floatDrag`). */
+  /** A double click on the head of a tool window makes it as large as it gets, or gives it back its size. */
   function toggleSize(event: MouseEvent) {
     const target = event.target as HTMLElement;
     if (!onHead(target) || target.closest("a, select, textarea, [role=button], [role=tab]")) return;
     const id = target.closest<HTMLElement>("[data-tool]")?.dataset.tool as ToolId | undefined;
-    if (id && layout.tools[id]) layout.toggleSize(id, room, beside);
+    if (id && layout.tools[id]) layout.toggleSize(id);
   }
 
+  /** A press on the head of a docked or undocked tool window may become a drag; a floating one
+   *  moves by its head instead (`floatDrag`). */
   function head(event: PointerEvent) {
     const target = event.target as HTMLElement;
     if (!onHead(target)) return;
@@ -166,7 +166,8 @@
     return (px) => layout.resize(which, from + (px * sign) / whole, { room, beside });
   }
 
-  /** Moving a floating tool window by its head, resizing it by its corner. */
+  /** Moving a floating tool window by its head, resizing it by its corner. It stays put until the pointer moved far
+   *  enough for a drag: a double click must not move it. */
   function floatDrag(event: PointerEvent, id: ToolId, resize: boolean) {
     const target = event.target as HTMLElement;
     if (!resize && !onHead(target)) return;
@@ -176,8 +177,11 @@
     if (event.button !== 0) return;
     event.preventDefault();
     const { clientX, clientY } = event;
+    let moves = false;
     followPress(event, (e) => {
       const [dx, dy] = [e.clientX - clientX, e.clientY - clientY];
+      moves ||= Math.hypot(dx, dy) >= THRESHOLD;
+      if (!moves) return;
       layout.setFloat(
         id,
         resize ? { ...box, w: Math.max(220, box.w + dx), h: Math.max(160, box.h + dy) } : inReach({ ...box, x: box.x + dx, y: box.y + dy }),
