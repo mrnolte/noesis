@@ -147,7 +147,10 @@
       else if (intent.type === "menu") {
         scrollIntoView(intent.index);
         const element = viewport?.querySelector<HTMLElement>(".trow.sel") ?? null;
-        if (target.node && element) onmenu?.(target, null, element);
+        if (target.node && element) {
+          include(target);
+          onmenu?.(target, null, element);
+        }
       }
     }
     event.preventDefault();
@@ -160,12 +163,16 @@
     if (!ctrl && !event.shiftKey) onselect?.(row);
   }
 
+  /** A menu acts on what is selected: a row outside the selection is selected alone, one inside keeps it. */
+  function include(row: TreeRow<N>) {
+    if (!model.selection.has(row.key)) model.press(row.key, { ctrl: false, shift: false });
+  }
+
   function contextmenu(row: TreeRow<N>, event: MouseEvent) {
     if (!onmenu || row.node === null) return;
     event.preventDefault();
     event.stopPropagation();
-    // A row outside the selection is selected alone; one inside keeps the selection.
-    if (!model.selection.has(row.key)) model.press(row.key, { ctrl: false, shift: false });
+    include(row);
     model.selected = row.key;
     onmenu(row, { x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement);
   }

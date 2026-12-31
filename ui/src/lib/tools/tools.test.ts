@@ -482,6 +482,72 @@ describe("tool windows", () => {
     expect(document.activeElement).toBe(tree);
   });
 
+  it("nothing_is_deleted_that_is_not_selected", async () => {
+    mockIPC((cmd, args) => {
+      if (cmd === "entity_kinds") return { revision: 1, kinds: [{ kind: "Class", count: 2 }] };
+      if (cmd === "entity_children") return { revision: 1, total: 2, offset: 0, nodes: [entity("Machine"), entity("Process")] };
+      if (cmd === "project_files") {
+        const file = (name: string) => ({ name, path: name, kind: "Other", doc: null, editable: false, current: false, has_children: false, new_file_folder: "" });
+        return { revision: 1, folder: (args as { folder: string }).folder ?? "", entries: [file("a.md"), file("b.md")] };
+      }
+      return null;
+    });
+    mockWindows("main");
+    const ws = new Workspace();
+    ws.project = { revision: 1, root: "/p", documents: [], current: null, name: "p", has_settings: true };
+    const deleted: string[][] = [];
+    vi.spyOn(ws, "requestDelete").mockImplementation((iris) => void deleted.push(iris));
+    vi.spyOn(ws.dialog, "replace").mockImplementation((next) => {
+      if (next.type === "deleteFiles") deleted.push(next.value);
+      return next;
+    });
+    for (const [tool, name, one, other] of [
+      [EntitiesTool, "entities", "http://e/Machine", "http://e/Process"],
+      [ProjectTool, "project", "a.md", "b.md"],
+    ] as const) {
+      component = mountTest(tool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+      const all = () => [...document.querySelectorAll<HTMLElement>(`[data-tool="${name}"] [role="treeitem"]`)];
+      await until(() => all().length > 0);
+      if (name === "entities") all()[0].querySelector<HTMLElement>(".tchev")?.click();
+      await until(() => all().length === 3);
+      const tree = document.querySelector<HTMLElement>(`[data-tool="${name}"] [role="tree"]`)!;
+      const press = (at: number, ctrlKey = false) => {
+        all()[at].querySelector(".tmain")?.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey }));
+        flushSync();
+      };
+      const chosen = () => all().flatMap((row, i) => (row.getAttribute("aria-selected") === "true" ? [i] : []));
+      const menus = () => document.querySelectorAll('[role="menu"]').length;
+      deleted.length = 0;
+      press(1);
+      key(tree, "Delete");
+      expect(deleted).toEqual([[one]]);
+      // Taken out of the selection again: the frame shows where the keys are, and nothing is selected.
+      press(1, true);
+      expect(chosen()).toEqual([]);
+      key(tree, "Delete");
+      expect(deleted).toEqual([[one]]);
+      // The menu key and a right click select the row they are for.
+      expect(menus()).toBe(0);
+      key(tree, "ContextMenu");
+      flushSync();
+      expect(chosen()).toEqual([1]);
+      await until(() => menus() === 1);
+      key(document.querySelector('[role="menu"]')!, "Escape");
+      await until(() => menus() === 0);
+      press(1, true);
+      all()[2].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(chosen()).toEqual([2]);
+      await until(() => menus() === 1);
+      key(document.querySelector('[role="menu"]')!, "Escape");
+      await until(() => menus() === 0);
+      key(tree, "Delete");
+      expect(deleted).toEqual([[one], [other]]);
+      await unmountTest(component);
+      component = null;
+    }
+  });
+
   it("project_files_with_icons_lock_and_current", async () => {
     mockIPC((cmd) => {
       if (cmd === "project_files")

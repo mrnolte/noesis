@@ -253,6 +253,26 @@ for (const list of CASES) {
     }));
 }
 
+for (const look of LOOKS.filter(({ language }) => language === "English"))
+  test(`a_folder_files_are_dropped_on_shows_it_also_when_selected: ${look.name}`, () =>
+    onList({ ...LISTS.find(({ name }) => name === "project")!, look }, async (tree, ws) => {
+      const probe = document.createElement("i");
+      document.body.append(probe);
+      probe.style.background = "var(--bg-drop)";
+      const drop = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      tree.focus();
+      await userEvent.keyboard("{Home}");
+      ws.dropFolder = "";
+      await settled();
+      expect(chosenIn(rowsOf())).toEqual([0]);
+      expect(rowsOf().map((row) => groundOf(row) === drop).slice(0, 2)).toEqual([true, false]);
+      tree.blur();
+      await settled();
+      expect(groundOf(rowsOf()[0])).toBe(drop);
+      ws.dropFolder = null;
+    }));
+
 test("what_hides_a_problem_stands_above_the_list", async () => {
   mockApp(LOOKS[0], (cmd, args) => (cmd === "problem_spot" ? { revision: 4, stand: 1, spot: { type: "Hidden", by: ["Severities"] } } : core(cmd, args)));
   const ws = new Workspace();

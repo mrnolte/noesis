@@ -373,15 +373,16 @@ button {
 }
 
 /* The lists of the tool windows, which hold the focus for their rows. The ground of a row says that it is selected, paler
-   while the keyboard is elsewhere, and wins over the tint of the pointer. A frame shows the row the keys are at (`sel`)
+   while the keyboard is elsewhere, and wins over the tint of the pointer, but not over the mark of the folder files are
+   dropped into (`drop`). A frame shows the row the keys are at (`sel`)
    only where that one is not selected; a list without such a row shows the focus itself. */
 .rows {
   outline: none;
 }
-.rows[role="tree"] [role="treeitem"][aria-selected="true"] {
+.rows[role="tree"] [role="treeitem"][aria-selected="true"]:not(.drop) {
   background: var(--bg-select-idle);
 }
-.rows[role="tree"]:focus-within [role="treeitem"][aria-selected="true"] {
+.rows[role="tree"]:focus-within [role="treeitem"][aria-selected="true"]:not(.drop) {
   background: var(--bg-select);
 }
 .rows[role="tree"]:focus-within [role="treeitem"].sel[aria-selected="false"] {

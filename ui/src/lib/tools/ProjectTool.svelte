@@ -199,7 +199,8 @@
 
   /** The selection of the tree, as its menu and its keys see it. */
   function treeContext(): TreeContext {
-    return filesContext(ws, selectedEntries(), model.selected !== null && model.nodeOf(model.selected)?.type === "root");
+    const chosen = model.selectedRows();
+    return filesContext(ws, selectedEntries(), chosen.length === 1 && chosen[0].node?.type === "root");
   }
 
   function openMenu(_row: TreeRow<Item>, point: { x: number; y: number } | null, element: HTMLElement) {

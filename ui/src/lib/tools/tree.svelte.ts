@@ -268,9 +268,10 @@ export class TreeModel<N> {
     this.selected = key;
   }
 
-  /** The selected rows with their nodes, in the order of the tree; the focused row if none is selected. */
+  /** The selected rows with their nodes, in the order of the tree: none if none shows as selected, wherever the keys
+   *  are. */
   selectedRows(): TreeRow<N>[] {
-    const keys = new Set(this.selection.keys.length > 0 ? this.selection.keys : this.selected !== null ? [this.selected] : []);
+    const keys = new Set(this.selection.keys);
     return this.rows.filter((r) => r.node !== null && keys.has(r.key));
   }
 
