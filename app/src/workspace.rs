@@ -297,6 +297,8 @@ pub struct ProblemsPart {
     pub foreground: bool,
     /// Whether each problem names its rule.
     pub rules: bool,
+    /// What the problems are grouped by (`file`, `severity`, `entity`); anything else is `file`.
+    pub grouping: String,
 }
 
 /// What a window sends of its state. The project window sends all of it, an editor window its groups

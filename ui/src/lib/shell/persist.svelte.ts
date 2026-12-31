@@ -18,7 +18,7 @@ import type { ToolLayout } from "../tools/layout.svelte";
 import { folding, withIdentity, type Folding } from "../view/flatten";
 import type { EditorNode } from "./groups.svelte";
 import { everything, scopeFrom, scopeTo } from "./scope";
-import { FOCUS, type ClosedTab, type SavedState, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
+import { FOCUS, PROBLEM_GROUPINGS, type ClosedTab, type SavedState, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
 
 /** What `target` shows, by names that hold across sessions; `null` for a document the project does not know. */
 function savedTarget(ws: Workspace, target: TabTarget): SavedTarget | null {
@@ -191,7 +191,7 @@ export async function windowPart(ws: Workspace, layout: ToolLayout | null): Prom
     focus_mode: ws.focusMode,
     focus,
     pin_iri: ws.pinIri,
-    problems: { collapsed: [...ws.problemsUi.collapsed], severities: [...ws.problemsUi.severities], foreground: ws.problemsUi.foreground, rules: ws.problemsUi.rules },
+    problems: { collapsed: [...ws.problemsUi.collapsed], severities: [...ws.problemsUi.severities], foreground: ws.problemsUi.foreground, rules: ws.problemsUi.rules, grouping: ws.problemGrouping },
     taxonomy_scope: scopeTo(ws.taxonomyScope, ws.infos()),
     axiom_scope: scopeTo(ws.axiomScope, ws.infos()),
     tool_scopes: Object.fromEntries(Object.entries(ws.toolScopes).map(([id, setting]) => [id, scopeTo(setting, ws.infos())])),
@@ -245,6 +245,7 @@ export function restoreLook(ws: Workspace, layout: ToolLayout | null, part: Wind
       foreground: part.problems.foreground ?? false,
       rules: part.problems.rules ?? false,
     };
+    ws.problemGrouping = PROBLEM_GROUPINGS.find((order) => order === part.problems?.grouping) ?? "file";
   }
   ws.trees = {};
   for (const [id, tree] of Object.entries(part.trees ?? {})) ws.trees[id] = { open: tree.open ?? [], selected: tree.selected ?? null, selection: tree.selection ?? [] };

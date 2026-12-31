@@ -130,6 +130,18 @@ describe("UI state", () => {
     expect(back.ws.problemsUi).toEqual(ws.problemsUi);
   });
 
+  it("what_the_problems_are_grouped_by_is_restored", async () => {
+    core();
+    const { ws, layout } = window();
+    ws.problemGrouping = "entity";
+    const part = JSON.parse(JSON.stringify(await windowPart(ws, layout))) as WindowPart;
+    expect((await roundtrip(part)).ws.problemGrouping).toBe("entity");
+    // One this version does not know, and none in a file of an older one.
+    for (const grouping of ["rule", undefined]) {
+      expect((await roundtrip({ ...part, problems: { ...part.problems!, grouping } })).ws.problemGrouping).toBe("file");
+    }
+  });
+
   it("focus_mode_and_pin_restored", async () => {
     core();
     const { ws, layout } = window();

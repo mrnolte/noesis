@@ -3195,6 +3195,8 @@ export type ProblemsPart = {
 	foreground?: boolean,
 	/**  Whether each problem names its rule. */
 	rules?: boolean,
+	/**  What the problems are grouped by (`file`, `severity`, `entity`); anything else is `file`. */
+	grouping?: string,
 };
 
 /**  An OWL 2 profile. */

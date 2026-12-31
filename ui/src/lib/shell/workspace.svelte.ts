@@ -239,6 +239,10 @@ export interface ViewHandle {
 /** The order of task priorities, as in the core. */
 const RANK: Record<PriorityDto, number> = { Low: 0, Medium: 1, High: 2 };
 
+/** What the Problems tool window can group by. */
+export const PROBLEM_GROUPINGS = ["file", "severity", "entity"] as const;
+export type ProblemGrouping = (typeof PROBLEM_GROUPINGS)[number];
+
 export class Workspace {
   /** Everything of the project the window shows; a new one when the project closes or another one opens. */
   session: ProjectSession = $state(new ProjectSession(this));
@@ -394,7 +398,7 @@ export class Workspace {
     return uiSettings.current?.compactEmptySections ?? true;
   }
   /** What the Problems tool window groups by. */
-  problemGrouping = $state<"file" | "severity" | "entity">("file");
+  problemGrouping = $state<ProblemGrouping>("file");
   /** The Problems tool window: the groups the user closed, the severities shown, empty: all, and whether problems name
    *  their rules. */
   problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean; rules: boolean }>({
