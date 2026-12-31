@@ -1282,7 +1282,7 @@ export type DocumentView = {
 	source: ImportSource | null,
 	/**  For a web import: its copy in the cache. */
 	cached: CachedCopy | null,
-	/**  Its ontology annotations of the properties [`POPUP_ANNOTATIONS`], in that order. */
+	/**  Its ontology annotations of the properties [`POPUP_ANNOTATIONS`]. */
 	annotations: ReferenceAnnotation[],
 };
 
@@ -2671,8 +2671,8 @@ export type NamespaceView = {
 /**  An annotation of an axiom or of another annotation. */
 export type NestedAnnotation = {
 	/**
-	 *  The indexes from the axiom's annotations down to this one: its place, which another annotation takes when one
-	 *  before it comes or goes.
+	 *  The indexes from the axiom's annotations down to this one: its place in the axiom, which another annotation takes
+	 *  when one before it comes or goes. Not its place among those shown, which the settings order.
 	 */
 	path: number[],
 	/**
@@ -2903,9 +2903,9 @@ export type OntologyView = {
 	imports: ImportRow[],
 	/**  The rest of the import closure, read-only. */
 	indirect_imports: IndirectImport[],
-	/**  The prefix table, ordered by name; in Turtle and RDF/XML in the order of the text. */
+	/**  The prefix table, by name or in the order of the document, as the settings say. */
 	prefixes: PrefixRow[],
-	/**  All general class axioms, in order; in Turtle and RDF/XML in the order of the text. */
+	/**  All general class axioms, by their text or in the order of the document, as the settings say. */
 	general_class_axiom_ids: AxiomIdDto[],
 	/**
 	 *  The rows of the general class axioms: all of them, or of the first [`FIRST`] if there are more than
@@ -3400,7 +3400,7 @@ export type ReferenceView = {
 	imported_from: ImportedFrom | null,
 	/**  Whether it has `owl:deprecated true`. */
 	deprecated: boolean,
-	/**  Its annotations, by property. */
+	/**  Its annotations, in the order the settings give. */
 	annotations: ReferenceAnnotation[],
 	/**  The first [`POPUP_AXIOMS`] axioms of its description, in the order of the view. */
 	axioms: PopupAxiom[],
@@ -3512,7 +3512,7 @@ export type Row = {
 	fields: Field[],
 	/**  Property and value, if the row is an annotation (annotation assertion, ontology annotation). */
 	annotation: AnnotationCell | null,
-	/**  The annotations of the axiom, nested up to [`MAX_ANNOTATION_DEPTH`]. */
+	/**  The annotations of the axiom, nested up to [`MAX_ANNOTATION_DEPTH`], in the order they show. */
 	annotations: NestedAnnotation[],
 	/**
 	 *  Where the axiom is edited, if the row is a usage (column „Edit in“): the entities whose

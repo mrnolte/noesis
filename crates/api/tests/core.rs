@@ -1562,7 +1562,8 @@ Ontology(<http://e/o> Declaration(Class(:A)) Declaration(Class(:B)) AnnotationAs
 }
 
 /// Ontology views and document popups report import provenance; an ontology no import leads to has no source.
-/// The popup lists annotations of the chosen properties in their configured order.
+/// The popup lists annotations of the chosen properties: those the settings order first, then the others in the order
+/// of the choice.
 #[test]
 fn ontology_view_source_and_popup_annotations() {
     let open = open(&corpus("acme-mfg"));
@@ -1605,9 +1606,9 @@ fn ontology_view_source_and_popup_annotations() {
             .position(|p| *p == name)
             .unwrap_or_else(|| panic!("{name} in {properties:?}"))
     };
-    assert!(first("rdfs:label") < first("dcterms:title"));
-    assert!(first("dcterms:title") < first("rdfs:comment"));
-    assert!(first("rdfs:comment") < first("dcterms:description"));
+    assert!(first("rdfs:label") < first("rdfs:comment"));
+    assert!(first("rdfs:comment") < first("dcterms:title"));
+    assert!(first("dcterms:title") < first("dcterms:description"));
     assert!(first("dcterms:creator") < first("owl:versionInfo"));
     assert!(
         !properties.contains(&"dcterms:created"),

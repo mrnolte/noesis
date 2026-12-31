@@ -7,6 +7,7 @@ mod entity;
 mod link;
 mod name;
 mod ontology;
+mod order;
 pub(crate) use ontology::cached as cached_copy;
 mod patch;
 mod reference;
@@ -47,6 +48,7 @@ pub use ontology::{
     Metric, OntologyHeader, OntologyView, PrefixRow, Reorder, RowsView,
 };
 pub(crate) use ontology::{attempt, general_class_axiom_rows, view_ontology};
+pub(crate) use order::{Order, property as ordered_property};
 pub use patch::{EntityPatch, GroupOrder, OntologyPatch, SectionOrder};
 pub(crate) use patch::{entity_patch, ontology_patch};
 pub use reference::{
@@ -118,7 +120,7 @@ pub struct Row {
     pub fields: Vec<Field>,
     /// Property and value, if the row is an annotation (annotation assertion, ontology annotation).
     pub annotation: Option<AnnotationCell>,
-    /// The annotations of the axiom, nested up to [`MAX_ANNOTATION_DEPTH`].
+    /// The annotations of the axiom, nested up to [`MAX_ANNOTATION_DEPTH`], in the order they show.
     pub annotations: Vec<NestedAnnotation>,
     /// Where the axiom is edited, if the row is a usage (column „Edit in“): the entities whose
     /// views hold it, or a part of the ontology view; empty in other groups and for a usage without owner.
@@ -284,8 +286,8 @@ impl From<&ValueTypeDto> for ValueType {
 /// An annotation of an axiom or of another annotation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct NestedAnnotation {
-    /// The indexes from the axiom's annotations down to this one: its place, which another annotation takes when one
-    /// before it comes or goes.
+    /// The indexes from the axiom's annotations down to this one: its place in the axiom, which another annotation takes
+    /// when one before it comes or goes. Not its place among those shown, which the settings order.
     pub path: Vec<u32>,
     /// What an edit names it by, with the axiom's id: the same as long as the annotation is, wherever it stands
     /// ([`annotation_mark`]).
@@ -584,12 +586,13 @@ pub(crate) fn row(document: &Document, sources: &Sources, id: AxiomId, shown: Ve
     }
 }
 
-/// `row` with the annotations of its axiom `comp`, editable with its document.
+/// `row` with the annotations of its axiom `comp`, editable with its document, in the order `order`.
 pub(crate) fn with_annotations(
     mut row: Row,
     comp: &Comp,
     prefixes: &Prefixes,
     literals: &Literals<'_>,
+    order: &Order,
 ) -> Row {
     row.annotations = nested(
         ann::row_annotations(comp),
@@ -598,6 +601,7 @@ pub(crate) fn with_annotations(
         row.provenance.editable,
         prefixes,
         literals,
+        order,
     );
     row
 }
@@ -611,7 +615,9 @@ pub(crate) fn annotation_mark(parent: &str, annotation: &Annotation) -> String {
 }
 
 /// The annotations `set` at `path`, of the annotation marked `parent`, as nested annotations, down to
-/// [`MAX_ANNOTATION_DEPTH`].
+/// [`MAX_ANNOTATION_DEPTH`]. `order` only decides where each shows: its path stays its place in `set`. In the order of
+/// the document they stand as in `set`, as no text says where a single one is.
+#[allow(clippy::too_many_arguments)]
 fn nested(
     set: &model::Annotations,
     path: &[u32],
@@ -619,12 +625,19 @@ fn nested(
     editable: bool,
     prefixes: &Prefixes,
     literals: &Literals<'_>,
+    order: &Order,
 ) -> Vec<NestedAnnotation> {
     if path.len() >= MAX_ANNOTATION_DEPTH {
         return Vec::new();
     }
-    set.iter()
-        .zip(0u32..)
+    let mut set: Vec<(&Annotation, u32)> = set.iter().zip(0u32..).collect();
+    if !order.follows_document() {
+        set.sort_by_cached_key(|(annotation, _)| {
+            let text = tokens::plain(&tokens::annotation(annotation, prefixes));
+            (order.rank(annotation), text)
+        });
+    }
+    set.into_iter()
         .map(|(annotation, i)| {
             let mut path = path.to_vec();
             path.push(i);
@@ -642,6 +655,7 @@ fn nested(
                     editable,
                     prefixes,
                     literals,
+                    order,
                 ),
                 path,
                 mark,
@@ -790,16 +804,8 @@ impl<'a> Imports<'a> {
         let Some(path) = self.snapshot.document(doc).map(|d| d.path()) else {
             return Vec::new();
         };
-        let position = |key| {
-            self.sources.get(doc).and_then(|source| {
-                source
-                    .spans(key)
-                    .iter()
-                    .flat_map(|span| span.ranges.iter())
-                    .map(|range| range.start)
-                    .min()
-            })
-        };
+        let source = self.sources.get(doc);
+        let position = |key| source.and_then(|source| syntax::position(source, key));
         let mut edges: Vec<ImportEdge<'a>> = self
             .graph
             .edges(doc)
@@ -811,7 +817,12 @@ impl<'a> Imports<'a> {
                 target: edge.target,
             })
             .collect();
-        edges.sort_by_cached_key(|e| (position(e.id.key).unwrap_or(usize::MAX), e.iri.clone()));
+        edges.sort_by_cached_key(|e| {
+            (
+                position(e.id.key).unwrap_or((usize::MAX, usize::MAX)),
+                e.iri.clone(),
+            )
+        });
         edges
     }
 

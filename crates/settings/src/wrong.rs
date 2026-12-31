@@ -106,6 +106,17 @@ pub enum Wrong {
          and a language tag, `project`, `system` or `*`."
     )]
     NoNameSource(String),
+    /// An entry of the option `key` names no annotation property.
+    #[error(
+        "`{property}` in `{key}` names no annotation property: a full IRI, or a name like `rdfs:label` or \
+         `skos:definition`."
+    )]
+    NoProperty {
+        /// The option.
+        key: String,
+        /// The entry.
+        property: String,
+    },
     /// An entry of the option `key` is no language tag.
     #[error("`{tag}` in `{key}` is no language tag, like `en` or `de-CH`.")]
     NoLanguage {

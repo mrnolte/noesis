@@ -12,6 +12,7 @@ use specta::Type;
 use syntax::Sources;
 
 use super::derived::{DocDerived, PREDEFINED};
+use super::order::Place;
 use super::{
     DocRef, Field, FieldKind, ImportEdge, Imports, Row, annotation_cell, annotation_field, row,
     with_annotations,
@@ -42,9 +43,9 @@ pub struct OntologyView {
     pub imports: Vec<ImportRow>,
     /// The rest of the import closure, read-only.
     pub indirect_imports: Vec<IndirectImport>,
-    /// The prefix table, ordered by name; in Turtle and RDF/XML in the order of the text.
+    /// The prefix table, by name or in the order of the document, as the settings say.
     pub prefixes: Vec<PrefixRow>,
-    /// All general class axioms, in order; in Turtle and RDF/XML in the order of the text.
+    /// All general class axioms, by their text or in the order of the document, as the settings say.
     pub general_class_axiom_ids: Vec<AxiomIdDto>,
     /// The rows of the general class axioms: all of them, or of the first [`FIRST`] if there are more than
     /// [`LONG`]; the UI asks for the others as they come into sight (`view_rows`).
@@ -88,6 +89,7 @@ pub(crate) fn general_class_axiom_rows(
     let prefixes = document.prefixes();
     let closure = Imports::new(state, snapshot, sources).closure(doc);
     let literals = Literals::new(snapshot, &closure);
+    let order = state.order();
     Ok(ids
         .iter()
         .map(|id| AxiomId::from(*id))
@@ -96,7 +98,8 @@ pub(crate) fn general_class_axiom_rows(
             let comp = store.get(id.key)?;
             is_general_class_axiom(&comp.component).then(|| {
                 let shown = tokens::component(comp, prefixes);
-                with_annotations(row(document, sources, id, shown), comp, prefixes, &literals)
+                let row = row(document, sources, id, shown);
+                with_annotations(row, comp, prefixes, &literals, &order)
             })
         })
         .collect())
@@ -295,7 +298,10 @@ pub(crate) fn view_ontology(
             )
         })
         .unwrap_or_default();
-    let mut annotations: Vec<(String, Row)> = store
+    let order = state.order();
+    // The text the rows follow; without one they stand by their own text.
+    let followed = sources.get(doc).filter(|_| order.follows_document());
+    let mut annotations: Vec<(Place, String, Row)> = store
         .by_kind(ComponentKind::OntologyAnnotation)
         .filter_map(|key| match &store.get(key)?.component {
             Component::OntologyAnnotation(annotation) => {
@@ -307,27 +313,20 @@ pub(crate) fn view_ontology(
                     comp,
                     prefixes,
                     &literals,
+                    &order,
                 );
                 let cell = annotation_cell(&annotation.0, prefixes, &literals);
                 if editable {
                     row.fields.extend(annotation_field(&cell));
                 }
                 row.annotation = Some(cell);
-                Some((text, row))
+                let place = order.place(0, followed.map(|s| s.as_ref()), key, &comp.component);
+                Some((place, text, row))
             }
             _ => None,
         })
         .collect();
-    annotations.sort_by(|a, b| (&a.0, a.1.id).cmp(&(&b.0, b.1.id)));
-    // Turtle and RDF/XML show the text's order; items it does not place keep the order above.
-    let ordered = sources
-        .get(doc)
-        .filter(|source| syntax::reorder_text(source).is_ok());
-    if let Some(source) = &ordered {
-        annotations.sort_by_cached_key(|(_, row)| {
-            syntax::position(source, AxiomId::from(row.id).key).unwrap_or((usize::MAX, usize::MAX))
-        });
-    }
+    annotations.sort_by(|a, b| (a.0, &a.1, a.2.id).cmp(&(b.0, &b.1, b.2.id)));
     let figures = derived.figures.counts();
     let entity = |kind: EntityKind| derived.figures.entities(kind);
     let metrics = [
@@ -357,7 +356,10 @@ pub(crate) fn view_ontology(
     .map(|(name, value)| Metric { name, value })
     .collect();
 
-    let edges = imports.of(doc);
+    let mut edges = imports.of(doc);
+    if !order.follows_document() {
+        edges.sort_by(|a, b| (&a.iri, a.id).cmp(&(&b.iri, b.id)));
+    }
     let direct: Vec<ImportRow> = edges
         .into_iter()
         .map(|edge| {
@@ -384,8 +386,8 @@ pub(crate) fn view_ontology(
         .collect();
     let indirect = indirect_imports(state, snapshot, &imports, doc);
 
-    // In the order of the text, kept along; sorted here only if it is not for this text.
-    let general: Vec<AxiomId> = match (&ordered, &derived.text) {
+    // The order of the document is kept along; sorted here only if it is not for this text.
+    let general: Vec<AxiomId> = match (followed, &derived.text) {
         (Some(source), Some(text)) if text.fits(source) => text.ids(doc, &derived.gcas),
         (Some(source), _) => {
             let mut general: Vec<AxiomId> = derived.gcas.ids().collect();
@@ -413,6 +415,7 @@ pub(crate) fn view_ontology(
                 comp,
                 prefixes,
                 &literals,
+                &order,
             ))
         })
         .collect();
@@ -432,12 +435,12 @@ pub(crate) fn view_ontology(
         header: OntologyHeader {
             ontology_iri,
             version_iri,
-            annotations: annotations.into_iter().map(|(_, row)| row).collect(),
+            annotations: annotations.into_iter().map(|(_, _, row)| row).collect(),
             metrics,
         },
         imports: direct,
         indirect_imports: indirect,
-        prefixes: prefix_rows(document, derived, ordered.map(|s| s.as_ref())),
+        prefixes: prefix_rows(document, derived, followed.map(|s| s.as_ref())),
         general_class_axiom_ids: general.into_iter().map(AxiomIdDto::from).collect(),
         general_class_axioms: general_rows,
         documents: referred
@@ -751,12 +754,12 @@ fn referenced(imported: &Document, user: &Document) -> usize {
         .count()
 }
 
-/// The prefixes of `document` and those its format predefines that it does not set, by
-/// name, each with the number of different IRIs of the document in its namespace (carried along).
+/// The prefixes of `document` and those its format predefines that it does not set, each with the number of different
+/// IRIs of the document in its namespace (carried along): by name, or with `source` in the order of its declarations.
 fn prefix_rows(
     document: &Document,
     derived: &DocDerived,
-    ordered: Option<&syntax::SourceText>,
+    source: Option<&syntax::SourceText>,
 ) -> Vec<PrefixRow> {
     let prefixes = document.prefixes();
     let mut rows: Vec<PrefixRow> = prefixes
@@ -779,10 +782,9 @@ fn prefix_rows(
                 });
             }
         }
-        rows.sort_by(|a, b| a.name.cmp(&b.name));
     }
-    // Turtle and RDF/XML: in the order of their declarations.
-    if let Some(source) = ordered {
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Some(source) = source {
         let order: HashMap<String, usize> =
             syntax::group_items(document, source, syntax::TextGroup::Prefixes)
                 .into_iter()

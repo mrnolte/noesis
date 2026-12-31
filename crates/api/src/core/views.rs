@@ -129,7 +129,8 @@ impl Core {
     /// What the context popup shows for the document `doc`.
     pub fn view_document(&self, doc: DocId) -> Result<DocumentView, ApiError> {
         let state = self.project()?;
-        view_document(&state, &self.inner.snapshots.latest(), doc)
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        view_document(&state, &snapshot, &sources, doc)
     }
 
     /// What the context popup shows for the namespace `namespace` of a prefix of document `doc`: its
