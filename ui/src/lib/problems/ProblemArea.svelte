@@ -13,7 +13,7 @@
   import { learnMore, ruleMenu, shownMenu } from "../actions/problem";
   import { nextProblem } from "../actions/view";
   import { icons } from "../icons";
-  import type { Beside, Dwell } from "../popup/side.svelte";
+  import { type Beside, type Dwell, moved } from "../popup/side.svelte";
   import { uiSettings } from "../settings.svelte";
   import Popup from "../shell/Popup.svelte";
   import { plainEnter } from "../shell/keys";
@@ -315,7 +315,7 @@
                     class="mf"
                     class:sel={selected}
                     onclick={(event) => void moreFixes(row, event.detail === 0)}
-                    onpointermove={(event) => point(row, event.currentTarget)}
+                    onpointermove={(event) => moved(event) && point(row, event.currentTarget)}
                     onpointerleave={(event) => unpoint(event.currentTarget)}
                   >
                     {t("problems-more-fixes", { count: d.fixes.length - row.fi })}
@@ -327,7 +327,7 @@
                     class="fix"
                     class:sel={selected}
                     onclick={() => void apply(d, row.fi)}
-                    onpointermove={(event) => point(row, event.currentTarget)}
+                    onpointermove={(event) => moved(event) && point(row, event.currentTarget)}
                     onpointerleave={(event) => unpoint(event.currentTarget)}
                     onfocus={(event) => {
                       pickRow(row);

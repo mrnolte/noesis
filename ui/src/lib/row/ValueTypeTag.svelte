@@ -5,7 +5,7 @@
   import { fly } from "svelte/transition";
   import { Requests } from "../async/requests";
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
-  import { Dwell } from "../popup/side.svelte";
+  import { Dwell, moved } from "../popup/side.svelte";
   import SidePopup from "../popup/SidePopup.svelte";
   import { overlayScroll } from "../scroll/overlay";
   import { composing } from "../shell/keys";
@@ -184,7 +184,7 @@ ${editable ? t("value-type-change") : t("value-type")}`}
                 type="button"
                 class="topt"
                 class:on={isOn({ type: "Datatype", iri: datatype.iri })}
-                onpointermove={(event) => dwell.over({ type: "entity", iri: datatype.iri }, event.currentTarget)}
+                onpointermove={(event) => moved(event) && dwell.over({ type: "entity", iri: datatype.iri }, event.currentTarget)}
                 onfocus={(event) => dwell.focus({ type: "entity", iri: datatype.iri }, event.currentTarget)}
                 onclick={() => pick({ type: "Datatype", iri: datatype.iri })}>{datatype.name}</button
               >

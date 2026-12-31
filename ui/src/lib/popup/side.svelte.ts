@@ -30,6 +30,19 @@ export function popupContext(): PopupContext {
   return getContext<PopupContext | undefined>(KEY) ?? { revision: () => 0, tagClass: () => "", showAt: () => undefined, pin: () => undefined };
 }
 
+/** The pointer event looked at last, where it was, and whether the pointer came there with it. */
+let last: { event: PointerEvent | null; x: number; y: number; moved: boolean } = { event: null, x: NaN, y: NaN, moved: true };
+
+/** Whether the pointer moved with `event`, a `pointermove`. A browser may send one also when something scrolls under the
+ *  resting pointer (WebKit), at the place it was: that chooses nothing. */
+export function moved(event: PointerEvent): boolean {
+  if (event !== last.event) {
+    const { clientX: x, clientY: y } = event;
+    last = { event, x, y, moved: x !== last.x || y !== last.y };
+  }
+  return last.moved;
+}
+
 /** Which row of a list or popup shows what it stands for beside it: the one the pointer rested on as long as the user's
  *  settings say, or the one the keyboard is on at once. */
 export class Dwell<T = HoverTarget> {
@@ -47,7 +60,7 @@ export class Dwell<T = HoverTarget> {
   private unwatch: (() => void) | null = null;
 
   /** The pointer moves on `row`, which stands for `target`, or for what `target` finds. To be called when the pointer
-   *  moved, not when `row` came under it: that also happens while a list scrolls to what the keyboard chose. */
+   *  {@link moved}, not when `row` came under it: that also happens while a list scrolls to what the keyboard chose. */
   over(target: T | (() => Promise<T | null>), row: HTMLElement) {
     if (this.waiting === row) return;
     this.stop();

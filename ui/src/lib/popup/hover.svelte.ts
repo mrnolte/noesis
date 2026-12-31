@@ -12,7 +12,7 @@ import { Requests } from "../async/requests";
 import { uiSettings } from "../settings.svelte";
 import { shown, whileShown } from "../shell/shown";
 import { rememberFocus } from "../shell/tabbable";
-import { type Beside, Dwell } from "./side.svelte";
+import { type Beside, Dwell, moved } from "./side.svelte";
 
 /** The diagnostics at the element (`data-problems`) come with a target: the popup shows them above its content.
  */
@@ -141,7 +141,9 @@ export class Hover {
       if (element) this.over(element);
     };
     // Not when it came under the pointer: a popup scrolls to what the keyboard chose in it.
-    const move = (event: Event) => {
+    const move = (event: PointerEvent) => {
+      // Asked for every event, so that it knows where the pointer was.
+      if (!moved(event)) return;
       const element = reference(event.target);
       if (element === this.pointed) return;
       this.pointed = element;

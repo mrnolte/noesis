@@ -478,6 +478,28 @@ it("enter_with_alt_or_shift_is_no_click_on_a_reference", async () => {
   }
 });
 
+it("what_comes_under_a_resting_pointer_opens_no_preview", async () => {
+  // WebKit sends a move for it, at the place the pointer rests.
+  await pinned(["one", "two"]);
+  enter(fix(0));
+  await rested();
+  expect(beside()?.textContent).toContain("added by one");
+  leave(fix(0));
+  await press("ArrowDown");
+  await until(() => beside()?.textContent?.includes("added by two") === true);
+  enter(fix(0), true);
+  await rested();
+  expect(main()!.querySelector(".sel")).toBe(fix(1));
+  expect(beside()?.textContent).toContain("added by two");
+  const reference = inPopup('.pa [data-ref="urn:b"]');
+  enter(reference, true);
+  await rested();
+  expect(beside()?.textContent).toContain("added by two");
+  enter(reference);
+  await rested();
+  expect(beside()?.textContent).toContain("Name of urn:b");
+});
+
 it("escape_closes_a_popup_under_the_pointer_and_keeps_its_meaning", async () => {
   await hovered();
   enter(inPopup('[data-ref="urn:b"]'));
