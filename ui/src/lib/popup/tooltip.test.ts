@@ -1,7 +1,10 @@
+import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { installTooltips, tipOwner, tipPlace } from "./tooltip";
+import { installTooltips, tipBeside, tipOwner, tipPlace } from "./tooltip";
 import { uiSettings } from "../settings.svelte";
-import { uiSettingsOf } from "../../test/helpers";
+import type { MenuEntry } from "../shell/menu";
+import MenuList from "../shell/MenuList.svelte";
+import { cleanUp, mountTest, uiSettingsOf } from "../../test/helpers";
 
 /** The user's settings of these tests, with times of their own. */
 const DELAY_MS = 450;
@@ -10,9 +13,10 @@ beforeEach(() => {
 });
 
 describe("tooltips", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
+  afterEach(async () => {
     vi.useRealTimers();
+    await cleanUp();
+    document.body.innerHTML = "";
   });
 
   it("ui_tooltip_title_moves_to_data_tip", () => {
@@ -64,6 +68,50 @@ describe("tooltips", () => {
     button.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, clientX: 10 }));
     vi.advanceTimersByTime(10_000);
     expect(tip?.hidden).toBe(true);
+  });
+
+  it("the_tooltip_of_a_menu_entry_chosen_with_a_key_leaves_the_menus_free", () => {
+    const view = { width: 800, height: 600 };
+    const menu = { left: 100, top: 100, right: 300, bottom: 400 };
+    const size = { width: 200, height: 30 };
+    expect(tipBeside({ left: 104, top: 140 }, menu, size, view), "right").toEqual({ left: 306, top: 140 });
+    expect(tipBeside({ left: 504, top: 140 }, { ...menu, left: 500, right: 700 }, size, view), "left").toEqual({ left: 294, top: 140 });
+    const wide = { ...menu, right: 750 };
+    expect(tipBeside({ left: 104, top: 140 }, wide, size, view), "below").toEqual({ left: 104, top: 406 });
+    expect(tipBeside({ left: 104, top: 140 }, { ...wide, bottom: 590 }, size, view), "above").toEqual({ left: 104, top: 64 });
+    expect(tipBeside({ left: 104, top: 140 }, { ...wide, top: 20, bottom: 590 }, size, view), "no room").toBeNull();
+    // Kept inside the window at the bottom.
+    expect(tipBeside({ left: 104, top: 585 }, { ...menu, bottom: 595 }, size, view)).toEqual({ left: 306, top: 564 });
+  });
+
+  it("a_cut_menu_entry_shows_its_tooltip_to_the_keys_and_says_it_once", () => {
+    vi.useFakeTimers();
+    installTooltips(document);
+    const entries: MenuEntry[] = [
+      { kind: "item", label: "Delete a…", title: "Delete a long name", cut: true, run: () => {} },
+      { kind: "item", label: "Copy", title: "Copy to the clipboard", run: () => {} },
+    ];
+    mountTest(MenuList, { target: document.body, props: { entries, left: 0, top: 0, label: "Fixes", onclose: () => {} } });
+    flushSync();
+    const [cut, whole] = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect([cut, whole].map((entry) => entry.getAttribute("aria-description"))).toEqual(["Delete a long name", null]);
+    const tip = [...document.querySelectorAll<HTMLElement>(".tip")].at(-1)!;
+    const arrow = (entry: HTMLElement) => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      entry.focus();
+      vi.advanceTimersByTime(DELAY_MS);
+    };
+    arrow(cut);
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toBe("Delete a long name");
+    expect(tip.getAttribute("aria-hidden"), "its entry says it already").toBe("true");
+    arrow(whole);
+    expect(tip.hidden, "its label says all").toBe(true);
+    // Pressed with the pointer, it runs: nothing is to be read there.
+    cut.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    cut.focus();
+    vi.advanceTimersByTime(DELAY_MS);
+    expect(tip.hidden).toBe(true);
   });
 
   it("a_hidden_tab_does_not_open_a_delayed_tooltip", async () => {

@@ -37,7 +37,7 @@ export const fixesList = defineAction<ProblemContext>({
   items: (c) => {
     if (c.d.fixes.length === 0) return [{ kind: "item", label: worded(NO_QUICK_FIXES), disabled: true, run: () => {} }];
     const labels = labelsOf(c.d.fixes.map((fix) => fix.title));
-    const fixes = labels.map((label, i): MenuEntry => ({ kind: "item", ...label, icon: icons.lightbulb, tone: c.d.severity === "Error" ? "Error" : "Warning", run: () => void runFix(c.ws, c.d, i) }));
+    const fixes = labels.map((label, i): MenuEntry => ({ kind: "item", ...label, cut: label.title !== undefined, icon: icons.lightbulb, tone: c.d.severity === "Error" ? "Error" : "Warning", run: () => void runFix(c.ws, c.d, i) }));
     const count = visibleFixCount(fixes.length);
     const more = fixes.slice(count);
     return more.length === 0 ? fixes : [...fixes.slice(0, count), { kind: "submenu", label: t("problems-more-fixes", { count: more.length }), icon: icons.lightbulb, items: more }];

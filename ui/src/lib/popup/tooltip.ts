@@ -1,7 +1,8 @@
 // Tooltips of our own: every tooltip of the app looks the same, in the color of the popups, with round
 // corners and without a frame. The WebView draws `title` attributes in the system's style, so the tooltip takes the
 // text from the `title` of the element under the pointer (moving it to `data-tip`, which the WebView ignores) and
-// shows it after a short delay. A line break in the text starts a new line.
+// shows it after a short delay. A line break in the text starts a new line. An entry of a menu whose label is cut shows
+// its tooltip also when a key goes to it.
 
 import { uiSettings } from "../settings.svelte";
 import { shown, whileShown } from "../shell/shown";
@@ -40,6 +41,26 @@ export function tipPlace(
   return { left, top };
 }
 
+/** Where a tooltip `size` big goes for a menu entry at `anchor` that a key chose: beside the open `menus`, else below or
+ *  above them; `null` where it would cover them. */
+export function tipBeside(
+  anchor: { left: number; top: number },
+  menus: { left: number; top: number; right: number; bottom: number },
+  size: { width: number; height: number },
+  view: { width: number; height: number },
+): { left: number; top: number } | null {
+  const [right, bottom] = [view.width - GAP - size.width, view.height - GAP - size.height];
+  const top = Math.max(GAP, Math.min(anchor.top, bottom));
+  const left = Math.max(GAP, Math.min(anchor.left, right));
+  const places = [
+    { left: menus.right + GAP, top },
+    { left: menus.left - GAP - size.width, top },
+    { left, top: menus.bottom + GAP },
+    { left, top: menus.top - GAP - size.height },
+  ];
+  return places.find((at) => at.left >= GAP && at.left <= right && at.top >= GAP && at.top <= bottom) ?? null;
+}
+
 /** Shows the tooltips in `doc`; once per page. */
 export function installTooltips(doc: Document = document) {
   const tip = doc.createElement("div");
@@ -52,6 +73,9 @@ export function installTooltips(doc: Document = document) {
   let timer = 0;
   let hiddenAt = Number.NEGATIVE_INFINITY;
   let pointer = 0;
+  /** Whether the last press was of a key, and whether the owner was chosen with one. */
+  let keys = false;
+  let keyed = false;
   /** Stops watching the owner of the tooltip shown: it hides with its owner. */
   let unwatch: (() => void) | null = null;
   // A title set anew while the pointer is on its element (e.g. „Copied“, „Expand“ → „Collapse“ after a click) moves
@@ -83,17 +107,29 @@ export function installTooltips(doc: Document = document) {
     const text = owner.getAttribute("data-tip");
     if (!text) return;
     tip.textContent = text;
+    // Its owner says it to a screen reader itself.
+    tip.setAttribute("aria-hidden", String(owner.hasAttribute("aria-description")));
     tip.hidden = false;
     unwatch?.();
     unwatch = whileShown(owner, hide);
     const rect = owner.getBoundingClientRect();
-    const view = doc.defaultView;
-    const place = tipPlace(rect, { width: tip.offsetWidth, height: tip.offsetHeight }, pointer, {
-      width: view?.innerWidth ?? 0,
-      height: view?.innerHeight ?? 0,
-    });
+    const size = { width: tip.offsetWidth, height: tip.offsetHeight };
+    const view = { width: doc.defaultView?.innerWidth ?? 0, height: doc.defaultView?.innerHeight ?? 0 };
+    const place = keyed ? tipBeside(rect, menusOpen(), size, view) : tipPlace(rect, size, pointer, view);
+    if (place === null) return hide();
     tip.style.left = `${place.left}px`;
     tip.style.top = `${place.top}px`;
+  }
+
+  /** The box around all levels of the open menu. */
+  function menusOpen() {
+    const boxes = [...doc.querySelectorAll(".menu-pop")].map((menu) => menu.getBoundingClientRect());
+    return {
+      left: Math.min(...boxes.map((box) => box.left)),
+      top: Math.min(...boxes.map((box) => box.top)),
+      right: Math.max(...boxes.map((box) => box.right)),
+      bottom: Math.max(...boxes.map((box) => box.bottom)),
+    };
   }
 
   function hide() {
@@ -104,6 +140,7 @@ export function installTooltips(doc: Document = document) {
     if (!tip.hidden) hiddenAt = performance.now();
     tip.hidden = true;
     owner = null;
+    keyed = false;
   }
 
   doc.addEventListener(
@@ -138,10 +175,24 @@ export function installTooltips(doc: Document = document) {
     },
     true,
   );
+  doc.addEventListener("focusin", (event) => {
+    const entry = event.target instanceof Element && keys ? event.target.closest(".menu-pop [aria-description]") : null;
+    const next = tipOwner(entry);
+    const delay = uiSettings.current?.tooltipMs;
+    if (next === null || delay === undefined) return;
+    hide();
+    owner = next;
+    keyed = true;
+    timer = window.setTimeout(show, delay);
+  });
+  doc.addEventListener("focusout", (event) => {
+    if (keyed && event.target === owner) hide();
+  });
   for (const type of ["pointerdown", "wheel", "keydown"]) {
     doc.addEventListener(
       type,
       () => {
+        keys = type === "keydown";
         hide();
         // Pressed, the tooltip stays away until the pointer moves to another element.
         hiddenAt = Number.NEGATIVE_INFINITY;

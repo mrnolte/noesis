@@ -1,11 +1,14 @@
 // The menu: every kind of entry, in both themes and languages.
 
 import { expect, test } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
+import { installTooltips } from "../popup/tooltip";
+import { uiSettings } from "../settings.svelte";
 import MenuList from "./MenuList.svelte";
 import { recentEntries, type MenuEntry } from "./menu";
 import { t } from "../i18n/i18n.svelte";
 import { LOOKS, made, mounted, setLook, settled, shoot } from "../scene";
+import { uiSettingsOf } from "../../test/helpers";
 
 const entries = (): MenuEntry[] => [
   { kind: "heading", label: t("tool-project") },
@@ -47,6 +50,31 @@ test("a_submenu_at_the_window_edge_stays_inside_after_a_click", async () => {
     expect(sub.right).toBeLessThanOrEqual(window.innerWidth);
     expect(sub.bottom).toBeLessThanOrEqual(window.innerHeight);
   });
+});
+
+test("the_tooltip_of_a_cut_entry_chosen_with_a_key_covers_no_entry", async () => {
+  installTooltips();
+  const tip = [...document.querySelectorAll<HTMLElement>(".tip")].at(-1)!;
+  const cut: MenuEntry[] = ["one", "two"].map((name) => ({ kind: "item", label: `Delete ${name}…`, title: `Delete ${name} ${"and more of its name ".repeat(12)}`, cut: true, run: () => {} }));
+  const entries: MenuEntry[] = [{ kind: "submenu", label: "More Fixes", items: cut }, { kind: "item", label: "Go to Source Text", run: () => {} }];
+  for (const left of [16, window.innerWidth - 60]) {
+    uiSettings.current = uiSettingsOf({ tooltipMs: 0 });
+    await mounted(MenuList, { entries, left, top: 16, label: "Fixes", focusFirst: true, onclose: () => {} }, async () => {
+      await settled();
+      await userEvent.keyboard("{ArrowRight}");
+      for (const name of ["one", "two"]) {
+        await expect.poll(() => (tip.hidden ? "" : tip.textContent)).toContain(`Delete ${name} and more`);
+        const at = tip.getBoundingClientRect();
+        const menus = [...document.querySelectorAll(".menu-pop")].map((menu) => menu.getBoundingClientRect());
+        expect(menus).toHaveLength(2);
+        for (const menu of menus) expect(at.left >= menu.right || at.right <= menu.left || at.top >= menu.bottom || at.bottom <= menu.top).toBe(true);
+        expect(at.left).toBeGreaterThanOrEqual(0);
+        expect(at.right).toBeLessThanOrEqual(window.innerWidth);
+        await userEvent.keyboard("{ArrowDown}");
+      }
+    });
+  }
+  tip.remove();
 });
 
 test("paths_of_recent_projects_line_up_with_and_without_remove", async () => {

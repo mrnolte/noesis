@@ -55,11 +55,15 @@
       keyboard: !event?.detail,
       label: title,
       entries: row.owners.map((owner, i) => {
+        const { label, title } = labels[i];
+        // A name made of the IRI has it already.
+        const more = owner.type === "Entity" ? (title?.includes(owner.iri) ? undefined : owner.iri) : ownerText(owner);
         const kind = owner.type === "Entity" ? (owner.kind ?? "Iri") : "Ontology";
         return {
           kind: "item",
-          label: labels[i].label,
-          title: [labels[i].title, owner.type === "Entity" ? owner.iri : ownerText(owner)].filter(Boolean).join("\n"),
+          label,
+          title: [title, more].filter(Boolean).join("\n"),
+          cut: title !== undefined,
           badge: { letter: badgeLetter(kind), kind },
           run: () => open(owner),
         };

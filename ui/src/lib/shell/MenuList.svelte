@@ -190,6 +190,7 @@
         aria-checked={entry.checked !== undefined ? entry.checked !== "" : undefined}
         aria-disabled={entry.disabled ? "true" : undefined}
         title={entry.title}
+        aria-description={entry.cut ? entry.title : undefined}
         data-index={index}
         data-action={entry.action}
         onmouseenter={() => (open = null)}

@@ -364,7 +364,8 @@ it("the_owners_of_a_usage_are_told_apart_in_their_menu", async () => {
   await until(() => document.querySelectorAll('[role="menuitem"]').length === 2);
   [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].forEach((entry, i) => {
     expect(entry.textContent).toMatch(new RegExp(`https:.*….*${iris[i].slice(-10)}`));
-    expect(entry.title.split("\n")[0]).toBe(iris[i]);
+    expect(entry.title, "the IRI is there once").toBe(iris[i]);
+    expect(entry.getAttribute("aria-description")).toBe(iris[i]);
   });
 });
 
