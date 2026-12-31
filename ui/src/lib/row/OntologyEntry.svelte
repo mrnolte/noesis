@@ -469,6 +469,10 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  /* „Possibly Out of Date“ is longer than the column of a narrow view. */
+  .from .cached {
+    white-space: normal;
+  }
   .chip.link {
     border: 0;
     font-family: inherit;
