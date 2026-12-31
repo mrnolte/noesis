@@ -132,7 +132,8 @@
   .pp {
     display: inline-flex;
     align-items: center;
-    gap: 0;
+    /* The arrows are 22 px wide: with this each has the 24 px a target needs. */
+    gap: 2px;
   }
   .wrap {
     position: relative;

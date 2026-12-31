@@ -3,7 +3,7 @@
 
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { HighlightDto, LineOrigin, ProblemMark } from "../api/bindings";
+import type { HighlightDto, LineOrigin, ProblemGroups, ProblemMark, StripeMark } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
 import { setPopupContext } from "../popup/side.svelte";
@@ -40,6 +40,25 @@ const TURTLE = highlighted([
   "    ", ["mfg:maxSpeed", "property"], " ", ["24000", "number"], " ", [".", "punctuation"], "\n",
 ]);
 
+/** The problems of the text by severity, as the core counts them for its pill. */
+const COUNTED: ProblemGroups = {
+  revision: 4,
+  stand: 1,
+  partial: false,
+  made: 1,
+  groups: (["Error", "Warning", "WeakWarning"] as const).map((severity) => {
+    const ids = TURTLE.problems.filter((mark) => mark.severity === severity).flatMap((mark) => mark.ids);
+    const none = { error: 0, warning: 0, weak_warning: 0, info: 0 };
+    return { key: { type: "Severity", severity }, entity: null, counts: { ...none, [{ Error: "error", Warning: "warning", WeakWarning: "weak_warning" }[severity]]: ids.length }, ids };
+  }),
+};
+/** Their marks along the scroll bar. */
+const LINES = TURTLE.text.split("\n").length;
+const STRIPE: StripeMark[] = TURTLE.problems.map(({ from, severity }) => {
+  const line = TURTLE.text.slice(0, from).split("\n").length;
+  return { at: (line - 1) / LINES, severity, line };
+});
+
 const MANCHESTER = highlighted([
   ["Class:", "keyword"], " ", ["Machine", "variable"], "\n",
   "    ", ["SubClassOf:", "keyword"], "\n",
@@ -63,6 +82,8 @@ for (const look of LOOKS) {
       mockApp(look, (cmd, args) => {
         if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text: TURTLE.text, editable: true, reason: null } };
         if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: TURTLE.highlights, folds: [], broken: [], problems: TURTLE.problems, provisional: false };
+        if (cmd === "problem_groups") return COUNTED;
+        if (cmd === "source_problem_marks") return STRIPE;
         if (cmd === "view_entity_source") return { revision: 4, iri: `${MFG}Machine`, text: MANCHESTER.text, lines: ORIGINS, highlights: MANCHESTER.highlights, folds: [], documents: [BFO, MFG_DOC] };
         return coreMock(cmd, args);
       });
@@ -77,6 +98,11 @@ for (const look of LOOKS) {
         const app = document.getElementById("app") as HTMLElement;
         app.style.cssText = "width: 860px; height: 220px";
         await until(() => document.querySelector(".cm-kw") !== null, "the colors of the text");
+        if (name === "text") {
+          await until(() => document.querySelector(".src .pill") !== null, "the pill");
+          await until(() => document.querySelectorAll(".ovs-mark").length === STRIPE.length, "the marks along the scroll bar");
+          expect([...document.querySelectorAll(".src .pill .n")].map((n) => n.textContent?.trim())).toEqual(["1", "1", "1"]);
+        }
         await settled();
         await shoot(page.elementLocator(app), `source-${name}-${look.name}`);
       });

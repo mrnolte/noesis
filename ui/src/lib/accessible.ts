@@ -34,6 +34,7 @@ const LANGUAGE = /^tool-language-/;
 
 export const KNOWN: readonly Known[] = [
   { rule: "label-content-name-mismatch", element: "[data-tool-button]", scenes: /^project-window-/, why: "no mistake: the letter is a picture, which screen readers skip" },
+  { rule: "label-content-name-mismatch", element: ".pp button.pill", scenes: /^source-text-/, counts: { "source-text": 1 }, why: "no mistake: the name has each number with its severity, the rule reads them as one" },
   { rule: "target-size", element: ".tchev", scenes: /^((project|tool)-window|tool-entities)-/, counts: { "project-window": 7, "tool-entities-hidden": 4, "tool-window-classes": 3, "tool-window-project": 3 }, why: "smaller than 24 px, beside the row, which opens it too" },
   { rule: "target-size", element: ".fx", scenes: LANGUAGE, counts: { "tool-language": 1, "tool-language-profile": 1 }, why: "smaller than 24 px, close to others" },
   { rule: "target-size", element: ".fx", scenes: /^tool-entities-/, counts: { "tool-entities-hidden": 1 }, why: "smaller than 24 px, close to others" },
