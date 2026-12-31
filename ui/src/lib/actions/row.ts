@@ -169,6 +169,7 @@ export const copyValue = onTargets(["row"], {
 export const copyToCurrent = onTargets(["row", "selection"], {
   id: "row.copyToCurrent",
   name: msg("action-copy-to-current"),
+  icon: icons.fileArrowDown,
   group: msg("menu-editor"),
   title: (t) => (t.type === "selection" ? msg("action-copy-selected-to-current", { count: t.count, noun: oneOf(t.noun) }) : msg("action-copy-to-current")),
   shown: (t) => (t.type === "row" ? t.info.canCopyTo : t.count > t.editable),

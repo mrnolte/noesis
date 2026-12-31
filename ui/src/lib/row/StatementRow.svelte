@@ -424,7 +424,7 @@
           <button type="button" class="ib sm" title={t("action-add-annotation")} aria-label={t("action-add-annotation")} onclick={() => ctx.addNested(key, true)}>{@html icons.chatText}</button>
         {/if}
         {#if canCopy}
-          <button type="button" class="ib sm" title={t("action-copy-to-current")} aria-label={t("action-copy-to-current")} onclick={() => row && ctx.copy(row)}>{@html icons.copy}</button>
+          <button type="button" class="ib sm" title={t("action-copy-to-current")} aria-label={t("action-copy-to-current")} onclick={() => row && ctx.copy(row)}>{@html icons.fileArrowDown}</button>
         {/if}
         {#if canDelete}
           <button type="button" class="ib sm" title={t("action-delete-key")} aria-label={t("action-delete")} onclick={remove}>{@html icons.trash}</button>

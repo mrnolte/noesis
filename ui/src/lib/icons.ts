@@ -8,6 +8,7 @@ import caretDown from "@phosphor-icons/core/assets/regular/caret-down.svg?raw";
 import caretRight from "@phosphor-icons/core/assets/regular/caret-right.svg?raw";
 import code from "@phosphor-icons/core/assets/regular/code.svg?raw";
 import copy from "@phosphor-icons/core/assets/regular/copy.svg?raw";
+import fileArrowDown from "@phosphor-icons/core/assets/regular/file-arrow-down.svg?raw";
 import folderOpen from "@phosphor-icons/core/assets/regular/folder-open.svg?raw";
 import gauge from "@phosphor-icons/core/assets/regular/gauge.svg?raw";
 import gear from "@phosphor-icons/core/assets/regular/gear.svg?raw";
@@ -91,6 +92,7 @@ export const icons = {
   chatText,
   code,
   copy,
+  fileArrowDown,
   folderOpen,
   gauge,
   gear,
