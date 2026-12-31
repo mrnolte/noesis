@@ -158,6 +158,26 @@ test("long_iris_go_on_in_the_next_line_wherever_they_do_not_fit", async () => {
   ws.stop();
 });
 
+test("notices_together_stay_inside_the_window", async () => {
+  mockApp(LOOKS[0], coreMock);
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  await mounted(Balloons, { notifications: ws.notifications }, async () => {
+    for (const word of ["one ", "two ", "three ", "four "]) {
+      const text = foreign(word.repeat(1500));
+      ws.notify({ kind: "warning", text, label: foreign(word.repeat(150)), action: () => {} });
+    }
+    ws.notify({ kind: "warning", text: foreign("Short") });
+    await settled();
+    const boxes = [...document.querySelectorAll<HTMLElement>(".balloons > *")].map((element) => element.getBoundingClientRect());
+    expect(boxes, "three and the button for more").toHaveLength(4);
+    expect(boxes[0].top).toBeGreaterThanOrEqual(0);
+    boxes.slice(1).forEach((box, i) => expect(box.top, "none covers another").toBeGreaterThanOrEqual(boxes[i].bottom));
+    for (const text of document.querySelectorAll(".balloon .text")) expect(text.clientHeight, "each says something").toBeGreaterThanOrEqual(18);
+  });
+  ws.stop();
+});
+
 for (const look of LOOKS) {
   test(`scene_fix_dialogs_${look.name}`, async () => {
     mockApp(look, coreMock);
