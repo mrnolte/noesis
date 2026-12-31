@@ -226,7 +226,13 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
     let describes = |text: &str| names::describes(text, None) == Some(names::Reads::Described);
     // Exchanged with nothing, the same text or another description, the label would still be none that names.
     let helps = |l: &str, c: &str| names::exchangeable(l, c) && !describes(c);
-    if let [(_, text, label)] = &labels[..]
+    let is_comment = |id: &AxiomId| {
+        p.snapshot.component(*id).is_some_and(|comp| {
+            matches!(facts::shape(&comp.component), Shape::AnnotationAssertion { property, .. }
+                if &*property == model::rdfs!("comment"))
+        })
+    };
+    if let [(lang, text, label)] = &labels[..]
         && annotations.labels.len() == 1
         && annotations.uncounted_labels.is_empty()
         && describes(text)
@@ -248,9 +254,15 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
                     FindingKind::DescribingLabel {
                         iri: p.iri.clone(),
                         label: *label,
-                        empty: pairs
-                            .filter(|(_, _, _, c)| c.is_empty())
-                            .map(|(_, comment, _, _)| comment)
+                        // Those the description fills as a comment.
+                        empty: (comments.iter())
+                            .filter(|(other_lang, c, comment)| {
+                                c.is_empty()
+                                    && (other_lang.is_empty() || other_lang == lang)
+                                    && comment.doc == label.doc
+                                    && is_comment(comment)
+                            })
+                            .map(|(_, _, comment)| *comment)
                             .collect(),
                     },
                 ));

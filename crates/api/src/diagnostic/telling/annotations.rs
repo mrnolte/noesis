@@ -141,7 +141,7 @@ fn value_language(comp: &Comp) -> Option<String> {
 
 /// What makes the label `label`, which describes `iri`, a comment and the name of `iri` its label: the text with its
 /// annotations goes to the comment, the new label has its property and its language or datatype. Of the comments `empty`
-/// go those without annotations that can be changed. With the words of that label; `None` if the name has none, or if
+/// of its document go those without annotations. With the words of that label; `None` if the name has none, or if
 /// comments count as labels.
 fn name_instead(
     cx: &FixContext<'_>,
@@ -160,10 +160,8 @@ fn name_instead(
         label.doc,
         annotation::without_row_annotations(&named.component),
     ));
-    let bare = |id: &&AxiomId| {
-        let editable = (cx.snapshot.document(id.doc)).is_some_and(|d| d.editable().is_editable());
-        editable && (cx.comp(**id)).is_some_and(|c| annotation::row_annotations(c).is_empty())
-    };
+    let bare =
+        |id: &&AxiomId| (cx.comp(**id)).is_some_and(|c| annotation::row_annotations(c).is_empty());
     commands.extend(empty.iter().filter(bare).map(|id| remove(*id)));
     Some((words, commands))
 }

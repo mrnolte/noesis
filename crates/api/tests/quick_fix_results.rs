@@ -1931,6 +1931,60 @@ fn a_label_changed_after_the_preview_is_not_overwritten() {
     }
 }
 
+/// A comment that says something by now is not removed as the empty one it was in the preview.
+#[test]
+fn a_comment_filled_after_the_preview_stays() {
+    for filled in [
+        "reasoner",
+        "What an analyst starts to have statements inferred from data.",
+    ] {
+        let (_folder, core) = reasoner(&format!(
+            "AnnotationAssertion(rdfs:label :StatisticalReasoner \"{DESCRIPTION}\"@en)\n\
+             AnnotationAssertion(rdfs:comment :StatisticalReasoner \"\"@en)"
+        ));
+        let told = problem(&core, MISUSED);
+        let (fix, preview) = previewed(&core, &told, COMBINED);
+        assert_eq!(preview.removed.len(), 2, "{preview:#?}");
+        let snapshot = core.snapshots().latest();
+        let document = snapshot.documents().next().expect("document");
+        let (key, _) = (document.store().iter())
+            .find(|(_, comp)| format!("{comp:?}").contains(&format!("{RDFS}comment")))
+            .expect("the comment");
+        core.edit_field(api::edit::FieldEditDto {
+            target: api::edit::FieldTarget::Row {
+                id: model::AxiomId {
+                    doc: document.id(),
+                    key,
+                }
+                .into(),
+                annotation: None,
+                subject: None,
+            },
+            value: api::edit::FieldValueDto::Annotation {
+                property: Some("rdfs:comment".to_owned()),
+                value: Some(filled.to_owned()),
+                value_type: Some(api::view::ValueTypeDto::Language {
+                    tag: "en".to_owned(),
+                }),
+            },
+            expected: snapshot.revision().into(),
+        })
+        .expect("edit");
+        let all = || {
+            let snapshot = core.snapshots().latest();
+            axioms(&snapshot, "main.ofn", ComponentKind::AnnotationAssertion)
+        };
+        let before = all();
+        let applied = core.apply_quick_fix(&told.id, &fix.key, None, &preview.key);
+        assert!(
+            matches!(applied, Err(api::ApiError::PreviewChanged)),
+            "{filled}: {applied:?}"
+        );
+        assert_eq!(all(), before, "{filled}");
+        assert!(before.iter().any(|(axiom, _)| axiom.contains(filled)));
+    }
+}
+
 const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
 
 /// The title in English of the fix that makes the only label of `<http://e/{name}>`, a description, a comment; `None`
@@ -2146,6 +2200,58 @@ fn an_empty_comment_makes_way_for_the_description() {
         assert!(described[0].1.len() == 1 && described[0].1[0].contains("http://e/b"));
         core.undo().expect("undo");
         assert_eq!(said(&core), before);
+    }
+}
+
+/// Only an empty `rdfs:comment` goes that the description fills: one without a language or in that of the label, in the
+/// file of the label.
+#[test]
+fn an_empty_value_that_the_description_does_not_fill_stays() {
+    let skos = "<http://www.w3.org/2004/02/skos/core#definition>";
+    for (tag, empty, goes) in [
+        ("", "rdfs:comment :StatisticalReasoner \"\"", true),
+        ("", "rdfs:comment :StatisticalReasoner \"\"@de", false),
+        ("@en", "rdfs:comment :StatisticalReasoner \"\"@EN", true),
+        ("@en", "rdfs:comment :StatisticalReasoner \"\"@en-GB", false),
+        (
+            "@en",
+            &format!("{skos} :StatisticalReasoner \"\"@en"),
+            false,
+        ),
+        ("@en", &format!("{skos} :StatisticalReasoner \"\""), false),
+    ] {
+        let label =
+            format!("AnnotationAssertion(rdfs:label :StatisticalReasoner \"{DESCRIPTION}\"{tag})");
+        let empty = format!("AnnotationAssertion({empty})");
+        let class = "Declaration(Class(:StatisticalReasoner))";
+        let one = format!("Ontology(<http://e/o>\n{class}\n{label}\n{empty}\n)");
+        let mine = format!("Ontology(<http://e/o>\n{class}\n{label}\n)");
+        let other = format!("Ontology(<http://e/p>\n{class}\n{empty}\n)");
+        for (files, goes) in [
+            (&[("main.ofn", one.as_str())][..], goes),
+            (
+                &[("main.ofn", mine.as_str()), ("other.ofn", other.as_str())],
+                false,
+            ),
+        ] {
+            let (_folder, core) = project(files);
+            let count = || -> usize {
+                let snapshot = core.snapshots().latest();
+                (files.iter())
+                    .map(|(file, _)| {
+                        axioms(&snapshot, file, ComponentKind::AnnotationAssertion).len()
+                    })
+                    .sum()
+            };
+            assert_eq!(count(), 2);
+            assert!(
+                apply(&core, MISUSED, " a Comment and Set Label "),
+                "{tag} {empty}"
+            );
+            // The comment and the label, and the empty value where it stays.
+            let left = if goes { 2 } else { 3 };
+            assert_eq!(count(), left, "{tag} {empty} in {} files", files.len());
+        }
     }
 }
 
