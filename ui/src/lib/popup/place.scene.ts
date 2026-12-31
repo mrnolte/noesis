@@ -277,3 +277,32 @@ test("the_preview_stays_at_its_row_while_the_popup_scrolls", async () => {
     { fixes: NAMES.length },
   );
 });
+
+test("a_preview_stays_scrolled_while_its_place_is_measured_again", async () => {
+  await stage(
+    [1280, 800],
+    { left: 100, top: 60 },
+    () => 0,
+    async (hover, anchor) => {
+      await unfolded(hover, anchor);
+      document.querySelector<HTMLElement>(".gpop .pa")!.focus();
+      for (let i = 0; i < 4; i++) await userEvent.keyboard("{ArrowDown}");
+      await until(() => document.querySelector(".spop-s .change") !== null, "the preview");
+      await settled();
+      const preview = document.querySelector<HTMLElement>(".spop-s")!;
+      await userEvent.keyboard("{PageDown}");
+      await rest();
+      const down = preview.scrollTop;
+      expect(down).toBeGreaterThan(0);
+      document.querySelector<HTMLElement>(".gpop-s")!.scrollTop += 24;
+      await rest();
+      expect(preview.scrollTop, "where the user scrolled to").toBe(down);
+      // That of another fix begins at its top.
+      await userEvent.keyboard("{ArrowDown}");
+      await rest();
+      await settled();
+      expect(document.querySelector<HTMLElement>(".spop-s")!.scrollTop).toBe(0);
+    },
+    { fixes: NAMES.length, lines: 120 },
+  );
+});

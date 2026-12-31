@@ -87,8 +87,16 @@
     return new DOMRect(row.left, within(row.top), row.width, within(row.bottom) - within(row.top));
   }
 
+  /** What it was measured with last: other content begins at its top, the same stays where it was scrolled. */
+  let measured: { target: unknown; answer: unknown } = { target: null, answer: null };
+
   function put() {
-    if (!popup || !list || !row) return;
+    if (!popup || !scroller || !list || !row) return;
+    if (measured.answer !== answer) {
+      if (measured.target !== target) scroller.scrollTop = 0;
+      measured = { target, answer };
+    }
+    const scrolled = scroller.scrollTop;
     const area = inside(null, window.innerWidth, window.innerHeight);
     // Its natural size, which the place it had would narrow at the right edge.
     popup.style.left = "0px";
@@ -105,6 +113,7 @@
     popup.style.minWidth = `${next.minWidth}px`;
     popup.style.maxWidth = `${next.maxWidth}px`;
     popup.style.maxHeight = `${next.maxHeight}px`;
+    scroller.scrollTop = scrolled;
     placed = next;
   }
 
@@ -121,7 +130,7 @@
     if (!popup) return;
     const own = popup;
     const scrolled = (event: Event) => {
-      // Measuring it anew would take where its own content was scrolled to.
+      // Not for its own content, which moves nothing.
       if (event.target instanceof Node && !own.contains(event.target) && event.target.contains(row)) put();
     };
     document.addEventListener("scroll", scrolled, true);
