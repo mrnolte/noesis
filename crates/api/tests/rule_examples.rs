@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 
 use api::{OpenOptions, Project, UserSettings, rules};
@@ -38,15 +38,43 @@ fn comes_with(rule: &str) -> &'static [&'static str] {
     }
 }
 
-/// What the correction of `rule` is reported for though the example is not, of what [`LEFT_OUT`] names.
+/// What the correction of `rule` is reported for more often than the example, of what [`LEFT_OUT`] names.
 fn new_once_corrected(rule: &str) -> &'static [&'static str] {
     match rule {
         // A symmetric property is its own inverse; one that is not has none here.
         rules::MODELING_WRONG_SYMMETRIC => &[rules::MODELING_MISSING_INVERSE],
-        // One class becomes two, or both are read only now, and nothing says whether they are disjoint.
-        rules::MODELING_MERGED_CONCEPTS | rules::SYNTAX_PARSE_ERROR => {
-            &[rules::MODELING_MISSING_DISJOINTNESS]
-        }
+        // Both classes are read only now.
+        rules::SYNTAX_PARSE_ERROR => &[
+            rules::ANNOTATION_MISSING_COMMENT,
+            rules::MODELING_MISSING_DISJOINTNESS,
+            rules::MODELING_UNCONNECTED,
+        ],
+        // The local copy is an ontology of the project now.
+        rules::CATALOG_NO_LOCAL_COPY => &[
+            rules::ANNOTATION_MISSING_COMMENT,
+            rules::ANNOTATION_MISSING_LABEL,
+            rules::META_NO_LICENSE,
+        ],
+        // One class becomes two, and nothing says whether they are disjoint.
+        rules::MODELING_MERGED_CONCEPTS => &[
+            rules::ANNOTATION_MISSING_COMMENT,
+            rules::ANNOTATION_MISSING_LABEL,
+            rules::MODELING_MISSING_DISJOINTNESS,
+            rules::MODELING_UNCONNECTED,
+        ],
+        // The inverse is a further property.
+        rules::MODELING_MISSING_INVERSE => &[
+            rules::ANNOTATION_MISSING_COMMENT,
+            rules::ANNOTATION_MISSING_LABEL,
+            rules::MODELING_MISSING_DOMAIN_RANGE,
+        ],
+        // The cardinality moves to a further property, a simple one.
+        rules::OWL_PROFILE_VIOLATION => &[
+            rules::ANNOTATION_MISSING_COMMENT,
+            rules::ANNOTATION_MISSING_LABEL,
+            rules::MODELING_MISSING_DOMAIN_RANGE,
+            rules::MODELING_MISSING_INVERSE,
+        ],
         // Two classes become one, which no axiom connects any more.
         rules::MODELING_SYNONYM_CLASSES => &[rules::MODELING_UNCONNECTED],
         // Only an ontology with an IRI is asked for its license.
@@ -215,8 +243,8 @@ fn files(rule: &str, text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The rules a project with the example `text` of `rule` has problems of.
-fn reported(rule: &str, text: &str, corrected: bool) -> BTreeSet<String> {
+/// How many problems of which rules a project with the example `text` of `rule` has.
+fn reported(rule: &str, text: &str, corrected: bool) -> BTreeMap<String, usize> {
     let dir = folder();
     let root = dir.path.join("project");
     let write = |path: &Utf8Path, bytes: &[u8]| {
@@ -266,12 +294,14 @@ fn reported(rule: &str, text: &str, corrected: bool) -> BTreeSet<String> {
         cache: Some(dir.path.join("cache")),
         ..OpenOptions::default()
     };
-    Project::open_with(&root, &options, &UserSettings::none())
+    let mut counts = BTreeMap::new();
+    for problem in Project::open_with(&root, &options, &UserSettings::none())
         .unwrap_or_else(|e| panic!("{rule}: {e}"))
         .check()
-        .into_iter()
-        .map(|problem| problem.rule.to_owned())
-        .collect()
+    {
+        *counts.entry(problem.rule.to_owned()).or_default() += 1;
+    }
+    counts
 }
 
 #[test]
@@ -295,11 +325,11 @@ fn every_example_is_reported_by_its_rule_and_its_correction_by_none() {
             // Whether its rule reports the text, what other rules do, and which of these are left out.
             let others = |text: &str, corrected: bool| {
                 let mut all = reported(&rule.id, text, corrected);
-                let its = all.remove(&rule.id);
-                let (left_out, besides): (Vec<_>, Vec<_>) = all
+                let its = all.remove(&rule.id).is_some();
+                let (left_out, besides): (BTreeMap<_, _>, BTreeMap<_, _>) = all
                     .into_iter()
-                    .partition(|other| LEFT_OUT.contains(&other.as_str()));
-                (its, besides, left_out)
+                    .partition(|(other, _)| LEFT_OUT.contains(&other.as_str()));
+                (its, besides.into_keys().collect::<Vec<_>>(), left_out)
             };
             let (its, besides, before) = others(&example.found, false);
             if !its || besides != comes_with(&rule.id) {
@@ -308,7 +338,8 @@ fn every_example_is_reported_by_its_rule_and_its_correction_by_none() {
             match &example.corrected {
                 Some(corrected) => {
                     let (its, besides, mut new) = others(corrected, true);
-                    new.retain(|other| !before.contains(other));
+                    new.retain(|other, count| *count > before.get(other).copied().unwrap_or(0));
+                    let new: Vec<_> = new.into_keys().collect();
                     if its || !besides.is_empty() || new != new_once_corrected(&rule.id) {
                         wrong.push(format!(
                             "{} corrected: reported {its}, besides {besides:?}, new {new:?}",
