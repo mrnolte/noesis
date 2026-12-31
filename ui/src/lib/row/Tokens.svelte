@@ -3,12 +3,13 @@
 <script lang="ts">
   import type { TokenDto } from "../api/bindings";
   import Hit from "../tools/Hit.svelte";
-  import { hitRanges } from "../tools/hit";
+  import { hitRanges, splitRange, type Range } from "../tools/hit";
   import { classes, ids, type Mark } from "../problems/anchors";
 
-  let { tokens, marks, query = "" }: { tokens: TokenDto[]; marks?: Map<number, Mark>; query?: string } = $props();
+  let { tokens, marks, query = "", change }: { tokens: TokenDto[]; marks?: Map<number, Mark>; query?: string; change?: Range | null } = $props();
 
-  const hits = $derived(hitRanges(tokens.map((token) => (token.type === "Space" ? " " : token.text)), query));
+  const parts = $derived(tokens.map((token) => (token.type === "Space" ? " " : token.text)));
+  const hits = $derived(change === undefined ? hitRanges(parts, query) : splitRange(parts, change));
 </script>
 
 <span class="tokens">{#each tokens as token, i (i)}{@const mark = marks?.get(i)}{@const part = hits[i]}{#if token.type === "Entity"}<span

@@ -27,12 +27,20 @@
   // A pinned popup closes on a click elsewhere; Esc closes it from inside.
   $effect(() => {
     if (!hover.pinned) return;
-    const down = (event: PointerEvent) => {
+    // Strokes jump on pointerdown, bulbs open on click. A second press leaves the popup and its focus alone.
+    const press = (event: MouseEvent) => {
       const at = event.target as Element;
-      if (!popup?.contains(at) && !at.closest?.("[data-beside]")) hover.hide();
+      if (event.button === 0 && hover.atOrigin(at)) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (event.type === "pointerdown" && !popup?.contains(at) && !at.closest?.("[data-beside]")) hover.hide();
     };
-    document.addEventListener("pointerdown", down, true);
-    return () => document.removeEventListener("pointerdown", down, true);
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("click", press, true);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("click", press, true);
+    };
   });
 
   let answer: Answer | null = $state(null);

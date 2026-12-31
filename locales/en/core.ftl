@@ -138,7 +138,7 @@ problem-axioms-beyond-target-closure = { $count ->
    *[other] { $count } axioms are
     } beyond the target { $target } of the imports closure of { $name }
 problem-command-read-only = The command changes read-only documents
-problem-command-conflict = The command conflicts with newer changes
+problem-command-conflict = Change not applied. { $why }
 problem-command-invalid = The command was rejected
 problem-syntax-expected = Syntax error: { $expected } expected
 problem-syntax = Syntax error: the text cannot be parsed here
@@ -255,7 +255,12 @@ fix-remove-subclass = Remove { $class } SubClassOf { $parent }
 fix-make-classes-equivalent = Make the Classes Equivalent
 fix-swap-label-and-comment = Swap Label and Comment
 fix-remove-duplicate-in = Remove Duplicate in { $file }
-fix-keep-value = Keep { $value }
+fix-keep-value = { $language ->
+    [en] Delete all English labels except { $value }
+    [de] Delete all German labels except { $value }
+    [untagged] Delete all labels without a language tag except { $value }
+   *[other] Delete all labels tagged “{ $language }” except { $value }
+    }
 fix-make-comment = Make { $value } a Comment
 value-quoted = “{ $value }”
 value-of-type = “{ $value }” ({ $type })
@@ -795,6 +800,13 @@ note-imported = { $files } { $count ->
    *[other] import
     } it ({ $iri }); the import will be resolved anew, from the web or not at all.
 note-catalog-unused = No import of the project resolves through it now.
+note-catalog-summary = { $count ->
+    [one] 1 import
+   *[other] { $count } imports
+    } in { $files ->
+    [one] 1 ontology
+   *[other] { $files } ontologies
+    } use this catalog. Noesis will try to resolve them again after deletion.
 note-catalog-used = The import of { $iri } in { $files } resolves through it; it will be resolved anew, from another catalog, the web or not at all.
 note-project-settings = These are the project settings: name, content languages, rendering and the rules for new entities go back to their defaults.
 note-holds = It holds { $count ->

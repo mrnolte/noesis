@@ -355,6 +355,21 @@ describe("tool windows", () => {
     ws.exitFocus();
   });
 
+  it("one_click_toggles_an_entity_category_only_once_even_on_double_click", async () => {
+    mockEntities();
+    mountEntities();
+    await until(() => rows().length === 2);
+    const category = () => document.querySelector<HTMLElement>('[data-tool="entities"] .grp')!;
+    category().click();
+    await until(() => rows().includes("Cowl:Thing"));
+    category().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    category().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    flushSync();
+    expect(rows()).toContain("Cowl:Thing");
+    category().click();
+    await until(() => rows().length === 2);
+  });
+
   it("imported_italic_with_lock", async () => {
     mockEntities();
     mountEntities();

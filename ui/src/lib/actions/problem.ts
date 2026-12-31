@@ -8,7 +8,7 @@ import { rulePage } from "../docs";
 import { msg, t, worded } from "../i18n/i18n.svelte";
 import { icons } from "../icons";
 import { hasSource, openSource } from "../problems/navigate";
-import { NO_QUICK_FIXES, runFix, SHOWN_FIXES, suppress, switchRuleOff } from "../problems/quickfix";
+import { NO_QUICK_FIXES, runFix, visibleFixCount, suppress, switchRuleOff } from "../problems/quickfix";
 import { changeUiSetting, uiSettings } from "../settings.svelte";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
@@ -36,8 +36,9 @@ export const fixesList = defineAction<ProblemContext>({
   items: (c) => {
     if (c.d.fixes.length === 0) return [{ kind: "item", label: worded(NO_QUICK_FIXES), disabled: true, run: () => {} }];
     const fixes = c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: worded(fix.title), icon: icons.lightbulb, tone: c.d.severity === "Error" ? "Error" : "Warning", run: () => void runFix(c.ws, c.d, i) }));
-    const more = fixes.slice(SHOWN_FIXES);
-    return more.length === 0 ? fixes : [...fixes.slice(0, SHOWN_FIXES), { kind: "submenu", label: t("problems-more-fixes", { count: more.length }), icon: icons.lightbulb, items: more }];
+    const count = visibleFixCount(fixes.length);
+    const more = fixes.slice(count);
+    return more.length === 0 ? fixes : [...fixes.slice(0, count), { kind: "submenu", label: t("problems-more-fixes", { count: more.length }), icon: icons.lightbulb, items: more }];
   },
 });
 
@@ -96,7 +97,7 @@ export const editRule = defineAction<ProblemContext>({
 
 export const learnMore = defineAction<ProblemContext>({
   id: "problem.learnMore",
-  icon: icons.bookOpen,
+  icon: icons.question,
   name: msg("learn-more"),
   group: msg("menu-problems"),
   scope: "app",

@@ -861,7 +861,7 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
-    padding: 2px 8px 2px 34px;
+    padding: 4px 12px 4px 34px;
     font-size: var(--size-mono);
     min-height: var(--tree-row);
     cursor: pointer;

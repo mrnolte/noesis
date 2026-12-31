@@ -95,10 +95,10 @@ export class ProblemNav {
 
   /** Scrolls the row a third from the top, focuses it and pins the popup of its problems. A click or key meanwhile,
    *  anywhere in the window, ends the jump: it must not take the focus from where the user went on. */
-  readonly show = (problem: ViewProblem, position: { n: number; of: number } | null) =>
-    untilGoingOn((jump) => this.go(problem, position, jump), this.s.jumps);
+  readonly show = (problem: ViewProblem, position: { n: number; of: number } | null, origin?: HTMLElement) =>
+    untilGoingOn((jump) => this.go(problem, position, jump, origin), this.s.jumps);
 
-  private async go(problem: ViewProblem, position: { n: number; of: number } | null, jump: Ticket) {
+  private async go(problem: ViewProblem, position: { n: number; of: number } | null, jump: Ticket, origin?: HTMLElement) {
     const s = this.s;
     if ((await this.reveal(problem, jump)) < 0 || !jump.current) return;
     // The view can change at each step: the row is where its place is then.
@@ -118,7 +118,7 @@ export class ProblemNav {
     const cell = s.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`);
     const marked = [...(cell?.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
     const at = marked.find((m) => m.dataset.problems?.split(" ").includes(problem.id));
-    if (at) this.popups.pin(at, null, position);
+    if (at) this.popups.pin(at, null, position, origin);
   }
 
   /** A place asked for from elsewhere (a Navigate fix, the Problems window), once this tab shows its view. */
@@ -182,9 +182,9 @@ export class ProblemNav {
   };
 
   /** Shows the counted problem at the place `key`. */
-  readonly jumpToKey = async (key: string) => {
+  readonly jumpToKey = async (key: string, stroke: HTMLElement) => {
     const problem = this.s.problems.counted.find((p) => stripeKey(p) === key);
-    if (problem) await this.show(problem, null);
+    if (problem) await this.show(problem, null, stroke);
   };
 
   /** The marks of problems in the item in focus; none without a focus or in the source. */
@@ -205,7 +205,7 @@ export class ProblemNav {
   readonly idsHere = () => problemIds(this.marksHere());
 
   /** The light bulb of the item in focus: the problems `ids` it stood for with their fixes, pinned. */
-  readonly showFixesOf = (ids: string[]) => void showFixesOf(this.s.ws, ids, () => this.marksHere(), (element) => this.popups.pin(element, ids, null));
+  readonly showFixesOf = (ids: string[], bulb: HTMLElement) => void showFixesOf(this.s.ws, ids, () => this.marksHere(), (element) => this.popups.pin(element, ids, null, bulb));
 
   /** Alt+Shift+Enter: apply a single fix or show the choices for the focused item. */
   readonly applyFirstFixHere = () => void applyFirstFixAt(this.s.ws, () => this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));

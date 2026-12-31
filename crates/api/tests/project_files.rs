@@ -618,7 +618,8 @@ fn delete_catalog_undo_redo() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        notes.contains("http://example.org/o in user.ttl resolves through it"),
+        notes.contains("1 import in 1 ontology")
+            && notes.contains("http://example.org/o in user.ttl resolves through it"),
         "{notes}"
     );
     delete_shown(&open.core, &["catalog-v001.xml".to_owned()]).unwrap_or_else(|e| panic!("{e}"));

@@ -2,6 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { createRawSnippet, flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Diagnostic, QuickFix, QuickFixPreview } from "../api/bindings";
+import { changedSpan } from "./changedSpan";
 import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { problemMenu } from "../actions/problem";
@@ -10,6 +11,13 @@ import { ProjectSession } from "../shell/session.svelte";
 import ViewHost from "../shell/ViewHost.svelte";
 import { app } from "../actions/platform.svelte";
 import { cleanUp, mountTest, noticeText, until } from "../../test/helpers";
+
+it("the_changed_span_leaves_shared_text_and_whole_emoji_alone", () => {
+  expect(changedSpan("name: 😀!", "name: 😃!")).toEqual({ from: 6, to: 8 });
+  expect(changedSpan("abc", "abXc")).toBeNull();
+  expect(changedSpan("abXc", "abc")).toEqual({ from: 2, to: 3 });
+  expect(changedSpan("abc", "abc")).toBeNull();
+});
 
 let ws: Workspace | null = null;
 
@@ -374,10 +382,11 @@ describe("quick fixes", () => {
     const d = { ...diagnostic({ title: title("a"), kind: { type: "Change", components: 1 } }), fixes: ["a", "b", "c", "d"].map(fix) };
     const menu = problemMenu(ws!, [d]);
     const names = (list: Entries) => list.map((e) => (e.kind === "separator" ? "—" : e.label));
-    expect(names(menu).slice(0, 4)).toEqual(["a", "b", "More Quick Fixes (2)", "—"]);
-    const more = menu[2];
+    expect(names(menu).slice(0, 3)).toEqual(["a", "More Quick Fixes (3)", "—"]);
+    expect(names(problemMenu(ws!, [{ ...d, fixes: d.fixes.slice(0, 3) }])).slice(0, 3)).toEqual(["a", "More Quick Fixes (2)", "—"]);
+    const more = menu[1];
     if (more.kind !== "submenu") throw new Error("no submenu");
-    expect(names(more.items)).toEqual(["c", "d"]);
+    expect(names(more.items)).toEqual(["b", "c", "d"]);
     choose(menu, "d");
     await until(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ id: "d1", fix: "d" });

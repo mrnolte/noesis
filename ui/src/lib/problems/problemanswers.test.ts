@@ -207,12 +207,12 @@ describe("problem area of a pinned popup", () => {
   };
   const entry = (label: string) => [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].find((e) => e.textContent?.includes(label));
 
-  it("two_fixes_show_until_more_are_asked_for", async () => {
+  it("three_or_more_fixes_show_only_the_first_until_expanded", async () => {
     area([fixed("d1", ["a", "b", "c", "d"]), fixed("d2", ["x", "y"])]);
     await settle();
-    expect(fixes()).toEqual(["a", "b", "x", "y"]);
+    expect(fixes()).toEqual(["a", "x", "y"]);
     const more = document.querySelectorAll<HTMLElement>(".mf");
-    expect([...more].map((e) => e.textContent?.trim())).toEqual(["More Quick Fixes (2)"]);
+    expect([...more].map((e) => e.textContent?.trim())).toEqual(["More Quick Fixes (3)"]);
     more[0].focus();
     more[0].click();
     await settle();
@@ -226,13 +226,12 @@ describe("problem area of a pinned popup", () => {
     const { args } = area([fixed("d1", ["a", "b", "c", "d"])]);
     await settle();
     await press("ArrowDown");
-    await press("ArrowDown");
     expect(document.querySelector(".mf")?.classList.contains("sel")).toBe(true);
     await press("Enter");
     expect(args("apply_quick_fix")).toEqual([]);
-    expect(document.querySelector(".fix.sel")?.textContent).toContain("c");
+    expect(document.querySelector(".fix.sel")?.textContent).toContain("b");
     await press("Enter");
-    expect(args("apply_quick_fix")).toEqual([expect.objectContaining({ id: "d1", fix: "c" })]);
+    expect(args("apply_quick_fix")).toEqual([expect.objectContaining({ id: "d1", fix: "b" })]);
   });
 
   it("the_pencil_acts_on_its_own_problem_after_the_list_changed", async () => {

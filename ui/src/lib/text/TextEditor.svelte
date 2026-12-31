@@ -43,7 +43,7 @@
   const popups = popupContext();
   /** The context menu on a marked range. */
   let menu: OpenMenu | null = $state(null);
-  const fixes = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null), (open) => (menu = open));
+  const fixes = editorFixes(() => ws, () => view, (element, ids, bulb) => popups.pin(element, ids, null, bulb), (open) => (menu = open));
   const loads = new Requests();
   let diagnostics = $state.raw<TextProblems | null>(null);
   let marks: ProblemMark[] = [];
@@ -63,7 +63,7 @@
             at: (doc.lineAt(mark.from).number - 1) / Math.max(1, doc.lines - 1),
             key: String(i),
           })),
-          onmark: (key) => jump(marks[Number(key)]),
+          onmark: (key, stroke) => jump(marks[Number(key)], stroke),
         }),
       ],
     });
@@ -89,7 +89,7 @@
     void refresh();
   });
 
-  function jump(mark: ProblemMark | undefined) {
+  function jump(mark: ProblemMark | undefined, origin?: HTMLElement) {
     if (!mark || !view || path !== shown) return;
     const editor = view;
     const { from, to } = mark;
@@ -108,7 +108,7 @@
         el = [...editor.dom.querySelectorAll<HTMLElement>("[data-problems]")].find((it) =>
           it.dataset.problems?.split(" ").includes(mark.ids[0]) && editor.posAtDOM(it, 0) === from);
       }
-      if (el) popups.pin(el, mark.ids, null);
+      if (el) popups.pin(el, mark.ids, null, origin);
     });
   }
 
@@ -266,7 +266,7 @@
         leads={ws.openTool !== null}
         onjump={goTo}
         onstep={step}
-        onopen={(ids) => (ws.openTool ? ws.showProblems(ids) : goTo(ids[0]))}
+        onopen={(ids) => (ws.openTool ? ws.showCountedProblems(ids, tab.title) : goTo(ids[0]))}
       />
     </div>
   {/if}

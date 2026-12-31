@@ -57,7 +57,7 @@
     revision: () => workspace.revision,
     tagClass: (doc) => workspace.tagClass(doc),
     showAt: (element, target) => hover.showAt(element, target),
-    pin: (element, ids, position) => hover.pinElement(element, ids, position),
+    pin: (element, ids, position, origin) => hover.pinElement(element, ids, position, origin),
   });
 
   onMount(() => hover.attach(document));

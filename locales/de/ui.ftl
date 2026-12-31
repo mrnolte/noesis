@@ -988,10 +988,7 @@ dialog-undo-off-trash = { $count ->
     [one] „Rückgängig“ ist abgeschaltet: Lässt sich mit Bearbeiten ▸ Rückgängig nicht zurückholen. Kommt in den Papierkorb.
    *[other] „Rückgängig“ ist abgeschaltet: Lassen sich mit Bearbeiten ▸ Rückgängig nicht zurückholen. Kommen in den Papierkorb.
     }
-dialog-to-trash = { $count ->
-    [one] Kommt in den Papierkorb; lässt sich mit Bearbeiten ▸ Rückgängig zurückholen.
-   *[other] Kommen in den Papierkorb; lassen sich mit Bearbeiten ▸ Rückgängig zurückholen.
-    }
+dialog-import-details = Details anzeigen
 dialog-kept = { $count ->
     [one] Bleibt im Speicher, bis Noesis beendet wird; lässt sich mit Bearbeiten ▸ Rückgängig zurückholen.
    *[other] Bleiben im Speicher, bis Noesis beendet wird; lassen sich mit Bearbeiten ▸ Rückgängig zurückholen.

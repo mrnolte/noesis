@@ -42,7 +42,7 @@ describe("text editor", () => {
       steppers: new Map(),
       onDiagnostics: () => () => {},
       openTool: () => {},
-      showProblems: (ids: string[]) => void asked.push(ids),
+      showCountedProblems: (ids: string[]) => void asked.push(ids),
     } as unknown as Workspace;
     const listed = { id: "catalog", rule: "r", severity: "Error", locations: [], message: foreign("Wrong Name"), detail: null, related: [], fixes: [], suppressible: true };
     mockIPC((cmd) => cmd === "diagnostics_by_id" ? [listed] : cmd === "text_problems" ? {

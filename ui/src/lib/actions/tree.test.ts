@@ -66,8 +66,8 @@ describe("menus of the trees", () => {
     if (copy?.kind === "item") copy.run();
     await vi.waitFor(() => expect(copied).toEqual([[ws.absolute("a.ttl"), ws.absolute("docs"), ws.absolute("b.ttl")].join("\n")]));
     // The root of the project: rename it; a project of a single file has no name of its own.
-    expect(labels(entries(FILE_MENU, filesContext(ws, [], true)))).toEqual(["Rename Project…"]);
-    expect(labels(entries(FILE_MENU, filesContext(workspace(false), [], true)))).toEqual(["(Rename Project…: A Single File Has No Project Settings)"]);
+    expect(labels(entries(FILE_MENU, filesContext(ws, [], true)))).toEqual(["Reveal in Explorer", "Rename Project…", "—", "Copy Path"]);
+    expect(labels(entries(FILE_MENU, filesContext(workspace(false), [], true)))).toEqual(["Reveal in Explorer", "(Rename Project…: A Single File Has No Project Settings)", "—", "Copy Path"]);
   });
 
   it("new_file_menu_makes_the_kind_in_the_folder", () => {

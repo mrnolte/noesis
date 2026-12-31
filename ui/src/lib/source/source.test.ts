@@ -56,6 +56,30 @@ function mapped(): ModelChanged {
 }
 
 describe("source editor", () => {
+  it("source_pills_count_the_whole_document_and_open_only_its_problems", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "open_source") return { editor: 1, view: source(false) };
+      if (cmd === "problem_summary") return { revision: 5, stand: 1, partial: false, groups: [
+        { key: { type: "File", doc: 4, path: "other" } },
+        { key: { type: "File", doc: 3, path: "main" } },
+      ] };
+      if (cmd === "problem_page") return { revision: 5, stand: 1, total: 2, items: [
+        { id: "one", severity: "Error" }, { id: "two", severity: "Info" },
+      ] };
+      return null;
+    }, { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.openTool = () => {};
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => !!document.querySelector(".src .pill"));
+    document.querySelector<HTMLButtonElement>(".src .pill")!.click();
+    expect(ws.pillFilter?.ids).toEqual(["one", "two"]);
+  });
+
   it("other_document_change_keeps_colors", async () => {
     let asked = 0;
     mockIPC(
@@ -176,7 +200,7 @@ describe("source editor", () => {
   });
 
   /** The editor below popups that `pin` takes. */
-  const withPopups = (pin: (element: HTMLElement, ids: string[] | null) => void) =>
+  const withPopups = (pin: Parameters<typeof setPopupContext>[0]["pin"]) =>
     ((anchor: never, props: never) => {
       setPopupContext({ revision: () => 0, tagClass: () => "", showAt: () => undefined, pin });
       return (SourceEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
@@ -187,7 +211,7 @@ describe("source editor", () => {
   async function markedSource(
     lookUp: () => unknown,
     other: (cmd: string, args: unknown) => unknown = () => null,
-    { pinned = [], more = [] }: { pinned?: (string[] | null)[]; more?: { from: number; to: number; severity: string; ids: string[] }[] } = {},
+    { pinned = [], origins = [], more = [] }: { pinned?: (string[] | null)[]; origins?: (HTMLElement | undefined)[]; more?: { from: number; to: number; severity: string; ids: string[] }[] } = {},
   ) {
     const from = TEXT.indexOf(":A a");
     mockIPC(
@@ -209,7 +233,10 @@ describe("source editor", () => {
     const tab = ws.tab(ws.active);
     if (!tab) throw new Error("no tab");
     tab.mode = "source";
-    mountTest(withPopups((_, ids) => void pinned.push(ids)), { target: document.body, props: { ws, tab }, context: new Map() });
+    mountTest(withPopups((_, ids, _position, origin) => {
+      pinned.push(ids);
+      origins.push(origin);
+    }), { target: document.body, props: { ws, tab }, context: new Map() });
     await until(() => document.querySelector("[data-problems]") !== null);
     return document.querySelector<HTMLElement>("[data-problems]")!;
   }
@@ -266,6 +293,30 @@ describe("source editor", () => {
     applyFirstFix.run?.(null);
     await until(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ id: "d1", fix: "k" });
+  });
+
+  it("the_source_popup_opens_at_the_pressed_stroke_or_bulb_but_at_the_text_for_keys", async () => {
+    stubRangeLayout();
+    const origins: (HTMLElement | undefined)[] = [];
+    await markedSource(
+      () => [declare("Declare A")],
+      (cmd) => cmd === "source_problem_marks" ? [{ line: 2, at: 0.5, severity: "Warning" }] : null,
+      { origins },
+    );
+    await until(() => document.querySelector(".ovs-mark") !== null);
+    const stroke = document.querySelector<HTMLElement>(".ovs-mark")!;
+    stroke.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await until(() => origins.length === 1);
+    expect(origins[0]).toBe(stroke);
+    await until(() => document.querySelector(".cm-lineNumbers .fix-bulb") !== null);
+    expect(document.querySelector(".ovs-mark")).toBe(stroke);
+    const bulb = document.querySelector<HTMLElement>(".cm-lineNumbers .fix-bulb")!;
+    bulb.click();
+    await until(() => origins.length === 2);
+    expect(origins[1]).toBe(bulb);
+    pressAt(document.querySelector<HTMLElement>(".cm-content")!, { key: "Enter", code: "Enter", altKey: true });
+    expect(origins).toHaveLength(3);
+    expect(origins[2]).toBeUndefined();
   });
 
   it("the_line_of_the_caret_shows_the_bulb_of_its_fix", async () => {

@@ -317,11 +317,11 @@ export interface Messages {
   "dialog-delete-files": "count";
   "dialog-delete-for-good": never;
   "dialog-delete-named": "name";
+  "dialog-import-details": never;
   "dialog-kept": "count";
   "dialog-make-changed": never;
   "dialog-move-changed": never;
   "dialog-names-more": "count" | "names";
-  "dialog-to-trash": "count";
   "dialog-undo-off-gone": "count";
   "dialog-undo-off-trash": "count";
   "disk-changed": "name";
@@ -561,7 +561,7 @@ export interface Messages {
   "fix-go-to-other-file": never;
   "fix-go-to-problem": never;
   "fix-go-to-setting": never;
-  "fix-keep-value": "value";
+  "fix-keep-value": "language" | "value";
   "fix-keep-what-rdf-reads": never;
   "fix-loses-annotations": "annotations" | "count";
   "fix-make-classes-equivalent": never;
@@ -897,6 +897,7 @@ export interface Messages {
   "none": never;
   "not-found": never;
   "note-become-undeclared": "count" | "names";
+  "note-catalog-summary": "count" | "files";
   "note-catalog-unused": never;
   "note-catalog-used": "files" | "iri";
   "note-current-ontology": never;
@@ -1145,7 +1146,7 @@ export interface Messages {
   "problem-catalog-target-missing": "file" | "iri";
   "problem-catalog-unreadable": "why";
   "problem-class-cycle": "classes";
-  "problem-command-conflict": never;
+  "problem-command-conflict": "why";
   "problem-command-invalid": never;
   "problem-command-read-only": never;
   "problem-deprecated": "entity";

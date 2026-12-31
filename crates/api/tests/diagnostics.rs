@@ -949,7 +949,7 @@ fn keeping_a_value_keeps_it_also_in_a_read_only_import() {
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
     assert!(d.message.english().contains("2 values"));
-    let keep = fix_titled(&d, "Keep “A”");
+    let keep = fix_titled(&d, "Delete all English labels except “A”");
     let labels = |value: &str| {
         let snapshot = core.snapshots().latest();
         d.locations
@@ -3751,7 +3751,7 @@ fn keeping_a_label_preserves_matching_imported_assertions() {
     let keep = d
         .fixes
         .iter()
-        .position(|fix| fix.title.english() == "Keep “A”")
+        .position(|fix| fix.title.english() == "Delete all English labels except “A”")
         .expect("keep A");
     let ids: Vec<_> = d
         .locations
@@ -3824,7 +3824,7 @@ fn label_axiom(core: &Core, d: &Diagnostic, value: &str) -> model::AxiomId {
 fn keep_does_not_change_value_after_an_intervening_removal() {
     use api::dto::{CommandDto, TransactionDto};
     let (_f, core, d) = three_labels();
-    let keep = fix_titled(&d, "Keep “B”");
+    let keep = fix_titled(&d, "Delete all English labels except “B”");
     let preview = core
         .preview_quick_fix(&d.id, &keep.key, None)
         .expect("preview");
@@ -3857,7 +3857,7 @@ fn keep_does_not_change_value_after_an_intervening_removal() {
     // Keep B as it is now: C goes, B stays, undo gives back the bytes.
     let now = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("remaining conflict");
     assert_eq!(now.id, d.id);
-    let keep = fix_titled(&now, "Keep “B”");
+    let keep = fix_titled(&now, "Delete all English labels except “B”");
     let preview = core
         .preview_quick_fix(&now.id, &keep.key, None)
         .expect("preview");
@@ -3875,7 +3875,7 @@ fn a_fix_does_not_remove_a_component_that_changed_after_its_preview() {
     use api::edit::{FieldEditDto, FieldTarget, FieldValueDto};
     use api::view::ValueTypeDto;
     let (_f, core, d) = three_labels();
-    let keep = fix_titled(&d, "Keep “B”");
+    let keep = fix_titled(&d, "Delete all English labels except “B”");
     let preview = core
         .preview_quick_fix(&d.id, &keep.key, None)
         .expect("preview");
@@ -3909,7 +3909,7 @@ fn a_fix_does_not_remove_a_component_that_changed_after_its_preview() {
 fn a_change_elsewhere_between_planning_and_the_writer_lets_the_fix_apply() {
     use api::dto::{CommandDto, TransactionDto};
     let (_f, core, d) = three_labels();
-    let keep = fix_titled(&d, "Keep “B”").clone();
+    let keep = fix_titled(&d, "Delete all English labels except “B”").clone();
     let preview = core
         .preview_quick_fix(&d.id, &keep.key, None)
         .expect("preview");
@@ -4003,7 +4003,7 @@ fn the_same_fixes_planned_again_have_the_same_keys() {
 fn a_change_between_planning_and_the_writer_is_not_taken_as_previewed() {
     use api::dto::{CommandDto, TransactionDto};
     let (_f, core, d) = three_labels();
-    let keep = fix_titled(&d, "Keep “B”").clone();
+    let keep = fix_titled(&d, "Delete all English labels except “B”").clone();
     let preview = core
         .preview_quick_fix(&d.id, &keep.key, None)
         .expect("preview");

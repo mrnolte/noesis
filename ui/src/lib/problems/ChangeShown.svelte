@@ -1,19 +1,23 @@
 <!-- What a quick fix changes, as its confirmation and the preview beside a popup show it. -->
 <script lang="ts">
+  import { changedSpan } from "./changedSpan";
   import type { ChangeRow, QuickFixPreview } from "../api/bindings";
   import { t, worded } from "../i18n/i18n.svelte";
   import Tokens from "../row/Tokens.svelte";
   import Note from "../shell/Note.svelte";
 
   let { preview }: { preview: QuickFixPreview } = $props();
+  function text(row: ChangeRow) {
+    return row.tokens.map((token) => token.type === "Space" ? " " : token.text).join("");
+  }
 </script>
 
-{#snippet line(row: ChangeRow, cls: string, sign: string)}
-  <div class="line {cls}"><span class="sign">{sign}</span><span class="what" style:padding-left="{row.depth * 16}px"><Tokens tokens={row.tokens} /></span></div>
+{#snippet line(row: ChangeRow, cls: string, sign: string, other?: ChangeRow)}
+  <div class="line {cls}"><span class="sign">{sign}</span><span class="what" style:padding-left="{row.depth * 16}px"><Tokens tokens={row.tokens} change={other?.depth === row.depth ? changedSpan(text(row), text(other)) : null} /></span></div>
 {/snippet}
 
-{#each preview.removed as row, i (i)}{@render line(row, "rm", "−")}{/each}
-{#each preview.added as row, i (i)}{@render line(row, "ad", "+")}{/each}
+{#each preview.removed as row, i (i)}{@render line(row, "rm", "−", preview.added[i])}{/each}
+{#each preview.added as row, i (i)}{@render line(row, "ad", "+", preview.removed[i])}{/each}
 {#if preview.other.length > 0}
   <ul class="other">
     {#each preview.other as line, i (i)}<li>{worded(line)}</li>{/each}
@@ -34,6 +38,11 @@
   }
   .what {
     min-width: 0;
+  }
+  .rm :global(mark.hit), .ad :global(mark.hit) {
+    background: color-mix(in srgb, currentColor 17%, transparent);
+    box-shadow: none;
+    text-decoration: underline;
   }
   .rm {
     background: var(--bg-removed);

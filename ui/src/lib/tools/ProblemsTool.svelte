@@ -95,6 +95,7 @@
   let search = $state("");
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   function onsearch(text: string) {
+    if (text) ws.pillFilter = null;
     if (searchTimer !== null) clearTimeout(searchTimer);
     // Typing goes on: the core is asked once it pauses; cleared at once.
     searchTimer = setTimeout(
@@ -174,7 +175,32 @@
     tabGroups = out;
     tabsReady = true;
   }
-  const groups = $derived<Group[]>(ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
+  // A pill names an exact set. Keep the previous filters intact for when the chip is removed.
+  let pillGroups = $state.raw<Group[]>([]);
+  $effect(() => {
+    const pill = ws.pillFilter;
+    if (!pill) return;
+    if (pill.root !== (ws.project?.root ?? null)) {
+      ws.pillFilter = null;
+      return;
+    }
+    void summary?.stand;
+    let live = true;
+    pillGroups = [];
+    void call(commands.diagnosticsById(pill.ids)).then((found) => {
+      if (!live || ws.pillFilter !== pill) return;
+      const byId = new Map(found.map((d) => [d.id, d]));
+      const items = pill.ids.flatMap((id) => byId.get(id) ?? []);
+      const counts = { error: 0, warning: 0, weak_warning: 0, info: 0 };
+      for (const d of items) {
+        const field = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" } as const;
+        counts[field[d.severity]]++;
+      }
+      pillGroups = items.length ? [{ key: { type: "Tab", tab: "pill" }, title: pill.title, counts, items }] : [];
+    }).catch(() => { if (live) ws.pillFilter = null; });
+    return () => { live = false; };
+  });
+  const groups = $derived<Group[]>(ws.pillFilter ? pillGroups : ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
   const count = $derived(groups.reduce((n, g) => n + total(g), 0));
   /** The check of the project while it runs: its fraction, `null` if it cannot tell yet. */
   const checking = $derived(ws.tasks.find((t) => t.title.id === "task-check-problems") ?? null);
@@ -579,6 +605,7 @@
   }
 
   function setSeverity(severity: Severity, on: boolean) {
+    ws.pillFilter = null;
     const all = SEVERITIES.map((s) => s.severity);
     const current = ws.problemsUi.severities.length === 0 ? all : ws.problemsUi.severities;
     const next = on ? [...new Set([...current, severity])] : current.filter((s) => s !== severity);
@@ -613,7 +640,7 @@
   ]);
 
   /** The filters in force, a chip each: the severities, the foreground tabs, the ontologies. */
-  const filtered = $derived([
+  const filtered = $derived(ws.pillFilter ? [{ label: ws.pillFilter.title, title: ws.pillFilter.title, entries: [], onclear: () => (ws.pillFilter = null) }] : [
     ...(ws.problemsUi.severities.length > 0
       ? [
           {
@@ -806,7 +833,7 @@
       aria-pressed={ws.problemsUi.foreground}
       title={t("filter-follow-tabs")}
       aria-label={t("filter-follow-tabs")}
-      onclick={() => (ws.problemsUi.foreground = !ws.problemsUi.foreground)}>{@html icons.browsers}</button
+      onclick={() => { ws.pillFilter = null; ws.problemsUi.foreground = !ws.problemsUi.foreground; }}>{@html icons.browsers}</button
     >
     <button type="button" class="ib sm" title={t("action-expand-all")} aria-label={t("action-expand-all")} onclick={() => expandAll(true)}>{@html icons.expandAll}</button>
     <button type="button" class="ib sm" title={t("action-collapse-all")} aria-label={t("action-collapse-all")} onclick={() => expandAll(false)}>{@html icons.collapseAll}</button>
@@ -1042,7 +1069,7 @@
     align-items: baseline;
     gap: 8px;
     min-height: var(--tree-row);
-    padding: 2px 8px 2px 24px;
+    padding: 4px 12px 4px 24px;
     cursor: default;
   }
   /* In the indentation of the row. */

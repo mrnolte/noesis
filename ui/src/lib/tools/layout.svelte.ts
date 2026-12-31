@@ -354,7 +354,43 @@ export class ToolLayout {
     this.windowAt = { ...this.windowAt, [id]: at };
   }
 
+  private previousSize: { id: ToolId; slot: Slot; sizes: Sizes; held: Held | null } | null = null;
+  private previousBox: { id: ToolId; box: Box } | null = null;
+
+  /** Maximize within the limits of the dividers. A manual resize starts a new pair of clicks. */
+  toggleSize(id: ToolId, room: Room, beside: Beside) {
+    if (!room) return;
+    const { slot, mode } = this.tools[id];
+    if (mode === "float") {
+      const box = this.floats[id];
+      if (!box) return;
+      const saved = this.previousBox;
+      if (saved?.id === id) {
+        this.setFloat(id, saved.box);
+        this.previousBox = null;
+      } else {
+        this.setFloat(id, { x: 0, y: 0, w: room.width, h: room.height });
+        this.previousBox = { id, box };
+      }
+      return;
+    }
+    const saved = this.previousSize;
+    if (saved) {
+      this.sizes = saved.sizes;
+      this.held = saved.held;
+      this.previousSize = null;
+      if (saved.id === id && saved.slot === slot) return;
+    }
+    this.previousSize = { id, slot, sizes: { ...this.sizes }, held: this.held };
+    const area = slot[0] === "l" ? "left" : slot[0] === "r" ? "right" : "bottom";
+    const split = `${area}Split` as const;
+    const max = fitted(this.sizes, room, beside, this.held).max[area];
+    const share = slot[1] === "t" || slot === "bl" ? 1 - MIN_SPLIT : MIN_SPLIT;
+    this.sizes = { ...this.sizes, [area]: max, [split]: share };
+  }
+
   setFloat(id: ToolId, box: Box) {
+    if (this.previousBox?.id === id) this.previousBox = null;
     this.floats = { ...this.floats, [id]: box };
   }
 
@@ -369,6 +405,7 @@ export class ToolLayout {
       if (next === fit.sizes[which]) return;
       this.hold(which, at);
     }
+    if (this.sizes[which] !== next) this.previousSize = null;
     this.sizes = { ...this.sizes, [which]: next };
   }
 
@@ -382,6 +419,8 @@ export class ToolLayout {
   /** View ▸ Restore Default Layout: the tool windows back in their slots, modes, sizes and visibility of
    *  the default; floating ones and own windows dock. */
   restoreDefault() {
+    this.previousSize = null;
+    this.previousBox = null;
     this.tools = defaultTools();
     this.order = defaultOrder();
     this.sizes = { ...DEFAULT_SIZES };

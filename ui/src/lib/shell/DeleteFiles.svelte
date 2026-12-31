@@ -82,7 +82,15 @@
             <span class="fi" aria-hidden="true">{@html file.kind === "Folder" ? icons.folderFill : icons.file}</span><span class="mono">{file.path}</span>
           </div>
           <ul class="notes">
-            {#each file.notes as note, i (i)}<li>{worded(note)}</li>{/each}
+            {#each file.notes.filter((note) => note.id !== "note-catalog-used") as note, i (i)}<li>{worded(note)}</li>{/each}
+            {#if file.notes.some((note) => note.id === "note-catalog-used")}
+              <li><details>
+                <summary>{t("dialog-import-details")}</summary>
+                <ul>
+                  {#each file.notes.filter((note) => note.id === "note-catalog-used") as note, i (i)}<li>{worded(note)}</li>{/each}
+                </ul>
+              </details></li>
+            {/if}
           </ul>
         </div>
       {/each}
@@ -94,9 +102,7 @@
         <div class="muted">
           {forGood ? t("dialog-undo-off-gone", { count: paths.length }) : t("dialog-undo-off-trash", { count: paths.length })}
         </div>
-      {:else if preview.trash}
-        <div class="muted">{t("dialog-to-trash", { count: paths.length })}</div>
-      {:else}
+      {:else if !preview.trash}
         <div class="muted">{t("dialog-kept", { count: paths.length })}</div>
       {/if}
     {/if}

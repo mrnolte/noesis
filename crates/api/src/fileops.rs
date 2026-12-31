@@ -1296,6 +1296,13 @@ fn notes_of(
         );
         if through.is_empty() {
             notes.push(msg!("note-catalog-unused"));
+        } else {
+            let files: BTreeSet<_> = through.values().flatten().collect();
+            notes.push(msg!(
+                "note-catalog-summary",
+                count = number(through.values().map(Vec::len).sum::<usize>()),
+                files = number(files.len())
+            ));
         }
         for (iri, from) in through {
             notes.push(msg!(

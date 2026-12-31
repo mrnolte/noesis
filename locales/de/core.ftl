@@ -139,7 +139,7 @@ problem-axioms-beyond-target-closure = { $count ->
    *[other] { $count } Axiome gehen
     } über das Ziel { $target } der Importhülle von { $name } hinaus
 problem-command-read-only = Der Befehl ändert schreibgeschützte Dokumente
-problem-command-conflict = Der Befehl steht im Konflikt mit neueren Änderungen
+problem-command-conflict = Änderung nicht übernommen. { $why }
 problem-command-invalid = Der Befehl wurde abgelehnt
 problem-syntax-expected = Syntaxfehler: { $expected } erwartet
 problem-syntax = Syntaxfehler: Der Text lässt sich hier nicht lesen
@@ -256,7 +256,12 @@ fix-remove-subclass = { $class } SubClassOf { $parent } entfernen
 fix-make-classes-equivalent = Klassen äquivalent machen
 fix-swap-label-and-comment = Label und Kommentar tauschen
 fix-remove-duplicate-in = Dublette in { $file } entfernen
-fix-keep-value = { $value } behalten
+fix-keep-value = { $language ->
+    [en] Alle englischen Labels außer { $value } löschen
+    [de] Alle deutschen Labels außer { $value } löschen
+    [untagged] Alle Labels ohne Sprachangabe außer { $value } löschen
+   *[other] Alle Labels mit Sprachcode „{ $language }“ außer { $value } löschen
+    }
 fix-make-comment = { $value } zum Kommentar machen
 value-quoted = „{ $value }“
 value-of-type = „{ $value }“ ({ $type })
@@ -796,6 +801,13 @@ note-imported = { $files } { $count ->
    *[other] importieren
     } sie ({ $iri }); der Import wird neu aufgelöst, aus dem Web oder gar nicht.
 note-catalog-unused = Derzeit löst kein Import des Projekts darüber auf.
+note-catalog-summary = { $count ->
+    [one] 1 Import
+   *[other] { $count } Importe
+    } in { $files ->
+    [one] 1 Ontologie
+   *[other] { $files } Ontologien
+    } über diesen Katalog. Nach dem Löschen versucht Noesis, die Importe erneut aufzulösen.
 note-catalog-used = Der Import von { $iri } in { $files } löst darüber auf; er wird neu aufgelöst, aus einem anderen Katalog, dem Web oder gar nicht.
 note-project-settings = Das sind die Projekteinstellungen: Name, Inhaltssprachen, Darstellung und die Regeln für neue Entitäten gehen auf ihre Standardwerte zurück.
 note-holds = Er enthält { $count ->

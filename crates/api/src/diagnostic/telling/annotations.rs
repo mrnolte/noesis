@@ -648,7 +648,11 @@ pub(super) const TELLINGS: &[Telling] = &[
             for (at, _, title) in keeps {
                 out.push(Fix::about(
                     &values[*at][0],
-                    msg!("fix-keep-value", value = same(title.clone())),
+                    msg!(
+                        "fix-keep-value",
+                        language = case(if lang.is_empty() { "untagged" } else { lang.as_str() }),
+                        value = same(title.clone())
+                    ),
                     Action::Commands(
                         values
                             .iter()

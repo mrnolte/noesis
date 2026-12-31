@@ -28,7 +28,10 @@ export function hitRange(text: string, query: string): Range | null {
 
 /** The first match of `query` in `parts`, which read as one text: what of it lies in each, `null` for one it leaves out. */
 export function hitRanges(parts: readonly string[], query: string): (Range | null)[] {
-  const hit = hitRange(parts.join(""), query);
+  return splitRange(parts, hitRange(parts.join(""), query));
+}
+
+export function splitRange(parts: readonly string[], hit: Range | null): (Range | null)[] {
   let start = 0;
   return parts.map((part) => {
     const at = start;

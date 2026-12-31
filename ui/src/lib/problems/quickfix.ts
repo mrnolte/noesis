@@ -190,7 +190,7 @@ export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boole
 }
 
 /** How many quick fixes of a problem show at once, in its popup and its menu; the others wait behind „More“. */
-export const SHOWN_FIXES = 2;
+export const visibleFixCount = (total: number) => total < 3 ? total : 1;
 
 /** Why Show Quick Fixes does nothing where no problem is marked. */
 export const NO_PROBLEMS_HERE = msg("problems-none-here");

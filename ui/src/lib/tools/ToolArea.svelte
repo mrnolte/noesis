@@ -141,6 +141,13 @@
 
   /** A press on the head of a docked or undocked tool window may become a drag; a floating one
    *  moves by its head instead (`floatDrag`). */
+  function toggleSize(event: MouseEvent) {
+    const target = event.target as HTMLElement;
+    if (!onHead(target) || target.closest("a, select, textarea, [role=button], [role=tab]")) return;
+    const id = target.closest<HTMLElement>("[data-tool]")?.dataset.tool as ToolId | undefined;
+    if (id && layout.tools[id]) layout.toggleSize(id, room, beside);
+  }
+
   function head(event: PointerEvent) {
     const target = event.target as HTMLElement;
     if (!onHead(target)) return;
@@ -227,7 +234,7 @@
 <div class="work" bind:this={work}>
   {@render stripe("left")}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="center" bind:this={center} onpointerdown={head}>
+  <div class="center" bind:this={center} onpointerdown={head} ondblclick={toggleSize}>
     <div class="upper">
       {#if lt || lb}
         <div class="side" style:width="{sizes.left}px">

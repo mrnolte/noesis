@@ -9,6 +9,24 @@ function buttons(entries: StripeEntry[]): string[] {
 }
 
 describe("tool window layout", () => {
+  it("a_header_restores_the_size_until_the_user_resizes_the_tool", () => {
+    const layout = new ToolLayout();
+    const room = { width: 1200, height: 900 };
+    const beside = { left: true, right: false };
+    const before = { ...layout.sizes };
+    layout.toggleSize("entities", room, beside);
+    expect(layout.sizes.left).toBeGreaterThan(before.left);
+    expect(layout.sizes.leftSplit).toBeGreaterThan(before.leftSplit);
+    layout.toggleSize("entities", room, beside);
+    expect(layout.sizes).toEqual(before);
+    layout.toggleSize("entities", room, beside);
+    layout.resize("left", 350);
+    layout.toggleSize("entities", room, beside);
+    expect(layout.sizes.left).toBeGreaterThan(350);
+    layout.toggleSize("entities", room, beside);
+    expect(layout.sizes.left).toBe(350);
+  });
+
   it("restore_default_layout_keeps_tabs", () => {
     const layout = new ToolLayout();
     layout.moveTo("project", "br");

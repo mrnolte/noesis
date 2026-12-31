@@ -987,9 +987,20 @@ export class Workspace {
   /** Problems the Problems window goes to once, the first it lists; it takes them. */
   problemGoal = $state.raw<{ ids: string[]; root: string | null } | null>(null);
 
+  /** A removable snapshot of the IDs counted by the clicked editor pill. */
+  pillFilter = $state.raw<{ ids: string[]; root: string | null; title: string } | null>(null);
+
+  showCountedProblems(ids: string[], title: string) {
+    if (!this.openTool || !ids.length) return;
+    this.problemGoal = null;
+    this.pillFilter = { ids: [...new Set(ids)], root: this.project?.root ?? null, title };
+    this.openTool("problems");
+  }
+
   /** Leads to the Problems tool window, there to the first of the problems `ids` it lists. */
   showProblems(ids: string[] = []) {
     if (!this.openTool) return;
+    this.pillFilter = null;
     this.problemGoal = ids.length > 0 ? { ids, root: this.project?.root ?? null } : null;
     this.openTool?.("problems");
   }

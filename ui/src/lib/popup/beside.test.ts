@@ -250,7 +250,12 @@ it("the_preview_of_another_fix_goes_with_the_choice", async () => {
   await pinned([], { found: [asks] });
   const more = inPopup(".mf");
   // One that jumps, and „More“: neither has a preview; that of the first would say what Enter does not do.
-  for (const next of [fix(1), more]) {
+  for (const open of [false, true]) {
+    if (open) {
+      more.click();
+      await settle();
+    }
+    const next = open ? fix(1) : more;
     enter(fix(0));
     await rested();
     expect(beside()?.textContent).toContain("added by one");
@@ -261,8 +266,6 @@ it("the_preview_of_another_fix_goes_with_the_choice", async () => {
     expect(beside()).toBeNull();
     leave(next);
   }
-  more.click();
-  await settle();
   // One with a preview of its own, while the pointer has not rested on it yet.
   enter(fix(0));
   await rested();
@@ -400,13 +403,15 @@ it("the_chosen_fix_and_its_preview_are_told", async () => {
   const told = () => document.getElementById(box.getAttribute("aria-activedescendant") ?? "");
   expect(told()).toBe(fix(0));
   await press("ArrowDown");
+  expect(told()).toBe(inPopup(".mf"));
+  expect(beside()).toBeNull();
+  await press("Enter");
   await until(() => beside() !== null);
   expect(told()).toBe(fix(1));
   const chosen = fix(1);
   expect(document.getElementById(chosen.getAttribute("aria-describedby") ?? "")).toBe(beside());
   await press("ArrowDown");
-  expect(told()).toBe(inPopup(".mf"));
-  expect(beside()).toBeNull();
+  expect(told()).toBe(fix(2));
   expect(chosen.hasAttribute("aria-describedby")).toBe(false);
 });
 
@@ -521,6 +526,31 @@ it("the_preview_ends_with_its_popup", async () => {
   expect(main()).toBeNull();
   expect(beside()).toBeNull();
   expect(hover.pinned).toBe(false);
+});
+
+it("pressing_the_popup_origin_again_keeps_the_same_popup_open", async () => {
+  const { hover, row } = open({ found: [problem("d1", ["one"])] });
+  const origin = document.createElement("span");
+  const icon = document.createElement("span");
+  origin.append(icon);
+  document.body.append(origin);
+  origin.getBoundingClientRect = () => new DOMRect(36, 90, 16, 16);
+  const pin = () => hover.pinElement(row, ["d1"], null, origin);
+  origin.addEventListener("pointerdown", pin);
+  origin.addEventListener("click", pin);
+  pin();
+  await until(() => main()?.querySelector(".pa") != null);
+  expect(hover.rect?.left).toBe(36);
+  const popup = main();
+  icon.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  await settle();
+  icon.click();
+  await settle();
+  expect(main()).toBe(popup);
+  expect(hover.pinnings).toBe(1);
+  row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  await settle();
+  expect(main()).toBeNull();
 });
 
 it("a_press_in_the_preview_keeps_the_pinned_popup", async () => {

@@ -956,10 +956,7 @@ dialog-undo-off-trash = { $count ->
     [one] Undo is turned off: Edit ▸ Undo cannot bring it back. It goes to the trash.
    *[other] Undo is turned off: Edit ▸ Undo cannot bring them back. They go to the trash.
     }
-dialog-to-trash = { $count ->
-    [one] Moves it to the trash; Edit ▸ Undo brings it back.
-   *[other] Moves them to the trash; Edit ▸ Undo brings them back.
-    }
+dialog-import-details = Show details
 dialog-kept = { $count ->
     [one] Kept in memory until Noesis closes; Edit ▸ Undo brings it back.
    *[other] Kept in memory until Noesis closes; Edit ▸ Undo brings them back.

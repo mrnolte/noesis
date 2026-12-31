@@ -28,6 +28,8 @@ export const editorTheme: Extension = [
     ".cm-content": { fontFamily: "var(--font-mono)", padding: `${TOP_PADDING}px 0 28px`, caretColor: "var(--text)" },
     ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: `${LINE_HEIGHT}px` },
     ".cm-gutters": { backgroundColor: "var(--bg-editor)", color: "var(--text-faint)", border: "none" },
+    // Reserve the bulb's 16px plus the line number's 5px and 3px padding even on short files.
+    ".cm-lineNumbers .cm-gutterElement": { minWidth: "24px" },
     ".cm-activeLine": { backgroundColor: "var(--bg-hover)" },
     ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--text-muted)" },
     "&.cm-focused": { outline: "none" },

@@ -42,6 +42,8 @@
   import { PROBLEM_GONE } from "../problems/quickfix";
   import { leaveNumbers } from "../shell/keys";
   import ContextMenu, { type OpenMenu } from "../shell/ContextMenu.svelte";
+  import ProblemPills from "../problems/ProblemPills.svelte";
+  import type { Severity } from "../api/bindings";
   import Skeleton from "../view/Skeleton.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
@@ -70,7 +72,7 @@
   const UNCOLORED_MS = 300;
   let uncolored: ReturnType<typeof setTimeout> | null = null;
   /** The target key the editor shows, and the one being loaded. */
-  let shown: string | null = null;
+  let shown = $state<string | null>(null);
   let loading: string | null = null;
   /** One ticket per load of a target: what is asked about the text shown (its colors, marks, a new text, the next
    *  problem) counts only while no other load came and the editor is there. */
@@ -89,6 +91,64 @@
   const target = $derived(current.target);
   const popups = popupContext();
 
+  type Counted = { id: string; severity: Severity };
+  let pills = $state.raw<{ counted: Counted[]; revision: number; checking: boolean; pending: false } | null>(null);
+  let pillRevision = $state(0);
+
+  // The stripe combines ranges and omits information. Count the file, including off-screen rows.
+  $effect(() => {
+    void pillRevision;
+    const of = target;
+    const key = current.key;
+    if (current.sourceBusy || shown !== key || of.type === "file") {
+      pills = null;
+      return;
+    }
+    let live = true;
+    async function read() {
+      if (of.type === "entity") {
+        const answer = await call(commands.viewProblems({ type: "Entity", iri: of.iri }));
+        if (live) pills = { counted: answer.problems.filter((p) => p.counted), revision: answer.revision, checking: answer.partial, pending: false };
+        return;
+      }
+      if (of.type !== "ontology") return;
+      const filter = { severities: [] };
+      const summary = await call(commands.problemSummary(filter));
+      if (!live) return;
+      const group = summary.groups.find((g) => g.key.type === "File" && g.key.doc === of.doc);
+      const counted: Counted[] = [];
+      if (group) {
+        for (;;) {
+          const page = await call(commands.problemPage(group.key, filter, counted.length, 200));
+          if (!live) return;
+          if (page.stand !== summary.stand) {
+            pillRevision++;
+            return;
+          }
+          for (const { id, severity } of page.items) counted.push({ id, severity });
+          if (counted.length >= page.total || !page.items.length) break;
+        }
+      }
+      pills = { counted, revision: summary.revision, checking: summary.partial, pending: false };
+    }
+    const timer = setTimeout(() => void read().catch(() => { if (live) pills = null; }), 120);
+    return () => { live = false; clearTimeout(timer); };
+  });
+
+  async function jumpFromPill(id: string) {
+    const ticket = shownTicket;
+    if (target.type === "ontology" && ticket && !queue?.busy()) {
+      try {
+        const place = await call(commands.sourcePlace(target.doc, id, null));
+        if (!ticket.current || queue?.busy()) return;
+        if (place.type === "At" && place.version === textBase()) return goTo(place.from, place.to, id);
+      } catch {
+        if (!ticket.current) return;
+      }
+    }
+    ws.showProblems([id]);
+  }
+
   /** The marks of problems along the scroll bar, one per part of the file. */
   async function stripe() {
     const ticket = shownTicket;
@@ -99,11 +159,13 @@
       view?.dispatch({
         effects: setStripe.of({
           marks: marks.map((m) => ({ at: m.at ?? 0, severity: m.severity, key: String(m.line) })),
-          onmark: (key) => {
+          onmark: (key, stroke) => {
             if (!view) return;
             const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, Number(key))));
             view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start" }) });
             view.focus();
+            due.value = { from: line.from, stroke };
+            requestDecorations();
           },
         }),
       });
@@ -114,10 +176,10 @@
 
   /** The context menu on a marked range. */
   let menu: OpenMenu | null = $state(null);
-  const { place, keys: fixKeys, problems } = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null), (open) => (menu = open));
+  const { place, keys: fixKeys, problems } = editorFixes(() => ws, () => view, (element, ids, bulb) => popups.pin(element, ids, null, bulb), (open) => (menu = open));
 
-  /** The problem whose popup is pinned once its mark is drawn, from where the editor just went to it: at `from`. */
-  const due = new OnItsWay<{ id: string; from: number }>();
+  /** A jump names a problem, a scroll bar mark names a line. Wait until the editor draws its marks. */
+  const due = new OnItsWay<{ id: string; from: number } | { stroke: HTMLElement; from: number }>();
   onDestroy(() => {
     leavePlace(place);
     due.value = null;
@@ -136,11 +198,17 @@
   function pinDue(from: number, to: number) {
     // Not scrolled there yet: the marks of the new part follow.
     if (!view || !due.value || due.value.from < from || due.value.from > to) return;
-    const { id } = due.value;
+    const wanted = due.value;
     due.value = null;
     const marked = [...view.dom.querySelectorAll<HTMLElement>("[data-problems]")];
-    const at = marked.find((m) => m.dataset.problems?.split(" ").includes(id));
-    if (at) popups.pin(at, null, null);
+    if ("stroke" in wanted) {
+      const editor = view;
+      const at = marked.find((m) => editor.state.doc.lineAt(editor.posAtDOM(m, 0)).from === wanted.from);
+      if (at) popups.pin(at, null, null, wanted.stroke);
+    } else {
+      const at = marked.find((m) => m.dataset.problems?.split(" ").includes(wanted.id));
+      if (at) popups.pin(at, null, null);
+    }
   }
 
   /** Goes to a place asked for from elsewhere, once the core knows it in the text the editor has. */
@@ -725,7 +793,7 @@
     const stop = ws.subscribe(changed, id);
     const stopRebuild = ws.onRebuild(hold, id);
     // The problems changed: their marks follow.
-    const stopProblems = ws.onDiagnostics(() => requestDecorations(), id);
+    const stopProblems = ws.onDiagnostics(() => { pillRevision++; requestDecorations(); }, id);
     // The text being mapped can be colored now: the request that found it not yet asks again.
     const stopColors = ws.onProvisionalColors((doc) => {
       if (target.type === "ontology" && target.doc === doc) requestDecorations();
@@ -758,6 +826,12 @@
   {#if error}
     <p class="error" role="alert">{worded(error)}</p>
   {/if}
+  {#if pills && pills.counted.length && !current.sourceBusy && shown === current.key}
+    <div class="problems">
+      <ProblemPills problems={pills} leads={ws.openTool !== null} onjump={jumpFromPill} onstep={step}
+        onopen={(ids) => ws.openTool ? ws.showCountedProblems(ids, current.title) : void jumpFromPill(ids[0])} />
+    </div>
+  {/if}
   <div class="body">
     <div class="host lang-{language ?? 'none'}" class:uncolored={!colored} role="presentation" bind:this={host} onkeydowncapture={leaveNumbers}></div>
     {#if !error && (!mounted || !colored)}<div class="wait"><Skeleton shape="text" /></div>{/if}
@@ -773,6 +847,7 @@
     min-height: 0;
     background: var(--bg-editor);
   }
+  .problems { display: flex; justify-content: flex-end; padding: 2px 12px; }
   .src-bar {
     display: flex;
     align-items: center;

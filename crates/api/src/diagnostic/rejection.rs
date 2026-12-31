@@ -104,7 +104,7 @@ pub(crate) fn diagnostics(
             locations[0].clone(),
             match rule {
                 rules::COMMAND_READ_ONLY => msg!("problem-command-read-only"),
-                rules::COMMAND_CONFLICT => msg!("problem-command-conflict"),
+                rules::COMMAND_CONFLICT => msg!("problem-command-conflict", why = message(detail.clone())),
                 _ => msg!("problem-command-invalid"),
             },
             Some(detail),
@@ -152,7 +152,7 @@ pub(crate) fn diagnostics(
                 }
                 ConflictCause::HistoryExpired => asked(),
             },
-            crate::refusal::conflict(cause),
+            crate::refusal::rejection(rejection),
         )],
         Rejection::UnknownRevision { .. } => vec![make(
             rules::COMMAND_CONFLICT,

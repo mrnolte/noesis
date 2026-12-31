@@ -219,6 +219,8 @@
   }
 
   async function reparent(dragged: DraggedEntity[], drop: TreeDrop) {
+    const session = ws.session;
+    const tree = treeView;
     try {
       await call(
         commands.reparent(
@@ -228,6 +230,11 @@
           ws.revision,
         ),
       );
+      if (!session.alive || !tree || tree !== treeView || !dragged.length) return;
+      await read();
+      if (!session.alive || tree !== treeView) return;
+      await reveal(dragged[0].iri);
+      if (session.alive && tree === treeView) tree.element()?.focus();
     } catch (err) {
       report(err);
     }
@@ -404,6 +411,7 @@
       label={title}
       empty={filters(setting) ? t("tree-no-match") : ""}
       onactivate={activate}
+      toggleOnClick={(row) => row.node?.type === "kind"}
       onselect={(row) => {
         hidden = null;
         const shown = opened(row);

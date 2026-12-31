@@ -342,6 +342,16 @@ describe("a problem asked for from an editor", () => {
   const selected = () => document.querySelector(".pr.sel > .msg")?.textContent ?? null;
   const note = () => document.querySelector(".note")?.textContent?.trim() ?? null;
 
+  it("the_pill_limits_the_list_to_its_ids_until_cleared", async () => {
+    await mountTool(false);
+    ws!.showCountedProblems(["d3", "d1", "d3"], "Machine");
+    const rows = () => [...document.querySelectorAll(".pr > .msg")].map((e) => e.textContent);
+    await until(() => rows().length === 2);
+    expect(rows()).toEqual(["Problem 3", "Problem 1"]);
+    ws!.pillFilter = null;
+    await until(() => rows().length > 2);
+  });
+
   it("its_row_is_selected_once_and_a_closed_group_opens", async () => {
     spot = { type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 };
     await mountTool(false);
