@@ -145,6 +145,49 @@ describe("source editor", () => {
     expect(shown.pill()).toBeNull();
   });
 
+  /** The source of the entity Machine, which has two problems with a place to go to and an information. */
+  async function entitySource(openTool: ((id: string) => void) | null) {
+    stubRangeLayout();
+    const problem = (id: string, severity: string) => ({ id, rule: "r", severity, anchor: { type: "Entity", doc: 3, iri: "http://e/Machine" }, counted: true });
+    mockIPC((cmd) => {
+      if (cmd === "view_entity_source") return { revision: 5, iri: "http://e/Machine", text: "Class: Machine", lines: [{ doc: null, editable: true }], highlights: [], folds: [], documents: [] };
+      if (cmd === "view_problems") return { revision: 5, partial: false, problems: [problem("one", "Error"), problem("info", "Info"), problem("two", "Warning"), problem("two", "Warning")] };
+      return null;
+    }, { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTool = openTool as typeof ws.openTool;
+    ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector(".src .pill") !== null);
+    const press = (name: string) => document.querySelector<HTMLButtonElement>(`.src [aria-label="${name}"]`)!.click();
+    return { tab, press };
+  }
+
+  it("the_arrows_of_the_pill_walk_through_the_problems_of_an_entity_in_its_source", async () => {
+    const opened: string[] = [];
+    const { press } = await entitySource((id) => opened.push(id));
+    const asked = () => ws!.problemGoal?.ids;
+    const walked = [];
+    for (const way of ["Next Problem", "Next Problem", "Next Problem", "Previous Problem"]) {
+      press(way);
+      walked.push(asked());
+    }
+    expect(walked).toEqual([["one"], ["two"], ["one"], ["two"]]);
+    expect(opened).toEqual(Array(4).fill("problems"));
+  });
+
+  it("in_an_editor_window_the_problems_of_an_entity_are_shown_in_its_view", async () => {
+    const { tab, press } = await entitySource(null);
+    press("Next Problem");
+    await tick();
+    expect(tab.mode).toBe("editor");
+    expect(ws!.pendingReveal).toMatchObject({ tab: tab.id, ids: ["one"], anchor: { type: "Entity", iri: "http://e/Machine" } });
+  });
+
   it("other_document_change_keeps_colors", async () => {
     let asked = 0;
     mockIPC(

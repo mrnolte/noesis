@@ -43,7 +43,8 @@
   import { leaveNumbers } from "../shell/keys";
   import ContextMenu, { type OpenMenu } from "../shell/ContextMenu.svelte";
   import ProblemPills from "../problems/ProblemPills.svelte";
-  import type { Severity } from "../api/bindings";
+  import { nextProblem } from "../problems/navigate";
+  import type { Severity, ViewProblem } from "../api/bindings";
   import Skeleton from "../view/Skeleton.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
@@ -92,8 +93,8 @@
   const popups = popupContext();
 
   type Counted = { id: string; severity: Severity };
-  /** What the core counts last for the target `key`. */
-  let counts = $state.raw<{ key: string; counted: Counted[]; revision: number; checking: boolean } | null>(null);
+  /** What the core counts last for the target `key`; `viewed` are the problems of an entity in the order of its view. */
+  let counts = $state.raw<{ key: string; counted: Counted[]; viewed: ViewProblem[]; revision: number; checking: boolean } | null>(null);
   let pillRevision = $state(0);
   /** Input is on its way to the core: what it counts is of the text before. */
   let unanswered = $state(false);
@@ -116,7 +117,8 @@
     async function read() {
       if (of.type === "entity") {
         const answer = await call(commands.viewProblems({ type: "Entity", iri: of.iri }));
-        if (live) counts = { key, counted: answer.problems.filter((p) => p.counted), revision: answer.revision, checking: answer.partial };
+        const viewed = answer.problems;
+        if (live) counts = { key, counted: viewed.filter((p) => p.counted), viewed, revision: answer.revision, checking: answer.partial };
         return;
       }
       if (of.type !== "ontology") return;
@@ -137,7 +139,7 @@
           if (counted.length >= page.total || !page.items.length) break;
         }
       }
-      counts = { key, counted, revision: summary.revision, checking: summary.partial };
+      counts = { key, counted, viewed: [], revision: summary.revision, checking: summary.partial };
     }
     const timer = setTimeout(() => void read().catch(() => { if (live) counts = null; }), 120);
     return () => { live = false; clearTimeout(timer); };
@@ -154,7 +156,30 @@
         if (!ticket.current) return;
       }
     }
-    ws.showProblems([id]);
+    leadTo(id);
+  }
+
+  /** Leads to the problem `id`, which has no place in the text: in the Problems window, or where there is none, to its
+   *  item in the view of the entity. */
+  function leadTo(id: string) {
+    if (ws.openTool) return ws.showProblems([id]);
+    const problem = counts?.viewed.find((p) => p.id === id);
+    if (problem && target.type === "entity") {
+      ws.revealProblem({ view: { type: "Entity", iri: target.iri }, anchor: problem.anchor, ids: [id], file: null, text: null });
+    }
+  }
+
+  /** The problem of the entity the arrows led to last. */
+  let walked: string | null = null;
+  /** The next or previous problem of the entity: its source is written by the core and knows no places of problems. */
+  function stepEntity(forward: boolean) {
+    // Once each, where it stands first: one can have several places in the view.
+    const problems = (pills?.viewed ?? []).filter((p, i, all) => p.counted && all.findIndex((q) => q.counted && q.id === p.id) === i);
+    const at = problems.findIndex((p) => p.id === walked);
+    const next = nextProblem(problems, at < 0 ? null : at, forward);
+    if (!next) return;
+    walked = next.id;
+    leadTo(next.id);
   }
 
   /** The marks of problems along the scroll bar, one per part of the file. */
@@ -241,6 +266,7 @@
 
   /** F2 / Shift+F2 in the source: the next or previous range with a problem, with its popup pinned. */
   async function step(forward: boolean) {
+    if (target.type === "entity") return stepEntity(forward);
     const ticket = shownTicket;
     if (!view || !ticket || target.type !== "ontology") return;
     const { doc } = target;
