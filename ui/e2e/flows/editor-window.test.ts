@@ -121,9 +121,19 @@ test("editor_window_f2_next_problem", async () => {
 
 test("a_tab_of_an_editor_window_selects_its_entity_in_the_project_window", async () => {
   const b = app.browser;
+  /** Whether the project window is minimized; `minimize` does so first. */
+  const minimized = (minimize = false) =>
+    b.execute(async (first) => {
+      const tauri = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<unknown> } }).__TAURI_INTERNALS__;
+      if (first) await tauri.invoke("plugin:window|minimize", { label: "main" });
+      return tauri.invoke("plugin:window|is_minimized", { label: "main" });
+    }, minimize);
   await editorOf(b, CONTROLS);
+  await minimized(true);
   await (await byLabel(b, "Tab Actions")).click();
   await choose(b, "entity.selectInEntities");
+  // It comes to the front, wherever it was.
+  await b.waitUntil(async () => (await minimized()) === false, { timeout: 10_000, timeoutMsg: "the project window stays minimized" });
   await switchTo(b, "main");
   const row = b.$('[role="tree"][aria-label="Entities"] [role="treeitem"][aria-selected="true"]');
   await row.waitForDisplayed({ timeout: 10_000, timeoutMsg: "no selected row in Entities" });
