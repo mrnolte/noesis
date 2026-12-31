@@ -214,16 +214,12 @@ impl Core {
     }
 
     /// What names the entities of `snapshot` now; has the index that tells names apart built if there is none.
-    pub(super) fn naming<'a>(
-        &self,
-        state: &'a ProjectState,
-        snapshot: &'a model::Snapshot,
-    ) -> Naming<'a> {
+    pub(super) fn naming(&self, state: &ProjectState, snapshot: &model::Snapshot) -> Naming {
         let index = fitting_index(state, snapshot);
         if index.is_none() {
             self.entity_index_soon(state);
         }
-        Naming::new(snapshot, &state.names, index)
+        Naming::new(snapshot.clone(), Arc::clone(&state.names), index)
     }
 
     /// Has the entity index of the latest revision built, on a thread that waits for it; at most one such thread.

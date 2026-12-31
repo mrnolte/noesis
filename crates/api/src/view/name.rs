@@ -527,8 +527,16 @@ pub(crate) fn name_of(
     names.dto(at, &name, prefixes, None)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread read the labels of an entity from all that mentions it.
+    pub(crate) static LABELS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The first name of `iri` from the labels in all documents of `snapshot`: its step and text.
 fn first_of(snapshot: &Snapshot, iri: &str, names: &Names, prefixes: &Prefixes) -> (usize, String) {
+    #[cfg(test)]
+    LABELS_READ.with(|read| read.set(read.get() + 1));
     let subject: Iri = model::iri(iri);
     let properties = names.properties();
     let values: Vec<LabelValue> = snapshot
@@ -544,38 +552,88 @@ fn first_of(snapshot: &Snapshot, iri: &str, names: &Names, prefixes: &Prefixes) 
 }
 
 /// The names of the entities of one snapshot as the settings give them: from the entity index where there is one that
-/// fits, else each by itself, not told apart from others.
-pub(crate) struct Naming<'a> {
-    snapshot: &'a Snapshot,
-    names: &'a Names,
+/// fits, else each by itself, not told apart from others. A name outside the index costs a look at every component that
+/// mentions the entity: many texts are named with [`KnownNames`].
+pub(crate) struct Naming {
+    snapshot: Snapshot,
+    names: Arc<Names>,
     index: Option<Arc<EntityIndex>>,
+}
+
+/// A naming that finds each name once.
+pub(crate) struct KnownNames {
+    naming: Naming,
+    made: HashMap<SharedStr, KnownName>,
+}
+
+/// How texts have one entity.
+pub(crate) struct KnownName {
+    /// Its name, if it has one of its own.
+    own: Option<String>,
+    /// Its short form.
+    pub(crate) short: String,
+}
+
+impl KnownName {
+    /// What it shows in a message: its name, else its short form.
+    pub(crate) fn shown(&self) -> &str {
+        self.own.as_ref().unwrap_or(&self.short)
+    }
+}
+
+impl KnownNames {
+    pub(crate) fn new(naming: Naming) -> KnownNames {
+        KnownNames {
+            naming,
+            made: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn of(&mut self, iri: &str) -> &KnownName {
+        let naming = &self.naming;
+        self.made
+            .entry(iri.to_owned().into())
+            .or_insert_with(|| KnownName {
+                own: naming.name(iri).map(|name| name.text),
+                short: naming.short(iri),
+            })
+    }
+
+    /// The axiom of `tokens` as rows show it, with the names of its entities.
+    pub(crate) fn words(&mut self, tokens: &[tokens::Token]) -> String {
+        tokens
+            .iter()
+            .map(|token| match token {
+                tokens::Token::Entity { iri, .. } | tokens::Token::Iri { iri, .. } => {
+                    let own = self.of(iri).own.clone();
+                    own.unwrap_or_else(|| token.text())
+                }
+                _ => token.text(),
+            })
+            .collect()
+    }
 }
 
 /// See [`Naming::key`].
 #[derive(PartialEq, Eq)]
 pub(crate) struct NamingKey {
     revision: model::Revision,
-    names: Names,
+    names: Arc<Names>,
     settled: bool,
 }
 
-impl<'a> Naming<'a> {
+impl Naming {
     /// The names of `snapshot` after `names`; `index` fits both.
     pub(crate) fn new(
-        snapshot: &'a Snapshot,
-        names: &'a Names,
+        snapshot: Snapshot,
+        names: Arc<Names>,
         index: Option<Arc<EntityIndex>>,
-    ) -> Naming<'a> {
+    ) -> Naming {
         Naming {
             snapshot,
             names,
             index,
         }
-    }
-
-    /// The index it names from, if there is one.
-    pub(crate) fn index(&self) -> Option<Arc<EntityIndex>> {
-        self.index.clone()
     }
 
     /// Whether shared names are told apart.
@@ -599,7 +657,7 @@ impl<'a> Naming<'a> {
         }
         let none = Prefixes::default();
         let prefixes = declaring.map_or(&none, |document| document.prefixes());
-        let (at, name) = first_of(self.snapshot, iri, self.names, prefixes);
+        let (at, name) = first_of(&self.snapshot, iri, &self.names, prefixes);
         let labelled = matches!(self.names.steps.get(at), Some(Step::Annotation { .. }));
         (declaring.is_some() || labelled).then(|| self.names.dto(at, &name, prefixes, None))
     }
@@ -620,23 +678,11 @@ impl<'a> Naming<'a> {
         }
     }
 
-    /// The axiom of `tokens` as rows show it, with the names of its entities.
-    pub(crate) fn words(&self, tokens: &[tokens::Token]) -> String {
-        let named = |token: &tokens::Token| match token {
-            tokens::Token::Entity { iri, .. } | tokens::Token::Iri { iri, .. } => self.name(iri),
-            _ => None,
-        };
-        tokens
-            .iter()
-            .map(|token| named(token).map_or_else(|| token.text(), |name| name.text))
-            .collect()
-    }
-
     /// What its names depend on: equal for namings that name every entity alike.
     pub(crate) fn key(&self) -> NamingKey {
         NamingKey {
             revision: self.snapshot.revision(),
-            names: self.names.clone(),
+            names: Arc::clone(&self.names),
             settled: self.settled(),
         }
     }
@@ -664,7 +710,7 @@ impl<'a> Naming<'a> {
             .iter()
             .map(|(iri, doc)| {
                 self.name(iri)
-                    .unwrap_or_else(|| name_of(self.snapshot, iri, self.names, prefixes(doc)))
+                    .unwrap_or_else(|| name_of(&self.snapshot, iri, &self.names, prefixes(doc)))
                     .text
             })
             .collect();

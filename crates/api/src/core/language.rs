@@ -1,7 +1,7 @@
 //! Expressivity, profiles and the Language window.
 
 use super::*;
-use crate::view::Naming;
+use crate::view::KnownNames;
 
 /// Whether an item of the Language window passes its filter: its place, and for a violation
 /// what it says.
@@ -379,7 +379,7 @@ impl Core {
             .filter(|t| !t.is_empty());
         let language = filter.language;
         let state = self.project()?;
-        let index = self.naming(&state, &snapshot).index();
+        let names = RefCell::new(KnownNames::new(self.naming(&state, &snapshot)));
         // The text of an item as the window shows it: the axiom in its row's words, the IRI, the sentence. Entities are
         // found by the name they show and as they are written.
         let says = move |place: &Place, described: Option<&crate::violation::Told>| {
@@ -387,12 +387,12 @@ impl Core {
                 return true;
             };
             let found = |s: &str| s.to_lowercase().contains(text.as_str());
-            let naming = Naming::new(&snapshot, &state.names, index.clone());
+            let mut names = names.borrow_mut();
             let in_place = match place {
                 Place::Axiom(id) => snapshot.document(id.doc).is_some_and(|document| {
                     document.store().get(id.key).is_some_and(|comp| {
                         let tokens = model::tokens::component(comp, document.prefixes());
-                        found(&model::tokens::plain(&tokens)) || found(&naming.words(&tokens))
+                        found(&model::tokens::plain(&tokens)) || found(&names.words(&tokens))
                     })
                 }),
                 Place::Iri(_, iri) => found(iri),
@@ -404,7 +404,7 @@ impl Core {
                         let segments = message.segments(language);
                         found(&crate::message::plain(&segments, file))
                             || found(&crate::message::shown(&segments, file, |iri| {
-                                naming.shown(iri).text
+                                names.of(iri).shown().to_owned()
                             }))
                     })
                 })
@@ -414,8 +414,7 @@ impl Core {
                 Place::Axiom(id) => id.doc,
                 Place::Iri(doc, _) => *doc,
             };
-            says(place, described)
-                && docs.as_ref().is_none_or(|docs| docs.contains(&doc))
+            docs.as_ref().is_none_or(|docs| docs.contains(&doc))
                 && views.as_ref().is_none_or(|(comps, shown_docs, iris)| {
                     shown_docs.contains(&doc)
                         || match place {
@@ -423,6 +422,7 @@ impl Core {
                             Place::Iri(_, iri) => iris.contains(iri),
                         }
                 })
+                && says(place, described)
         }))
     }
 

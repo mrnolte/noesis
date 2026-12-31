@@ -13,7 +13,7 @@ use crate::diagnostic::{Anchor, Diagnostic, Location, Severity};
 use crate::dto::{DocIdDto, RevisionDto, SharedStr};
 use crate::edit::HeaderField;
 use crate::message::{Language, Message, Segment, msg, plain, shown};
-use crate::view::{Naming, NamingKey};
+use crate::view::{KnownNames, Naming, NamingKey};
 
 /// One place of one diagnostic in a view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -114,25 +114,9 @@ struct Searched {
     stand: u64,
 }
 
-/// The names of entities as the search finds them, each made once: a project has far more problems than entities.
-struct SearchedNames<'a> {
-    naming: &'a Naming<'a>,
-    made: HashMap<SharedStr, (String, String)>,
-}
-
-impl SearchedNames<'_> {
-    /// The name `iri` shows and its short form.
-    fn of(&mut self, iri: &str) -> &(String, String) {
-        let naming = self.naming;
-        self.made
-            .entry(iri.to_owned().into())
-            .or_insert_with(|| (naming.shown(iri).text, naming.short(iri)))
-    }
-}
-
 /// What the search looks in for `d`, in lower case: the message in `language`, the rule, the file names and the places
 /// in the model of its places; entities by the name they show, by their short form and by their IRI.
-fn searchable(d: &Diagnostic, language: Language, names: &mut SearchedNames<'_>) -> String {
+fn searchable(d: &Diagnostic, language: Language, names: &mut KnownNames) -> String {
     let place = |message: Message| message.plain(language, |path| path.to_string());
     let file = |path: &Utf8Path| path.file_name().unwrap_or_default().to_owned();
     let segments = d.message.segments(language);
@@ -142,15 +126,17 @@ fn searchable(d: &Diagnostic, language: Language, names: &mut SearchedNames<'_>)
         .any(|segment| matches!(segment, Segment::Entity(_)))
     {
         out.push(' ');
-        out.push_str(&shown(&segments, file, |iri| names.of(iri).0.clone()));
+        out.push_str(&shown(&segments, file, |iri| {
+            names.of(iri).shown().to_owned()
+        }));
         out.push(' ');
-        out.push_str(&shown(&segments, file, |iri| names.of(iri).1.clone()));
+        out.push_str(&shown(&segments, file, |iri| names.of(iri).short.clone()));
     }
     out.push(' ');
     out.push_str(d.rule);
     let mut entity = |out: &mut String, iri: &str| {
-        let (name, short) = names.of(iri);
-        for text in [iri, name, short] {
+        let known = names.of(iri);
+        for text in [iri, known.shown(), &known.short] {
             out.push(' ');
             out.push_str(text);
         }
@@ -788,20 +774,20 @@ impl DiagnosticIndex {
     }
 
     /// What `filter` lets through of the index; its text is also looked for in the names `naming` gives entities.
-    pub(crate) fn sieve<'f, 'n>(
+    pub(crate) fn sieve<'f>(
         &self,
         filter: &'f ProblemFilter,
-        naming: impl FnOnce() -> Naming<'n>,
+        naming: impl FnOnce() -> Naming,
     ) -> Sieve<'f> {
         Sieve {
             filter,
             search: filter
                 .needle()
-                .map(|needle| (needle, self.searched(filter.language, &naming()))),
+                .map(|needle| (needle, self.searched(filter.language, naming()))),
         }
     }
 
-    fn searched(&self, language: Language, naming: &Naming<'_>) -> Arc<Searched> {
+    fn searched(&self, language: Language, naming: Naming) -> Arc<Searched> {
         use std::hash::{Hash, Hasher};
         let mut kept = self
             .searched
@@ -814,10 +800,7 @@ impl DiagnosticIndex {
         {
             return Arc::clone(kept);
         }
-        let mut made = SearchedNames {
-            naming,
-            made: HashMap::new(),
-        };
+        let mut made = KnownNames::new(naming);
         let texts: Vec<String> = self
             .diagnostics
             .iter()

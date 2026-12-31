@@ -796,3 +796,60 @@ fn a_deleted_file_checks_again_only_if_the_project_needed_it() {
     assert!(rechecked(&root, &events), "a deleted import counts");
     assert_eq!(builds(), before + 2);
 }
+/// A search of the Language window looks once for the name of an entity, however many axioms mention it: without a
+/// declaration that takes a look at each of them.
+#[test]
+fn a_language_search_names_each_entity_once() {
+    use crate::language::TargetSide;
+    use crate::language_details::LanguageFilter;
+    use crate::view::LABELS_READ;
+    const CLASSES: usize = 30;
+    let axioms: String = (0..CLASSES)
+        .map(|n| {
+            format!(
+                ":C{n} a owl:Class ; rdfs:subClassOf [ a owl:Restriction ; \
+                 owl:onProperty :p ; owl:allValuesFrom :Unknown ] .\n"
+            )
+        })
+        .collect();
+    let text = format!(
+        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n{A_TTL}:p a owl:ObjectProperty .\n{axioms}"
+    );
+    let (_dir, root) = folder(&[("a.ttl", &text)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = core
+        .open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let search = |filter: &LanguageFilter| {
+        let end = Instant::now() + GUARD;
+        loop {
+            let details = core
+                .language_details(info.documents[0].id, TargetSide::Ontology, filter)
+                .unwrap_or_else(|e| panic!("{e}"));
+            if !details.pending {
+                return details.groups.iter().map(|g| g.count).sum::<usize>();
+            }
+            assert!(Instant::now() < end, "still pending");
+            thread::yield_now();
+        }
+    };
+    let filter = |text: &str| LanguageFilter {
+        text: Some(text.to_owned()),
+        ..LanguageFilter::default()
+    };
+    assert!(search(&LanguageFilter::default()) >= CLASSES);
+    let before = LABELS_READ.get();
+    assert_eq!(search(&filter("nowhere")), 0);
+    let read = LABELS_READ.get() - before;
+    assert!((1..=CLASSES + 3).contains(&read), "{read} names");
+    // What another filter leaves out is not looked at.
+    let elsewhere = LanguageFilter {
+        views: Some(vec![crate::view::ViewRef::Entity {
+            iri: "http://example.org/a#Nothing".to_owned().into(),
+        }]),
+        ..filter("nowhere")
+    };
+    let before = LABELS_READ.get();
+    assert_eq!(search(&elsewhere), 0);
+    assert_eq!(LABELS_READ.get(), before);
+}

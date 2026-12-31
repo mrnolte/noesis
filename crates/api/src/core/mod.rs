@@ -18,6 +18,7 @@
 //! writer record the new file state; [`Core::merge_external`] merges files changed on disk into documents with
 //! unsaved changes. The core saves by itself as [`AutoSave`] says.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::sync::Weak;
