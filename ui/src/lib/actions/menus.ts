@@ -3,6 +3,7 @@
 
 import type { Message } from "../api/bindings";
 import { worded } from "../i18n/i18n.svelte";
+import type { Label } from "../names.svelte";
 import type { MenuEntry } from "../shell/menu";
 import { type Action, type AnyAction, type Enabled, type Scope, nameOf, offered, shortcutOf, titleOf } from "./action";
 import { app } from "./platform.svelte";
@@ -111,11 +112,11 @@ export function actionTip(action: AnyAction, title = nameOf(action, app.info.pla
 
 /** One menu of the menus of several things: the entries of each, under its heading where there are several, parted
  *  by separators. */
-export function sectionsOf(parts: { heading: string; entries: MenuEntry[] }[]): MenuEntry[] {
+export function sectionsOf(parts: { heading: Label; entries: MenuEntry[] }[]): MenuEntry[] {
   const out: MenuEntry[] = [];
   for (const part of parts) {
     if (out.length > 0) out.push({ kind: "separator" });
-    if (parts.length > 1) out.push({ kind: "heading", label: part.heading });
+    if (parts.length > 1) out.push({ kind: "heading", ...part.heading });
     out.push(...part.entries);
   }
   return out;

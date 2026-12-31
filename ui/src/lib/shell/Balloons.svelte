@@ -124,11 +124,9 @@
   }
   .text {
     overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-line-clamp: 5;
-    line-clamp: 5;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    max-height: 40vh;
+    overflow: auto;
+    overscroll-behavior: none;
   }
   .count {
     margin-left: 6px;
@@ -151,6 +149,8 @@
     color: var(--text-muted);
     cursor: pointer;
     font-size: var(--size-mono);
+    text-align: left;
+    overflow-wrap: anywhere;
   }
   .act.fix {
     color: var(--link);

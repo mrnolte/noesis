@@ -17,14 +17,16 @@ import {
   type TokenDto,
 } from "./api/bindings";
 import { call } from "./api/core";
-import { nameEntitiesBy } from "./i18n/i18n.svelte";
+import { nameEntitiesBy, worded, wordedBy } from "./i18n/i18n.svelte";
 
 /** How many names are held: above it, those neither asked for nor read for the longest time go. */
 export const HELD = 20_000;
 /** How many entities one question names. */
 const ASKED = 2_000;
-/** How much of a name shows in a title, in characters: a label can be a whole paragraph. */
-const LONGEST_IN_TITLE = 60;
+/** How much of a name shows in a menu or on a button, in characters: a label can be a whole paragraph. */
+const LONGEST_IN_MENU = 60;
+/** How long names hold back what shows them, in milliseconds. */
+const NAMES_WAIT = 1000;
 
 interface Held extends EntityName {
   /** Whether it was told apart from the names of other entities. */
@@ -89,6 +91,14 @@ export class EntityNames {
     }
     for (const answered of this.ask(wanted)) waits.add(answered);
     await Promise.all(waits);
+  }
+
+  /** As {@link load}, but only shortly: a core that does not answer keeps nothing from showing. */
+  async loadShortly(iris: Iterable<string>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, NAMES_WAIT)));
+    await Promise.race([this.load(iris), late]);
+    clearTimeout(timer);
   }
 
   /** The model changed, the components with `iris`, maybe their labels. An entity nobody shows can take the name of one
@@ -206,13 +216,59 @@ export function nameOf(iri: string): string {
   return iri.replace(/[#/]+$/, "").split(/[#/]/).pop() || iri;
 }
 
-/** `name` as a title has room for it: on one line, and of a long one the beginning, up to the end of a word. */
-export function inTitle(name: string): string {
-  const line = [...name.replace(/\s+/g, " ").trim()];
-  if (line.length <= LONGEST_IN_TITLE) return line.join("");
-  const start = line.slice(0, LONGEST_IN_TITLE).join("");
-  const space = line[LONGEST_IN_TITLE] === " " ? -1 : start.lastIndexOf(" ");
+const onOneLine = (name: string) => name.replace(/\s+/g, " ").trim();
+
+/** Whether `name` of the entity `iri` is made of it: the IRI itself, also in brackets, or its end, also after a prefix. */
+function madeOf(iri: string, name: string): boolean {
+  const bare = name.replace(/^<(.*)>$/, "$1");
+  return iri.endsWith(bare) || iri.endsWith(bare.slice(bare.indexOf(":") + 1));
+}
+
+/** The name `name` of the entity `iri` as a menu has room for it: of a long one the beginning, up to the end of a word.
+ *  IRIs differ at their end most often: one keeps it, and loses its middle. */
+function cutName(iri: string, name: string): string {
+  const line = [...onOneLine(name)];
+  if (line.length <= LONGEST_IN_MENU) return line.join("");
+  if (madeOf(iri, name)) return `${line.slice(0, 24).join("")}…${line.slice(25 - LONGEST_IN_MENU).join("")}`;
+  const start = line.slice(0, LONGEST_IN_MENU).join("");
+  const space = line[LONGEST_IN_MENU] === " " ? -1 : start.lastIndexOf(" ");
   return `${(space > 0 ? start.slice(0, space) : start).trimEnd()}…`;
+}
+
+/** The name of `iri` as a message says it, in place of `iri` in brackets: `null` while there is none. */
+function saidName(iri: string, cut: boolean): string | null {
+  const name = current?.of(iri);
+  if (!name) return null;
+  return cut ? cutName(iri, name.text) : onOneLine(name.text);
+}
+
+/** What an entry of a menu or a button says, and its tip, if that says more. */
+export interface Label {
+  label: string;
+  title: string | undefined;
+}
+
+/** `texts` for the entries of one menu, or buttons beside each other: `cut`, unless two would read alike. */
+export function labelsApart(texts: { cut: string; whole: string }[]): Label[] {
+  const wholes = new Map<string, Set<string>>();
+  for (const { cut, whole } of texts) wholes.set(cut, (wholes.get(cut) ?? new Set()).add(whole));
+  return texts.map(({ cut, whole }) => (cut === whole || wholes.get(cut)!.size > 1 ? { label: whole, title: undefined } : { label: cut, title: whole }));
+}
+
+/** `messages` as the entries of one menu, or buttons beside each other, say them: with long names cut. Everywhere else
+ *  names are whole. */
+export function labelsOf(messages: Message[]): Label[] {
+  return labelsApart(messages.map((message) => ({ cut: wordedBy(message, (iri) => saidName(iri, true)), whole: worded(message) })));
+}
+
+/** The entity `iri` on a button, as {@link nameOf} names it. */
+export function cutNameOf(iri: string): string {
+  return cutName(iri, nameOf(iri));
+}
+
+/** The entity `iri` in a menu, as {@link nameOr} names it. */
+export function cutNameOr(iri: string, written: string): string {
+  return cutName(iri, nameOr(iri, written));
 }
 
 /** The name of `iri` if it is known already, without asking for it. */
@@ -220,11 +276,12 @@ export function heldName(iri: string): string | null {
   return current?.peek(iri) ?? null;
 }
 
-/** The value of `answer` once the names of the entities `iris` finds in it are there: it shows them from the start. */
+/** The value of `answer` once the names of the entities `iris` finds in it are there: it shows them from the start. It
+ *  waits for them only shortly. */
 export async function withNames<T>(answer: Promise<T>, iris: (value: NonNullable<T>) => Iterable<string>): Promise<T> {
   const value = await answer;
   // Nothing: a window without a core behind it.
-  if (value !== null && value !== undefined) await current?.load(iris(value));
+  if (value !== null && value !== undefined) await current?.loadShortly(iris(value));
   return value;
 }
 
@@ -328,7 +385,4 @@ export function* irisInRows(rows: Iterable<Row>): Generator<string> {
   }
 }
 
-nameEntitiesBy((iri) => {
-  const name = current?.of(iri);
-  return name ? inTitle(name.text) : null;
-});
+nameEntitiesBy((iri) => saidName(iri, false));

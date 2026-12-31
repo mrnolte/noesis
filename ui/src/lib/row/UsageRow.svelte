@@ -8,7 +8,7 @@
   import { icons } from "../icons";
   import { tab } from "../view/context";
   import { entryKey } from "../view/flatten";
-  import { lineOf, nameOr, shownText } from "../names.svelte";
+  import { cutNameOr, labelsApart, lineOf, nameOr, shownText } from "../names.svelte";
   import { badgeLetter } from "../kinds";
   import TableRow from "./TableRow.svelte";
   import Tokens from "./Tokens.svelte";
@@ -26,9 +26,10 @@
 
   const PARTS = { GeneralClassAxioms: msg("section-general-class-axioms"), Header: msg("section-header") } as const;
 
-  /** The text of an owner: the entity's name, or „mfg › General Class Axioms“. */
-  function ownerText(owner: OwnerDto): string {
-    return owner.type === "Entity" ? nameOr(owner.iri, owner.text) : `${owner.name} › ${worded(PARTS[owner.part])}`;
+  /** The text of an owner: the entity's name, a long one cut by `named` where there is no room, or „mfg › General Class
+   *  Axioms“. */
+  function ownerText(owner: OwnerDto, named = nameOr): string {
+    return owner.type === "Entity" ? named(owner.iri, owner.text) : `${owner.name} › ${worded(PARTS[owner.part])}`;
   }
 
   /** Opens the tab of `owner`. */
@@ -48,16 +49,17 @@
   function go(event?: MouseEvent) {
     if (row.owners.length === 0) return;
     if (row.owners.length === 1) return open(row.owners[0]);
+    const labels = labelsApart(row.owners.map((owner) => ({ cut: ownerText(owner, cutNameOr), whole: ownerText(owner) })));
     menu = {
       ...menuAt(null, button ?? null),
       keyboard: !event?.detail,
       label: title,
-      entries: row.owners.map((owner) => {
+      entries: row.owners.map((owner, i) => {
         const kind = owner.type === "Entity" ? (owner.kind ?? "Iri") : "Ontology";
         return {
           kind: "item",
-          label: ownerText(owner),
-          title: owner.type === "Entity" ? owner.iri : ownerText(owner),
+          label: labels[i].label,
+          title: [labels[i].title, owner.type === "Entity" ? owner.iri : ownerText(owner)].filter(Boolean).join("\n"),
           badge: { letter: badgeLetter(kind), kind },
           run: () => open(owner),
         };

@@ -144,9 +144,6 @@ export interface ClosedTab {
 /** How many closed tabs a window keeps. */
 const CLOSED_MAX = 30;
 
-/** How long a notice waits for the names of its entities, in milliseconds. */
-const NAMES_WAIT = 1000;
-
 /** Where a tab leads to what it shows in the lists of the project window. */
 export interface Lists {
   /** Shows the Project tool window with the file of `doc` selected. */
@@ -892,12 +889,12 @@ export class Workspace {
   }
 
   /** What a popup with `messages` waits for, so that it shows its entities by their names from the start; `null`: they
-   *  are there. A core that does not answer holds it back only shortly. */
+   *  are there. */
   private namesIn(messages: Message[]): Promise<unknown> | null {
     const iris = messages.flatMap((message) => [...irisInMessage(message)]);
     const { names } = this.session;
     if (names.has(iris)) return null;
-    return Promise.race([names.load(iris), new Promise((resolve) => setTimeout(resolve, NAMES_WAIT))]);
+    return names.loadShortly(iris);
   }
 
   /** Shows `notice` as a popup. */

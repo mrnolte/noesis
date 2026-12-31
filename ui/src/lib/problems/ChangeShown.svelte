@@ -85,6 +85,7 @@
     margin: 4px 0 0;
     padding-left: 18px;
     color: var(--text-soft);
+    overflow-wrap: anywhere;
   }
   .note {
     color: var(--text-muted);

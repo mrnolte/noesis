@@ -44,7 +44,7 @@ export type MenuEntry =
       title?: string;
       items: MenuEntry[];
     }
-  | { kind: "heading"; label: string }
+  | { kind: "heading"; label: string; title?: string }
   | { kind: "separator" };
 
 /** A menu of the menu bar. */

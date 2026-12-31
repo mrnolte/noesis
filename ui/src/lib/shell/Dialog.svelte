@@ -163,16 +163,17 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 40px;
+    min-height: 40px;
     padding: 0 8px 0 18px;
     font-weight: 600;
   }
   .t {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    max-height: 40vh;
+    overflow: auto;
+    overscroll-behavior: none;
+    overflow-wrap: anywhere;
   }
   .dlg-c {
     flex: 1;

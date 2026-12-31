@@ -1,11 +1,11 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanUp } from "../test/helpers";
 import type { EntityName } from "./api/bindings";
 import { Refused } from "./api/core";
 import { msg, withIris, worded } from "./i18n/i18n.svelte";
-import { endNames, EntityNames, HELD, inTitle, nameOf, nameOr, showNames } from "./names.svelte";
+import { endNames, EntityNames, HELD, labelsOf, nameOf, nameOr, showNames, withNames } from "./names.svelte";
 
 const [CELL, STATE] = ["http://e/#A", "http://e/#State"];
 const named = (text: string, shared: string | null = null): EntityName => ({ text, shared, own: true });
@@ -182,14 +182,59 @@ it("a_label_that_begins_like_an_iri_names_its_entity", async () => {
   expect(nameOf(STATE), "without a name of its own").toBe("State");
 });
 
-it("a_title_shows_the_beginning_of_a_label_as_long_as_a_paragraph", async () => {
+const deleting = (iri: string) => msg("undo-delete", { name: { type: "Entity", value: iri } });
+
+it("a_menu_shows_the_beginning_of_a_label_as_long_as_a_paragraph_and_all_of_it_as_its_tip", async () => {
   const loaded = names.load([CELL, STATE]);
   const label = `The smallest unit of life that can live on its own,\n\n${"and more of it ".repeat(20)}`;
   await asked[0].answer({ [CELL]: named(label), [STATE]: named("x".repeat(70)) });
   await loaded;
-  expect(worded(msg("undo-delete", { name: { type: "Entity", value: CELL } }))).toBe("Delete The smallest unit of life that can live on its own, and more…");
-  expect(inTitle(nameOf(STATE))).toBe(`${"x".repeat(60)}…`);
-  expect(inTitle(`${"x".repeat(60)} y`)).toBe(`${"x".repeat(60)}…`);
-  expect(inTitle("x".repeat(60))).toBe("x".repeat(60));
-  expect(nameOf(CELL), "elsewhere it is whole").toBe(label);
+  const whole = `Delete ${label.replace(/\s+/g, " ").trim()}`;
+  expect(labelsOf([deleting(CELL), deleting(STATE), msg("action-copy")])).toEqual([
+    { label: "Delete The smallest unit of life that can live on its own, and more…", title: whole },
+    { label: `Delete ${"x".repeat(60)}…`, title: `Delete ${"x".repeat(70)}` },
+    { label: "Copy", title: undefined },
+  ]);
+  expect(worded(deleting(CELL)), "elsewhere it is whole").toBe(whole);
+  expect(nameOf(CELL)).toBe(label);
+});
+
+it("an_iri_keeps_its_end_where_it_is_cut", async () => {
+  const long = (version: string) => `https://ontologies.example.org/manufacturing/machines-and-tools/releases/${version}`;
+  const [old, next] = [long("2026-11-30"), long("2026-12-31")];
+  const loaded = names.load([old, next]);
+  // One is named by its IRI because the settings say so, the other for want of a name.
+  await asked[0].answer({ [old]: named(old) });
+  await loaded;
+  const labels = labelsOf([deleting(old), deleting(next)]);
+  expect(labels[0].label).toMatch(/^Delete https:.*….*2026-11-30$/);
+  expect(labels[1].label).toMatch(/^Delete <?https:.*….*2026-12-31>?$/);
+  expect(labels.map(({ title }) => title)).toEqual([worded(deleting(old)), worded(deleting(next))]);
+  expect(worded(deleting(next))).toContain(next);
+});
+
+it("entries_of_one_menu_that_would_read_alike_show_their_names_whole", async () => {
+  const same = "a".repeat(60).replace(/a{10}/g, "aaaaaaaaa ");
+  const loaded = names.load([CELL, STATE]);
+  await asked[0].answer({ [CELL]: named(`${same}and one`), [STATE]: named(`${same}and another`) });
+  await loaded;
+  expect(labelsOf([deleting(CELL), deleting(STATE)])).toEqual([
+    { label: `Delete ${same}and one`, title: undefined },
+    { label: `Delete ${same}and another`, title: undefined },
+  ]);
+  expect(labelsOf([deleting(CELL)])[0].label).toMatch(/…$/);
+});
+
+it("what_shows_names_from_the_start_does_not_wait_long_for_them", async () => {
+  vi.useFakeTimers();
+  try {
+    let shown = false;
+    void withNames(Promise.resolve([CELL]), (iris) => iris).then(() => (shown = true));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(shown).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(shown).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });

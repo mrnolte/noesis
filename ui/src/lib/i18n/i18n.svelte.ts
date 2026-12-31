@@ -171,10 +171,15 @@ function joined(pieces: Segment[], entity: (iri: string) => string | null): stri
     .join("");
 }
 
-/** `message` as text without markup for the page, in its language: entities by the names they show, of which a
- *  long one is cut, ontologies as IRIs in angle brackets, code in backticks. */
+/** `message` as text without markup for the page, in its language: entities by the names they show, ontologies as IRIs
+ *  in angle brackets, code in backticks. */
 export function worded(message: Message, tag: Language = language()): string {
   return joined(segments(message, tag), nameOf);
+}
+
+/** As {@link worded}, with entities named by `entity`, `null` for one without a name. */
+export function wordedBy(message: Message, entity: (iri: string) => string | null): string {
+  return joined(segments(message), entity);
 }
 
 /** `message` as text for elsewhere (what is copied, the text of an error): with the IRIs of entities in angle brackets,

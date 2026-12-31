@@ -5,9 +5,12 @@ import { createRawSnippet, tick } from "svelte";
 import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import type { QuickFixPreview, TokenDto } from "../api/bindings";
-import { foreign, msg } from "../i18n/i18n.svelte";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { entity } from "../fixtures";
 import { Workspace } from "../shell/workspace.svelte";
+import Balloons from "../shell/Balloons.svelte";
+import type { MenuEntry } from "../shell/menu";
+import MenuList from "../shell/MenuList.svelte";
 import ViewHost from "../shell/ViewHost.svelte";
 import { coreMock, LOOKS, made, MFG, mockApp, mounted, projectInfo, settled, shoot } from "../scene";
 
@@ -93,6 +96,56 @@ test("simultaneous_dialogs_leave_only_the_top_one_interactive", async () => {
     expect(visible()).toHaveLength(1);
     await Promise.resolve();
     expect(visible()[0].contains(document.activeElement)).toBe(true);
+  });
+  ws.stop();
+});
+
+test("long_iris_go_on_in_the_next_line_wherever_they_do_not_fit", async () => {
+  mockApp(LOOKS[0], (cmd, args) =>
+    cmd === "entity_names" ? { revision: 4, settled: true, names: (args.iris as string[]).map((text) => ({ text, shared: null, own: true })) } : coreMock(cmd, args),
+  );
+  const long = (version: string) => `https://ontologies.example.org/${"manufacturing/machines-and-tools/".repeat(4)}releases/${version}`;
+  const [old, next] = [long("2026-11-30"), long("2026-12-31")].map((value) => ({ type: "Entity" as const, value }));
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  await ws.session.names.load([old.value, next.value]);
+  const change: QuickFixPreview = { ...preview(), removed: [], added: [], other: [msg("change-version-iri", { iri: next })] };
+  const title = msg("fix-replace-with", { entity: next });
+  /** The text of `element` is `text`, and all of it is to be seen in the window. */
+  const whole = (element: Element | null, text: string) => {
+    expect(element?.textContent?.trim()).toBe(text);
+    for (let at = element; at !== null && at !== document.body; at = at.parentElement) {
+      expect(at.scrollWidth, at.className).toBeLessThanOrEqual(at.clientWidth + 1);
+      expect(at.scrollHeight, at.className).toBeLessThanOrEqual(at.clientHeight + 1);
+    }
+    const box = element!.getBoundingClientRect();
+    expect(box.height).toBeGreaterThan(30);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+  };
+  await mounted(ViewHost, { ws, children: createRawSnippet(() => ({ render: () => "<main></main>" })) }, async () => {
+    ws.dialog.replace({ type: "quickfixPreview", value: { type: "preview", title, preview: change, changed: false, resolve: () => {} } });
+    await tick();
+    await settled();
+    whole(document.querySelector(".dlg-h .t"), `Replace with ${next.value}`);
+    whole(document.querySelector(".other li"), `Version IRI: ${next.value}`);
+  });
+  await mounted(Balloons, { notifications: ws.notifications }, async () => {
+    ws.notify({ kind: "info", text: title, label: title, action: () => {} });
+    await settled();
+    whole(document.querySelector(".balloon .text"), `Replace with ${next.value}`);
+    whole(document.querySelector(".balloon .act"), `Replace with ${next.value}`);
+  });
+  // At the right edge of the window too: the menu goes to the left, not on in narrow lines.
+  const entries = [old, next].map((entity): MenuEntry => ({ kind: "item", label: worded(msg("fix-replace-with", { entity })), run: () => {} }));
+  await mounted(MenuList, { entries: [...entries, { kind: "item", label: `Longer: ${old.value.repeat(3)}`, run: () => {} }], left: window.innerWidth - 60, top: 16, label: "Fixes", onclose: () => {} }, async () => {
+    await settled();
+    whole(document.querySelectorAll(".mi .t")[2], `Longer: ${old.value.repeat(3)}`);
+    expect(document.querySelector(".menu-pop")!.getBoundingClientRect().width).toBeGreaterThan(window.innerWidth - 40);
+  });
+  await mounted(MenuList, { entries: [{ kind: "item", label: "Go to Source Text", run: () => {} }], left: window.innerWidth - 60, top: 16, label: "Fixes", onclose: () => {} }, async () => {
+    await settled();
+    expect(document.querySelector(".mi")!.getBoundingClientRect().height, "a short one stays on its line").toBe(28);
   });
   ws.stop();
 });

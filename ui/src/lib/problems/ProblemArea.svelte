@@ -20,7 +20,7 @@
   import type { Workspace } from "../shell/workspace.svelte";
   import { relatedLabel, relatedPlaces } from "./place";
   import { openLocation } from "./navigate";
-  import { irisInProblems, withNames } from "../names.svelte";
+  import { irisInProblems, labelsOf, withNames } from "../names.svelte";
   import Message from "./Message.svelte";
   import { NO_QUICK_FIXES, runFix, visibleFixCount } from "./quickfix";
   import { oneOf, t, worded } from "../i18n/i18n.svelte";
@@ -273,6 +273,7 @@
   <div class="pa" class:pinned bind:this={box} tabindex={pinned ? 0 : -1} role="group" aria-label={t("menu-problems")} aria-activedescendant={pinned && pick ? idOf(pick) : undefined} {onkeydown}>
     {#each shown as d, i (d.id)}
       {@const context = { ws, d }}
+      {@const labels = labelsOf(d.fixes.map((fix) => fix.title))}
       {@const rule = ruleMenu(ws, d, () => onclose?.())}
       <div class="pd" role="group" aria-label={worded(d.message)}>
         <div class="ph">
@@ -328,6 +329,7 @@
                     id={idOf(row)}
                     class="fix"
                     class:sel={selected}
+                    title={labels[row.fi].title}
                     onclick={() => void apply(d, row.fi)}
                     onpointermove={(event) => moved(event) && point(row, event.currentTarget)}
                     onpointerleave={(event) => unpoint(event.currentTarget)}
@@ -336,7 +338,7 @@
                       preview(row, event.currentTarget);
                     }}
                   >
-                    <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={d.fixes[row.fi].title} plain /></span>
+                    <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={d.fixes[row.fi].title} plain cut={labels[row.fi].title !== undefined} /></span>
                     {#if flat[0]?.name === row.name}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
                   </button>
                 {/if}

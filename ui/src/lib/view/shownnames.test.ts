@@ -12,6 +12,7 @@ import { irisInText } from "../names.svelte";
 import PopupBody from "../popup/PopupBody.svelte";
 import ChangeShown from "../problems/ChangeShown.svelte";
 import Message from "../problems/Message.svelte";
+import ProblemArea from "../problems/ProblemArea.svelte";
 import { problemsNow } from "../problems/quickfix";
 import RichText from "../row/RichText.svelte";
 import Balloons from "../shell/Balloons.svelte";
@@ -290,6 +291,65 @@ it("the_dialogs_for_deleting_show_names_from_the_start", async () => {
   expect(text().trim()).toBe("…");
   go();
   await until(() => text().includes("Delete asset"));
+});
+
+it("the_dialogs_for_deleting_do_not_wait_long_for_a_core_that_says_nothing", async () => {
+  const checks = [{ blocker: false, message: deletion }];
+  const text = () => document.querySelector(".dlg-c")?.textContent ?? "";
+  const answers = {
+    preview_delete_entities: { revision: 4, removed: [], per_document: [], checks },
+    preview_delete_files: { revision: 4, files: [{ path: "a.ttl", kind: "Ontology", notes: [deletion], details: [] }], checks: [], trash: true, undoable: true, key: "k" },
+  };
+  namesLater(answers);
+  const first = mountTest(DeleteEntities, { target: document.body, props: { ws, iris: [MACHINE], names: ["Machine"], onclose: () => {} } });
+  await until(() => text().includes("Delete <"));
+  await unmountTest(first);
+  mountTest(DeleteFiles, { target: document.body, props: { ws, paths: ["a.ttl"], onclose: () => {} } });
+  await until(() => text().includes("Delete <"));
+});
+
+it("a_problem_menu_and_its_popup_tell_long_iris_apart_and_a_notice_shows_them_whole", async () => {
+  const long = (version: string) => `https://ontologies.example.org/manufacturing/machines-and-tools/releases/${version}`;
+  const iris = ["2026-11-30", "2026-12-31"].map(long);
+  const fix = (iri: string) => ({ title: msg("fix-replace-with", { entity: { type: "Entity" as const, value: iri } }), kind: { type: "Change" as const, components: 1 }, key: iri, name: iri });
+  const d: Diagnostic = { id: "d1", rule: "r", severity: "Warning", locations: [], message: foreign("P"), detail: null, related: [], suppressible: true, fixes: iris.map(fix) };
+  mockIPC((cmd, args) => {
+    if (cmd === "diagnostics_by_id") return [d];
+    if (cmd !== "entity_names") return null;
+    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((text) => ({ text, shared: null, own: true })) };
+  }, { shouldMockEvents: true });
+  await ws.session.names.load(iris);
+  const entries = fixesList.items!({ ws, d }).map((entry) => (entry.kind === "item" ? [entry.label, entry.title] : []));
+  entries.forEach(([label, title], i) => {
+    expect(label).toMatch(new RegExp(`^Replace with https:.*….*${iris[i].slice(-10)}$`));
+    expect(title).toBe(`Replace with ${iris[i]}`);
+  });
+  mountTest(ProblemArea, { target: document.body, props: { ws, ids: ["d1"], revision: 4, asked: true } });
+  await until(() => document.querySelectorAll(".fix").length === 2);
+  const buttons = [...document.querySelectorAll<HTMLElement>(".fix")];
+  expect(buttons.map((b) => [b.querySelector(".ft")?.textContent, b.title])).toEqual(entries);
+  mountTest(Balloons, { target: document.body, props: { notifications: ws.notifications } });
+  ws.notify({ kind: "info", text: d.fixes[1].title });
+  flushSync();
+  expect(document.querySelector(".balloon .text")?.textContent?.trim()).toBe(`Replace with ${iris[1]}`);
+});
+
+it("the_owners_of_a_usage_are_told_apart_in_their_menu", async () => {
+  const iris = ["2026-11-30", "2026-12-31"].map((version) => `https://ontologies.example.org/manufacturing/machines-and-tools/releases/${version}`);
+  for (const iri of iris) known[iri] = iri;
+  view.sections[2].groups[0].rows[1].owners = iris.map((iri) => ({ type: "Entity", iri, kind: "Class", text: `<${iri}>` }));
+  ws.openTab({ type: "entity", iri: MACHINE });
+  const tab = ws.tab(ws.active);
+  if (!tab) throw new Error("no tab");
+  tab.folding.collapsed.delete("usages");
+  mountTest(ViewTab, { target: document.body, props: { ws, tab } });
+  await until(() => rowAt("r:3:140") !== null);
+  document.querySelector<HTMLButtonElement>('[data-row="r:3:140"] .end .go')?.click();
+  await until(() => document.querySelectorAll('[role="menuitem"]').length === 2);
+  [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].forEach((entry, i) => {
+    expect(entry.textContent).toMatch(new RegExp(`https:.*….*${iris[i].slice(-10)}`));
+    expect(entry.title.split("\n")[0]).toBe(iris[i]);
+  });
 });
 
 it("a_notice_shows_once_its_names_are_there", async () => {
