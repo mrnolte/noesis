@@ -106,6 +106,31 @@ for (const look of LOOKS) {
   }
 }
 
+for (const { name, tool, tab, rows, above } of [
+  { ...TOOLS[0], above: ".cnts" },
+  { ...TOOLS[1], above: ".grp .cnt" },
+  { ...TOOLS[2], above: ".targets" },
+]) {
+  test(`rows_end_where_what_is_above_them_ends: ${name}`, async () => {
+    mockApp(LOOKS[0], (cmd, args) => (cmd === "language_page" ? items(true) : core(cmd, args)));
+    const ws = new Workspace();
+    ws.project = projectInfo();
+    ws.current = 3;
+    ws.languageUi = { ...ws.languageUi, doc: 3, tab, focus: tab === "name" ? "I" : null };
+    await mounted(tool, { ws, layout: new ToolLayout() }, async () => {
+      (document.getElementById("app") as HTMLElement).style.cssText = "width: 760px; height: 260px";
+      const ends = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].map((element) => element.getBoundingClientRect().right);
+      const row = ':is(.pr > .where, .it > .rule)';
+      await until(() => ends(row).length >= rows, `the rows of ${name}`);
+      await settled();
+      const all = [...ends(above), ...ends(row)];
+      expect(all.length).toBeGreaterThan(rows);
+      expect(new Set(all.map(Math.round)).size, all.join()).toBe(1);
+    });
+    ws.stop();
+  });
+}
+
 for (const { name, tool, title, level } of [
   { name: "problems", tool: ProblemsTool, title: "Problems", level: "2" },
   { name: "language", tool: LanguageTool, title: "Language", level: "2" },

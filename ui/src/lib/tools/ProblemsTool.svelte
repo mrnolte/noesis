@@ -1289,7 +1289,8 @@
     gap: 6px;
     width: 100%;
     height: var(--tree-row);
-    padding: 0 8px;
+    /* It ends where the rows below end. */
+    padding: 0 12px 0 8px;
     border: 0;
     background: none;
     color: var(--text);
@@ -1410,7 +1411,7 @@
     font-size: var(--size-small);
   }
   .also {
-    padding: 0 8px 2px 46px;
+    padding: 0 12px 2px 46px;
     color: var(--text-faint);
     font-size: var(--size-small);
   }
