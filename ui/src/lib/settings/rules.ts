@@ -86,12 +86,12 @@ export function setRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer,
   set(draft, ofRule(rule), layer, to === "Off" ? { type: "Bool", value: false } : { type: "Text", value: to }, to === rule.severity);
 }
 
-/** Turns `rule` on or off on `layer`. On again, it is what the files say, their entry as it stands there, be it one that
- *  does not count; if they turn it off, what it is by itself. */
+/** Turns `rule` on or off on `layer`. Back at what it is with the files, their entry stays as it stands there, be it none
+ *  or one that does not count; else on is what the rule is by itself. */
 export function switchRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer, on: boolean) {
-  if (!on) return setRule(draft, rule, layer, "Off");
-  if (choice(rule, draft.saved(RULES, layer, rule.id) ?? before(draft, ofRule(rule), layer)) === "Off") setRule(draft, rule, layer, rule.severity);
-  else draft.discard(RULES, layer, rule.id);
+  const saved = choice(rule, draft.saved(RULES, layer, rule.id) ?? before(draft, ofRule(rule), layer));
+  if (on === (saved !== "Off")) draft.discard(RULES, layer, rule.id);
+  else setRule(draft, rule, layer, on ? rule.severity : "Off");
 }
 
 /** Turns `group` on or off on `layer`. On again, an entry the file has for it stays as it stands there, unless it turns

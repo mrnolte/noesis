@@ -730,6 +730,25 @@ it("a_rule_or_group_switched_off_and_on_leaves_its_entry_as_the_file_has_it", as
   expect(said("modeling")).toContain("In the project: does not fit");
 });
 
+it("a_rule_off_before_the_project_switched_on_and_off_there_leaves_the_project_without_an_entry", async () => {
+  const files = new Files();
+  const OTHER = "import.unused";
+  files.entries = [at("User", RULES, UNUSED, bool(false)), at("Project", RULES, OTHER, bool(false))];
+  await opened(files);
+  inProject();
+  for (const name of [UNUSED, OTHER]) {
+    expect([name, box(name).checked]).toEqual([name, false]);
+    click(box(name));
+    expect([name, box(name).checked, button("Apply").disabled]).toEqual([name, true, false]);
+    click(box(name));
+    expect([name, box(name).checked, button("Apply").disabled]).toEqual([name, false, true]);
+  }
+  expect(shown(UNUSED)).toBe("Not Set (Off)");
+  // Chosen in the field, off is said for the project.
+  choose(UNUSED, "Off");
+  expect((await apply(files)).changes).toEqual([changeOf("Project", RULES, UNUSED, bool(false))]);
+});
+
 it("a_severity_chosen_and_chosen_back_leaves_the_entry_as_the_file_has_it", async () => {
   const files = new Files();
   const RULE = "import.unresolved";
