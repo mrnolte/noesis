@@ -13,7 +13,7 @@
   import { badgeLetter, pluralOf } from "../kinds";
   import { shownName } from "../view/model";
   import { TOOLS, type ToolId, type ToolLayout } from "./layout.svelte";
-  import { Requests } from "../async/requests";
+  import { Requests, type Ticket } from "../async/requests";
   import Hit from "./Hit.svelte";
   import ListNote from "./ListNote.svelte";
   import ToolWindow from "./ToolWindow.svelte";
@@ -243,6 +243,17 @@
     ws.report(err);
   }
 
+  /** The newest reading of the list. */
+  let reading: Promise<void> = Promise.resolve();
+
+  /** Reads the list again, and waits until it shows what the core has now: a reading that a newer one overtook brings
+   *  nothing itself. */
+  async function read() {
+    let newest: Promise<void> | null = null;
+    reading = model.refresh();
+    while (newest !== reading) await (newest = reading);
+  }
+
   const reveals = new Requests();
   /** The entity to select that the ontology filter leaves out. */
   let hidden: string | null = $state(null);
@@ -252,15 +263,38 @@
   async function reveal(iri: string) {
     const ticket = reveals.next();
     hidden = null;
+    if (await open(iri, ticket)) return;
+    // The core knows its place and the list has no row there: it was read before the entity was made.
+    await read();
+    if (ticket.current) await open(iri, ticket);
+  }
+
+  /** Selects `iri` where the core has it, or says that the filter hides it; `false` if the list lacks its row. */
+  async function open(iri: string, ticket: Ticket): Promise<boolean> {
     const where = await call(commands.entityPath(scope, iri, only));
-    if (!ticket.current) return;
+    if (!ticket.current) return true;
     if (where) {
-      if (only === null) await model.revealPlaces([`kind:${where.kind}`, ...where.path], [0, ...where.places]);
-      else await model.revealPlaces(where.path, where.places);
-    } else if (filters(setting)) {
-      const anywhere = await call(commands.entityPath(entityScope(everything(), ws.current), iri, only));
-      if (ticket.current && anywhere) hidden = iri;
+      const key =
+        only === null
+          ? await model.revealPlaces([`kind:${where.kind}`, ...where.path], [0, ...where.places])
+          : await model.revealPlaces(where.path, where.places);
+      return key !== null;
     }
+    if (filters(setting) && (await exists(iri)) && ticket.current) hidden = iri;
+    return true;
+  }
+
+  /** Whether a tree without the filter by ontology has `iri`. */
+  async function exists(iri: string): Promise<boolean> {
+    return (await call(commands.entityPath(entityScope(everything(), ws.current), iri, only))) !== null;
+  }
+
+  /** The line about an entity the filter hides goes once the entity is gone, or shows. */
+  async function checkHidden() {
+    const iri = hidden;
+    if (iri === null) return;
+    const hides = (await call(commands.entityPath(scope, iri, only))) === null && (await exists(iri));
+    if (!hides && hidden === iri) hidden = null;
   }
 
   /** Ends the filter by ontology of this tool window and goes to the entity it hid. */
@@ -270,7 +304,7 @@
     // The line goes, and the focus with it.
     treeView?.element()?.focus();
     hidden = null;
-    await model.refresh();
+    await read();
     await reveal(iri);
   }
 
@@ -290,7 +324,7 @@
     if (before === null || now === before) return;
     reveals.drop();
     hidden = null;
-    if (loaded) void model.refresh().catch(report);
+    if (loaded) void read().catch(report);
   });
 
   onMount(() => {
@@ -309,7 +343,7 @@
     // The index follows the model; many quick changes (typing) are one refresh.
     const later = () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => model.refresh().catch(report), 150);
+      timer = setTimeout(() => Promise.all([read(), checkHidden()]).catch(report), 150);
     };
     const stop = ws.subscribe(later);
     const stopNames = ws.onNames(later);

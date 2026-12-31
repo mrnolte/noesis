@@ -5,6 +5,7 @@ import type { EntityNode } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import EntitiesTool from "./EntitiesTool.svelte";
 import { ToolLayout } from "./layout.svelte";
+import { ListGoals } from "./windowed.svelte";
 import ProjectTool from "./ProjectTool.svelte";
 import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
@@ -477,6 +478,85 @@ describe("tool windows", () => {
     await until(() => rows().length > 0);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(note()).toBeNull();
+  });
+
+  /** A core whose classes are `classes()` at the top, and what it says about changes. */
+  function mockClasses(classes: () => string[], calls: string[] = []) {
+    mockIPC(
+      (cmd, raw) => {
+        const args = raw as Record<string, unknown>;
+        calls.push(cmd);
+        const hidden = (args?.scope as { mode?: string } | undefined)?.mode === "Current";
+        switch (cmd) {
+          case "entity_kinds":
+            return { revision: 1, kinds: [{ kind: "Class", count: classes().length }] };
+          case "entity_children":
+            return { revision: 1, total: classes().length, offset: 0, nodes: hidden ? [] : classes().map((name) => entity(name)) };
+          case "entity_path": {
+            const at = classes().findIndex((name) => `http://e/${name}` === args.iri);
+            return at < 0 || hidden ? null : { kind: "Class", path: [args.iri], places: [at] };
+          }
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+  }
+  const chosen = () => [...document.querySelectorAll('[data-tool="entities"] [aria-selected="true"]')].map((row) => row.textContent?.trim());
+  const changed = (revision: number) =>
+    emitCore("ModelChanged", {
+      revision, label: foreign("Change"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
+      axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: null,
+    });
+
+  it("an_entity_made_just_now_is_selected_in_a_list_that_shows", async () => {
+    let classes = ["Machine"];
+    mockClasses(() => classes);
+    const ws = new Workspace();
+    const goals = new ListGoals(() => "/p");
+    const props = { ws, layout: new ToolLayout(), get locate() { return goals.locateEntity; }, onlocated: () => goals.entityTaken() };
+    const select = (iri: string) => goals.ask({ project: "/p", goal: { type: "Entity", iri } });
+    ws.listen();
+    component = mountTest(EntitiesTool, { target: document.body, props });
+    await until(() => rows().length === 1);
+    document.querySelector<HTMLButtonElement>('[data-tool="entities"] .tchev')?.click();
+    await until(() => rows().includes("CMachine"));
+    // Asked as soon as the core has it, before the list hears of the change.
+    classes = ["Drill", "Machine"];
+    select("http://e/Drill");
+    flushSync();
+    await until(() => chosen().length === 1);
+    expect(chosen()[0]).toContain("Drill");
+    expect(rows()).toEqual(["Classes2", "CDrill", "CMachine"]);
+    // And while a reading the change caused is still under way.
+    classes = ["Bolt", "Drill", "Machine"];
+    await changed(2);
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    select("http://e/Bolt");
+    flushSync();
+    await until(() => chosen()[0]?.includes("Bolt") === true);
+  });
+
+  it("nothing_is_said_of_an_entity_that_is_gone", async () => {
+    let classes = ["Drill", "Machine"];
+    mockClasses(() => classes);
+    const ws = new Workspace();
+    ws.listen();
+    ws.setToolScope("entities", { mode: "Current", chosen: [] });
+    component = mountTest(EntitiesTool, { target: document.body, props: { ws, layout: new ToolLayout(), locate: { iri: "http://e/Drill" } } });
+    const note = () => document.querySelector('[data-tool="entities"] .note');
+    await until(() => note() !== null);
+    // Another change leaves the line.
+    classes = ["Drill"];
+    await changed(2);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(note()).not.toBeNull();
+    classes = [];
+    await changed(3);
+    await until(() => note() === null);
   });
 
   it("tree_expansion_survives_mode_change", async () => {
