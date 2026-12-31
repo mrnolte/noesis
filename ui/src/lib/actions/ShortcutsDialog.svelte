@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import { overlayScroll } from "../scroll/overlay";
   import Dialog from "../shell/Dialog.svelte";
+  import Hit from "../tools/Hit.svelte";
   import { app } from "./platform.svelte";
   import { ALL_ACTIONS, shortcutList } from "./registry";
   import { t } from "../i18n/i18n.svelte";
@@ -30,8 +31,8 @@
       <div role="list" aria-labelledby="{id}-{at}">
         {#each rows as row (row.id)}
           <div class="row" role="listitem">
-            <span class="name">{row.name}</span>
-            <span class="keys">{#each row.keys as key, i (key)}{#if i > 0}<span class="or">{t("shortcuts-or")}</span>{/if}<kbd>{key}</kbd>{/each}</span>
+            <span class="name"><Hit text={row.name} query={filter} /></span>
+            <span class="keys">{#each row.keys as key, i (key)}{#if i > 0}<span class="or">{t("shortcuts-or")}</span>{/if}<kbd><Hit text={key} query={filter} /></kbd>{/each}</span>
           </div>
         {/each}
       </div>

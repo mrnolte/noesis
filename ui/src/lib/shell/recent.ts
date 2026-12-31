@@ -1,6 +1,7 @@
 // Display helpers for native recent-project records in welcome and project menus.
 
 import { commands, type RecentProject } from "../api/bindings";
+import { foundIn } from "../tools/hit";
 
 /** The path of the entry of `recent` that names the same place as `place`, as the shell compares places (case,
  *  separators, links); `null` for none. */
@@ -42,9 +43,7 @@ export function avatarColor(name: string): { ground: string; letter: string } {
 
 /** The projects whose name or path contains `query`, ignoring case, in their order. */
 export function matching(projects: RecentProject[], query: string): RecentProject[] {
-  const q = query.trim().toLowerCase();
-  if (q === "") return projects;
-  return projects.filter((p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q));
+  return projects.filter((p) => foundIn([p.name, p.path], query));
 }
 
 /** The first project that can open (its path is there); Enter in the search opens it. */
