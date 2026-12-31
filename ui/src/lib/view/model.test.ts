@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EntityView, NestedAnnotation, OntologyPatch, Row } from "../api/bindings";
 import { entity, expr, machineView, mfgView, patchOf, row, withIds } from "../fixtures";
-import { flatten, folding, segment, touch } from "./flatten";
+import { locateInView } from "../problems/locate";
+import { flatten, folding, keepPlace, nestedKey, opened, segment, touch } from "./flatten";
 import { arrangeEntity, arrangeOntology, countRows, onlyDocuments, patchEntity, patchOntology, pending, type Arranged, type VGroup } from "./model";
 import { orderOf } from "./reorder";
 import { foreign } from "../i18n/i18n.svelte";
@@ -184,6 +185,50 @@ describe("arranged views", () => {
     state.collapsed.delete("class.subClassOf");
     expect(flatten(arranged, state).some((it) => it.key === "r:3:86")).toBe(true);
     expect(segment(group(arranged, "class.subClassOf"), state)).toBe(kept);
+  });
+});
+
+describe("annotations shown in another order than the axiom has them", () => {
+  const note = (text: string, path: number[], annotations: NestedAnnotation[] = []): NestedAnnotation => ({
+    path,
+    mark: `mark of ${text}`,
+    cell: {
+      property: { type: "Entity", kind: "AnnotationProperty", iri: "http://www.w3.org/2000/01/rdf-schema#comment", text: "rdfs:comment" },
+      value: { text, value_type: { type: "Plain" }, type_label: "", display: { markdown: false, blocks: [] } },
+    },
+    fields: [{ kind: "Annotation", text }],
+    annotations,
+  });
+  const noted = (revision: number, ...annotations: NestedAnnotation[]) => {
+    const next = { ...gear(), annotations };
+    return { row: next, view: arrangeEntity(withRow(bigMachine(100, revision), 1050, next)) };
+  };
+  const shown = (items: ReturnType<typeof flatten>) => items.flatMap((it) => (it.type === "nested" ? [it.annotation.cell.value.text] : []));
+
+  it("a_problem_marks_the_annotation_the_axiom_has_at_its_place", () => {
+    const { row, view } = noted(4, note("second", [1], [note("inner b", [1, 1]), note("inner a", [1, 0])]), note("first", [0]));
+    const at = (...path: number[]) => locateInView(view, { type: "Row", axiom: row.id, iri: null, literal: null }, path)?.key;
+    expect(at(0)).toBe(nestedKey(row, row.annotations[1]));
+    expect(at(1)).toBe(nestedKey(row, row.annotations[0]));
+    expect(at(1, 0)).toBe(nestedKey(row, row.annotations[0].annotations[1]));
+  });
+
+  it("an_open_field_stays_where_its_annotation_showed", () => {
+    const state = folding();
+    state.expanded.add("r:3:1050");
+    const before = noted(4, note("second", [1]), note("first", [0]), note("third", [2]));
+    const items = flatten(before.view, state);
+    expect(shown(items)).toEqual(["second", "first", "third"]);
+    const field = opened(items, nestedKey(before.row, before.row.annotations[1]))!;
+    // The same places in the axiom, shown otherwise: the field would jump to the top.
+    const after = noted(5, note("first", [0]), note("second", [1]), note("third", [2]));
+    const kept = keepPlace(flatten(after.view, state), field, state);
+    expect(shown(kept)).toEqual(["second", "first", "third"]);
+    // It still says where the axiom has it.
+    expect(kept.flatMap((it) => (it.type === "nested" ? [it.annotation.path] : []))).toEqual([[1], [0], [2]]);
+    // Unmoved though the axiom has it elsewhere, nothing changes.
+    const same = flatten(noted(5, note("second", [0]), note("first", [1]), note("third", [2])).view, state);
+    expect(keepPlace(same, field, state)).toBe(same);
   });
 });
 

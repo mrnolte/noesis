@@ -184,21 +184,32 @@ export function holds(view: Arranged, key: string): boolean {
   return groups.some((group) => group.entries.some((entry) => entryKey(entry) === key));
 }
 
-/** `list` with the annotation with the mark `mark` at the place `path`, below `at`; the others keep their order. */
-function placed(list: NestedAnnotation[], path: number[], mark: string, at: number[]): NestedAnnotation[] {
-  const [here, ...below] = path;
-  const has = (one: NestedAnnotation) => marked([one], mark) !== null;
-  const held = here === undefined ? undefined : list.find(has);
+/** Where the annotation of `row` the item `key` is of shows: its place in its list, after the places of those around
+ *  it; `null` if there is none. Its `path` is its place in the axiom instead, whatever order shows. */
+function shownAt(row: Row, key: string): number[] | null {
+  const own = key.replace(/^an:/, "");
+  const visit = (list: NestedAnnotation[], above: number[]): number[] | null => {
+    for (const [i, one] of list.entries()) {
+      const at = [...above, i];
+      const found = nestedKey(row, one) === own ? at : visit(one.annotations, at);
+      if (found) return found;
+    }
+    return null;
+  };
+  return visit(row.annotations, []);
+}
+
+/** `list` with the annotation with the mark `mark` shown at the place `shown`; the others keep their order. */
+function placed(list: NestedAnnotation[], shown: number[], mark: string): NestedAnnotation[] {
+  const [here, ...below] = shown;
+  const held = here === undefined ? undefined : list.find((one) => marked([one], mark) !== null);
+  if (held === undefined) return list;
   const others = list.filter((one) => one !== held);
-  const all = others.map((one, i) => [one, held !== undefined && i >= here ? i + 1 : i] as const);
-  if (held !== undefined) all.splice(Math.min(here, all.length), 0, [held, here]);
-  return all.map(([one, i]) => {
-    const own = [...at, i];
-    const copy = { ...one, path: own, annotations: placed(one.annotations, one === held ? below : [], mark, own) };
-    const identity = identities.get(one);
-    if (identity !== undefined) identities.set(copy, identity);
-    return copy;
-  });
+  const copy = { ...held, annotations: placed(held.annotations, below, mark) };
+  const identity = identities.get(held);
+  if (identity !== undefined) identities.set(copy, identity);
+  others.splice(Math.min(here, others.length), 0, copy);
+  return others;
 }
 
 /** An item of a nested annotation (or of one to add) with an open field, as it was when the field opened. */
@@ -206,6 +217,8 @@ export interface Opened {
   item: Extract<Item, { type: "nested" | "addNested" }>;
   /** How many items after that of its axiom. */
   at: number;
+  /** Where its annotation showed (`shownAt`). */
+  shown: number[];
 }
 
 /** The item `key` of `items`, if it is of an annotation of an axiom. */
@@ -215,13 +228,13 @@ export function opened(items: Item[], key: string): Opened | null {
   const item = items[at];
   if (item === undefined || (item.type !== "nested" && item.type !== "addNested")) return null;
   const from = items.findLastIndex((it, i) => i < at && it.type === "entry");
-  return { item, at: at - from };
+  return { item, at: at - from, shown: shownAt(item.row, key) ?? [] };
 }
 
 /** `items` with that of the open field `field` where it was when the field opened: a change of the axiom can move its
  *  annotation, and the field would jump away from the user. One whose annotation is no more stays until the field
  *  closes, which says so. */
-export function keepPlace(items: Item[], { item, at }: Opened, state: Folding): Item[] {
+export function keepPlace(items: Item[], { item, at, shown }: Opened, state: Folding): Item[] {
   const axiom = axiomKey(item.row.id);
   const start = items.findIndex((it) => it.type === "entry" && it.entry.type === "row" && axiomKey(it.entry.row.id) === axiom);
   const first = items[start];
@@ -235,10 +248,10 @@ export function keepPlace(items: Item[], { item, at }: Opened, state: Folding): 
     const place = Math.min(start + at, end);
     return [...items.slice(0, place), { ...item, row, group: first.group }, ...items.slice(place)];
   }
-  const { path } = (item.type === "nested" ? item.annotation : item.to) ?? now;
-  if (now.path.join() === path.join() || !items.slice(start, end).some((it) => it.key === item.key)) return items;
+  const here = shownAt(row, item.key);
+  if ((here !== null && here.join() === shown.join()) || !items.slice(start, end).some((it) => it.key === item.key)) return items;
   const own: Item[] = [];
-  nested(own, row, placed(row.annotations, path, now.mark, []), 1, state, entryKey(first.entry), first.group);
+  nested(own, row, placed(row.annotations, shown, now.mark), 1, state, entryKey(first.entry), first.group);
   return [...items.slice(0, start + 1), ...own, ...items.slice(end)];
 }
 
