@@ -1,15 +1,16 @@
 <!-- Core-rendered tokens carry reference and per-token diagnostic attributes. Information diagnostics retain attributes without squiggles.
-     `query`: the text of a filter, highlighted where it is in the axiom, also across the tokens. -->
+     `query`: the text of a filter, highlighted where it is in the axiom, also across the tokens; `changed`: parts of the axiom to
+     highlight instead. -->
 <script lang="ts">
   import type { TokenDto } from "../api/bindings";
   import Hit from "../tools/Hit.svelte";
-  import { hitRanges, splitRange, type Range } from "../tools/hit";
+  import { hitRanges, splitRanges, type Range } from "../tools/hit";
   import { classes, ids, type Mark } from "../problems/anchors";
 
-  let { tokens, marks, query = "", change }: { tokens: TokenDto[]; marks?: Map<number, Mark>; query?: string; change?: Range | null } = $props();
+  let { tokens, marks, query = "", changed }: { tokens: TokenDto[]; marks?: Map<number, Mark>; query?: string; changed?: Range[] } = $props();
 
   const parts = $derived(tokens.map((token) => (token.type === "Space" ? " " : token.text)));
-  const hits = $derived(change === undefined ? hitRanges(parts, query) : splitRange(parts, change));
+  const hits = $derived(changed === undefined ? hitRanges(parts, query) : splitRanges(parts, changed));
 </script>
 
 <span class="tokens">{#each tokens as token, i (i)}{@const mark = marks?.get(i)}{@const part = hits[i]}{#if token.type === "Entity"}<span
