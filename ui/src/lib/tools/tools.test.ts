@@ -391,8 +391,13 @@ describe("tool windows", () => {
     expect(ws.tab(ws.active)?.target).toEqual({ type: "entity", iri: "http://e/Machine" });
     expect(ws.tab(ws.active)?.title).toBe("Machine");
     flushSync();
-    // The row of the active tab is marked.
-    expect(document.querySelector('[data-iri="http://e/Machine"]')?.closest(".trow")?.classList.contains("cur")).toBe(true);
+    // What is selected tells the rows apart, not the active tab: the row looks as before once another one is selected.
+    const row = () => document.querySelector('[data-iri="http://e/Machine"]')?.closest(".trow");
+    expect(row()?.getAttribute("aria-selected")).toBe("true");
+    document.querySelector<HTMLElement>('[data-iri="owl:Thing"]')?.closest<HTMLButtonElement>(".tmain")?.click();
+    flushSync();
+    expect(row()?.getAttribute("aria-selected")).toBe("false");
+    expect([...(row()?.classList ?? [])].filter((name) => !name.startsWith("svelte-"))).toEqual(["trow"]);
   });
 
   it("select_in_entities_window_opens_the_path", async () => {

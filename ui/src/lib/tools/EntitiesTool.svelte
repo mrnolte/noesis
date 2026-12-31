@@ -1,6 +1,6 @@
 <!--
   Entity trees show the core's asserted hierarchy, grouped by kind or with one kind at the top. A click previews an
-  entity; double click or Enter opens its tab. The active tab is marked, imported entities show a lock, and origin
+  entity; double click or Enter opens its tab. Imported entities show a lock, and origin
   styling follows the current ontology. Filters search labels and short names; menus create, open or delete entities.
 -->
 <script lang="ts">
@@ -99,7 +99,6 @@
     },
   });
 
-  const active = $derived(ws.tab(ws.active)?.target);
   /** The entity of the active tab, if this tree shows its kind: what „Locate“ finds. */
   const locatable = $derived.by(() => {
     const tab = ws.tab(ws.active);
@@ -346,7 +345,6 @@
     ondragrow={drag}
     onmenu={openMenu}
     keyContext={treeContext}
-    current={(item) => item.type === "entity" && active?.type === "entity" && active.iri === item.node.iri}
   >
     {#snippet content(item)}
       {#if item.type === "kind"}

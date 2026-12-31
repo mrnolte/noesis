@@ -119,7 +119,7 @@ export class TreeModel<N> {
   ready = $state(false);
   /** The row with the focus: the keys move it, a click sets it. */
   selected: string | null = $state(null);
-  /** The selected rows; one row is selected with the focus. */
+  /** The selected rows; without Ctrl/Cmd the row in focus is one of them. */
   readonly selection = new Selection();
   /** Counts the rows opened up to and selected from outside (Locate, Select in …): the tree scrolls to them. */
   revealed = $state(0);
@@ -415,10 +415,11 @@ export class TreeModel<N> {
   }
 
   /** The selection and the focus keep to the rows that show: a row folded or filtered away leaves them; the focus goes
-   *  to the nearest row above it that shows. */
+   *  to the nearest row above it that shows, and the selection with it where nothing else is selected. */
   private settle() {
     // A row still loading shows too.
     const keys = this.rows.map((r) => r.key);
+    const { size } = this.selection;
     this.selection.retain(keys);
     const there = new Set(keys);
     if (this.selected !== null && !there.has(this.selected)) {
@@ -427,6 +428,7 @@ export class TreeModel<N> {
         .reverse()
         .find((key) => there.has(key));
       this.selected = above ?? null;
+      if (above !== undefined && size > 0 && this.selection.size === 0) this.selection.only(above);
     }
     if (this.selection.focus !== null && !there.has(this.selection.focus)) this.selection.focus = this.selected;
   }

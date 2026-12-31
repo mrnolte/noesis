@@ -142,8 +142,7 @@ const welcome = (look: (typeof LOOKS)[number]) => {
 /** The areas, each with what does not show its focus for now and what is covered while it has it: exactly these, so that one
  *  that is repaired must go. */
 const AREAS = [
-  // A tree without a chosen row shows it only at its button in the stripe.
-  { name: "project_window", area: projectWindow, unseen: ["div.tree.tree.ovs"], covered: [] },
+  { name: "project_window", area: projectWindow, unseen: [], covered: [] },
   { name: "editor_window", area: editorWindow, unseen: [], covered: [] },
   { name: "welcome", area: welcome, unseen: [], covered: [] },
   // The pages with the most kinds of controls.

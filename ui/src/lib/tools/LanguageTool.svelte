@@ -765,17 +765,10 @@
     cursor: default;
     color: var(--text-muted);
   }
-  .grp:hover:not(:disabled),
+  /* `:where`: no stronger than the ground of a selected row (`.rows`). */
+  .grp:hover:where(:not(:disabled)),
   .it:hover {
     background: var(--hover-tint);
-  }
-  .grp.sel,
-  .it.sel {
-    background: var(--bg-select);
-  }
-  .tree:focus-within .grp.sel,
-  .tree:focus-within .it.sel {
-    box-shadow: inset 0 0 0 1px var(--focus);
   }
   .car {
     display: inline-flex;

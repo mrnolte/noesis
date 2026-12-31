@@ -9,9 +9,11 @@ import { entity, row } from "../fixtures";
 import { msg, oneOf } from "../i18n/i18n.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
 import { Workspace } from "../shell/workspace.svelte";
+import EntitiesTool from "./EntitiesTool.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
 import ProblemsTool from "./ProblemsTool.svelte";
+import ProjectTool from "./ProjectTool.svelte";
 
 const FILE = "/p/acme-mfg/ontologies/mfg.ttl";
 const at = (line: number): Location => ({ file: FILE, line, column: 5, range: null, doc: 3, axiom: null, anchor: null, view: null });
@@ -140,6 +142,114 @@ for (const { name, tool, title, level } of [
     });
     ws.stop();
   });
+}
+
+/** The lists of the tool windows, whether several rows can be selected, and which rows open for enough of them. */
+const LISTS = [
+  { name: "entities", tool: EntitiesTool, several: true, unfold: [0, 1] },
+  { name: "project", tool: ProjectTool, several: true, unfold: [] },
+  { name: "problems", tool: ProblemsTool, several: false, unfold: [] },
+  { name: "language", tool: LanguageTool, several: false, unfold: [] },
+];
+const rowsOf = () => [...document.querySelectorAll<HTMLElement>('[role="tree"] [role="treeitem"]:not([aria-busy])')];
+const groundOf = (element: HTMLElement) => getComputedStyle(element).backgroundColor;
+const framed = (element: HTMLElement) => getComputedStyle(element).boxShadow !== "none";
+const chosenIn = (rows: HTMLElement[]) => rows.flatMap((row, i) => (row.getAttribute("aria-selected") === "true" ? [i] : []));
+
+const CASES = LOOKS.filter(({ language }) => language === "English").flatMap((look) => LISTS.map((list) => ({ ...list, look })));
+
+/** Runs `scene` on the list of `CASES`. */
+async function onList({ tool, unfold, look }: (typeof CASES)[number], scene: (tree: HTMLElement, ws: Workspace) => Promise<void>) {
+  mockApp(look, core);
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.languageUi = { ...ws.languageUi, doc: 3, tab: "name", focus: null };
+  await mounted(tool as Component<{ ws: Workspace; layout: ToolLayout }>, { ws, layout: new ToolLayout() }, async () => {
+    (document.getElementById("app") as HTMLElement).style.cssText = "width: 500px; height: 400px";
+    await until(() => rowsOf().length > 1, "the rows");
+    for (const at of unfold) {
+      const before = rowsOf().length;
+      document.querySelectorAll<HTMLElement>(".tchev")[at].click();
+      await until(() => rowsOf().length > before, "the rows below");
+    }
+    await settled();
+    await scene(document.querySelector<HTMLElement>('[role="tree"]')!, ws);
+  });
+  ws.stop();
+}
+
+for (const list of CASES) {
+  const { name, several, look } = list;
+  test(`the_same_background_means_selected_in_every_list: ${name}, ${look.name}`, () =>
+    onList(list, async (tree) => {
+      const probe = document.createElement("i");
+      document.body.append(probe);
+      const color = (token: string) => ((probe.style.background = `var(${token})`), getComputedStyle(probe).backgroundColor);
+      const [active, idle] = [color("--bg-select"), color("--bg-select-idle")];
+      probe.remove();
+      const having = (ground: string) => rowsOf().flatMap((row, i) => (groundOf(row) === ground ? [i] : []));
+      tree.focus();
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+      await settled();
+      const chosen = chosenIn(rowsOf());
+      expect(chosen).toHaveLength(1);
+      expect(having(active)).toEqual(chosen);
+      // The pointer over it changes nothing.
+      await userEvent.hover(rowsOf()[chosen[0]]);
+      expect(having(active)).toEqual(chosen);
+      tree.blur();
+      await settled();
+      expect(having(idle)).toEqual(chosen);
+      expect(having(active)).toEqual([]);
+    }));
+
+  test(`the_frame_shows_only_where_the_keyboard_is_elsewhere: ${name}, ${look.name}`, () =>
+    onList(list, async (tree) => {
+      tree.focus();
+      await userEvent.keyboard("{Home}{ArrowDown}");
+      await settled();
+      expect(chosenIn(rowsOf())).toEqual([1]);
+      expect(rowsOf().filter(framed)).toEqual([]);
+      if (!several) return;
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await settled();
+      expect(chosenIn(rowsOf())).toEqual([1, 2]);
+      expect(rowsOf().filter(framed)).toEqual([]);
+      // Taken out of the selection, the row keeps the keyboard.
+      await userEvent.click(rowsOf()[2].querySelector<HTMLElement>(".tmain")!, { modifiers: ["ControlOrMeta"] });
+      await settled();
+      expect(chosenIn(rowsOf())).toEqual([1]);
+      expect(rowsOf().filter(framed)).toEqual([rowsOf()[2]]);
+      expect(tree.getAttribute("aria-activedescendant")).toBe(rowsOf()[2].id);
+      tree.blur();
+      await settled();
+      expect(rowsOf().filter(framed)).toEqual([]);
+    }));
+
+  test(`a_list_without_a_chosen_row_shows_the_focus_itself: ${name}, ${look.name}`, () =>
+    onList(list, async (tree) => {
+      // As Tab brings the focus; opening rows has selected none.
+      for (let steps = 0; steps < 20 && document.activeElement !== tree; steps++) await userEvent.keyboard("{Tab}");
+      expect(document.activeElement).toBe(tree);
+      await settled();
+      expect(tree.hasAttribute("aria-activedescendant")).toBe(false);
+      expect(getComputedStyle(tree).outlineStyle).toBe("solid");
+      await userEvent.keyboard("{ArrowDown}");
+      await settled();
+      expect(tree.hasAttribute("aria-activedescendant")).toBe(true);
+      expect(getComputedStyle(tree).outlineStyle).toBe("none");
+    }));
+
+  test(`the_open_tab_leaves_no_mark_in_the_lists: ${name}, ${look.name}`, () =>
+    onList(list, async (_, ws) => {
+      const looks = () => rowsOf().map((row) => [row.className, groundOf(row), getComputedStyle(row).boxShadow, row.getAttribute("aria-selected")]);
+      const before = looks();
+      if (name === "project") ws.openTab({ type: "file", path: "README.md" }, "README.md", "File");
+      else ws.openTab({ type: "entity", iri: `${MFG}Machine` }, "Machine", "Class");
+      await settled();
+      expect(looks()).toEqual(before);
+    }));
 }
 
 test("what_hides_a_problem_stands_above_the_list", async () => {

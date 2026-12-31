@@ -31,7 +31,6 @@
     ondragrow,
     onmenu,
     keyContext,
-    current = () => false,
     target = () => false,
     empty = "",
   }: {
@@ -49,8 +48,6 @@
     onmenu?: (row: TreeRow<N>, point: { x: number; y: number } | null, element: HTMLElement) => void;
     /** The selection as the keys of the tree act on it (Delete, Shift+F6). */
     keyContext?: () => TreeContext;
-    /** Rows of what the active editor tab shows, marked. */
-    current?: (node: N) => boolean;
     /** The row files dragged from the Explorer would be copied into. */
     target?: (node: N) => boolean;
     /** What shows in the background when the tree has no rows, e.g. „No Entities Match the Filter“. */
@@ -175,7 +172,7 @@
 </script>
 
 <div
-  class="tree"
+  class="tree rows"
   use:overlayScroll
   use:holdFocus
   role="tree"
@@ -196,13 +193,11 @@
       <div
         class="trow"
         class:sel={row.key === model.selected}
-        class:multi={model.selection.spans(row.key)}
-        class:cur={row.node !== null && current(row.node)}
         class:drop={row.node !== null && target(row.node)}
         {...treeItem(uid, row.key, {
           level: row.depth + 1,
           place: places.get(row.key),
-          selected: model.selection.has(row.key) || row.key === model.selected,
+          selected: model.selection.has(row.key),
           open: row.expandable ? row.open : undefined,
         })}
         oncontextmenu={(e) => contextmenu(row, e)}
@@ -254,7 +249,6 @@
     height: 100%;
     overflow: auto;
     overscroll-behavior: none;
-    outline: none;
     position: relative;
   }
   .space {
@@ -275,20 +269,8 @@
   .trow:hover {
     background: var(--hover-tint);
   }
-  /* The active tab's node blue; the keyboard's row framed while the tree has the focus. */
-  .trow.cur {
-    background: var(--bg-select);
-  }
   .trow.drop {
     background: var(--bg-drop);
-  }
-  /* Rows of a selection of several. */
-  .trow.multi {
-    background: var(--bg-select);
-  }
-  .tree:focus-within .trow.sel {
-    box-shadow: inset 0 0 0 1px var(--focus);
-    border-radius: var(--radius-small);
   }
   .tchev {
     width: 16px;

@@ -1060,10 +1060,6 @@
   .pr:hover {
     background: var(--hover-tint);
   }
-  .pr.sel,
-  .grp.sel {
-    background: var(--bg-select);
-  }
   .sev {
     display: inline-flex;
     flex: none;

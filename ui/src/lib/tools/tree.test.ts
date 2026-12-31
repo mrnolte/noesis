@@ -735,6 +735,25 @@ describe("selection of rows that show", () => {
     expect(tree.selection.has("top\u0000A\u0000B")).toBe(false);
   });
 
+  it("folding_away_the_only_selected_row_selects_the_one_above", async () => {
+    const tree = new TreeModel(source());
+    await tree.load();
+    await open(tree, "top", "A");
+    tree.press("top\u0000A\u0000B", { ctrl: false, shift: false });
+    tree.collapse("top\u0000A");
+    expect(tree.selected).toBe("top\u0000A");
+    expect(tree.selection.keys).toEqual(["top\u0000A"]);
+    // Nothing was selected: only the keyboard goes up.
+    await open(tree, "top", "A");
+    tree.press("top\u0000A\u0000B", { ctrl: true, shift: false });
+    tree.press("top\u0000A", { ctrl: true, shift: false });
+    tree.press("top\u0000A\u0000B", { ctrl: true, shift: false });
+    expect(tree.selection.keys).toEqual([]);
+    tree.collapse("top\u0000A");
+    expect(tree.selected).toBe("top\u0000A");
+    expect(tree.selection.keys).toEqual([]);
+  });
+
   it("a_selected_match_stays_selected_when_the_matches_change_order", async () => {
     let matches = ["A", "B"];
     const tree = new TreeModel({ ...source(), filter: async () => ({ nodes: matches, total: matches.length }) });

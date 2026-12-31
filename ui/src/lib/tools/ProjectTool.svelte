@@ -330,11 +330,6 @@
     }}
     onmenu={openMenu}
     keyContext={treeContext}
-    current={(item) =>
-      (item.type === "external" && active?.type === "ontology" && active.doc === item.entry.doc) ||
-      (item.type === "file" &&
-      ((item.entry.doc !== null && active?.type === "ontology" && active.doc === item.entry.doc) ||
-        (item.entry.doc === null && active?.type === "file" && active.path === item.entry.path)))}
     target={(item) =>
       ws.dropFolder !== null &&
       (item.type === "root" ? ws.dropFolder === "" : item.type === "file" && item.entry.kind === "Folder" && item.entry.path === ws.dropFolder)}
