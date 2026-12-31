@@ -18,6 +18,9 @@ afterEach(() => cleanUp({ afterUnmount: () => {
   ws?.stop();
   ws = null;
   noRules = false;
+  stand = 1;
+  pageWaits = lookupWaits = null;
+  gone = false;
 } }));
 
 const place = (file: string, line: number) => ({ file, line, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null });
@@ -38,6 +41,13 @@ let spots = 0;
 /** Whether the core fails to name the rules. */
 let noRules = false;
 
+/** The state of the lists of the core, and what its pages and its lookups by id wait for. */
+let stand = 1;
+let pageWaits: Promise<void> | null = null;
+let lookupWaits: Promise<void> | null = null;
+/** Whether the core knows none of the problems looked up by id. */
+let gone = false;
+
 /** The filters the window asked the core with. */
 const asked: { text?: string | null }[] = [];
 /** The filters the groups of the foreground tabs were asked with. */
@@ -56,8 +66,9 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         return { revision: 4, partial: false, problems: [p("d6", true), p("d5", true), p("d6", true), p("d7", false)] };
       }
       if (cmd === "diagnostics_by_id") {
-        const ids = (args as { ids: string[] }).ids;
-        return ids.map((id) => lookup(Number(id.slice(1))));
+        const ids = gone ? [] : (args as { ids: string[] }).ids;
+        const found = ids.map((id) => lookup(Number(id.slice(1))));
+        return lookupWaits ? lookupWaits.then(() => found) : found;
       }
       if (cmd === "view_problem_group") {
         // As the core: what the view counts (d6, d5), once each, searched in the message.
@@ -74,14 +85,14 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
           title: file,
           counts: { error: 0, warning, weak_warning: 0, info: 0, ...counts },
         });
-        return { revision: 4, stand: 1, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
+        return { revision: 3 + stand, stand, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
       if (cmd === "request_close") return true;
       if (cmd === "rule_catalog" && noRules) return Promise.reject({ code: "Internal", message: foreign("no rules") });
       if (cmd === "rule_catalog") return [{ id: "g", title: foreign("Group"), switchable: true, rules: [{ id: "r", title: foreign("Rule of the Test") }] }];
       if (cmd === "problem_spot") {
         spots++;
-        return Promise.resolve(spot).then((at) => ({ revision: 4, stand: 1, spot: at }));
+        return Promise.resolve(spot).then((at) => ({ revision: 3 + stand, stand, spot: at }));
       }
       if (cmd === "problem_group_of") {
         // The core knows the place: here a file system with case.
@@ -92,7 +103,8 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         // Each group its own problems: a.ttl d1 to d3, the others from d100 on.
         const key = (args as { key: { type: string; path?: string } }).key;
         const base = key.path === undefined || key.path === "/p/a.ttl" ? 0 : 100 * (1 + extraGroups.findIndex(([f]) => key.path === `/p/${f}`));
-        return { revision: 4, stand: 1, total: 3, items: [1, 2, 3].map((n) => lookup(base + n)) };
+        const page = { revision: 3 + stand, stand, total: 3, items: [1, 2, 3].map((n) => lookup(base + n)) };
+        return pageWaits ? pageWaits.then(() => page) : page;
       }
       return null;
     },
@@ -367,6 +379,84 @@ describe("a problem asked for from an editor", () => {
     expect(rows()).toEqual(["Problem 3", "Problem 1"]);
     ws!.pillFilter = null;
     await until(() => rows().length > 2);
+  });
+
+  const titles = () => [...document.querySelectorAll(".gt")].map((e) => e.textContent);
+  const messages = () => [...document.querySelectorAll(".pr > .msg")].map((e) => e.textContent);
+  const changed = (revision: number) => emitCore("DiagnosticsChanged", { revision, added: [], removed: [], changed: [], all: true });
+
+  /** All that shows from now on, as the page tells its changes. */
+  function watched<T>(look: () => T): T[] {
+    const seen: T[] = [];
+    const observer = new MutationObserver(() => seen.push(look()));
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return seen;
+  }
+
+  it("a_new_state_keeps_the_groups_the_selection_and_a_jump", async () => {
+    await mountTool(false, [], {}, (n) => diagnostic(n, n === 1 || (n === 2 && stand > 1) ? "Error" : "Warning"));
+    ws!.problemGrouping = "severity";
+    await until(() => titles().includes("Errors"));
+    [...document.querySelectorAll<HTMLElement>(".pr")].find((row) => row.textContent?.includes("Problem 2"))!.click();
+    await until(() => selected() === "Problem 2");
+    // The pages of the new state take their time; Problem 2 is an error by then.
+    const seen = watched(titles);
+    let go!: () => void;
+    pageWaits = new Promise((resolve) => (go = resolve));
+    stand = 2;
+    await changed(5);
+    await sleep(250);
+    expect(selected()).toBe("Problem 2");
+    go();
+    await until(() => document.querySelector(".grp .cnts")?.textContent === "2");
+    await until(() => selected() === "Problem 2");
+    expect(seen.flat().filter((title) => title === "a.ttl")).toEqual([]);
+    // A jump asked for while they are on their way finds its row in the groups that come.
+    pageWaits = new Promise((resolve) => (go = resolve));
+    stand = 3;
+    spot = { type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 };
+    await changed(6);
+    await sleep(200);
+    ws!.showProblems(["d3"]);
+    await sleep(20);
+    go();
+    await until(() => selected() === "Problem 3");
+    expect(titles()).toEqual(["Errors", "Warnings"]);
+  });
+
+  it("another_order_keeps_the_selected_problem", async () => {
+    await mountTool(false);
+    await until(() => messages().length === 3);
+    document.querySelectorAll<HTMLElement>(".pr")[1].click();
+    for (const order of ["severity", "entity", "file"] as const) {
+      ws!.problemGrouping = order;
+      await until(() => titles()[0] === { severity: "Warnings", entity: "No Entity", file: "a.ttl" }[order]);
+      await until(() => selected() === "Problem 2");
+    }
+  });
+
+  it("the_list_of_a_pill_stays_while_a_new_state_comes", async () => {
+    await mountTool(false);
+    ws!.showCountedProblems(["d3", "d1"], "Machine");
+    await until(() => messages().length === 2);
+    const seen = watched(() => messages().length);
+    let answer!: () => void;
+    lookupWaits = new Promise((resolve) => (answer = resolve));
+    stand = 2;
+    await changed(5);
+    await sleep(250);
+    expect(messages()).toEqual(["Problem 3", "Problem 1"]);
+    answer();
+    await sleep(20);
+    expect(seen.filter((rows) => rows !== 2)).toEqual([]);
+    // Another pill: nothing of the one before.
+    lookupWaits = new Promise((resolve) => (answer = resolve));
+    ws!.showCountedProblems(["d2"], "Asset");
+    await tick();
+    expect(messages()).toEqual([]);
+    expect(document.querySelector(".empty")?.textContent?.trim()).toBe("");
+    answer();
+    await until(() => messages().join() === "Problem 2");
   });
 
   it("the_filter_of_a_pill_ends_with_its_project", async () => {

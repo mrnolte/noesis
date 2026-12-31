@@ -35,7 +35,7 @@
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import type { MenuEntry } from "../shell/menu";
   import Popup from "../shell/Popup.svelte";
-  import type { Tab, Workspace } from "../shell/workspace.svelte";
+  import { PROBLEM_GROUPINGS, type ProblemGrouping, type Tab, type Workspace } from "../shell/workspace.svelte";
   import type { ToolLayout } from "./layout.svelte";
   import Hit from "./Hit.svelte";
   import ListNote from "./ListNote.svelte";
@@ -54,6 +54,9 @@
     { severity: "WeakWarning", label: msg("problems-weak-warnings") },
     { severity: "Info", label: msg("problems-information") },
   ];
+
+  /** The severities in the counts of a group. */
+  const COUNT_OF: Record<Severity, keyof SeverityCounts> = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" };
 
   /** A group of the tree: of the project or a file (paged by the core), or of a tab in the foreground (all there). */
   type Group = {
@@ -107,6 +110,10 @@
     );
   }
   const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), ...searchOf(search) });
+  /** The pill whose problems the window lists alone. */
+  const pill = $derived(ws.pillFilter);
+  /** Whether only the problems of the tabs in the foreground show. */
+  const byTabs = $derived(ws.problemsUi.foreground && pill === null);
   /** The question the window asks the core now. */
   const query = $derived(JSON.stringify(filter));
   const scopeEntries = $derived(
@@ -119,7 +126,9 @@
     ),
   );
   /** The choice of files, as a submenu, whose title the heading of the choices would repeat. */
-  const files = $derived<MenuEntry[]>([{ kind: "submenu", label: t("problems-choose-files"), items: scopeEntries.slice(1) }]);
+  const files = $derived<MenuEntry[]>([
+    { kind: "submenu", label: t("problems-choose-files"), items: scopeEntries.slice(1) },
+  ]);
   const keyOf = (key: Group["key"]): string => (key.type === "Project" ? "project" : key.type === "Tab" ? `tab:${key.tab}` : key.path);
   const total = (g: Group) => g.counts.error + g.counts.warning + g.counts.weak_warning + g.counts.info;
 
@@ -175,94 +184,137 @@
     tabGroups = out;
     tabsReady = true;
   }
-  // A pill names an exact set. Keep the previous filters intact for when the chip is removed.
-  let pillGroups = $state.raw<Group[]>([]);
+  /** The state of the lists the summary is of, and the question it answers. Of their own: the same groups at a new
+   *  revision must not build the rows anew. */
+  const stand = $derived(summary?.stand);
+  const answered = $derived(summary?.query ?? null);
+
+  const NO_COUNTS: SeverityCounts = { error: 0, warning: 0, weak_warning: 0, info: 0 };
+  /** The group `key` of the problems `items`, all there. */
+  function groupOf(key: string, title: string, items: Diagnostic[]): Group {
+    const counts = { ...NO_COUNTS };
+    for (const d of items) counts[COUNT_OF[d.severity]]++;
+    return { key: { type: "Tab", tab: key }, title, counts, items };
+  }
+
+  /** The problems of a pill as last looked up; those of another pill do not show. */
+  let pillFound = $state.raw<{ pill: NonNullable<typeof pill>; groups: Group[] } | null>(null);
+  const PILL = "pill";
   $effect(() => {
-    const pill = ws.pillFilter;
     if (!pill) return;
-    void summary?.stand;
+    void stand;
+    const of = pill;
     let live = true;
-    pillGroups = [];
-    void call(commands.diagnosticsById(pill.ids)).then((found) => {
-      if (!live || ws.pillFilter !== pill) return;
-      const byId = new Map(found.map((d) => [d.id, d]));
-      const items = pill.ids.flatMap((id) => byId.get(id) ?? []);
-      const counts = { error: 0, warning: 0, weak_warning: 0, info: 0 };
-      for (const d of items) {
-        const field = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" } as const;
-        counts[field[d.severity]]++;
-      }
-      pillGroups = items.length ? [{ key: { type: "Tab", tab: "pill" }, title: pill.title, counts, items }] : [];
-    }).catch(() => { if (live) ws.pillFilter = null; });
-    return () => { live = false; };
+    // The group of another pill, folded by the user, does not hide the problems of this one.
+    if (untrack(() => pillFound?.pill !== of)) untrack(() => unfold(`tab:${PILL}`));
+    void call(commands.diagnosticsById(of.ids)).then(
+      (items) => {
+        if (live) pillFound = { pill: of, groups: items.length > 0 ? [groupOf(PILL, of.title, items)] : [] };
+      },
+      () => {
+        // What was found before stays; without anything the filter would hide everything.
+        if (live && pillFound?.pill !== of) ws.pillFilter = null;
+      },
+    );
+    return () => {
+      live = false;
+    };
   });
-  const sourceGroups = $derived<Group[]>(ws.pillFilter ? pillGroups : ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
-  let grouped = $state.raw<Group[] | null>(null);
-  const groups = $derived(ws.problemGrouping === "file" ? sourceGroups : grouped ?? sourceGroups);
+  const pillGroups = $derived(pill !== null && pillFound?.pill === pill ? pillFound.groups : null);
+  const sourceGroups = $derived<Group[]>(pill ? (pillGroups ?? []) : byTabs ? tabGroups : (summary?.groups ?? []));
+
+  /** The problems in another order than by file, with what they were collected from. */
+  type Grouped = { order: ProblemGrouping; source: Group[]; stand: number | undefined; query: string | null; groups: Group[] };
+  /** The last ones collected: they show until those of the next state are there. */
+  let grouped = $state.raw<Grouped | null>(null);
+  const groups = $derived(ws.problemGrouping === "file" ? sourceGroups : (grouped?.groups ?? sourceGroups));
+  /** Whether `groups` is of the lists and in the order asked for now, not kept from before. */
+  const settled = $derived(
+    ws.problemGrouping === "file" ||
+      (grouped !== null && grouped.order === ws.problemGrouping && grouped.source === sourceGroups && grouped.stand === stand && grouped.query === answered),
+  );
 
   // The default file tree stays paged. Other orders need every page, including collapsed files.
   $effect(() => {
     const order = ws.problemGrouping;
-    const source = sourceGroups;
-    const state = summary?.stand;
-    const asks = summary?.query;
-    grouped = null;
-    if (order === "file" || state === undefined || !asks) return;
+    const now = { order, source: sourceGroups, stand, query: answered };
+    if (order === "file") {
+      grouped = null;
+      return;
+    }
+    if (stand === undefined || answered === null) return;
     let live = true;
-    const labels = SEVERITIES.map(({ severity, label }) => ({ severity, title: worded(label) }));
-    const unnamed = t("problems-no-entity");
-    async function collect() {
-      const byKey = new Map<string, Group>();
-      const seen = new Set<string>();
-      function add(item: Diagnostic) {
-        if (seen.has(item.id)) return;
-        seen.add(item.id);
-        const view = item.locations[0]?.view;
-        const iri = view?.type === "Entity" ? view.iri : null;
-        const id = order === "severity" ? item.severity : iri ?? "";
-        let group = byKey.get(id);
-        if (!group) {
-          const title = order === "severity" ? labels.find((s) => s.severity === item.severity)!.title
-            : iri ? iri.replace(/[#/]+$/, "").split(/[#/]/).pop() || iri : unnamed;
-          group = { key: { type: "Tab", tab: order + ":" + id }, title, counts: { error: 0, warning: 0, weak_warning: 0, info: 0 }, items: [] };
-          byKey.set(id, group);
-        }
-        group.items!.push(item);
-        const field = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" } as const;
-        group.counts[field[item.severity]]++;
-      }
-      for (const group of source) {
-        if (group.items) {
-          group.items.forEach(add);
-        } else if (group.key.type !== "Tab") {
-          for (let offset = 0; offset < total(group);) {
-            const page = await call(commands.problemPage(group.key, JSON.parse(asks!), offset, PAGE));
-            if (!live) return;
-            if (page.stand !== state) return later();
-            if (!page.items.length) break;
-            page.items.forEach(add);
-            offset += page.items.length;
-            if (offset >= page.total) break;
+    const group = order === "severity" ? bySeverity() : byEntity();
+    void collected(now.source, answered, stand, () => live).then(
+      (items) => {
+        if (live && items) grouped = { ...now, groups: group(items) };
+      },
+      (err) => {
+        if (!live) return;
+        ws.report(err);
+        // Nothing better comes for this state: what shows stands for it.
+        grouped = { ...now, groups };
+      },
+    );
+    return () => {
+      live = false;
+    };
+  });
+
+  /** All problems of the groups `source`, once each, from the lists of the state `state`; `null` if the core has
+   *  other lists by now, whose summary is asked for, or once nobody waits any more (`live`). */
+  async function collected(source: Group[], asks: string, state: number, live: () => boolean): Promise<Diagnostic[] | null> {
+    const found = new Map<string, Diagnostic>();
+    const add = (item: Diagnostic) => found.has(item.id) || found.set(item.id, item);
+    for (const group of source) {
+      if (group.items) group.items.forEach(add);
+      else if (group.key.type !== "Tab") {
+        for (let offset = 0; offset < total(group); ) {
+          const page = await call(commands.problemPage(group.key, JSON.parse(asks), offset, PAGE));
+          if (!live()) return null;
+          if (page.stand !== state) {
+            later();
+            return null;
           }
+          if (page.items.length === 0) break;
+          page.items.forEach(add);
+          offset += page.items.length;
+          if (offset >= page.total) break;
         }
-      }
-      if (!live) return;
-      if (order === "severity") {
-        grouped = labels.flatMap(({ severity }) => byKey.get(severity) ?? []);
-      } else {
-        const titles = new Set<string>();
-        const repeated = new Set<string>();
-        for (const g of byKey.values()) {
-          if (titles.has(g.title)) repeated.add(g.title);
-          titles.add(g.title);
-        }
-        for (const [iri, g] of byKey) if (iri && repeated.has(g.title)) g.title = iri;
-        grouped = [...byKey.values()].sort((a, b) => a.title.localeCompare(b.title));
       }
     }
-    void collect().catch((err) => { if (live) ws.report(err); });
-    return () => { live = false; };
-  });
+    return [...found.values()];
+  }
+
+  /** The titles are read here, not when the problems are there: with another language the groups come anew. */
+  function bySeverity(): (items: Diagnostic[]) => Group[] {
+    const titles = SEVERITIES.map(({ severity, label }) => ({ severity, title: worded(label) }));
+    return (items) =>
+      titles.flatMap(({ severity, title }) => {
+        const own = items.filter((d) => d.severity === severity);
+        return own.length > 0 ? [groupOf(`severity:${severity}`, title, own)] : [];
+      });
+  }
+
+  function byEntity(): (items: Diagnostic[]) => Group[] {
+    const unnamed = t("problems-no-entity");
+    const short = (iri: string) => iri.replace(/[#/]+$/, "").split(/[#/]/).pop() || iri;
+    return (items) => {
+      const byIri = new Map<string, Diagnostic[]>();
+      for (const d of items) {
+        const view = d.locations[0]?.view;
+        const iri = view?.type === "Entity" ? view.iri : "";
+        const own = byIri.get(iri);
+        if (own) own.push(d);
+        else byIri.set(iri, [d]);
+      }
+      const uses = new Map<string, number>();
+      for (const iri of byIri.keys()) uses.set(short(iri), (uses.get(short(iri)) ?? 0) + 1);
+      const title = (iri: string) => (iri === "" ? unnamed : (uses.get(short(iri)) ?? 0) > 1 ? iri : short(iri));
+      return [...byIri].map(([iri, own]) => groupOf(`entity:${iri}`, title(iri), own)).sort((a, b) => a.title.localeCompare(b.title));
+    };
+  }
+
   const count = $derived(groups.reduce((n, g) => n + total(g), 0));
   /** The check of the project while it runs: its fraction, `null` if it cannot tell yet. */
   const checking = $derived(ws.tasks.find((t) => t.title.id === "task-check-problems") ?? null);
@@ -463,9 +515,30 @@
     }
     return out;
   }
-  /** The question the rows answer. Of its own: the same groups at a new revision must not build the rows anew. */
-  const answered = $derived(summary?.query ?? null);
   const rows = $derived(rowsOf(groups, pages, answered, latest));
+
+  /** The problem of the selected row, to know it again in another group. */
+  let selectedProblem: string | null = null;
+  let orderShown = untrack(() => ws.problemGrouping);
+  // The selected problem went to another group (its severity changed, or the user chose another order): the selection goes
+  // with it. After another choice of the user it comes into sight; a new state of the lists leaves them where they are.
+  $effect(() => {
+    const at = selected;
+    const shown = rows;
+    const order = settled ? ws.problemGrouping : orderShown;
+    const problem = (row: Row): row is Extract<Row, { type: "problem" }> => row.type === "problem";
+    const there = shown.find((row) => row.key === at);
+    if (there || !at?.startsWith("p:")) {
+      selectedProblem = there && problem(there) ? there.d.id : null;
+      orderShown = order;
+      return;
+    }
+    const moved = shown.find((row) => problem(row) && row.d.id === selectedProblem);
+    if (!moved) return;
+    selected = moved.key;
+    if (order !== orderShown) void tick().then(() => show(moved.key));
+    orderShown = order;
+  });
 
   // A row selected while it was loading: once its problem is there, that is the selected row.
   $effect(() => {
@@ -498,7 +571,6 @@
     ws.problemGoal = null;
   });
   // What was said holds for these lists only.
-  const stand = $derived(summary?.stand);
   $effect(() => {
     void query;
     void ws.problemsUi.foreground;
@@ -506,9 +578,10 @@
     void ws.project?.root;
     missed = null;
   });
-  // Looked for again whenever the list changes, until it is found or known to be missing.
+  // Looked for again whenever the list changes, until it is found or known to be missing; not in groups that are about
+  // to be replaced.
   $effect(() => {
-    if (goal !== null) seek(goal, summary, groups, query, tabsReady);
+    if (goal !== null && settled) seek(goal, summary, groups, query, tabsReady);
   });
 
   function seek(wanted: NonNullable<typeof goal>, now: Summary | null, groups: Group[], query: string, ready: boolean) {
@@ -560,7 +633,7 @@
   /** Brings the place of the problem `id` into sight, so that its page comes if it is not there or of an older check. */
   function aim(group: Group, index: number, id: string) {
     const key = keyOf(group.key);
-    if (ws.problemsUi.collapsed.includes(key)) toggle(group);
+    unfold(key);
     target = { id, group: key, index };
     void tick().then(() => {
       if (target?.id !== id) return;
@@ -646,10 +719,10 @@
     }
   }
 
-  /** The problem of `row` as it is now. A row of a current page is used as it is; a stale one (its page is of an
-   *  older check) is looked up again by its id. `null` with a message if it is gone or the lookup failed. */
+  /** The problem of `row` as it is now. A row of a current page is used as it is; a stale one (its page or its group
+   *  is of an older check) is looked up again by its id. `null` with a message if it is gone or the lookup failed. */
   async function current(row: Extract<Row, { type: "problem" }>): Promise<Diagnostic | null> {
-    if (!row.stale) return row.d;
+    if (!row.stale && settled) return row.d;
     const found = await problemsNow(ws, [row.d.id]);
     if (found?.[0]) return found[0];
     if (found) ws.notify({ kind: "info", text: PROBLEM_GONE });
@@ -658,8 +731,15 @@
 
   function toggle(group: Group) {
     const id = keyOf(group.key);
-    const collapsed = ws.problemsUi.collapsed;
-    ws.problemsUi.collapsed = collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id];
+    if (!unfold(id)) ws.problemsUi.collapsed = [...ws.problemsUi.collapsed, id];
+  }
+
+  /** Opens the group `id`; `false` if it is open. */
+  function unfold(id: string): boolean {
+    const { collapsed } = ws.problemsUi;
+    if (!collapsed.includes(id)) return false;
+    ws.problemsUi.collapsed = collapsed.filter((c) => c !== id);
+    return true;
   }
 
   function expandAll(open: boolean) {
@@ -677,14 +757,15 @@
 
   const shows = (severity: Severity) => ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity);
 
+  const ORDERS: Record<ProblemGrouping, MessageText> = { file: msg("problems-by-file"), severity: msg("problems-by-severity"), entity: msg("problems-by-entity") };
   /** What the eye shows and hides; its menu stays open for the next one. */
   const eyeEntries = $derived<MenuEntry[]>([
     {
       kind: "submenu",
       label: t("problems-group-by"),
-      items: (["file", "severity", "entity"] as const).map((order): MenuEntry => ({
+      items: PROBLEM_GROUPINGS.map((order): MenuEntry => ({
         kind: "item",
-        label: t(`problems-by-${order}`),
+        label: worded(ORDERS[order]),
         checked: ws.problemGrouping === order ? "✓" : "",
         toggle: true,
         run: () => { ws.problemGrouping = order; },
@@ -713,8 +794,8 @@
     },
   ]);
 
-  /** The filters in force, a chip each: the severities, the foreground tabs, the ontologies. */
-  const filtered = $derived(ws.pillFilter ? [{ label: ws.pillFilter.title, title: ws.pillFilter.title, entries: [], onclear: () => (ws.pillFilter = null) }] : [
+  /** The filters in force, a chip each: a pill alone, else the severities, the foreground tabs, the ontologies. */
+  const filtered = $derived(pill ? [{ label: pill.title, title: pill.title, entries: [], onclear: () => (ws.pillFilter = null) }] : [
     ...(ws.problemsUi.severities.length > 0
       ? [
           {
@@ -877,9 +958,6 @@
     else if (intent.type === "menu" && target.type === "problem") void menuFor(target, null, rowElement(target.key) ?? (event.currentTarget as HTMLElement));
   }
 
-  /** The severities in the counts of a group. */
-  const COUNT_OF: Record<Severity, keyof SeverityCounts> = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" };
-
 </script>
 
 <ToolWindow
@@ -903,11 +981,15 @@
     <button
       type="button"
       class="ib sm sevb"
-      class:on={ws.problemsUi.foreground}
-      aria-pressed={ws.problemsUi.foreground}
+      class:on={byTabs}
+      aria-pressed={byTabs}
       title={t("filter-follow-tabs")}
       aria-label={t("filter-follow-tabs")}
-      onclick={() => { ws.pillFilter = null; ws.problemsUi.foreground = !ws.problemsUi.foreground; }}>{@html icons.browsers}</button
+      onclick={() => {
+        const next = !byTabs;
+        ws.pillFilter = null;
+        ws.problemsUi.foreground = next;
+      }}>{@html icons.browsers}</button
     >
     <button type="button" class="ib sm" title={t("action-expand-all")} aria-label={t("action-expand-all")} onclick={() => expandAll(true)}>{@html icons.expandAll}</button>
     <button type="button" class="ib sm" title={t("action-collapse-all")} aria-label={t("action-collapse-all")} onclick={() => expandAll(false)}>{@html icons.collapseAll}</button>
@@ -927,6 +1009,8 @@
     <div class="empty" aria-busy="true">
       {loadError ? t("problems-waiting", { task: loadError }) : t("problems-checking-dots")}<span class="bone"></span><span class="bone short"></span><span class="bone"></span>
     </div>
+  {:else if pill && pillGroups === null}
+    <div class="empty" aria-busy="true"></div>
   {:else if groups.length === 0}
     <div class="empty">
       {#if ws.problemsUi.foreground && foreground.length === 0}{t("problems-no-tabs")}{:else if busy}{t("problems-check-rules")}{:else if search !== ""}{t("problems-none-found")}{:else if ws.problemsUi.foreground}{t("problems-none-foreground")}{:else}{t("problems-none")}{/if}
