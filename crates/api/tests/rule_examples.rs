@@ -38,6 +38,23 @@ fn comes_with(rule: &str) -> &'static [&'static str] {
     }
 }
 
+/// What the correction of `rule` is reported for though the example is not, of what [`LEFT_OUT`] names.
+fn new_once_corrected(rule: &str) -> &'static [&'static str] {
+    match rule {
+        // A symmetric property is its own inverse; one that is not has none here.
+        rules::MODELING_WRONG_SYMMETRIC => &[rules::MODELING_MISSING_INVERSE],
+        // One class becomes two, or both are read only now, and nothing says whether they are disjoint.
+        rules::MODELING_MERGED_CONCEPTS | rules::SYNTAX_PARSE_ERROR => {
+            &[rules::MODELING_MISSING_DISJOINTNESS]
+        }
+        // Two classes become one, which no axiom connects any more.
+        rules::MODELING_SYNONYM_CLASSES => &[rules::MODELING_UNCONNECTED],
+        // Only an ontology with an IRI is asked for its license.
+        rules::PROJECT_MISSING_ONTOLOGY_IRI => &[rules::META_NO_LICENSE],
+        _ => &[],
+    }
+}
+
 /// The rest of the Turtle file `file` of the example of `rule`.
 fn rest_of(rule: &str, file: &str) -> &'static str {
     match (rule, file) {
@@ -275,22 +292,26 @@ fn every_example_is_reported_by_its_rule_and_its_correction_by_none() {
                 );
                 continue;
             };
-            let others = |text: &str, corrected: bool| -> (bool, Vec<String>) {
+            // Whether its rule reports the text, what other rules do, and which of these are left out.
+            let others = |text: &str, corrected: bool| {
                 let mut all = reported(&rule.id, text, corrected);
                 let its = all.remove(&rule.id);
-                all.retain(|other| !LEFT_OUT.contains(&other.as_str()));
-                (its, all.into_iter().collect())
+                let (left_out, besides): (Vec<_>, Vec<_>) = all
+                    .into_iter()
+                    .partition(|other| LEFT_OUT.contains(&other.as_str()));
+                (its, besides, left_out)
             };
-            let (its, besides) = others(&example.found, false);
+            let (its, besides, before) = others(&example.found, false);
             if !its || besides != comes_with(&rule.id) {
                 wrong.push(format!("{}: reported {its}, besides {besides:?}", rule.id));
             }
             match &example.corrected {
                 Some(corrected) => {
-                    let (its, besides) = others(corrected, true);
-                    if its || !besides.is_empty() {
+                    let (its, besides, mut new) = others(corrected, true);
+                    new.retain(|other| !before.contains(other));
+                    if its || !besides.is_empty() || new != new_once_corrected(&rule.id) {
                         wrong.push(format!(
-                            "{} corrected: reported {its}, besides {besides:?}",
+                            "{} corrected: reported {its}, besides {besides:?}, new {new:?}",
                             rule.id
                         ));
                     }

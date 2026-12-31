@@ -271,7 +271,7 @@ dcterms:license a owl:AnnotationProperty ."#,
 # tools.ttl
 <https://example.org/tools> a owl:Ontology .",
         ),
-        ids::PROJECT_MISSING_ONTOLOGY_IRI => wrong(
+        ids::PROJECT_MISSING_ONTOLOGY_IRI => advice(
             "# The ontology has no IRI.
 [] a owl:Ontology .
 :Machine a owl:Class .",
@@ -558,7 +558,7 @@ other:Device a owl:Class ;
 :MillBuilding a owl:Class ;
     rdfs:label "mill building"@en ."#,
         ),
-        ids::MODELING_SINGLE_PROPERTY_CHAIN => advice(
+        ids::MODELING_SINGLE_PROPERTY_CHAIN => wrong(
             ":hasPart a owl:ObjectProperty .
 :contains a owl:ObjectProperty ;
     owl:propertyChainAxiom ( :hasPart ) .",

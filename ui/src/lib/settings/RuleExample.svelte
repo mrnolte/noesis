@@ -11,7 +11,7 @@
 
   const id = $props.id();
   /** The lines of `text`, each with its break and its indentation. */
-  const lines = (text: string) => text.split(/(?<=\n)/).map((line) => ({ line, indent: line.search(/[^ ]|$/) }));
+  const lines = (text: string) => (text.match(/[^\n]*\n|[^\n]+/g) ?? []).map((line) => ({ line, indent: line.search(/[^ ]|$/) }));
 </script>
 
 {#snippet code(text: string)}

@@ -623,7 +623,7 @@ expression: rules
         "example": {
           "found": "# The ontology has no IRI.\n[] a owl:Ontology .\n:Machine a owl:Class .",
           "corrected": "<https://example.org/factory> a owl:Ontology .\n:Machine a owl:Class .",
-          "wrong": true
+          "wrong": false
         },
         "pitfall": "P38, P39",
         "severity": "Warning"
@@ -1285,7 +1285,7 @@ expression: rules
         "example": {
           "found": ":hasPart a owl:ObjectProperty .\n:contains a owl:ObjectProperty ;\n    owl:propertyChainAxiom ( :hasPart ) .",
           "corrected": ":hasPart a owl:ObjectProperty ;\n    rdfs:subPropertyOf :contains .\n:contains a owl:ObjectProperty .",
-          "wrong": false
+          "wrong": true
         },
         "pitfall": "P33",
         "severity": "Info"

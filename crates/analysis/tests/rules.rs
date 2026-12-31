@@ -420,6 +420,36 @@ fn importing_an_ontology_hijacks_no_namespace() {
     }
 }
 
+/// Declared or used as a term as well, the IRI of an ontology is reported as any term.
+#[test]
+fn a_term_with_the_iri_of_an_ontology_hijacks_the_namespace() {
+    for (body, count) in [
+        ("Declaration(Class(<http://lib/o/Robot>))", 1),
+        ("Declaration(Class(:A))\nSubClassOf(:A <http://lib/o/Robot>)", 1),
+        (
+            "AnnotationAssertion(rdfs:label <http://lib/o/Robot> \"Robots\")",
+            0,
+        ),
+    ] {
+        let f = fixture(&[
+            (
+                true,
+                &format!("Ontology(<http://lib/o/Robot>\nImport(<http://lib/o/>)\n{body})"),
+            ),
+            (
+                false,
+                "Ontology(<http://lib/o/>\nDeclaration(Class(<http://lib/o/Defined>)))",
+            ),
+        ]);
+        let analysis = f.analysis();
+        assert_eq!(
+            of(&analysis, ids::MODELING_NAMESPACE_HIJACKING).len(),
+            count,
+            "{body}"
+        );
+    }
+}
+
 #[test]
 fn imports_outside_the_project_are_not_checked() {
     let f = fixture(&[

@@ -75,8 +75,14 @@ impl Mention<'_> {
             .map(|(_, kind, _)| *kind)
     }
 
-    /// Whether the document imports the IRI, or an ontology of its closure has it as its own or as that of its version.
-    fn names_ontology(&self) -> bool {
+    /// Whether the IRI names an ontology and no term: the document neither declares nor uses it as an entity, but imports
+    /// it, or an ontology of its closure has it as its own or as that of its version.
+    fn names_only_an_ontology(&self) -> bool {
+        if self.kinds_here().next().is_some()
+            || !uses_in(self.snapshot, self.doc, self.iri, false).is_empty()
+        {
+            return false;
+        }
         let imported = self.analysis.context().imports.get(&self.doc);
         let mut documents = self
             .closure
@@ -183,7 +189,7 @@ fn hijacked(m: &Mention<'_>, rule: &'static str, out: &mut Vec<Finding>) {
         && m.snapshot
             .document(*owner)
             .is_some_and(|d| d.store().declarations(m.iri).next().is_none())
-        && !m.names_ontology()
+        && !m.names_only_an_ontology()
     {
         let mut f = finding(
             rule,

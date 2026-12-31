@@ -178,6 +178,36 @@ test("a_rule_and_a_suppression_change_with_one_undo", async () => {
   else writeFileSync(suppressions, had);
 });
 
+test("the_text_selected_in_an_example_of_a_rule_is_that_of_its_file", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await openSettings(b, "inspections");
+  const rules = option("diagnostics.rules");
+  let empty = 0;
+  // Two files with an empty line between, and lines with an indentation.
+  for (const rule of ["project.import-cycle", "syntax.parse-error"]) {
+    await b.$(`${rules} [role="treeitem"][data-key="rule:${rule}"] .name`).click();
+    await b.$(`${rules} [data-rule="${rule}"] pre`).waitForDisplayed({ timeout: 10_000 });
+    const texts = await b.execute((selector) => {
+      const selection = getSelection()!;
+      return [...document.querySelectorAll(selector)].map((pre) => {
+        selection.selectAllChildren(pre);
+        const selected = selection.toString();
+        selection.removeAllRanges();
+        return [selected, pre.textContent ?? ""];
+      });
+    }, `${rules} [data-rule="${rule}"] pre`);
+    expect(texts.length, rule).toBe(2);
+    for (const [selected, written] of texts) {
+      expect(selected, rule).toBe(written);
+      if (written.includes("\n\n")) empty++;
+    }
+  }
+  expect(empty, "texts with an empty line").toBeGreaterThan(0);
+  await press(b, "Cancel");
+  await dialogClosed(b);
+});
+
 /** What has the focus: its text or what labels it, or its page or key of the settings. */
 const focused = (b: Browser) =>
   b.execute(() => {
