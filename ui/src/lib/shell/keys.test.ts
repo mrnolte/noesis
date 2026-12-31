@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shortcutLetter, tabKey } from "./keys";
+import { plainEnter, shortcutLetter, tabKey } from "./keys";
 
 const key = (key: string, code: string, init: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, code, ...init });
 
@@ -42,6 +42,39 @@ const fs = (globalThis as unknown as { process: { getBuiltinModule(id: string): 
   readdirSync(path: string, options: { recursive: true; encoding: "utf8" }): string[];
 };
 
+/** The files that ask for a key by what `asks` matches. */
+const asking = (asks: RegExp) =>
+  fs
+    .readdirSync("src", { recursive: true, encoding: "utf8" })
+    .map((path) => path.replaceAll("\\", "/"))
+    .filter((path) => /\.(ts|svelte)$/.test(path) && !/\.(test|scene)\.ts$/.test(path))
+    .filter((path) => asks.test(fs.readFileSync(`src/${path}`, "utf8")))
+    .sort();
+
+describe("enter", () => {
+  it("enter_with_another_key_is_no_plain_enter", () => {
+    expect(plainEnter(key("Enter", "Enter"))).toBe(true);
+    expect(plainEnter(key("Enter", "NumpadEnter"))).toBe(true);
+    for (const more of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      expect(plainEnter(key("Enter", "Enter", more))).toBe(false);
+    }
+    expect(plainEnter(key(" ", "Space"))).toBe(false);
+  });
+
+  it("only_places_with_a_meaning_for_other_keys_ask_for_enter_by_its_name", () => {
+    // Each says itself which other keys it takes: a new place uses `plainEnter`.
+    expect(asking(/\.key\s*[!=]==?\s*["'`]Enter|case\s+["'`]Enter["'`]/)).toEqual([
+      "lib/drag/Splitter.svelte",
+      "lib/popup/ContextPopup.svelte",
+      "lib/problems/ProblemArea.svelte",
+      "lib/row/FieldBox.svelte",
+      "lib/shell/keys.ts",
+      "lib/tools/treekeys.ts",
+      "lib/view/stops.ts",
+    ]);
+  });
+});
+
 describe("tab key", () => {
   it("shift_tab_is_the_tab_key_under_every_name", () => {
     expect(tabKey(key("Tab", "Tab"))).toBe(true);
@@ -52,10 +85,6 @@ describe("tab key", () => {
   });
 
   it("no_other_file_asks_for_the_tab_key_by_its_name", () => {
-    const files = fs.readdirSync("src", { recursive: true, encoding: "utf8" }).map((path) => path.replaceAll("\\", "/"));
-    const asking = files
-      .filter((path) => /\.(ts|svelte)$/.test(path) && !/\.(test|scene)\.ts$/.test(path))
-      .filter((path) => /\.key\s*[!=]==?\s*["'`]Tab|case\s+["'`]Tab["'`]/.test(fs.readFileSync(`src/${path}`, "utf8")));
-    expect(asking).toEqual(["lib/shell/keys.ts"]);
+    expect(asking(/\.key\s*[!=]==?\s*["'`]Tab|case\s+["'`]Tab["'`]/)).toEqual(["lib/shell/keys.ts"]);
   });
 });

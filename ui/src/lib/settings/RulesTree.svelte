@@ -10,7 +10,7 @@
   import { placesOf, rowId, treeItem } from "../list/treeitem";
   import { SEVERITIES, SEVERITY_ICON } from "../problems/severity";
   import { overlayScroll } from "../scroll/overlay";
-  import { composing } from "../shell/keys";
+  import { composing, plainEnter } from "../shell/keys";
   import Hit from "../tools/Hit.svelte";
   import { treeKey } from "../tools/treekeys";
   import { type EditedLayer, type SettingsDraft, valueText } from "./draft.svelte";
@@ -102,7 +102,7 @@
   function onfilterkey(event: KeyboardEvent) {
     if (composing(event)) return;
     if (event.key === "Escape" && tree.text !== "") tree.text = "";
-    else if (event.key === "Enter" || event.key === "ArrowDown") {
+    else if (plainEnter(event) || event.key === "ArrowDown") {
       if (rows.length > 0) list?.focus();
     } else return;
     event.preventDefault();

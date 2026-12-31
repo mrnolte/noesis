@@ -207,10 +207,11 @@
     }
   }
 
-  /** Enter on a reference is a click on it: here, or in its tab with Ctrl/Cmd. Space presses it as any button. */
+  /** Enter on a reference is a click on it: here, or in its tab with Ctrl/Cmd. Space presses it as any button. With Alt or
+   *  Shift the keys are actions of the window. */
   function onkeydown(event: KeyboardEvent) {
     const at = event.target;
-    if ((event.key !== "Enter" && event.key !== " ") || event.defaultPrevented || event.repeat || !(at instanceof HTMLElement) || !at.matches(REFERENCES)) return;
+    if ((event.key !== "Enter" && event.key !== " ") || event.altKey || event.shiftKey || event.defaultPrevented || event.repeat || !(at instanceof HTMLElement) || !at.matches(REFERENCES)) return;
     // Space on a real button clicks by itself.
     if (event.key === " " && at.getAttribute("role") !== "button") return;
     event.preventDefault();

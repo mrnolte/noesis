@@ -10,7 +10,7 @@
   import { icons } from "../icons";
   import { overlayScroll } from "../scroll/overlay";
   import Dialog, { type ClosedBy } from "../shell/Dialog.svelte";
-  import { composing } from "../shell/keys";
+  import { composing, plainEnter } from "../shell/keys";
   import type { Workspace } from "../shell/workspace.svelte";
   import Hit from "../tools/Hit.svelte";
   import { SettingsDraft } from "./draft.svelte";
@@ -106,7 +106,7 @@
   }
 
   async function onsearchkey(event: KeyboardEvent) {
-    if (event.key !== "Enter" || composing(event)) return;
+    if (!plainEnter(event) || composing(event)) return;
     event.preventDefault();
     await tick();
     content?.querySelector<HTMLElement>(":is(input, select, button):not(:disabled)")?.focus();

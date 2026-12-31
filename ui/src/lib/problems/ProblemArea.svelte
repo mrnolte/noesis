@@ -16,6 +16,7 @@
   import type { Beside, Dwell } from "../popup/side.svelte";
   import { uiSettings } from "../settings.svelte";
   import Popup from "../shell/Popup.svelte";
+  import { plainEnter } from "../shell/keys";
   import type { Workspace } from "../shell/workspace.svelte";
   import { relatedLabel, relatedPlaces } from "./place";
   import { openLocation } from "./navigate";
@@ -248,7 +249,15 @@
       if (fix) void apply(fix.d, fix.fi);
       // None runs unseen.
       else wanted = true;
-    } else if (event.key === "Enter" && event.target === box) {
+    } else if (event.key === "Enter" && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      // Show Quick Fixes, asked for in the popup that has them already: the chosen one shows what it does, and none runs.
+      event.preventDefault();
+      event.stopPropagation();
+      wanted = true;
+      box?.focus();
+      const row = pick ?? flat[0];
+      if (row) void choose(row);
+    } else if (plainEnter(event) && event.target === box) {
       // Enter on a button inside (the page of the rule, a menu, More) is that button's.
       event.preventDefault();
       if (pick?.more) void moreFixes(pick, true);

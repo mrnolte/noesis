@@ -7,7 +7,7 @@ import { commands, type AxiomIdDto, type Message, type Row } from "../api/bindin
 import { call } from "../api/core";
 import type { coreActions } from "./context";
 import { focusable, type Item } from "./flatten";
-import { menuKey } from "../shell/keys";
+import { menuKey, plainEnter } from "../shell/keys";
 import { nounOf, type MenuTarget } from "./menus";
 import { axiomKey, pending } from "./model";
 import { FILL, type ViewState } from "./state.svelte";
@@ -267,7 +267,7 @@ export class ViewKeys {
           break;
         }
       }
-    } else if (event.key === "Enter" && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && index >= 0) {
+    } else if (plainEnter(event) && index >= 0) {
       // Enter on a section or group opens or shuts it, as on a branch of a tree.
       const item = items[index];
       const id = item.type === "section" && item.foldable ? item.id : item.type === "group" && item.foldable ? item.group.id : null;

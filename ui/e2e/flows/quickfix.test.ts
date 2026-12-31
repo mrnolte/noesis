@@ -1,11 +1,11 @@
 // Navigate from Problems and apply fixes with and without a preview.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { openFromProject, toolButton, treeRow } from "../support/project";
-import { byText, choose, chooseIn, contextMenu, dialogButton, Key, shortcut, switchTo, textOf, until } from "../support/ui";
+import { byText, choose, chooseIn, contextMenu, dialogButton, idle, Key, shortcut, switchTo, textOf, until } from "../support/ui";
 
 let app: App;
 beforeEach(async () => {
@@ -75,6 +75,36 @@ test("flow_quickfix", async () => {
   await (await dialogButton(b, "Apply")).click();
   await until(b, async () => !(await dialog.isExisting()), "preview closed");
   await gone(b, NO_INVERSE);
+});
+
+test("alt_enter_after_f2_shows_the_fix_and_runs_none", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await openFromProject(b, "mfg.ttl");
+  await (await toolButton(b, "Problems", "Filter by the Foreground Tabs")).click();
+  await byText(b, PROBLEM, NO_LANGUAGE);
+  await (await byText(b, '[role="tab"]', "mfg")).click();
+  let found = null;
+  for (let i = 0; i < 4 && !found; i++) {
+    await shortcut(b, [Key.F2]);
+    found = await byText(b, "button.fix", "Tag as @en", 2_000).catch(() => null);
+  }
+  expect(found, "the fix for the missing language tag").not.toBeNull();
+  await until(b, () => b.execute(() => document.activeElement?.closest(".gpop") != null), "the focus in the popup");
+  const file = join(app.project!, "ontologies/mfg.ttl");
+  const before = readFileSync(file, "utf8");
+  await shortcut(b, [Key.Alt, Key.Enter]);
+  await b.$("[data-beside]").waitForDisplayed({ timeout: 10_000, timeoutMsg: "no preview of the fix" });
+  expect(await textOf(await b.$("[data-beside]").getElement())).toContain("@en");
+  // Nothing ran: the popup and the problem are there, and there is nothing to save.
+  expect(await b.$(".pinned button.fix").isExisting()).toBe(true);
+  await shortcut(b, [Key.Ctrl, "s"]);
+  await idle(b);
+  expect(readFileSync(file, "utf8")).toBe(before);
+  await byText(b, PROBLEM, NO_LANGUAGE);
+  // Enter alone runs the one shown.
+  await shortcut(b, [Key.Enter]);
+  await gone(b, NO_LANGUAGE);
 });
 
 test("the_menu_and_the_bulb_of_a_problem_lead_to_its_source_its_rule_and_its_fixes", async () => {

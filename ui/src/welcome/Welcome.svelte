@@ -18,7 +18,7 @@
   import Avatar from "../lib/shell/Avatar.svelte";
   import Logo from "../lib/shell/Logo.svelte";
   import WindowButtons from "../lib/shell/WindowButtons.svelte";
-  import { composing } from "../lib/shell/keys";
+  import { composing, plainEnter } from "../lib/shell/keys";
   import { openDialogWords } from "../lib/shell/opendialog";
   import { firstOpenable, matching } from "../lib/shell/recent";
   import { ago } from "../lib/time";
@@ -93,7 +93,7 @@
 
   function onsearchkey(event: KeyboardEvent) {
     if (composing(event)) return;
-    if (event.key === "Enter") {
+    if (plainEnter(event)) {
       event.preventDefault();
       void open(firstOpenable(shown));
     } else if (event.key === "Escape" && query !== "") {

@@ -116,10 +116,13 @@ const inPopup = (selector: string) => {
   if (!element) throw new Error(`no ${selector} in the popup`);
   return element;
 };
-const enter = (element: Element) => {
-  element.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-  element.dispatchEvent(new PointerEvent("pointerenter"));
-  element.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+let at = 0;
+/** The pointer goes to `element`; `resting`, the element came under it instead. */
+const enter = (element: Element, resting = false) => {
+  if (!resting) at++;
+  element.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientX: at }));
+  element.dispatchEvent(new PointerEvent("pointerenter", { clientX: at }));
+  element.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: at }));
 };
 const leave = (element: Element, to: Element | null = null) => {
   element.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: to }));
@@ -417,11 +420,61 @@ it("the_first_fix_shows_what_it_does_when_the_fixes_of_the_pinned_problem_are_as
     await until(() => main()?.querySelector(".pa") != null);
     await settle();
     expect(beside()).toBeNull();
-    await press("Enter", { altKey: true });
+    // Asked for elsewhere, in the menu: the problem is pinned once more.
+    await press("Alt", { altKey: true });
     hover.pin(row, { type: "problem", problems: ["d1"] });
     await until(() => beside()?.textContent?.includes("added by one") === true);
     hover.hide();
     await cleanUp({ afterUnmount: () => ws?.stop() });
+  }
+});
+
+it("alt_enter_in_a_pinned_problem_shows_the_fix_and_runs_none", async () => {
+  for (const problemFixes of [true, false]) {
+    uiSettings.current = uiSettingsOf({ hoverOpenMs: OPEN_DELAY, hoverCloseMs: CLOSE_DELAY, problemFixes });
+    const applied: unknown[] = [];
+    const answer = (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === "apply_quick_fix") applied.push(args.fix);
+      return undefined;
+    };
+    const { hover, row } = open({ found: [problem("d1", ["one", "two"])], answer });
+    await press("F2");
+    hover.pin(row, { type: "problem", problems: ["d1"] }, { n: 1, of: 2 });
+    await until(() => document.activeElement?.matches(".pa") === true);
+    expect(beside()).toBeNull();
+    // The keys go to the popup alone, which has the focus.
+    expect((await press("Enter", { altKey: true })).defaultPrevented).toBe(true);
+    await until(() => beside()?.textContent?.includes("added by one") === true);
+    // The one chosen meanwhile, also from a button in the popup.
+    await press("ArrowDown");
+    inPopup(".pencil").focus();
+    await press("Enter", { altKey: true });
+    await until(() => beside()?.textContent?.includes("added by two") === true);
+    expect(document.activeElement).toBe(inPopup(".pa"));
+    // No other key with Enter runs one either.
+    for (const more of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { altKey: true, ctrlKey: true }]) {
+      expect((await press("Enter", more)).defaultPrevented).toBe(false);
+    }
+    await settle(20);
+    expect(main()).not.toBeNull();
+    expect(applied).toEqual([]);
+    await press("Enter");
+    await until(() => applied.length > 0);
+    expect(applied).toEqual(["two"]);
+    expect(hover.target).toBeNull();
+    await cleanUp({ afterUnmount: () => ws?.stop() });
+  }
+});
+
+it("enter_with_alt_or_shift_is_no_click_on_a_reference", async () => {
+  const { hover, row } = open();
+  hover.pin(row, { type: "entity", iri: "urn:a" });
+  await until(() => main()?.querySelector('[data-ref="urn:b"]') != null);
+  await settle();
+  inPopup('[data-ref="urn:b"]').focus();
+  for (const more of [{ altKey: true }, { shiftKey: true }]) {
+    expect((await press("Enter", more)).defaultPrevented).toBe(false);
+    expect(hover.history).toEqual([]);
   }
 });
 

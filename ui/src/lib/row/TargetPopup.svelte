@@ -1,6 +1,6 @@
 <!-- Choose profiles and one core-validated description logic name. Apply writes all targets together; unchanged targets only close the popup. Targets changed elsewhere join the choice, which then needs its confirmation. -->
 <script lang="ts">
-  import { composing } from "../shell/keys";
+  import { composing, plainEnter } from "../shell/keys";
   import { untrack } from "svelte";
   import { commands, type Message } from "../api/bindings";
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
@@ -111,7 +111,7 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (composing(event)) return;
-    if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
+    if (plainEnter(event) && !(event.target instanceof HTMLButtonElement)) {
       void apply();
     } else {
       const moved = event.target instanceof HTMLButtonElement && arrowFocus([...(panel?.querySelectorAll<HTMLElement>(".mi, .in") ?? [])], event);

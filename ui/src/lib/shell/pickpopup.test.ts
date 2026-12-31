@@ -61,6 +61,9 @@ describe("pill popup", () => {
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
     flushSync();
     expect(document.querySelector(".mopt.on")?.getAttribute("data-id")).toBe("2");
+    // Alt+Enter asks for quick fixes, not for this.
+    filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true, cancelable: true }));
+    expect(picked).toEqual([]);
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     expect(picked).toEqual([2]);
   });
