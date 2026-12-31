@@ -132,5 +132,5 @@ export async function shoot(browser: Browser, name: string) {
   console.log(`${name}: ${describe(verdict)}`);
   // The scene fails but goes on: what it does after the picture (a mode switched back) is what the next scene starts
   // from, so one differing picture does not fail the scenes after it.
-  expect.soft(verdict.kind === "written" || verdict.kind === "match", describe(verdict)).toBe(true);
+  expect.soft(["written", "match", "taken"], describe(verdict)).toContain(verdict.kind);
 }

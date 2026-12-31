@@ -152,6 +152,18 @@ ui-scenes *args: ui-build build webdriver
 ui-nightly *args: ui-build build webdriver
     {{own_desktop}} pnpm -C ui exec vitest run --project nightly-scenes --project nightly-flows {{args}}
 
+# Take the picture of the README anew, light and dark, from the example project the scene sets up (`corpus/acme-mfg`):
+# `target/ui-scenes/windows/app/150/readme-{dark,light}.png`, to look at. Compares with nothing and changes no reference. Needs
+# `just fetch` once.
+[windows]
+readme-picture: ui-build build webdriver
+    $env:UI_REFERENCES = 'none'; {{own_desktop}} pnpm -C ui exec vitest run --project nightly-scenes readme
+
+# Copy the picture of the README, light and dark, from the references an accepting run of this branch kept
+# (`just ui-accept`) into `.github/readme/` (needs `gh`). The nightly UI tests fail while the files there are others.
+readme-accepted:
+    {{bash}} ci/readme-accepted.sh
+
 # Accept the current images as the references (after looking at the artifacts `ui-scenes-<system>` of the last run):
 # the workflow `ui-tests.yml` runs with `accept` on this branch and keeps them as the artifacts
 # `ui-references-linux` and `ui-references-windows` (needs `gh`). The references of CI are the ones that count;
