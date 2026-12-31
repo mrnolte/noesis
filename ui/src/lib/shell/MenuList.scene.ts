@@ -12,7 +12,7 @@ const entries = (): MenuEntry[] => [
   { kind: "item", label: t("action-new-entity"), shortcut: `${t("key-ctrl")}+N`, run: () => {} },
   { kind: "item", label: t("action-save-all"), shortcut: `${t("key-ctrl")}+S`, disabled: true, run: () => {} },
   { kind: "separator" },
-  { kind: "item", label: t("action-focus-mode"), checked: "✓", run: () => {} },
+  { kind: "item", label: t("action-focus-mode"), checked: "✓", toggle: true, run: () => {} },
   { kind: "item", label: made("Dark", "Dunkel"), checked: "●", run: () => {} },
   { kind: "item", label: "Machine", badge: { letter: "C", kind: "Class" }, run: () => {} },
   { kind: "item", label: "Acme Manufacturing", avatar: "Acme Manufacturing", remove: { title: t("welcome-remove"), run: () => {} }, run: () => {} },

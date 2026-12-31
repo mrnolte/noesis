@@ -38,6 +38,7 @@ export function entryOf<C>(action: Action<C>, ctx: C, keys: readonly Scope[]): M
     label,
     shortcut: keys.includes(action.scope) ? shortcutOf(action as AnyAction, platform) : undefined,
     checked: action.checked?.(ctx),
+    toggle: action.checked ? true : undefined,
     icon,
     disabled: enabled !== true,
     title: tipOf(action.tip, enabled),

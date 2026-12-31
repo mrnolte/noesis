@@ -205,6 +205,22 @@ describe("main menu", () => {
     expect(own.layout.tools.entities.visible).toBe(false);
   });
 
+  it("switches_in_menus_are_told_apart_from_choices", () => {
+    const { ws, own } = setup();
+    own.layout.show("entities");
+    own.layout.hide("project");
+    mountTest(MenuList, { target: document.body, props: { entries: menu(ws, own, "View"), label: "View", left: 0, top: 0, onclose: () => {} } });
+    const told = (label: string) => {
+      const entry = [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].find((e) => e.querySelector(".t")?.textContent === label);
+      return [entry?.getAttribute("role"), entry?.getAttribute("aria-checked")];
+    };
+    expect(told("Entities")).toEqual(["menuitemcheckbox", "true"]);
+    expect(told("Project")).toEqual(["menuitemcheckbox", "false"]);
+    expect(told("Focus Mode")).toEqual(["menuitemcheckbox", "false"]);
+    expect(told("Islands Dark")[0]).toBe("menuitemradio");
+    expect(told("Expand All")).toEqual(["menuitem", null]);
+  });
+
   it("restore_default_layout_leaves_the_focus_mode", () => {
     const { ws, own } = setup();
     own.layout.hideAll();
