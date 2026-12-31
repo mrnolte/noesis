@@ -5,7 +5,7 @@ import { cleanUp } from "../test/helpers";
 import type { EntityName } from "./api/bindings";
 import { Refused } from "./api/core";
 import { msg, withIris, worded } from "./i18n/i18n.svelte";
-import { endNames, EntityNames, HELD, nameOr, showNames } from "./names.svelte";
+import { endNames, EntityNames, HELD, inTitle, nameOf, nameOr, showNames } from "./names.svelte";
 
 const [CELL, STATE] = ["http://e/#A", "http://e/#State"];
 const named = (text: string, shared: string | null = null): EntityName => ({ text, shared, own: true });
@@ -174,3 +174,22 @@ it("a_change_of_what_nobody_shows_has_the_core_look_at_its_names", async () => {
   expect(asked.length).toBe(3);
 });
 
+it("a_label_that_begins_like_an_iri_names_its_entity", async () => {
+  const loaded = names.load([CELL, STATE]);
+  await asked[0].answer({ [CELL]: named("<5 µm particle") });
+  await loaded;
+  expect(nameOf(CELL)).toBe("<5 µm particle");
+  expect(nameOf(STATE), "without a name of its own").toBe("State");
+});
+
+it("a_title_shows_the_beginning_of_a_label_as_long_as_a_paragraph", async () => {
+  const loaded = names.load([CELL, STATE]);
+  const label = `The smallest unit of life that can live on its own,\n\n${"and more of it ".repeat(20)}`;
+  await asked[0].answer({ [CELL]: named(label), [STATE]: named("x".repeat(70)) });
+  await loaded;
+  expect(worded(msg("undo-delete", { name: { type: "Entity", value: CELL } }))).toBe("Delete The smallest unit of life that can live on its own, and more…");
+  expect(inTitle(nameOf(STATE))).toBe(`${"x".repeat(60)}…`);
+  expect(inTitle(`${"x".repeat(60)} y`)).toBe(`${"x".repeat(60)}…`);
+  expect(inTitle("x".repeat(60))).toBe("x".repeat(60));
+  expect(nameOf(CELL), "elsewhere it is whole").toBe(label);
+});

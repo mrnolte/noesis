@@ -23,6 +23,8 @@ import { nameEntitiesBy } from "./i18n/i18n.svelte";
 export const HELD = 20_000;
 /** How many entities one question names. */
 const ASKED = 2_000;
+/** How much of a name shows in a title, in characters: a label can be a whole paragraph. */
+const LONGEST_IN_TITLE = 60;
 
 interface Held extends EntityName {
   /** Whether it was told apart from the names of other entities. */
@@ -192,9 +194,19 @@ export function nameOr(iri: string, written: string): string {
 /** The name of the entity `iri` where it is written in no form of its own, as in a message: without a name, its short
  *  form, and without a prefix for that the end of its IRI. */
 export function nameOf(iri: string): string {
-  const text = current?.of(iri)?.text;
-  if (text !== undefined && !text.startsWith("<")) return text;
+  const name = current?.of(iri);
+  // A short form in brackets is the whole IRI; a label may begin like one.
+  if (name && (name.own || !name.text.startsWith("<"))) return name.text;
   return iri.replace(/[#/]+$/, "").split(/[#/]/).pop() || iri;
+}
+
+/** `name` as a title has room for it: on one line, and of a long one the beginning, up to the end of a word. */
+export function inTitle(name: string): string {
+  const line = [...name.replace(/\s+/g, " ").trim()];
+  if (line.length <= LONGEST_IN_TITLE) return line.join("");
+  const start = line.slice(0, LONGEST_IN_TITLE).join("");
+  const space = line[LONGEST_IN_TITLE] === " " ? -1 : start.lastIndexOf(" ");
+  return `${(space > 0 ? start.slice(0, space) : start).trimEnd()}…`;
 }
 
 /** The name of `iri` if it is known already, without asking for it. */
@@ -310,4 +322,7 @@ export function* irisInRows(rows: Iterable<Row>): Generator<string> {
   }
 }
 
-nameEntitiesBy((iri) => current?.of(iri)?.text ?? null);
+nameEntitiesBy((iri) => {
+  const name = current?.of(iri);
+  return name ? inTitle(name.text) : null;
+});

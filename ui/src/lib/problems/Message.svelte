@@ -1,12 +1,12 @@
 <!--
   Render a message of the core, or its pieces, as text and delegated reference attributes, without interpreting HTML.
-  `plain`: in a button, whose words they are, the names only look like references; the button takes the pointer and the keys.
+  `plain`: in a button, whose words they are, long names are cut and only look like references; the button takes the pointer and the keys.
   `query`: the text of a filter, highlighted where it is in the words that show, also across the pieces.
 -->
 <script lang="ts">
   import type { Message } from "../api/bindings";
   import { segments, type Segment } from "../i18n/i18n.svelte";
-  import { nameOf } from "../names.svelte";
+  import { inTitle, nameOf } from "../names.svelte";
   import { toldApart } from "../paths";
   import Hit from "../tools/Hit.svelte";
   import { hitRanges } from "../tools/hit";
@@ -25,7 +25,7 @@
   const reference = (kind: "data-ref" | "data-href" | "data-file", value: string) => (plain ? {} : { [kind]: value, title: value });
 
   /** What shows of each piece. */
-  const words = $derived(pieces.map(({ type, value }) => (type === "Entity" ? nameOf(value) : type === "File" ? (files.get(value) ?? value) : value)));
+  const words = $derived(pieces.map(({ type, value }) => (type === "Entity" ? (plain ? inTitle(nameOf(value)) : nameOf(value)) : type === "File" ? (files.get(value) ?? value) : value)));
   const hits = $derived(hitRanges(words, query));
 </script>
 
