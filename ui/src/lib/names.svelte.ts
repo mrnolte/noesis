@@ -83,9 +83,14 @@ export class EntityNames {
     await Promise.all(waits);
   }
 
-  /** The components with `iris` changed, maybe their labels. */
+  /** The model changed, the components with `iris`, maybe their labels. An entity nobody shows can take the name of one
+   *  that shows, or give it back: the core is asked in any case, if for no name. It then looks whether what tells names
+   *  apart still fits, which costs next to nothing, and only if not makes it anew in the background. */
   changed(iris: string[]): void {
-    this.ask(iris.filter((iri) => this.held.has(iri) || this.asking.has(iri)));
+    if (this.over || (this.held.size === 0 && this.asking.size === 0)) return;
+    const shown = iris.filter((iri) => this.held.has(iri) || this.asking.has(iri));
+    if (shown.length > 0) this.ask(shown);
+    else void call(commands.entityNames([])).catch(() => {});
   }
 
   /** Any name may be another one now: other settings, or the names are told apart. The old ones show until then. */

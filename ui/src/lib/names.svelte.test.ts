@@ -159,3 +159,18 @@ it("a_message_shows_names_but_an_error_and_what_is_copied_have_iris", async () =
   expect(withIris(message)).toContain(`<${CELL}>`);
   expect(new Refused(message).message).not.toContain("Geheim");
 });
+
+it("a_change_of_what_nobody_shows_has_the_core_look_at_its_names", async () => {
+  names.changed(["http://e/#other"]);
+  expect(asked, "nothing shows a name").toEqual([]);
+  const loaded = names.load([CELL]);
+  await asked[0].answer({ [CELL]: named("cell") });
+  await loaded;
+  names.changed(["http://e/#other"]);
+  expect(asked.map((one) => one.iris)).toEqual([[CELL], []]);
+  await asked[1].answer({});
+  names.changed([CELL, "http://e/#other"]);
+  expect(asked[2].iris, "one question does for both").toEqual([CELL]);
+  expect(asked.length).toBe(3);
+});
+

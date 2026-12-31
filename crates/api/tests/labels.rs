@@ -547,6 +547,58 @@ fn names_settle_after_settings_changed_during_a_build() {
     assert_eq!(texts(&now), some(&["soma:State", "dul:State"]));
 }
 
+/// Waits until the core says that the entity index is there.
+fn index_ready(events: &std::sync::mpsc::Receiver<api::Event>) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while let Ok(event) = events.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        if matches!(event, api::Event::EntityIndexReady(_)) {
+            return;
+        }
+    }
+    panic!("no index");
+}
+
+/// After a change a question about no entity at all has the index built if it does not fit any more: an entity nobody
+/// asked for can take the name of another one, or give it back.
+#[test]
+fn a_question_after_a_change_tells_new_and_former_namesakes_apart() {
+    let other = "http://e/dul#Event";
+    let text = format!("{STATES_TTL}dul:Event a owl:Class ; rdfs:label \"Occasion\" .\n");
+    let f = folder_with(&text, None);
+    let core = open(&f.path, &[]);
+    let event = ["http://e/soma#Event"];
+    assert_eq!(settled_names(&core, &event), some(&["Event"]));
+    let events = core.subscribe();
+    let view = core.view_entity(other).unwrap_or_else(|e| panic!("{e}"));
+    let label = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .flat_map(|g| &g.rows)
+        .find(|row| row.annotation.is_some())
+        .unwrap_or_else(|| panic!("no label: {view:#?}"))
+        .id;
+    // Without its label, its fragment names it.
+    core.execute(TransactionDto {
+        label: api::foreign("Delete Label"),
+        commands: vec![CommandDto::RemoveComponent { id: label }],
+        expected: view.revision,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    names(&core, &[]);
+    index_ready(&events);
+    assert_eq!(settled_names(&core, &event), some(&["soma:Event (Event)"]));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    names(&core, &[]);
+    index_ready(&events);
+    assert_eq!(settled_names(&core, &event), some(&["Event"]));
+    // It fits: nothing is built.
+    names(&core, &[]);
+    let ready = |event: &api::Event| matches!(event, api::Event::EntityIndexReady(_));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(events.try_iter().filter(ready).count(), 0);
+}
+
 /// What no document declares and no label names has no name of its own: what shows it keeps its short form, and a
 /// message, which is written in none, shows the one the answer has.
 #[test]
