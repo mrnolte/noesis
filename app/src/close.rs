@@ -510,6 +510,10 @@ impl Closing {
             CloseAnswer::Cancel => running.cancelled(),
             CloseAnswer::Save => {
                 if let Phase::Asking(step) = &mut running.phase {
+                    // Agreed to is saving them: one that is unsaved all the same is asked about again, not lost.
+                    running.held.docs.retain(|(owner, doc, _)| {
+                        *owner != step.label || !step.unsaved.contains(doc)
+                    });
                     let then_save = std::mem::take(&mut step.then_save);
                     for label in then_save.iter().rev() {
                         running.queue.push_front(Step {
@@ -1409,6 +1413,45 @@ mod tests {
                 assert_eq!(ended.held, agreed);
             }
             other => panic!("not ended: {other:?}"),
+        }
+    }
+
+    /// Closes the project window `main`, which holds one document, up to its answer and the check after it, by when
+    /// the document is `still` unsaved at the same revision.
+    fn answered_and_checked(answer: CloseAnswer, still: bool) -> Next {
+        let main = Unsaved {
+            owner: "main".to_owned(),
+            docs: vec![doc(1)],
+            ..Unsaved::default()
+        };
+        let mode = UnsavedOnClose::EachWindow;
+        let closing = Closing::default();
+        let first = settle_attempt(&closing, Purpose::Window("main".into()), &["main"]);
+        decided(closing.settled("main", first));
+        asked(closing.decide(
+            first,
+            steps(mode, main.clone()),
+            held(std::slice::from_ref(&main)),
+        ));
+        let Next::Settle { attempt, .. } = closing.answer("main", first, answer) else {
+            panic!("not checked after the answer");
+        };
+        decided(closing.settled("main", attempt));
+        let now = if still { main } else { Unsaved::default() };
+        closing.decide(
+            attempt,
+            steps(mode, now.clone()),
+            held(std::slice::from_ref(&now)),
+        )
+    }
+
+    #[test]
+    fn a_document_still_unsaved_after_save_keeps_its_window_open() {
+        // Agreed to was saving it, not losing it.
+        let (_, step) = asked(answered_and_checked(CloseAnswer::Save, true));
+        assert_eq!(step.unsaved, [doc(1)]);
+        for (answer, still) in [(CloseAnswer::Save, false), (CloseAnswer::Discard, true)] {
+            assert!(ended(answered_and_checked(answer, still)).1);
         }
     }
 
