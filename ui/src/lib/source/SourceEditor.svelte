@@ -92,23 +92,31 @@
   const popups = popupContext();
 
   type Counted = { id: string; severity: Severity };
-  let pills = $state.raw<{ counted: Counted[]; revision: number; checking: boolean; pending: false } | null>(null);
+  /** What the core counts last for the target `key`. */
+  let counts = $state.raw<{ key: string; counted: Counted[]; revision: number; checking: boolean } | null>(null);
   let pillRevision = $state(0);
+  /** Input is on its way to the core: what it counts is of the text before. */
+  let unanswered = $state(false);
+  /** The pill of the text shown. Its numbers stay until the core has new ones, so that nothing moves while the user
+   *  types. */
+  const pills = $derived(
+    counts !== null && counts.key === current.key && shown === current.key && counts.counted.length > 0
+      ? { ...counts, checking: counts.checking || unanswered, pending: false }
+      : null,
+  );
 
-  // The stripe combines ranges and omits information. Count the file, including off-screen rows.
+  // The stripe combines ranges and omits information. Count the file, including off-screen rows. Input that was refused
+  // leaves the core with the text before, whose problems count on.
   $effect(() => {
     void pillRevision;
     const of = target;
     const key = current.key;
-    if (current.sourceBusy || shown !== key || of.type === "file") {
-      pills = null;
-      return;
-    }
+    if (unanswered || shown !== key || of.type === "file") return;
     let live = true;
     async function read() {
       if (of.type === "entity") {
         const answer = await call(commands.viewProblems({ type: "Entity", iri: of.iri }));
-        if (live) pills = { counted: answer.problems.filter((p) => p.counted), revision: answer.revision, checking: answer.partial, pending: false };
+        if (live) counts = { key, counted: answer.problems.filter((p) => p.counted), revision: answer.revision, checking: answer.partial };
         return;
       }
       if (of.type !== "ontology") return;
@@ -129,9 +137,9 @@
           if (counted.length >= page.total || !page.items.length) break;
         }
       }
-      pills = { counted, revision: summary.revision, checking: summary.partial, pending: false };
+      counts = { key, counted, revision: summary.revision, checking: summary.partial };
     }
-    const timer = setTimeout(() => void read().catch(() => { if (live) pills = null; }), 120);
+    const timer = setTimeout(() => void read().catch(() => { if (live) counts = null; }), 120);
     return () => { live = false; clearTimeout(timer); };
   });
 
@@ -384,6 +392,7 @@
       if (tab) tab.sourceBusy = false;
     }
     queue = next;
+    unanswered = next?.hasPending() ?? false;
     // Under the tab it was registered for; another editor of that tab may have mounted meanwhile: only this entry goes.
     if (old && queueTab !== null && ws.sourceInputs.get(queueTab) === old) ws.sourceInputs.delete(queueTab);
     queueTab = next ? current.id : null;
@@ -414,6 +423,7 @@
         busyChanged: (busy) => {
           if (!session.alive || queue !== made) return;
           tab.sourceBusy = busy;
+          unanswered = made.hasPending();
           // A place asked for meanwhile waited for it too.
           if (ws.pendingReveal) void reveal();
           // A text that came meanwhile waited for this answer.
@@ -826,12 +836,13 @@
   {#if error}
     <p class="error" role="alert">{worded(error)}</p>
   {/if}
-  {#if pills && pills.counted.length && !current.sourceBusy && shown === current.key}
-    <div class="problems">
+  <!-- Its room is there without a problem too: the first one found while the user types must not move the text. -->
+  <div class="problems">
+    {#if pills}
       <ProblemPills problems={pills} leads={ws.openTool !== null} onjump={jumpFromPill} onstep={step}
         onopen={(ids) => ws.openTool ? ws.showCountedProblems(ids, current.title) : void jumpFromPill(ids[0])} />
-    </div>
-  {/if}
+    {/if}
+  </div>
   <div class="body">
     <div class="host lang-{language ?? 'none'}" class:uncolored={!colored} role="presentation" bind:this={host} onkeydowncapture={leaveNumbers}></div>
     {#if !error && (!mounted || !colored)}<div class="wait"><Skeleton shape="text" /></div>{/if}
@@ -847,7 +858,22 @@
     min-height: 0;
     background: var(--bg-editor);
   }
-  .problems { display: flex; justify-content: flex-end; padding: 2px 12px; }
+  .problems {
+    flex: none;
+    display: flex;
+    justify-content: flex-end;
+    /* The buttons beside the pill and 2px above and below them. */
+    height: 26px;
+    padding: 2px 12px;
+  }
+  /* Beside the pill, which must not move as the sign comes and goes with each key. */
+  .problems :global(.pp) {
+    position: relative;
+  }
+  .problems :global(.busy) {
+    position: absolute;
+    right: 100%;
+  }
   .src-bar {
     display: flex;
     align-items: center;

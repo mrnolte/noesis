@@ -122,3 +122,47 @@ test("a_jump_pins_its_popup_where_the_editor_scrolled_to", async () => {
   });
   ws.stop();
 });
+
+test("the_text_stays_where_it_is_while_the_problems_are_counted_anew", async () => {
+  let answer: ((value: unknown) => void) | undefined;
+  let counted = [{ id: "d1", severity: "Error" }];
+  mockApp(LOOKS[0], (cmd, args) => {
+    if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text: TURTLE.text, editable: true, reason: null } };
+    if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: TURTLE.highlights, folds: [], broken: [], problems: [], provisional: false };
+    if (cmd === "input_text") return new Promise((resolve) => (answer = resolve));
+    if (cmd === "problem_summary") return { revision: 4, stand: 1, partial: false, groups: [{ key: { type: "File", doc: 3, path: "main" } }] };
+    if (cmd === "problem_page") return { revision: 4, stand: 1, total: counted.length, items: counted };
+    return coreMock(cmd, args);
+  });
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.openTab({ type: "ontology", doc: 3 });
+  const tab = ws.tab(ws.active)!;
+  tab.mode = "source";
+  await mounted(SourceEditor, { ws, tab }, async () => {
+    const app = document.getElementById("app") as HTMLElement;
+    app.style.cssText = "width: 860px; height: 220px";
+    const pill = () => document.querySelector(".src .pill");
+    const checking = () => document.querySelector(".src .busy") !== null;
+    await until(() => pill() !== null, "the pill");
+    await settled();
+    const places = () => [document.querySelector(".cm-content")!.getBoundingClientRect().top, pill()?.getBoundingClientRect().left];
+    const before = places();
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("x");
+    await until(() => answer !== undefined && checking(), "the input on its way");
+    expect(places(), "while the core reads").toEqual(before);
+    answer!({ applied: false, version: 4, joined: [], resync: null, message: { id: "", args: [], text: "Expected a dot" }, diagnostics: [], drafts: null });
+    await until(() => !checking(), "the refusal");
+    expect(places(), "once refused").toEqual(before);
+    counted = [];
+    answer = undefined;
+    await userEvent.keyboard("y");
+    await until(() => answer !== undefined, "the next input");
+    answer!({ applied: true, version: 5, joined: [], resync: null, message: null, diagnostics: [], drafts: null });
+    await until(() => pill() === null, "a text without problems");
+    expect(places()[0], "without problems").toBe(before[0]);
+  });
+  ws.stop();
+});

@@ -80,6 +80,71 @@ describe("source editor", () => {
     expect(ws.pillFilter?.ids).toEqual(["one", "two"]);
   });
 
+  /** The source of ontology 3 with two problems; `input` answers what is typed, `found` says what the core counts. */
+  async function countedSource(input: () => unknown, found: () => { id: string; severity: string }[]) {
+    stubRangeLayout();
+    mockIPC((cmd) => {
+      if (cmd === "open_source") return { editor: 1, view: source(false) };
+      if (cmd === "input_text") return input();
+      if (cmd === "problem_summary") return { revision: 5, stand: 1, partial: false, groups: [{ key: { type: "File", doc: 3, path: "main" } }] };
+      if (cmd === "problem_page") return { revision: 5, stand: 1, total: found().length, items: found() };
+      return null;
+    }, { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTool = () => {};
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => ws?.sources.size === 1);
+    return {
+      line: () => document.querySelector(".src > .problems"),
+      pill: () => document.querySelector(".src .pill")?.textContent ?? null,
+      checking: () => document.querySelector(".src .busy") !== null,
+      type: () => ws!.sources.get(tab.id)!.dispatch({ changes: { from: 0, insert: "x" } }),
+    };
+  }
+
+  it("the_pill_keeps_its_place_and_its_numbers_while_the_user_types", async () => {
+    let answer!: (value: unknown) => void;
+    let found = [{ id: "one", severity: "Error" }, { id: "two", severity: "Error" }];
+    const shown = await countedSource(() => new Promise((resolve) => (answer = resolve)), () => found);
+    const line = shown.line();
+    expect(line).not.toBeNull();
+    await until(() => shown.pill() === "2");
+    expect(shown.checking()).toBe(false);
+    shown.type();
+    await tick();
+    expect([shown.line(), shown.pill(), shown.checking()]).toEqual([line, "2", true]);
+    await until(() => answer !== undefined);
+    expect([shown.line(), shown.pill(), shown.checking()]).toEqual([line, "2", true]);
+    found = found.slice(1);
+    answer({ applied: true, version: 6, joined: [], resync: null, message: null, diagnostics: [], drafts: null });
+    await until(() => shown.pill() === "1" && !shown.checking());
+    expect(shown.line()).toBe(line);
+  });
+
+  it("the_pill_stays_after_input_that_was_refused", async () => {
+    const refused = { applied: false, version: 5, joined: [], resync: null, message: foreign("Expected a dot"), diagnostics: [], drafts: null };
+    const shown = await countedSource(() => refused, () => [{ id: "one", severity: "Error" }]);
+    await until(() => shown.pill() === "1");
+    shown.type();
+    await until(() => document.querySelector(".cm-not-taken") !== null);
+    // The core has the text before: its numbers hold, nothing is being checked.
+    await until(() => !shown.checking());
+    expect(shown.pill()).toBe("1");
+  });
+
+  it("a_text_without_problems_keeps_the_room_for_the_first", async () => {
+    const shown = await countedSource(() => null, () => []);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(shown.line()).not.toBeNull();
+    expect(shown.pill()).toBeNull();
+  });
+
   it("other_document_change_keeps_colors", async () => {
     let asked = 0;
     mockIPC(

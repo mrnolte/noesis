@@ -143,6 +143,25 @@ describe("text editor", () => {
     expect(document.querySelector(".pp")).toBeNull();
   });
 
+  it("the_room_of_the_pill_stays_while_its_file_is_changed", async () => {
+    stubRangeLayout();
+    const file = reactive({ text: "Wrong", hash: "saved" });
+    const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" } }) as unknown as Tab;
+    const ws = { texts: { open: async () => true, get: () => file }, steppers: new Map() } as unknown as Workspace;
+    mockIPC((cmd) => cmd !== "text_problems" ? [] : file.hash !== "saved" ? new Promise(() => {}) : {
+      hash: "saved", revision: 1, partial: false,
+      problems: [{ id: "catalog", rule: "project.catalog-iri-mismatch", severity: "Error", line: 1, range: null }],
+    });
+    mountTest(TextEditor, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector(".pp .e") !== null);
+    const room = document.querySelector(".pp")!.parentElement!;
+    file.text = "Wrong again";
+    file.hash = "typed";
+    flushSync();
+    expect(document.querySelector(".pp")).toBeNull();
+    expect(room.isConnected).toBe(true);
+  });
+
   it("an_empty_catalog_pins_its_problem_to_the_empty_line", async () => {
     stubRangeLayout();
     const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" }, preview: false }) as unknown as Tab;

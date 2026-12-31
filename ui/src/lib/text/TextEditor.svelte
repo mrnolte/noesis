@@ -47,9 +47,13 @@
   const loads = new Requests();
   let diagnostics = $state.raw<TextProblems | null>(null);
   let marks: ProblemMark[] = [];
+  /** The file whose problems showed above its text: their room stays, so that the text does not move as they go with
+   *  the first key and come back once it is saved. */
+  let roomFor = $state<string | null>(null);
 
   function show(found: TextProblems | null) {
     diagnostics = found;
+    if (found && found.problems.length > 0) roomFor = path;
     if (!view) return;
     const doc = view.state.doc;
     // Information counts, but has no mark and no stop, as in the views.
@@ -259,15 +263,17 @@
 
 <div class="text" role="presentation" onfocusin={(event) => enterPlace(fixes.place, event.currentTarget)}>
   {#if error}<p class="error" role="alert">{worded(error)}</p>{/if}
-  {#if diagnostics && diagnostics.problems.length > 0}
+  {#if roomFor === path}
     <div class="problems">
-      <ProblemPills
-        problems={{ counted: diagnostics.problems, revision: diagnostics.revision, pending: false, checking: diagnostics.partial }}
-        leads={ws.openTool !== null}
-        onjump={goTo}
-        onstep={step}
-        onopen={(ids) => (ws.openTool ? ws.showCountedProblems(ids, tab.title) : goTo(ids[0]))}
-      />
+      {#if diagnostics && diagnostics.problems.length > 0}
+        <ProblemPills
+          problems={{ counted: diagnostics.problems, revision: diagnostics.revision, pending: false, checking: diagnostics.partial }}
+          leads={ws.openTool !== null}
+          onjump={goTo}
+          onstep={step}
+          onopen={(ids) => (ws.openTool ? ws.showCountedProblems(ids, tab.title) : goTo(ids[0]))}
+        />
+      {/if}
     </div>
   {/if}
   <div class="body">
@@ -293,6 +299,9 @@
   .problems {
     display: flex;
     justify-content: flex-end;
+    flex: none;
+    /* The buttons beside the pill and 2px above and below them. */
+    height: 26px;
     padding: 2px 12px;
   }
   .host {
