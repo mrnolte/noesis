@@ -707,6 +707,8 @@ export interface Messages {
   "language-incomplete": never;
   "language-incomplete-tip": never;
   "language-item-gone": never;
+  "language-item-outdated": never;
+  "language-item-outdated-tip": never;
   "language-met": never;
   "language-met-none": never;
   "language-met-tip": "name";

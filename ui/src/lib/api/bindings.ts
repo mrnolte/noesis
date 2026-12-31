@@ -364,6 +364,8 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	languageDetails: (doc: DocIdDto, side: TargetSide, filter: LanguageFilter) => typedError<LanguageDetails, ErrorDto>(__TAURI_INVOKE("language_details", { doc, side, filter })),
 	/**  `limit` items of a group of the Language window from `offset`. */
 	languagePage: (doc: DocIdDto, side: TargetSide, key: LanguageGroupKey, filter: LanguageFilter, offset: number, limit: number) => typedError<LanguagePage, ErrorDto>(__TAURI_INVOKE("language_page", { doc, side, key, filter, offset, limit })),
+	/**  How axioms shown by an earlier page of the Language window read now. */
+	languageAxiomsNow: (marks: AxiomMark[]) => typedError<AxiomsNow, ErrorDto>(__TAURI_INVOKE("language_axioms_now", { marks })),
 	/**  The view of entity `iri` without the rows the UI has, with the full rows of `ids`. */
 	viewEntityPatch: (iri: string, ids: AxiomIdDto[]) => typedError<EntityPatch, ErrorDto>(__TAURI_INVOKE("view_entity_patch", { iri, ids })),
 	/**  The view of document `doc` without the rows the UI has, with the full rows of `ids`. */
@@ -809,6 +811,30 @@ export type AxiomIdDto = {
 	doc: DocIdDto,
 	/**  The key in that document. */
 	key: number,
+};
+
+/**  An axiom as an item of an earlier page shows it. */
+export type AxiomMark = {
+	/**  The axiom. */
+	id: AxiomIdDto,
+	/**  [`LanguageItem::mark`]. */
+	mark: string,
+};
+
+/**  How an axiom reads now, and where it is. */
+export type AxiomNow = {
+	/**  Its row. */
+	row: Row,
+	/**  Where to go. */
+	location: Location,
+};
+
+/**  The axioms asked about as they read in the latest model. */
+export type AxiomsNow = {
+	/**  The revision they are read in. */
+	revision: RevisionDto,
+	/**  One for each asked about, in their order; `None` if it is gone or states something else. */
+	axioms: (AxiomNow | null)[],
 };
 
 /**  An annotation replaced in the document and in its file, each by another value, as it is shown. */
@@ -2282,6 +2308,11 @@ export type LanguageItem = {
 	location: Location | null,
 	/**  For a violation, what kind it is („Inverse Property“); `None` for a construct. */
 	category: Message | null,
+	/**
+	 *  What its axiom states, as a mark; `None` without one. The same mark at the same axiom later means that it still
+	 *  states this, whatever its names look like now ([`AxiomMark`]).
+	 */
+	mark: string | null,
 };
 
 /**  A page of items. */

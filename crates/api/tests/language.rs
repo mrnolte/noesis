@@ -1207,6 +1207,115 @@ fn language_page_pairs_the_replaced_axiom_with_its_current_violation() {
     }
 }
 
+/// The items the Language window shows take the names of now while they are computed again; an axiom that states
+/// something else, or is gone, gives none.
+#[test]
+fn shown_axioms_take_new_names_only_while_they_state_the_same() {
+    use api::edit::{FieldEditDto, FieldTarget, FieldValueDto};
+    use api::language::TargetSide;
+    use api::language_details::{AxiomMark, LanguageGroupKey};
+    let open = project(&[("inv.ofn", INVERSE)]);
+    let inv = doc(&open, "inv.ofn");
+    let details = computed_details(&open, inv);
+    let key = LanguageGroupKey::Profile {
+        profile: ProfileDto::El,
+    };
+    let page = open
+        .core
+        .language_page(inv, TargetSide::Ontology, &key, &Default::default(), 0, 10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut marks: Vec<AxiomMark> = page
+        .items
+        .iter()
+        .filter_map(|item| {
+            Some(AxiomMark {
+                id: item.row.as_ref()?.id,
+                mark: item.mark.clone()?,
+            })
+        })
+        .collect();
+    // An axiom can break the profile in more than one way.
+    marks.dedup();
+    assert_eq!(marks.len(), 2, "{page:?}");
+    let now = || {
+        let now = open
+            .core
+            .language_axioms_now(&marks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let texts: Vec<Option<String>> = now
+            .axioms
+            .iter()
+            .map(|axiom| {
+                let tokens = &axiom.as_ref()?.row.tokens;
+                Some(tokens.iter().map(|t| t.text()).collect())
+            })
+            .collect();
+        (now.revision, texts)
+    };
+    let run = |label: &'static str, expected, commands| {
+        open.core
+            .execute(TransactionDto {
+                label: api::foreign(label),
+                expected,
+                commands,
+            })
+            .unwrap_or_else(|e| panic!("{e}"))
+            .revision
+    };
+    let (_, before) = now();
+    let both = run(
+        "Name the prefix",
+        details.revision,
+        vec![CommandDto::SetPrefix {
+            doc: inv.into(),
+            prefix: "ex".to_owned(),
+            namespace: "http://example.com/".to_owned(),
+        }],
+    );
+    let named = run(
+        "Remove the default prefix",
+        both,
+        vec![CommandDto::RemovePrefix {
+            doc: inv.into(),
+            prefix: String::new(),
+        }],
+    );
+    // At once, however far the computing is.
+    let (revision, after) = now();
+    assert_eq!(revision, named);
+    assert_ne!(before, after);
+    assert!(
+        after
+            .iter()
+            .all(|text| text.as_ref().is_some_and(|text| text.contains("ex:A"))),
+        "{after:?}"
+    );
+    // The first states something else under the same key, the second goes.
+    let edited = open
+        .core
+        .edit_field(FieldEditDto {
+            expected: named,
+            target: FieldTarget::Row {
+                id: marks[0].id,
+                annotation: None,
+                subject: Some("http://example.com/A".into()),
+            },
+            value: FieldValueDto::Text {
+                text: "ex:p some ex:A".into(),
+            },
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (_, one) = now();
+    assert_eq!(one[0], None, "a changed axiom under an old sentence");
+    assert_eq!(one[1], after[1]);
+    run(
+        "Remove",
+        edited.revision,
+        vec![CommandDto::RemoveComponent { id: marks[1].id }],
+    );
+    assert_eq!(now().1, [None, None]);
+}
+
 const TARGETS: &str = "language.target";
 
 const OTHER: &str = "Ontology(<http://example.com/other>)";

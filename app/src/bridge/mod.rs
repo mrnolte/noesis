@@ -170,6 +170,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             views::read_language_target,
             views::language_details,
             views::language_page,
+            views::language_axioms_now,
             views::view_entity_patch,
             views::view_ontology_patch,
             views::view_rows,

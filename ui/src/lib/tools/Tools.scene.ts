@@ -57,6 +57,7 @@ const items = (profile: boolean): LanguagePage => ({
     row: AXIOM,
     location: at(line),
     category: profile ? msg("category-inverse") : null,
+    mark: null,
   })),
 });
 

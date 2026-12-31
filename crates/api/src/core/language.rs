@@ -7,6 +7,21 @@ use super::*;
 type LanguagePass =
     Box<dyn Fn(&crate::language::key::Place, Option<&crate::violation::Told>) -> bool>;
 
+/// The axiom `id` as the model of `locator` has it, with the mark of what it states; `None` if it is gone.
+fn axiom_now(
+    locator: &crate::diagnostic::locate::Locator<'_>,
+    id: AxiomId,
+) -> Option<(crate::language_details::AxiomNow, String)> {
+    let document = locator.snapshot.document(id.doc)?;
+    let comp = document.store().get(id.key)?;
+    let shown = model::tokens::component(comp, document.prefixes());
+    let now = crate::language_details::AxiomNow {
+        row: crate::view::row(document, locator.sources, id, shown),
+        location: locator.locate(&analysis::Target::Component { id, iri: None }),
+    };
+    Some((now, crate::language_details::axiom_mark(comp)))
+}
+
 impl Core {
     /// The expressivity and OWL 2 profiles of the ontology document `doc` and of its import closure. A
     /// value that does not fit the latest revision is computed on a task; meanwhile the previous one is returned with
@@ -204,24 +219,20 @@ impl Core {
                 let category = described.map(|told| told.category.clone());
                 match place {
                     Place::Axiom(id) => {
-                        let row = snapshot.document(id.doc).and_then(|document| {
-                            let comp = document.store().get(id.key)?;
-                            let shown = model::tokens::component(comp, document.prefixes());
-                            Some(crate::view::row(document, &sources, *id, shown))
-                        });
-                        let location = row.as_ref().map(|_| {
-                            locator.locate(&analysis::Target::Component { id: *id, iri: None })
-                        });
+                        let (now, mark) = axiom_now(&locator, *id).unzip();
+                        let (row, location) = now.map(|now| (now.row, now.location)).unzip();
                         LanguageItem {
                             message,
                             row,
                             location,
                             category,
+                            mark,
                         }
                     }
                     Place::Iri(doc, iri) => LanguageItem {
                         message,
                         category,
+                        mark: None,
                         row: None,
                         location: snapshot.document(*doc).map(|_| {
                             locator.locate(&analysis::Target::Entity {
@@ -238,6 +249,33 @@ impl Core {
             pending: false,
             total: items.len(),
             items: page,
+        })
+    }
+
+    /// How the axioms of `marks`, shown by an earlier page of the Language window, read in the latest model. Never
+    /// waits and counts nothing: while the pages are computed again, the items shown keep what they say and take the
+    /// names of now. An axiom that states something else than its mark is `None`, as the item says nothing of it.
+    pub fn language_axioms_now(
+        &self,
+        marks: &[crate::language_details::AxiomMark],
+    ) -> Result<crate::language_details::AxiomsNow, ApiError> {
+        self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let locator = crate::diagnostic::locate::Locator {
+            snapshot: &snapshot,
+            sources: &sources,
+        };
+        let axioms = marks
+            .iter()
+            .map(|asked| {
+                axiom_now(&locator, asked.id.into())
+                    .filter(|(_, mark)| *mark == asked.mark)
+                    .map(|(now, _)| now)
+            })
+            .collect();
+        Ok(crate::language_details::AxiomsNow {
+            revision: snapshot.revision().into(),
+            axioms,
         })
     }
 

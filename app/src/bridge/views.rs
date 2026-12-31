@@ -82,6 +82,20 @@ pub async fn language_page(
     .await
 }
 
+/// How axioms shown by an earlier page of the Language window read now.
+#[tauri::command]
+#[specta::specta]
+pub async fn language_axioms_now(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    marks: Vec<api::language_details::AxiomMark>,
+) -> Result<api::language_details::AxiomsNow, ErrorDto> {
+    blocking("language_axioms_now", &windows, &window, move |core| {
+        core.language_axioms_now(&marks)
+    })
+    .await
+}
+
 /// Reads `text` as a target while it is typed: the target as Noesis writes it, or why it is none.
 #[tauri::command]
 #[specta::specta]

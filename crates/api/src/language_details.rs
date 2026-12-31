@@ -2,6 +2,7 @@
 //! Background tasks compute the details; callers filter and page the cached items.
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -9,12 +10,12 @@ use model::language::{
     Construct, Expressivity, Language, Profile, Scope, Violation, constructs_of, is_undeclared,
     violation_axiom, violation_iri,
 };
-use model::{AxiomId, DocId, Snapshot};
+use model::{AxiomId, Comp, DocId, Snapshot};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::diagnostic::Location;
-use crate::dto::{DocIdDto, RevisionDto};
+use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::language::key::{ModelKey, Place};
 use crate::language::{ProfileDto, TargetDto, TargetSide};
 use crate::message::{Language as Speech, Message, msg};
@@ -107,6 +108,43 @@ pub struct LanguageItem {
     pub location: Option<Location>,
     /// For a violation, what kind it is („Inverse Property“); `None` for a construct.
     pub category: Option<Message>,
+    /// What its axiom states, as a mark; `None` without one. The same mark at the same axiom later means that it still
+    /// states this, whatever its names look like now ([`AxiomMark`]).
+    pub mark: Option<String>,
+}
+
+/// An axiom as an item of an earlier page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AxiomMark {
+    /// The axiom.
+    pub id: AxiomIdDto,
+    /// [`LanguageItem::mark`].
+    pub mark: String,
+}
+
+/// How an axiom reads now, and where it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct AxiomNow {
+    /// Its row.
+    pub row: Row,
+    /// Where to go.
+    pub location: Location,
+}
+
+/// The axioms asked about as they read in the latest model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct AxiomsNow {
+    /// The revision they are read in.
+    pub revision: RevisionDto,
+    /// One for each asked about, in their order; `None` if it is gone or states something else.
+    pub axioms: Vec<Option<AxiomNow>>,
+}
+
+/// The mark of what `comp` states, its annotations too.
+pub(crate) fn axiom_mark(comp: &Comp) -> String {
+    let mut hasher = DefaultHasher::new();
+    comp.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// A page of items.
