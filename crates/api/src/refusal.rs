@@ -325,14 +325,7 @@ pub(crate) fn serialize(err: &SerializeError) -> Message {
 
 /// `names`, and how many `more` there are.
 pub(crate) fn some(names: String, more: usize) -> Arg {
-    match more {
-        0 => Arg::text(names),
-        more => Arg::message(msg!(
-            "names-and-more",
-            names = text(names),
-            count = number(more)
-        )),
-    }
+    Arg::list_and_more([Arg::text(names)], more)
 }
 
 pub(crate) fn write(err: &WriteError) -> Message {

@@ -1103,17 +1103,11 @@ fn delete_targets(
     (out, checks)
 }
 
-/// Up to five of the entities `iris`, „and n more“.
+/// Up to five of the entities `iris`, and how many more there are.
 fn some(iris: &[String]) -> Arg {
-    let names = Arg::list(iris.iter().take(5).cloned().map(Arg::entity));
-    match iris.len() {
-        0..=5 => names,
-        all => Arg::message(msg!(
-            "names-and-more",
-            names = same(names),
-            count = number(all - 5)
-        )),
-    }
+    const NAMED: usize = 5;
+    let named = iris.iter().take(NAMED).cloned().map(Arg::entity);
+    Arg::list_and_more(named, iris.len().saturating_sub(NAMED))
 }
 
 /// The files below `path` (itself if a file), absolute.

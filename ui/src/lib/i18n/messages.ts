@@ -866,11 +866,11 @@ export interface Messages {
   "name-shared": "name" | "shared";
   "name-start": never;
   "name-twice": never;
-  "names-and-more": "count" | "names";
   "names-any": never;
   "names-fragment": never;
   "names-iri": never;
   "names-language": "row";
+  "names-more": "count";
   "names-prefixed": never;
   "names-project": never;
   "names-property": never;

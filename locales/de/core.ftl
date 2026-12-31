@@ -785,7 +785,7 @@ undo-new-file = { $what ->
 check-gone = { $file } ist nicht mehr da
 check-outside = { $file } liegt nicht im Projekt
 check-nothing-to-delete = Nichts zu löschen
-names-and-more = { $names } und { $count } weitere
+names-more = { $count } weitere
 
 ## Was das Löschen von Dateien bedeutet
 

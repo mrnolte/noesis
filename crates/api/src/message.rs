@@ -195,6 +195,12 @@ impl Arg {
         Arg::List(items.into_iter().collect())
     }
 
+    /// The first of several and how many `more` there are: „a, b and 3 more“.
+    pub(crate) fn list_and_more(items: impl IntoIterator<Item = Arg>, more: usize) -> Arg {
+        let more = (more > 0).then(|| Arg::message(msg!("names-more", count = number(more))));
+        Arg::list(items.into_iter().chain(more))
+    }
+
     pub fn message(message: Message) -> Arg {
         Arg::Message(Box::new(message))
     }
@@ -633,6 +639,19 @@ mod tests {
         assert_eq!(of(&["a"]), "<a>");
         assert_eq!(of(&["a", "b"]), "<a> und <b>");
         assert_eq!(of(&["a", "b", "c"]), "<a>, <b> und <c>");
+    }
+
+    #[test]
+    fn an_enumeration_with_more_has_one_and() {
+        let of = |more| {
+            let named = ["a", "b"].map(Arg::entity);
+            both(&msg!(
+                "foreign",
+                text = same(Arg::list_and_more(named, more))
+            ))
+        };
+        assert_eq!(of(0), ["<a> and <b>", "<a> und <b>"]);
+        assert_eq!(of(3), ["<a>, <b> and 3 more", "<a>, <b> und 3 weitere"]);
     }
 
     #[test]

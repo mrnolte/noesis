@@ -513,21 +513,11 @@ pub(crate) fn lost_annotations(snapshot: &Snapshot, commands: &[Command]) -> Opt
         }
     }
     let more = count - named.len();
-    let list = Arg::list(named);
-    let named = if more == 0 {
-        list
-    } else {
-        Arg::message(msg!(
-            "names-and-more",
-            names = same(list),
-            count = number(more)
-        ))
-    };
     (count > 0).then(|| {
         msg!(
             "fix-loses-annotations",
             count = number(count),
-            annotations = same(named)
+            annotations = same(Arg::list_and_more(named, more))
         )
     })
 }

@@ -784,7 +784,7 @@ undo-new-file = New { $what ->
 check-gone = { $file } is gone
 check-outside = { $file } is not in the project
 check-nothing-to-delete = Nothing to delete
-names-and-more = { $names }, and { $count } more
+names-more = { $count } more
 
 ## What deleting files means
 
