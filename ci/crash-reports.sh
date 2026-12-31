@@ -27,7 +27,7 @@ if [ ${#found[@]} -eq 0 ]; then
 fi
 mkdir -p "$out"
 for report in "${found[@]}"; do
-  if grep -qE 'gh[a-z]_[A-Za-z0-9]{20}|github_pat_' "$report"; then
+  if grep -qE 'gh[a-z]_[A-Za-z0-9._-]{20}|github_pat_' "$report"; then
     echo "left out, as it has a token: $(basename "$report")"
     continue
   fi

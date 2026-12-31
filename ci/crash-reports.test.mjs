@@ -45,18 +45,23 @@ test("without a report the step says so and does not fail", () => {
 });
 
 test("a report with a token stays out", () => {
-  const { files, printed } = kept({ "app-1.ips": `ghs_${"a".repeat(36)}`, "app-2.ips": "{}" });
-  assert.deepEqual(files, ["app-2.ips"]);
-  assert.match(printed, /left out, as it has a token: app-1\.ips/);
+  // One of letters and digits, and one with the id of an app and a web token.
+  for (const token of [`ghs_${"a".repeat(36)}`, `ghs_12345_eyJhbGciOi.${"b".repeat(30)}.c-d_e`]) {
+    const { files, printed } = kept({ "app-1.ips": `{"text": "${token}"}`, "app-2.ips": "{}" });
+    assert.deepEqual(files, ["app-2.ips"]);
+    assert.match(printed, /left out, as it has a token: app-1\.ips/);
+  }
 });
 
-test("the workflow keeps the reports when the pictures fail, and stays red", () => {
+test("the workflow keeps the reports only when the pictures themselves fail, and stays red", () => {
   const text = readFileSync(join(here, "..", ".github", "workflows", "shell.yml"), "utf8");
   const steps = text.split(/\r?\n(?= {6}- )/);
   const pictures = steps.find((s) => s.includes("ci/shell-screenshots.sh target/shell"));
   assert.ok(pictures && !pictures.includes("continue-on-error"));
+  assert.match(pictures, /^ {8}id: screenshots$/m);
+  const failed = "if: failure() && steps.screenshots.outcome == 'failure' && runner.os == 'macOS'";
   const report = steps.find((s) => s.includes("ci/crash-reports.sh app target/shell-crash"));
-  assert.match(report ?? "", /if: failure\(\) && runner\.os == 'macOS'/);
+  assert.ok(report?.includes(failed));
   const upload = steps.find((s) => s.includes("path: target/shell-crash"));
-  assert.match(upload ?? "", /if: failure\(\) && runner\.os == 'macOS'/);
+  assert.ok(upload?.includes(failed));
 });
