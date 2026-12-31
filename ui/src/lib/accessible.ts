@@ -34,8 +34,9 @@ const LANGUAGE = /^tool-language-/;
 
 export const KNOWN: readonly Known[] = [
   { rule: "label-content-name-mismatch", element: "[data-tool-button]", scenes: /^project-window-/, why: "no mistake: the letter is a picture, which screen readers skip" },
-  { rule: "target-size", element: ".tchev", scenes: /^(project|tool)-window-/, counts: { "project-window": 7, "tool-window-classes": 3, "tool-window-project": 3 }, why: "smaller than 24 px, beside the row, which opens it too" },
+  { rule: "target-size", element: ".tchev", scenes: /^((project|tool)-window|tool-entities)-/, counts: { "project-window": 7, "tool-entities-hidden": 4, "tool-window-classes": 3, "tool-window-project": 3 }, why: "smaller than 24 px, beside the row, which opens it too" },
   { rule: "target-size", element: ".fx", scenes: LANGUAGE, counts: { "tool-language": 1, "tool-language-profile": 1 }, why: "smaller than 24 px, close to others" },
+  { rule: "target-size", element: ".fx", scenes: /^tool-entities-/, counts: { "tool-entities-hidden": 1 }, why: "smaller than 24 px, close to others" },
   { rule: "target-size", element: ".act", scenes: /^settings-elsewhere-.*-de$/, counts: { "settings-elsewhere": 1 }, why: "smaller than 24 px, close to others, where German wraps the line" },
 ];
 

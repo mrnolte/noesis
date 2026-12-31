@@ -69,12 +69,12 @@ export const selectInProject = defineAction<ShowsContext>({
   icon: icons.locate,
   group: msg("menu-navigate"),
   scope: "app",
-  shown: (c) => c.ws.shell !== null && c.file !== null,
+  shown: (c) => c.ws.lists !== null && c.file !== null,
   enabled: (c) => (c.file?.relative !== null ? true : NOT_IN_PROJECT),
   run: (c) => {
     if (!c.file) return;
-    if (c.file.doc !== null) c.ws.shell?.selectInProject(c.file.doc);
-    else c.ws.shell?.selectFileInProject(c.file.path);
+    if (c.file.doc !== null) c.ws.lists?.selectInProject(c.file.doc);
+    else c.ws.lists?.selectFileInProject(c.file.path);
   },
 });
 
@@ -85,9 +85,9 @@ export const selectInEntities = defineAction<ShowsContext>({
   icon: icons.locate,
   group: msg("menu-navigate"),
   scope: "app",
-  shown: (c) => c.ws.shell !== null && c.entity !== null,
+  shown: (c) => c.ws.lists !== null && c.entity !== null,
   run: (c) => {
-    if (c.entity !== null) c.ws.shell?.selectInEntities(c.entity);
+    if (c.entity !== null) c.ws.lists?.selectInEntities(c.entity);
   },
 });
 

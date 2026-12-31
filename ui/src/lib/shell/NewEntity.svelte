@@ -116,7 +116,7 @@
       onclose();
       ws.lastKind = madeKind;
       ws.openTab({ type: "entity", iri: made.iri }, title, madeKind);
-      ws.shell?.selectInEntities(made.iri);
+      ws.lists?.selectInEntities(made.iri, false);
     }, (err) => {
       if (session.alive) ws.report(err);
     });

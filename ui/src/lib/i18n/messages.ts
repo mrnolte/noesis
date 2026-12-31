@@ -1890,6 +1890,7 @@ export interface Messages {
   "tree-expand-selected": never;
   "tree-filter-ontology": never;
   "tree-folders": never;
+  "tree-hidden-by-filter": never;
   "tree-locate-entity": never;
   "tree-move-under": "name";
   "tree-no-match": never;

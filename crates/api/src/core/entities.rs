@@ -97,13 +97,15 @@ impl Core {
     }
 
     /// Where `iri` is in the tree `scope` lists („Select in Entities Window“): its kind and the IRIs from the top down
-    /// to it, the first place in the tree's order. `None` if it is no listed entity.
+    /// to it, the first place in the tree's order; with `only` as that kind, for one of several kinds. `None` if it is
+    /// no listed entity.
     pub fn entity_path_in(
         &self,
         scope: &EntityScope,
         iri: &str,
+        only: Option<EntityKindDto>,
     ) -> Result<Option<EntityPath>, ApiError> {
-        Ok(self.scoped_index(scope)?.0.path(iri))
+        Ok(self.scoped_index(scope)?.0.path(iri, only.map(Into::into)))
     }
 
     /// Stable keys of the axioms `ids` for the saved UI state: the document's path

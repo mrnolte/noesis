@@ -142,18 +142,23 @@ export interface ClosedTab {
 /** How many closed tabs a window keeps. */
 const CLOSED_MAX = 30;
 
-/** What the window around the editors offers the tab bar, where it has tool windows (the project window). */
-interface EditorShell {
-  /** Whether „Maximize Editor“ hid all tool windows. */
-  maximized(): boolean;
-  /** Maximize Editor / Restore Layout (Ctrl+Shift+F12, double click on a tab). */
-  toggleMaximized(): void;
+/** Where a tab leads to what it shows in the lists of the project window. */
+export interface Lists {
   /** Shows the Project tool window with the file of `doc` selected. */
   selectInProject(doc: number): void;
   /** Shows the Project tool window with the file `path` (absolute) selected. */
   selectFileInProject(path: string): void;
-  /** Shows the Entities tool window with the entity `iri` selected. */
-  selectInEntities(iri: string): void;
+  /** Shows the Entities tool window with the entity `iri` selected; without `front` a window of its own that shows
+   *  already stays where it is. */
+  selectInEntities(iri: string, front?: boolean): void;
+}
+
+/** What the window around the editors offers the tab bar, where it has tool windows (the project window). */
+interface EditorShell extends Lists {
+  /** Whether „Maximize Editor“ hid all tool windows. */
+  maximized(): boolean;
+  /** Maximize Editor / Restore Layout (Ctrl+Shift+F12, double click on a tab). */
+  toggleMaximized(): void;
 }
 
 /** How a window keeps its UI state: read before a project opens (`path`) and again once it is open (`null`: the state
@@ -479,6 +484,12 @@ export class Workspace {
   reveal: ((path: string) => void) | null = null;
   /** The window around the editors, if it has tool windows; `null` in an editor window. */
   shell: EditorShell | null = null;
+  /** In an editor window: the lists of its project window. */
+  remoteLists: Lists | null = null;
+  /** The lists a tab of this window leads to; `null` in a tool window. */
+  get lists(): Lists | null {
+    return this.shell ?? this.remoteLists;
+  }
   /** Documents with unsaved changes whose files changed on disk; the core kept them, `saving` asks. */
   get externallyChanged(): number[] {
     return this.session.externallyChanged;
@@ -1380,11 +1391,11 @@ export class Workspace {
     if (tab) then?.(tab);
   }
 
-  /** In a tool window in its own window: the one tab the project window shows, for marking its row. */
-  mirrorActive(target: TabTarget | null) {
+  /** In a tool window in its own window: the one tab the project window shows, for „Locate“. */
+  mirrorActive(tab: Selection | null) {
     this.tabs = [];
     this.editors.reset();
-    if (target) this.addTab(target);
+    if (tab) this.addTab(tab.target, tab.title, tab.kind);
   }
 
   /** Opens `target`: a tab that shows it in the focused group, else in another group, becomes active; else a new tab

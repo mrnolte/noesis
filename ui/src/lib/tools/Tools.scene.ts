@@ -283,14 +283,39 @@ test("what_hides_a_problem_stands_above_the_list", async () => {
     (document.getElementById("app") as HTMLElement).style.cssText = "width: 760px; height: 260px";
     await until(() => document.querySelector(".grp") !== null, "the groups");
     ws.showProblems(["d9"]);
-    await until(() => document.querySelector(".hides") !== null, "what hides it");
+    await until(() => document.querySelector(".note") !== null, "what hides it");
     await settled();
-    const note = document.querySelector(".hides")!.getBoundingClientRect();
+    const note = document.querySelector(".note")!.getBoundingClientRect();
     expect(note.height).toBeGreaterThan(10);
     expect(document.querySelector(".grp")!.getBoundingClientRect().top).toBeGreaterThanOrEqual(note.bottom);
   });
   ws.stop();
 });
+
+for (const look of LOOKS)
+  test(`scene_tool_entities_hidden_${look.name}`, async () => {
+    const all = (args: Record<string, unknown>) => (args.scope as { mode: string }).mode === "All";
+    mockApp(look, (cmd, args) => (cmd === "entity_path" ? (all(args) ? { kind: "Class", path: [`${MFG}Machine`], places: [0] } : null) : core(cmd, args)));
+    const ws = new Workspace();
+    ws.project = projectInfo();
+    ws.current = 3;
+    ws.setToolScope("entities", { mode: "Current", chosen: [] });
+    await mounted(EntitiesTool, { ws, layout: new ToolLayout(), locate: { iri: `${MFG}Machine` } }, async () => {
+      const app = document.getElementById("app") as HTMLElement;
+      app.style.cssText = "width: 300px; height: 220px";
+      await until(() => document.querySelector(".note") !== null, "what hides it");
+      await settled();
+      const note = document.querySelector(".note")!.getBoundingClientRect();
+      const body = document.querySelector(".pane-b")!.getBoundingClientRect();
+      const tree = document.querySelector('[role="tree"]')!.getBoundingClientRect();
+      expect(tree.top).toBeGreaterThanOrEqual(note.bottom);
+      expect(tree.bottom).toBeLessThanOrEqual(body.bottom);
+      // The button is whole also in a narrow window.
+      expect(document.querySelector(".note button")!.getBoundingClientRect().right).toBeLessThanOrEqual(note.right);
+      await shoot(page.elementLocator(app), `tool-entities-hidden-${look.name}`);
+    });
+    ws.stop();
+  });
 
 test("a_message_breaks_between_its_words_not_in_a_name", async () => {
   const PROBLEM = problem("d1", "Error", "project.duplicate-ontology-iri", msg("problem-duplicate-ontology-iri", { file: { type: "File", value: FILE }, iris: named("http://example.org/bfo.owl") }), [12]);

@@ -13,7 +13,9 @@
   import { badgeLetter, pluralOf } from "../kinds";
   import { shownName } from "../view/model";
   import { TOOLS, type ToolId, type ToolLayout } from "./layout.svelte";
+  import { Requests } from "../async/requests";
   import Hit from "./Hit.svelte";
+  import ListNote from "./ListNote.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import TreeView from "./TreeView.svelte";
   import { TreeModel, type TreeRow } from "./tree.svelte";
@@ -241,12 +243,35 @@
     ws.report(err);
   }
 
-  /** Opens the tree down to the first place of `iri` (as the core gives it) and selects it; a filter goes first. */
+  const reveals = new Requests();
+  /** The entity to select that the ontology filter leaves out. */
+  let hidden: string | null = $state(null);
+
+  /** Opens the tree down to the first place of `iri` (as the core gives it) and selects it; a text filter goes first.
+   *  The filter by ontology stays, as it was chosen: a line says that it hides the entity. */
   async function reveal(iri: string) {
-    const where = await call(commands.entityPath(scope, iri));
-    if (!where) return;
-    if (only === null) await model.revealPlaces([`kind:${where.kind}`, ...where.path], [0, ...where.places]);
-    else if (where.kind === only) await model.revealPlaces(where.path, where.places);
+    const ticket = reveals.next();
+    hidden = null;
+    const where = await call(commands.entityPath(scope, iri, only));
+    if (!ticket.current) return;
+    if (where) {
+      if (only === null) await model.revealPlaces([`kind:${where.kind}`, ...where.path], [0, ...where.places]);
+      else await model.revealPlaces(where.path, where.places);
+    } else if (filters(setting)) {
+      const anywhere = await call(commands.entityPath(entityScope(everything(), ws.current), iri, only));
+      if (ticket.current && anywhere) hidden = iri;
+    }
+  }
+
+  /** Ends the filter by ontology of this tool window and goes to the entity it hid. */
+  async function showHidden(iri: string) {
+    ws.setToolScope(id, everything());
+    listed = JSON.stringify(scope);
+    // The line goes, and the focus with it.
+    treeView?.element()?.focus();
+    hidden = null;
+    await model.refresh();
+    await reveal(iri);
   }
 
   $effect(() => {
@@ -263,6 +288,8 @@
     const before = listed;
     listed = now;
     if (before === null || now === before) return;
+    reveals.drop();
+    hidden = null;
     if (loaded) void model.refresh().catch(report);
   });
 
@@ -289,6 +316,7 @@
     return () => {
       ws.trees[id] = model.snapshot();
       ws.treeModels.delete(id);
+      reveals.end();
       model.dispose();
       stop();
       stopNames();
@@ -331,40 +359,54 @@
       >{@html icons.collapseAll}</button
     >
   {/snippet}
-  <TreeView
-    bind:this={treeView}
-    {model}
-    label={title}
-    empty={filters(setting) ? t("tree-no-match") : ""}
-    onactivate={activate}
-    onselect={(row) => {
-      const shown = opened(row);
-      if (row.node?.type === "entity") ws.lastKind = row.node.node.kind;
-      if (shown) ws.select(shown.target, shown.title, shown.kind);
-    }}
-    ondragrow={drag}
-    onmenu={openMenu}
-    keyContext={treeContext}
-  >
-    {#snippet content(item)}
-      {#if item.type === "kind"}
-        <span class="tt grp">{worded(pluralOf(item.kind))}</span>
-        <span class="tright"><span class="n">{item.count}</span></span>
-      {:else}
-        <span class="kb kb-{item.node.kind}" aria-hidden="true">{badgeLetter(item.node.kind)}</span>
-        <span class="tt" class:ro={item.node.imported} class:own={ws.markDeclared && item.node.origin === "Current"} class:out={ws.markDeclared && item.node.origin === "Outside"} data-iri={item.node.iri} data-tip={item.node.shown.text === item.node.name ? undefined : item.node.name}
-          ><Hit text={shownName(item.node)} query={model.filtered?.text} /></span
-        >
-        {#if item.node.imported}<span class="tright"
-            ><span class="lk" title={t("read-only-imported")} role="img" aria-label={t("read-only-imported")}>{@html icons.lock}</span></span
-          >{/if}
-      {/if}
-    {/snippet}
-  </TreeView>
+  {#if hidden !== null}
+    {@const iri = hidden}
+    <ListNote text={t("tree-hidden-by-filter")} button={t("show-everything")} onclick={() => void showHidden(iri).catch(report)} />
+  {/if}
+  <div class="list" class:noted={hidden !== null}>
+    <TreeView
+      bind:this={treeView}
+      {model}
+      label={title}
+      empty={filters(setting) ? t("tree-no-match") : ""}
+      onactivate={activate}
+      onselect={(row) => {
+        hidden = null;
+        const shown = opened(row);
+        if (row.node?.type === "entity") ws.lastKind = row.node.node.kind;
+        if (shown) ws.select(shown.target, shown.title, shown.kind);
+      }}
+      ondragrow={drag}
+      onmenu={openMenu}
+      keyContext={treeContext}
+    >
+      {#snippet content(item)}
+        {#if item.type === "kind"}
+          <span class="tt grp">{worded(pluralOf(item.kind))}</span>
+          <span class="tright"><span class="n">{item.count}</span></span>
+        {:else}
+          <span class="kb kb-{item.node.kind}" aria-hidden="true">{badgeLetter(item.node.kind)}</span>
+          <span class="tt" class:ro={item.node.imported} class:own={ws.markDeclared && item.node.origin === "Current"} class:out={ws.markDeclared && item.node.origin === "Outside"} data-iri={item.node.iri} data-tip={item.node.shown.text === item.node.name ? undefined : item.node.name}
+            ><Hit text={shownName(item.node)} query={model.filtered?.text} /></span
+          >
+          {#if item.node.imported}<span class="tright"
+              ><span class="lk" title={t("read-only-imported")} role="img" aria-label={t("read-only-imported")}>{@html icons.lock}</span></span
+            >{/if}
+        {/if}
+      {/snippet}
+    </TreeView>
+  </div>
 </ToolWindow>
 {#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
 
 <style>
+  /* Below the line about the filter, if there is one; the tree scrolls in it. */
+  .list {
+    height: 100%;
+  }
+  .list.noted {
+    height: calc(100% - 26px);
+  }
   .tt {
     overflow: hidden;
     text-overflow: ellipsis;

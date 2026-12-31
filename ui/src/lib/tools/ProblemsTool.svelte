@@ -38,6 +38,7 @@
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import type { ToolLayout } from "./layout.svelte";
   import Hit from "./Hit.svelte";
+  import ListNote from "./ListNote.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
   import { TREE_ROW } from "../view/skeleton";
@@ -814,7 +815,7 @@
   {#if busy}
     <div class="chk"><ProgressBar value={checking?.progress ?? null} label={t("problems-check-project")} track={false} /></div>
   {/if}
-  {#if missed}<div class="hides" role="status" title={missed}>{missed}</div>{/if}
+  {#if missed}<ListNote text={missed} />{/if}
   {#if summary?.failed}
     <!-- The check stopped: what it says, and a way to try again. -->
     <div class="empty failed" role="alert">
@@ -909,15 +910,6 @@
 
 <style>
   /* A line above the tree, which fills the rest. */
-  .hides {
-    height: 26px;
-    padding: 5px 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text-muted);
-    font-size: var(--size-small);
-  }
   .empty {
     padding: 16px;
     color: var(--text-faint);

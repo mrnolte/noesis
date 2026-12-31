@@ -2,8 +2,8 @@
 
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { openFromProject, showTool, toolButton, treeRow } from "../support/project";
-import { byText, choose, chooseBelow, contextMenu, dialogClosed, dismiss, switchTo, textOf, until, windowsOf } from "../support/ui";
+import { leaveFocusMode, openEntity, openFromProject, showTool, toolButton, treeRow } from "../support/project";
+import { byLabel, byText, choose, chooseBelow, contextMenu, dialogClosed, dismiss, switchTo, switchToShowing, textOf, until, windowsOf } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -114,6 +114,35 @@ test("a_tool_window_locates_the_active_tab_from_its_start", async () => {
   await b.$('section[aria-label="Project"]').waitForDisplayed({ timeout: 10_000 });
   await until(b, async () => (await windowsOf(b, "tool")).length === 0, "tool window gone");
   await locates();
+});
+
+test("a_tab_is_selected_in_a_list_that_has_a_window_of_its_own", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await openEntity(b, "Classes", "Machine", "Maschine");
+  await inOwnWindow(b, "Entities");
+  /** „Select in Entities Window“ in the menu of the tab. */
+  const select = async () => {
+    await switchTo(b, "main");
+    await leaveFocusMode(b);
+    await (await byLabel(b, "Tab Actions")).click();
+    await choose(b, "entity.selectInEntities");
+  };
+  await select();
+  await switchToShowing(b, "tool", 'section[aria-label="Entities"]');
+  await b.waitUntil(async () => (await selectedRow(b, "Entities")).includes("Maschine"), { timeout: 10_000, timeoutMsg: "the entity of the tab is not selected" });
+  // Hidden, its window opens again and selects it from its start.
+  await (await toolButton(b, "Entities", "Entities Options")).click();
+  await choose(b, "tool.hide");
+  await switchTo(b, "main");
+  await until(b, async () => (await windowsOf(b, "tool")).length === 0, "tool window gone");
+  await select();
+  await switchToShowing(b, "tool", 'section[aria-label="Entities"]');
+  await b.waitUntil(async () => (await selectedRow(b, "Entities")).includes("Maschine"), { timeout: 10_000, timeoutMsg: "the entity of the tab is not selected from the start" });
+  // × docks it.
+  await b.$('button[aria-label="Close Window"]').click();
+  await switchTo(b, "main");
+  await until(b, async () => (await windowsOf(b, "tool")).length === 0, "tool window gone");
 });
 
 test("tool_window_project_new_file_dialog", async () => {

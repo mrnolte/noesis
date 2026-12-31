@@ -592,6 +592,7 @@ drop-tool-window = In Fenster öffnen
 tree-locate-entity = Aktuelle Entität zeigen
 tree-expand-selected = Auswahl aufklappen
 tree-no-match = Keine Entitäten passen zum Filter
+tree-hidden-by-filter = Vom Filter verdeckt
 tree-filter-ontology = Entitäten nach Ontologie filtern
 tree-choose-declared = Deklarierte Entitäten anzeigen aus
 tree-only-declared = Nur in { $what } deklarierte Entitäten

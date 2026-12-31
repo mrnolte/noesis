@@ -431,6 +431,54 @@ describe("tool windows", () => {
     expect(located).toBe(1);
   });
 
+  it("selecting_an_entity_the_ontology_filter_hides_says_so", async () => {
+    const all = (args: Record<string, unknown>) => (args.scope as { mode: string }).mode === "All";
+    mockIPC((cmd, raw) => {
+      const args = raw as Record<string, unknown>;
+      const nodes = [entity("Process"), ...(all(args ?? {}) ? [entity("Machine")] : [])];
+      switch (cmd) {
+        case "entity_kinds":
+          return { revision: 1, kinds: [{ kind: "Class", count: nodes.length }] };
+        case "entity_children":
+          return { revision: 1, total: nodes.length, offset: 0, nodes };
+        case "entity_path":
+          // The filter hides the machine; no list has the other one.
+          return args.iri === "http://e/Machine" && all(args) ? { kind: "Class", path: ["http://e/Machine"], places: [1] } : null;
+        default:
+          return null;
+      }
+    });
+    mockWindows("main");
+    const ws = new Workspace();
+    ws.setToolScope("entities", { mode: "Current", chosen: [] });
+    const select = async (iri: string) => {
+      if (component) await unmountTest(component);
+      component = mountTest(EntitiesTool, { target: document.body, props: { ws, layout: new ToolLayout(), locate: { iri } } });
+    };
+    await select("http://e/Machine");
+    const note = () => document.querySelector('[data-tool="entities"] .note');
+    await until(() => note() !== null);
+    expect(note()?.textContent).toContain("Hidden by the filter");
+    // The filter stays as it was chosen, until the button ends it.
+    expect(ws.treeScope("entities").mode).toBe("Current");
+    note()?.querySelector("button")?.click();
+    await until(() => document.querySelector('[data-tool="entities"] [aria-selected="true"]')?.textContent?.includes("Machine") === true);
+    expect(ws.treeScope("entities").mode).toBe("All");
+    expect(note()).toBeNull();
+    expect(document.activeElement?.getAttribute("role")).toBe("tree");
+    // Another filter says nothing about it any more, and neither does an entity that no filter hides.
+    ws.setToolScope("entities", { mode: "Current", chosen: [] });
+    await select("http://e/Machine");
+    await until(() => note() !== null);
+    ws.setToolScope("entities", { mode: "Closure", chosen: [] });
+    flushSync();
+    expect(note()).toBeNull();
+    await select("http://e/Gone");
+    await until(() => rows().length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(note()).toBeNull();
+  });
+
   it("tree_expansion_survives_mode_change", async () => {
     mockEntities();
     const { ws } = mountEntities();

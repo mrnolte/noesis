@@ -299,7 +299,7 @@ pub async fn entity_filter(
 }
 
 /// Where `iri` is in the tree of the Entities tool window: its kind and the IRIs from the top down to it
-/// („Select in Entities Window“); `None` if it is no listed entity.
+/// („Select in Entities Window“); `None` if it is no listed entity. With `only` as that kind.
 #[tauri::command]
 #[specta::specta]
 pub async fn entity_path(
@@ -307,9 +307,10 @@ pub async fn entity_path(
     windows: State<'_, Windows>,
     scope: EntityScope,
     iri: String,
+    only: Option<EntityKindDto>,
 ) -> Result<Option<EntityPath>, ErrorDto> {
     blocking("entity_path", &windows, &window, move |core| {
-        core.entity_path_in(&scope, &iri)
+        core.entity_path_in(&scope, &iri, only)
     })
     .await
 }

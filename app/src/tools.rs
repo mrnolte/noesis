@@ -158,18 +158,62 @@ pub struct ActiveTargetEvent {
     pub target: Option<ToolTarget>,
 }
 
-/// The problems a project window leads to in its Problems window.
+/// What an editor leads to in the list of a tool window.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub struct ProblemGoal {
-    /// The root of the project they are of.
-    pub project: String,
-    /// Their ids; the window goes to the first it lists.
-    pub ids: Vec<String>,
+#[serde(tag = "type")]
+pub enum Goal {
+    /// The first of the problems it lists.
+    Problems {
+        /// Their ids.
+        ids: Vec<String>,
+    },
+    /// An entity.
+    Entity {
+        /// Its IRI.
+        iri: String,
+    },
+    /// The file of an ontology.
+    Document {
+        /// The document.
+        doc: DocIdDto,
+    },
+    /// Another file.
+    File {
+        /// Its absolute path.
+        path: String,
+    },
 }
 
-/// To the tool windows of a project window: there is a [`ProblemGoal`] to take ([`take_problem_goal`]).
+impl Goal {
+    /// The tool window whose list has it.
+    pub(crate) fn tool(&self) -> &'static str {
+        match self {
+            Goal::Problems { .. } => "problems",
+            Goal::Entity { .. } => "entities",
+            Goal::Document { .. } | Goal::File { .. } => "project",
+        }
+    }
+}
+
+/// A [`Goal`] in the project it is of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ToolGoal {
+    /// The root of the project: a window that shows another one by now leads nowhere.
+    pub project: String,
+    /// What to go to.
+    pub goal: Goal,
+}
+
+/// To a tool window: there is a [`ToolGoal`] to take ([`take_tool_goal`]).
 #[derive(Clone, Debug, Serialize, Type, Event)]
-pub struct ProblemGoalEvent;
+pub struct ToolGoalEvent;
+
+/// To a project window: one of its editor windows leads to `asked` in a list of the project window.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct SelectInListEvent {
+    /// What to go to.
+    pub asked: ToolGoal,
+}
 
 /// Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
 /// places it on the screen (logical px; dragged out of the project window), else it opens where it was
@@ -371,38 +415,60 @@ pub fn set_active_target(
     Ok(())
 }
 
-/// The Problems window of this project window, in a window of its own, goes to `goal`, also one that still starts.
+/// The tool window that lists `goal`, in a window of its own of this project window, goes to it, also one that still
+/// starts.
 #[tauri::command]
 #[specta::specta]
-pub fn set_problem_goal(
+pub fn set_tool_goal(
     app: AppHandle,
     window: WebviewWindow,
     windows: State<'_, Windows>,
-    goal: ProblemGoal,
+    goal: ToolGoal,
 ) -> Result<(), ErrorDto> {
+    let id = goal.goal.tool();
     // Kept first: a window that starts now takes it or hears the event.
-    windows.set_problem_goal(window.label(), goal);
+    windows.set_goal(window.label(), goal);
     for label in windows.tools_of(window.label()) {
-        ProblemGoalEvent
-            .emit_to(&app, label.as_str())
-            .map_err(crate::bridge::native_for("set_problem_goal"))?;
+        if windows.tool(&label).is_some_and(|tool| tool.id == id) {
+            ToolGoalEvent
+                .emit_to(&app, label.as_str())
+                .map_err(crate::bridge::native_for("set_tool_goal"))?;
+        }
     }
     Ok(())
 }
 
-/// The problems the Problems window goes to next, once: asked by that window, or by its project window after it did not
+/// What the tool window `tool` goes to next, once: asked by that window, or by its project window after it did not
 /// start.
 #[tauri::command]
 #[specta::specta]
-pub fn take_problem_goal(
+pub fn take_tool_goal(
     window: WebviewWindow,
     windows: State<'_, Windows>,
-) -> Option<ProblemGoal> {
+    tool: String,
+) -> Option<ToolGoal> {
     match windows.tool(window.label()) {
-        Some(tool) if tool.id == "problems" => windows.take_problem_goal(&tool.owner),
+        Some(own) if own.id == tool => windows.take_goal(&own.owner, &tool),
         Some(_) => None,
-        None => windows.take_problem_goal(window.label()),
+        None => windows.take_goal(window.label(), &tool),
     }
+}
+
+/// The project window of this editor window selects `goal` in its list and comes to the front.
+#[tauri::command]
+#[specta::specta]
+pub fn select_in_project_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    goal: ToolGoal,
+) -> Result<(), ErrorDto> {
+    let owner = windows.owner(window.label());
+    // Before the event: the list may come to the front in a window of its own.
+    focus(&app, &owner);
+    SelectInListEvent { asked: goal }
+        .emit_to(&app, owner.as_str())
+        .map_err(crate::bridge::native_for("select_in_project_window"))
 }
 
 /// The window `label` was closed. A tool window closed by its × (not by its project window) docks there again; one

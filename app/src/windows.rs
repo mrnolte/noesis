@@ -16,7 +16,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::editors::TabDropAnswer;
-use crate::tools::{ProblemGoal, ToolTarget};
+use crate::tools::{ToolGoal, ToolTarget};
 
 /// The label of the window the app starts with.
 pub const MAIN: &str = "main";
@@ -247,8 +247,8 @@ struct Entry {
     origin: WindowOrigin,
     /// What its active tab shows, for tool windows that start later.
     active: Option<ToolTarget>,
-    /// The problems its Problems window goes to next, until that window takes them.
-    problem_goal: Option<ProblemGoal>,
+    /// What its tool windows in windows of their own go to next, by tool window, until they take it.
+    goals: HashMap<&'static str, ToolGoal>,
 }
 
 impl Entry {
@@ -372,7 +372,7 @@ impl Windows {
             startup,
             origin,
             active: None,
-            problem_goal: None,
+            goals: HashMap::new(),
         };
         let add = |inner: &mut Inner| {
             inner.windows.insert(label.to_owned(), entry);
@@ -826,16 +826,16 @@ impl Windows {
             .and_then(|entry| entry.active.clone())
     }
 
-    /// Records the problems the Problems window of the project window `label` goes to next.
-    pub(crate) fn set_problem_goal(&self, label: &str, goal: ProblemGoal) {
+    /// Records what the tool window that lists `goal` goes to next in the project window `label`.
+    pub(crate) fn set_goal(&self, label: &str, goal: ToolGoal) {
         if let Some(entry) = self.lock().windows.get_mut(label) {
-            entry.problem_goal = Some(goal);
+            entry.goals.insert(goal.goal.tool(), goal);
         }
     }
 
-    /// The problems the Problems window of the project window `label` goes to next; once.
-    pub(crate) fn take_problem_goal(&self, label: &str) -> Option<ProblemGoal> {
-        self.lock().windows.get_mut(label)?.problem_goal.take()
+    /// What the tool window `tool` of the project window `label` goes to next; once.
+    pub(crate) fn take_goal(&self, label: &str, tool: &str) -> Option<ToolGoal> {
+        self.lock().windows.get_mut(label)?.goals.remove(tool)
     }
 
     /// The tool window shown in the window `label`, if it is one.
@@ -1004,6 +1004,7 @@ fn order(label: &str) -> (bool, u64) {
 mod tests {
     use super::*;
     use crate::shell::AppCore;
+    use crate::tools::Goal;
 
     #[test]
     fn the_log_only_names_labels_the_app_makes() {
@@ -1256,19 +1257,34 @@ mod tests {
     }
 
     #[test]
-    fn the_problems_asked_for_are_taken_once_and_the_last_ones_count() {
+    fn what_is_asked_of_a_list_is_taken_once_by_it_and_the_last_counts() {
         let windows = Windows::default();
         add(&windows, MAIN, WindowOrigin::CommandLine);
-        let goal = |id: &str| ProblemGoal {
+        let of = |goal: Goal| ToolGoal {
             project: "/p".to_owned(),
-            ids: vec![id.to_owned()],
+            goal,
         };
-        assert_eq!(windows.take_problem_goal(MAIN), None);
-        windows.set_problem_goal(MAIN, goal("a"));
-        windows.set_problem_goal(MAIN, goal("b"));
-        assert_eq!(windows.take_problem_goal("project-9"), None);
-        assert_eq!(windows.take_problem_goal(MAIN), Some(goal("b")));
-        assert_eq!(windows.take_problem_goal(MAIN), None);
+        let problems = |id: &str| {
+            of(Goal::Problems {
+                ids: vec![id.to_owned()],
+            })
+        };
+        let entity = of(Goal::Entity {
+            iri: "http://e/A".to_owned(),
+        });
+        let file = of(Goal::File {
+            path: "/p/a.md".to_owned(),
+        });
+        assert_eq!(windows.take_goal(MAIN, "problems"), None);
+        windows.set_goal(MAIN, problems("a"));
+        windows.set_goal(MAIN, entity.clone());
+        windows.set_goal(MAIN, file.clone());
+        windows.set_goal(MAIN, problems("b"));
+        assert_eq!(windows.take_goal("project-9", "problems"), None);
+        assert_eq!(windows.take_goal(MAIN, "problems"), Some(problems("b")));
+        assert_eq!(windows.take_goal(MAIN, "problems"), None);
+        assert_eq!(windows.take_goal(MAIN, "entities"), Some(entity));
+        assert_eq!(windows.take_goal(MAIN, "project"), Some(file));
     }
 
     #[test]

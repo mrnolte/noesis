@@ -555,7 +555,7 @@ fn select_in_entities_window_path() {
     let (core, _, _) = open(&f.project, false);
     // C is below A and lib:L: the first place in the tree's order, from owl:Thing.
     let c = core
-        .entity_path_in(&api::view::EntityScope::default(), &main("C"))
+        .entity_path_in(&api::view::EntityScope::default(), &main("C"), None)
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_else(|| panic!("C is listed"));
     assert_eq!(c.kind, EntityKindDto::Class);
@@ -564,7 +564,7 @@ fn select_in_entities_window_path() {
     assert_eq!(c.places, vec![0, 0, 1]);
     // A property below its superproperty; a cycle's member from its own root.
     let p = core
-        .entity_path_in(&api::view::EntityScope::default(), &main("p"))
+        .entity_path_in(&api::view::EntityScope::default(), &main("p"), None)
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_else(|| panic!("p is listed"));
     assert_eq!(
@@ -572,16 +572,44 @@ fn select_in_entities_window_path() {
         (EntityKindDto::ObjectProperty, vec![main("q"), main("p")])
     );
     let y = core
-        .entity_path_in(&api::view::EntityScope::default(), &main("Y"))
+        .entity_path_in(&api::view::EntityScope::default(), &main("Y"), None)
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_else(|| panic!("Y is listed"));
     assert_eq!(y.path.last(), Some(&main("Y")));
     // Not an entity of the tree.
     assert_eq!(
-        core.entity_path_in(&api::view::EntityScope::default(), "http://e/none")
+        core.entity_path_in(&api::view::EntityScope::default(), "http://e/none", None)
             .unwrap_or_else(|e| panic!("{e}")),
         None
     );
+}
+
+#[test]
+fn an_entity_of_several_kinds_is_found_in_the_list_of_each() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let root = api::absolute_path(&root).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        root.join("main.ttl"),
+        "@prefix : <http://e/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+<http://e/o> a owl:Ontology .
+:Eagle a owl:Class , owl:NamedIndividual .
+",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _, _) = open(&root, false);
+    let kind = |only| {
+        core.entity_path_in(&api::view::EntityScope::default(), "http://e/Eagle", only)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .map(|found| found.kind)
+    };
+    assert_eq!(kind(None), Some(EntityKindDto::Class));
+    for only in [EntityKindDto::Class, EntityKindDto::NamedIndividual] {
+        assert_eq!(kind(Some(only)), Some(only));
+    }
+    assert_eq!(kind(Some(EntityKindDto::Datatype)), None);
 }
 
 #[test]
@@ -609,7 +637,7 @@ fn entity_path_follows_the_first_visible_occurrence() {
         vec!["B", "C"]
     );
     let c = core
-        .entity_path_in(&api::view::EntityScope::default(), "http://e/C")
+        .entity_path_in(&api::view::EntityScope::default(), "http://e/C", None)
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_else(|| panic!("C is listed"));
     assert_eq!(

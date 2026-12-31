@@ -147,7 +147,7 @@ describe("App", () => {
     const problems = Array.from({ length: 51 }, (_, i) => ({ id: `d${i}`, rule: "r", severity: "Warning", anchor: { type: "Document", doc: 3 }, counted: true }));
     mockIPC(
       (cmd, args) => {
-        if (cmd === "set_problem_goal") goals.push((args as { goal: unknown }).goal);
+        if (cmd === "set_tool_goal") goals.push((args as { goal: unknown }).goal);
         switch (cmd) {
           case "startup":
             return { path: "/p", data_view_bench: false };
@@ -204,7 +204,72 @@ describe("App", () => {
     await tick();
     document.querySelector<HTMLButtonElement>(".pp .pill")?.click();
     await until(() => goals.length === 1);
-    expect(goals[0]).toMatchObject({ project: "/p", ids: expect.arrayContaining(["d0", "d50"]) });
+    expect(goals[0]).toMatchObject({ project: "/p", goal: { type: "Problems", ids: expect.arrayContaining(["d0", "d50"]) } });
+  });
+
+  /** A project window whose active tab shows the ontology 3 and whose trees list one class. */
+  async function projectWindow() {
+    const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+    const leaf = { iri: "http://e/CNC", name: "CNC", shown: { text: "CNC", lang: null }, kind: "Class", imported: false, origin: "Current", children: 0 };
+    mockIPC(
+      (cmd, args) => {
+        calls.push({ cmd, args: args as Record<string, unknown> });
+        switch (cmd) {
+          case "startup":
+            return { path: "/p", data_view_bench: false };
+          case "open_project":
+            return { revision: 4, root: "/p", documents: [{ id: 3, path: shownAt("/p/ontologies/mfg.ttl"), origin: { type: "Project" } }], current: 3 };
+          case "view_ontology":
+            return mfgView(4);
+          case "undo_state":
+            return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+          case "entity_kinds":
+            return { revision: 4, kinds: [{ kind: "Class", count: 1 }] };
+          case "entity_children":
+            return { revision: 4, total: 1, offset: 0, nodes: [leaf] };
+          case "entity_path":
+            return { kind: "Class", path: ["http://e/CNC"], places: [0] };
+          case "project_files":
+            return { revision: 4, folder: "", entries: [] };
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    mountTest(App, { target: document.body });
+    await until(() => document.querySelector('[role="tab"][aria-selected="true"]') !== null);
+    return { calls, of: (cmd: string) => calls.filter((call) => call.cmd === cmd).map((call) => call.args) };
+  }
+  const entityGoal = (project: string) => ({ asked: { project, goal: { type: "Entity", iri: "http://e/CNC" } } });
+  const selectedEntity = () => document.querySelector('[data-tool="entities"] [role="treeitem"][aria-selected="true"]')?.textContent ?? "";
+
+  it("a_tab_of_an_editor_window_is_selected_in_the_project_window", async () => {
+    const { of } = await projectWindow();
+    // Another project came into this window meanwhile: nothing of it is selected.
+    await emit("select-in-list-event", entityGoal("/other"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(of("entity_path")).toEqual([]);
+    await emit("select-in-list-event", entityGoal("/p"));
+    await until(() => selectedEntity().includes("CNC"));
+  });
+
+  it("a_tab_is_selected_in_a_list_in_its_own_window", async () => {
+    const { calls, of } = await projectWindow();
+    await emit("tool-change-event", { id: "entities", change: { type: "Mode", mode: "window" } });
+    await until(() => of("open_tool_window").some((args) => args.id === "entities"));
+    const opened = of("open_tool_window").length;
+    // Its window is told and comes to the front.
+    await emit("select-in-list-event", entityGoal("/p"));
+    await until(() => of("open_tool_window").length === opened + 1);
+    expect(of("set_tool_goal")).toEqual([{ goal: entityGoal("/p").asked }]);
+    // Hidden, it opens and takes it as it starts.
+    await emit("tool-change-event", { id: "entities", change: { type: "Hide" } });
+    await tick();
+    await emit("select-in-list-event", entityGoal("/p"));
+    await until(() => of("open_tool_window").length === opened + 2);
+    expect(calls.findLastIndex((call) => call.cmd === "set_tool_goal")).toBeLessThan(calls.findLastIndex((call) => call.cmd === "open_tool_window"));
   });
 
   it("status bar shows the format the core read", async () => {

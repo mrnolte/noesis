@@ -2,7 +2,7 @@
 // it opens and closes the windows as the layout says and applies the changes their ⋮ menus send. A tool window in
 // its own window has a layout that only forwards those changes.
 
-import type { ToolChange, ToolTarget } from "../api/bindings";
+import type { Goal, ToolChange, ToolGoal, ToolTarget } from "../api/bindings";
 import { toolTargetOf } from "../shell/transfer";
 import type { Tab } from "../shell/workspace.svelte";
 import { MODES, SLOTS, ToolLayout, TOOLS, type Mode, type Slot, type ToolId } from "./layout.svelte";
@@ -119,6 +119,55 @@ export class ToolWindows {
         () => {},
       );
     this.closing.set(id, closed);
+  }
+}
+
+/** The tool window whose list has `goal`. */
+export function toolOf(goal: Goal): ToolId {
+  if (goal.type === "Problems") return "problems";
+  return goal.type === "Entity" ? "entities" : "project";
+}
+
+/** What the lists of a window select next, each until it takes it and only while the window shows the project it is
+ *  of: a list that still loads, or whose project is not there yet, takes it later. */
+export class ListGoals {
+  private entity: ToolGoal | null = $state.raw(null);
+  private file: ToolGoal | null = $state.raw(null);
+  private readonly root: () => string | null;
+
+  constructor(root: () => string | null) {
+    this.root = root;
+  }
+
+  ask(goal: ToolGoal) {
+    if (goal.goal.type === "Entity") this.entity = goal;
+    else this.file = goal;
+  }
+
+  /** The entity the Entities tool window selects. */
+  readonly locateEntity: { iri: string } | null = $derived.by(() => {
+    const goal = this.entity?.project === this.root() ? this.entity?.goal : undefined;
+    return goal?.type === "Entity" ? { iri: goal.iri } : null;
+  });
+
+  /** The document or file the Project tool window selects. */
+  readonly locate: { doc: number } | { path: string } | null = $derived.by(() => {
+    const goal = this.file?.project === this.root() ? this.file?.goal : undefined;
+    if (goal?.type === "Document") return { doc: goal.doc };
+    return goal?.type === "File" ? { path: goal.path } : null;
+  });
+
+  entityTaken() {
+    this.entity = null;
+  }
+
+  fileTaken() {
+    this.file = null;
+  }
+
+  clear() {
+    this.entity = null;
+    this.file = null;
   }
 }
 

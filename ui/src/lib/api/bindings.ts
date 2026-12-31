@@ -151,18 +151,23 @@ doc: DocIdDto } |
 { type: "File"; 
 /**  The file: relative to the project folder with `/`, or absolute outside it. */
 path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_target", { target })),
-	/**  The Problems window of this project window, in a window of its own, goes to `goal`, also one that still starts. */
-	setProblemGoal: (goal: ProblemGoal) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_problem_goal", { goal })),
 	/**
-	 *  The problems the Problems window goes to next, once: asked by that window, or by its project window after it did not
+	 *  The tool window that lists `goal`, in a window of its own of this project window, goes to it, also one that still
+	 *  starts.
+	 */
+	setToolGoal: (goal: ToolGoal) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_tool_goal", { goal })),
+	/**
+	 *  What the tool window `tool` goes to next, once: asked by that window, or by its project window after it did not
 	 *  start.
 	 */
-	takeProblemGoal: () => __TAURI_INVOKE<{
-	/**  The root of the project they are of. */
+	takeToolGoal: (tool: string) => __TAURI_INVOKE<{
+	/**  The root of the project: a window that shows another one by now leads nowhere. */
 	project: string,
-	/**  Their ids; the window goes to the first it lists. */
-	ids: string[],
-} | null>("take_problem_goal"),
+	/**  What to go to. */
+	goal: Goal,
+} | null>("take_tool_goal", { tool }),
+	/**  The project window of this editor window selects `goal` in its list and comes to the front. */
+	selectInProjectWindow: (goal: ToolGoal) => typedError<null, ErrorDto>(__TAURI_INVOKE("select_in_project_window", { goal })),
 	/**  Opens `tabs` of this window's project in a new editor window, at `at` on the screen if given (logical px). */
 	openEditorWindow: (tabs: TabTransfer[], at: {
 	/**  From the left. */
@@ -523,9 +528,21 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 "Datatype" | null) => typedError<EntityMatches, ErrorDto>(__TAURI_INVOKE("entity_filter", { scope, text, limit, kind })),
 	/**
 	 *  Where `iri` is in the tree of the Entities tool window: its kind and the IRIs from the top down to it
-	 *  („Select in Entities Window“); `None` if it is no listed entity.
+	 *  („Select in Entities Window“); `None` if it is no listed entity. With `only` as that kind.
 	 */
-	entityPath: (scope: EntityScope, iri: string) => typedError<{
+	entityPath: (scope: EntityScope, iri: string, only: 
+/**  A class. */
+"Class" | 
+/**  An object property. */
+"ObjectProperty" | 
+/**  A data property. */
+"DataProperty" | 
+/**  An annotation property. */
+"AnnotationProperty" | 
+/**  A named individual. */
+"NamedIndividual" | 
+/**  A datatype. */
+"Datatype" | null) => typedError<{
 	/**  The kind it is listed under. */
 	kind: EntityKindDto,
 	/**  The IRIs from the top down to the entity, which is the last. */
@@ -535,7 +552,7 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	 *  the page that holds it.
 	 */
 	places: number[],
-} | null, ErrorDto>(__TAURI_INVOKE("entity_path", { scope, iri })),
+} | null, ErrorDto>(__TAURI_INVOKE("entity_path", { scope, iri, only })),
 	/**  Stable keys of the axioms `ids` for the saved UI state; `None` for an id that names nothing. */
 	axiomKeys: (ids: AxiomIdDto[]) => typedError<(string | null)[], ErrorDto>(__TAURI_INVOKE("axiom_keys", { ids })),
 	/**  The axioms the saved `keys` name now; `None` for a key that names nothing any more. */
@@ -635,13 +652,14 @@ export const events = {
 	activeTargetEvent: makeEvent<ActiveTargetEvent>("active-target-event"),
 	closeRequestedEvent: makeEvent<CloseRequestedEvent>("close-requested-event"),
 	coreEvent: makeEvent<CoreEvent>("core-event"),
-	problemGoalEvent: makeEvent<ProblemGoalEvent>("problem-goal-event"),
 	recentChangedEvent: makeEvent<RecentChangedEvent>("recent-changed-event"),
+	selectInListEvent: makeEvent<SelectInListEvent>("select-in-list-event"),
 	settleRequestedEvent: makeEvent<SettleRequestedEvent>("settle-requested-event"),
 	splashEvent: makeEvent<SplashEvent>("splash-event"),
 	tabDragEvent: makeEvent<TabDragEvent>("tab-drag-event"),
 	tabDropEvent: makeEvent<TabDropEvent>("tab-drop-event"),
 	toolChangeEvent: makeEvent<ToolChangeEvent>("tool-change-event"),
+	toolGoalEvent: makeEvent<ToolGoalEvent>("tool-goal-event"),
 	toolOpenEvent: makeEvent<ToolOpenEvent>("tool-open-event"),
 	toolSelectEvent: makeEvent<ToolSelectEvent>("tool-select-event"),
 	uiSettingsChangedEvent: makeEvent<UiSettingsChangedEvent>("ui-settings-changed-event"),
@@ -1916,6 +1934,25 @@ export type FilesChanged = {
 	removed: string[],
 };
 
+/**  What an editor leads to in the list of a tool window. */
+export type Goal = 
+/**  The first of the problems it lists. */
+{ type: "Problems"; 
+/**  Their ids. */
+ids: string[] } | 
+/**  An entity. */
+{ type: "Entity"; 
+/**  Its IRI. */
+iri: string } | 
+/**  The file of an ontology. */
+{ type: "Document"; 
+/**  The document. */
+doc: DocIdDto } | 
+/**  Another file. */
+{ type: "File"; 
+/**  Its absolute path. */
+path: string };
+
 /**
  *  A group of rows, e.g. „SubClass Of“; a view lists the groups of an entity's kinds even when empty, so the UI
  *  can offer to add to them.
@@ -3045,17 +3082,6 @@ export type ProblemFilterPart =
 /**  The search text. */
 "Text";
 
-/**  The problems a project window leads to in its Problems window. */
-export type ProblemGoal = {
-	/**  The root of the project they are of. */
-	project: string,
-	/**  Their ids; the window goes to the first it lists. */
-	ids: string[],
-};
-
-/**  To the tool windows of a project window: there is a [`ProblemGoal`] to take ([`take_problem_goal`]). */
-export type ProblemGoalEvent = null;
-
 /**  A group of the Problems window with its counts. */
 export type ProblemGroup = {
 	/**  What it is. */
@@ -3664,6 +3690,12 @@ export type SectionOrder = {
 	title: Message,
 	/**  The groups. */
 	groups: GroupOrder[],
+};
+
+/**  To a project window: one of its editor windows leads to `asked` in a list of the project window. */
+export type SelectInListEvent = {
+	/**  What to go to. */
+	asked: ToolGoal,
 };
 
 /**  The value a layer gives an option. */
@@ -4546,6 +4578,17 @@ export type ToolChangeEvent = {
 	/**  The change. */
 	change: ToolChange,
 };
+
+/**  A [`Goal`] in the project it is of. */
+export type ToolGoal = {
+	/**  The root of the project: a window that shows another one by now leads nowhere. */
+	project: string,
+	/**  What to go to. */
+	goal: Goal,
+};
+
+/**  To a tool window: there is a [`ToolGoal`] to take ([`take_tool_goal`]). */
+export type ToolGoalEvent = null;
 
 /**  What a detached tool asks the project window to show. */
 export type ToolOpen = 

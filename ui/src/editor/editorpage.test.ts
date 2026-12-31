@@ -14,8 +14,9 @@ afterEach(async () => {
 
 const project: ProjectInfo = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
 
-/** The core of a project window whose current ontology is 3; `asked` hears from where references are looked up. */
-function core(asked: (from: unknown) => void, startup: Record<string, unknown>): string[] {
+/** The core of a project window whose current ontology is 3; `asked` hears from where references are looked up,
+ *  `goal` what it is to select. */
+function core(asked: (from: unknown) => void, startup: Record<string, unknown>, goal: (goal: unknown) => void = () => {}): string[] {
   const calls: string[] = [];
   mockIPC(
     (cmd, args) => {
@@ -24,6 +25,8 @@ function core(asked: (from: unknown) => void, startup: Record<string, unknown>):
         case "view_reference":
           asked((args as { from: unknown }).from);
           return { iri: "http://e/A" };
+        case "select_in_project_window":
+          return goal((args as { goal: unknown }).goal);
         case "project_info":
           return project;
         case "undo_state":
@@ -64,9 +67,9 @@ describe("windows of a project", () => {
   });
 
   /** The tool window of the classes A and B; its project window shows A when the window asks what to start with. */
-  function classesTool(onStartup: () => Promise<void>) {
-    const node = (name: string) => ({ iri: `http://e/${name}`, name, shown: { text: name, lang: null }, kind: "Class", imported: false, origin: "Current", children: 0 });
-    const entity = (name: string) => ({ type: "Entity", iri: `http://e/${name}`, name, kind: "Class" });
+  function classesTool(onStartup: () => Promise<void>, id = "classes", kind = "Class", taken: () => unknown = () => null) {
+    const node = (name: string) => ({ iri: `http://e/${name}`, name, shown: { text: name, lang: null }, kind, imported: false, origin: "Current", children: 0 });
+    const entity = (name: string) => ({ type: "Entity", iri: `http://e/${name}`, name, kind });
     const calls: string[] = [];
     mockIPC(
       async (cmd, args) => {
@@ -75,14 +78,15 @@ describe("windows of a project", () => {
         if (cmd === "undo_state") return { revision: 5, undo: null, redo: null, undo_len: 0, redo_len: 0 };
         if (cmd === "stream_state") return { seq: 0, tasks: { revision: 5, tasks: [] } };
         if (cmd === "entity_path") {
-          const { iri } = args as { iri: string };
-          return { kind: "Class", path: [iri], places: [iri === "http://e/A" ? 0 : 1] };
+          const { iri, only } = args as { iri: string; only: string | null };
+          return only !== null && only !== kind ? null : { kind, path: [iri], places: [iri === "http://e/A" ? 0 : 1] };
         }
-        if (cmd === "entity_kinds") return { revision: 5, kinds: [{ kind: "Class", count: 2 }] };
+        if (cmd === "entity_kinds") return { revision: 5, kinds: [{ kind, count: 2 }] };
+        if (cmd === "take_tool_goal") return taken();
         if (cmd === "entity_children") return { revision: 5, total: 2, offset: 0, nodes: [node("A"), node("B")] };
         if (cmd !== "tool_startup") return null;
         await onStartup();
-        return { id: "classes", slot: "lt", owner: "main", active: entity("A") };
+        return { id, slot: "lt", owner: "main", active: entity("A") };
       },
       { shouldMockEvents: true },
     );
@@ -110,8 +114,54 @@ describe("windows of a project", () => {
     expect(await located()).toEqual([expect.stringContaining("B")]);
   });
 
+  it("a_list_of_one_kind_in_its_own_window_locates_its_entity", async () => {
+    // The kind of the active tab comes along: the button of a list of another kind than classes works too.
+    classesTool(async () => {}, "individuals", "NamedIndividual");
+    expect(await located()).toEqual([expect.stringContaining("A")]);
+  });
+
+  it("a_tab_is_selected_in_the_entities_window_that_shows_and_one_that_starts", async () => {
+    const entity = (name: string, root = "/p") => ({ project: root, goal: { type: "Entity", iri: `http://e/${name}` } });
+    let goal: unknown = entity("A");
+    const selected = () => [...document.querySelectorAll('[role="treeitem"][aria-selected="true"]')].map((row) => row.textContent?.trim()).join();
+    // Told while the window does not know yet which list it has.
+    classesTool(() => emit("tool-goal-event", null), "entities", "Class", () => {
+      const taken = goal;
+      goal = null;
+      return taken;
+    });
+    await until(() => selected().includes("A"));
+    goal = entity("B");
+    await emit("tool-goal-event", null);
+    await until(() => selected().includes("B"));
+    // Another project came meanwhile: nothing of it.
+    goal = entity("A", "/other");
+    await emit("tool-goal-event", null);
+    await until(() => goal === null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(selected()).toContain("B");
+  });
+
+  it("a_tab_of_an_editor_window_leads_to_the_lists_of_its_project_window", async () => {
+    const asked: unknown[] = [];
+    const entity = { target: { type: "Entity", iri: "http://e/A" }, title: "A", kind: "Class", mode: "editor", text: null, view: null };
+    core(() => {}, { editor_startup: { owner: "main", drop_id: null, part: null, tabs: [entity] } }, (goal) => asked.push(goal));
+    mockWindows("editor-1");
+    mountTest(EditorPage, { target: document.body });
+    await until(() => document.querySelector('button[aria-label="Tab Actions"]') !== null);
+    document.querySelector<HTMLButtonElement>('button[aria-label="Tab Actions"]')?.click();
+    const entries = () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    await until(() => entries().length > 0);
+    // Nothing to maximize there: it has no tool windows.
+    expect(entries().map((e) => e.textContent?.trim()).join("|")).not.toContain("Maximize Editor");
+    entries().find((e) => e.textContent?.includes("Select in Entities"))?.click();
+    await until(() => asked.length === 1);
+    expect(asked).toEqual([{ project: "/p", goal: { type: "Entity", iri: "http://e/A" } }]);
+  });
+
   it("problems_asked_for_reach_a_window_that_shows_and_one_that_starts", async () => {
-    let goal: unknown = { project: "/p", ids: ["a"] };
+    const problem = (id: string, root = "/p") => ({ project: root, goal: { type: "Problems", ids: [id] } });
+    let goal: unknown = problem("a");
     const asked: string[][] = [];
     mockIPC(
       async (cmd, args) => {
@@ -120,7 +170,7 @@ describe("windows of a project", () => {
         if (cmd === "stream_state") return { seq: 0, tasks: { revision: 5, tasks: [] } };
         if (cmd === "tool_startup") {
           // Told while the window does not know its project yet.
-          await emit("problem-goal-event", null);
+          await emit("tool-goal-event", null);
           return { id: "problems", slot: "b", owner: "main", active: null };
         }
         if (cmd === "problem_summary") return { revision: 5, stand: 1, partial: false, positioned: true, failed: null, groups: [] };
@@ -128,7 +178,7 @@ describe("windows of a project", () => {
           asked.push((args as { ids: string[] }).ids);
           return { revision: 5, stand: 1, spot: { type: "Hidden", by: ["Text"] } };
         }
-        if (cmd === "take_problem_goal") {
+        if (cmd === "take_tool_goal") {
           const taken = goal;
           goal = null;
           return taken;
@@ -140,13 +190,13 @@ describe("windows of a project", () => {
     mockWindows("tool-main-1");
     mountTest(ToolPage, { target: document.body });
     await until(() => asked.length === 1);
-    goal = { project: "/p", ids: ["b"] };
-    await emit("problem-goal-event", null);
+    goal = problem("b");
+    await emit("tool-goal-event", null);
     await until(() => asked.length === 2);
     expect(asked).toEqual([["a"], ["b"]]);
     // Another project came meanwhile: not its problems.
-    goal = { project: "/other", ids: ["c"] };
-    await emit("problem-goal-event", null);
+    goal = problem("c", "/other");
+    await emit("tool-goal-event", null);
     await until(() => goal === null);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(asked).toHaveLength(2);
