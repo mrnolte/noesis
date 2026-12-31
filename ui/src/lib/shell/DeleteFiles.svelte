@@ -1,5 +1,5 @@
 <!--
-  Shows per-file consequences and undo storage from the core preview.
+  Shows per-file consequences and undo storage from the core preview, the affected imports one by one on demand.
   Apply refreshes the undo state; the tabs of the files follow the event of the deletion, in every window.
 -->
 <script lang="ts">
@@ -82,16 +82,16 @@
             <span class="fi" aria-hidden="true">{@html file.kind === "Folder" ? icons.folderFill : icons.file}</span><span class="mono">{file.path}</span>
           </div>
           <ul class="notes">
-            {#each file.notes.filter((note) => note.id !== "note-catalog-used") as note, i (i)}<li>{worded(note)}</li>{/each}
-            {#if file.notes.some((note) => note.id === "note-catalog-used")}
-              <li><details>
-                <summary>{t("dialog-import-details")}</summary>
-                <ul>
-                  {#each file.notes.filter((note) => note.id === "note-catalog-used") as note, i (i)}<li>{worded(note)}</li>{/each}
-                </ul>
-              </details></li>
-            {/if}
+            {#each file.notes as note, i (i)}<li>{worded(note)}</li>{/each}
           </ul>
+          {#if file.details.length > 0}
+            <details>
+              <summary>{t("dialog-import-details")}</summary>
+              <ul>
+                {#each file.details as detail, i (i)}<li>{worded(detail)}</li>{/each}
+              </ul>
+            </details>
+          {/if}
         </div>
       {/each}
       <Notes>
@@ -147,6 +147,15 @@
     flex-direction: column;
     gap: 2px;
     color: var(--text-muted);
+  }
+  details {
+    margin: 4px 0 0 20px;
+    color: var(--text-muted);
+  }
+  details ul {
+    margin: 2px 0 0;
+    padding-left: 20px;
+    overflow-wrap: anywhere;
   }
   .muted {
     color: var(--text-faint);

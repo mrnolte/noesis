@@ -916,7 +916,15 @@ describe("files of the Project tool window", () => {
       if (cmd === "preview_delete_files")
         return {
           revision: 4,
-          files: [{ path: "mfg.ttl", kind: "Ontology", notes: [foreign("mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew.")] }],
+          files: [
+            {
+              path: "mfg.ttl",
+              kind: "Ontology",
+              notes: [foreign("1 import in 1 ontology depends on it.")],
+              details: [foreign("mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew.")],
+            },
+            { path: "notes.md", kind: "Other", notes: [foreign("No other file depends on it.")], details: [] },
+          ],
           checks: [],
           trash: true,
           undoable: true,
@@ -934,8 +942,19 @@ describe("files of the Project tool window", () => {
     const DeleteFiles = (await import("./DeleteFiles.svelte")).default;
     component = mountTest(DeleteFiles, { target: document.body, props: { ws: w, paths: ["mfg.ttl"], onclose: () => (closed = true) } });
     await until10(() => document.querySelector(".notes li") !== null);
-    expect(document.querySelector(".notes li")?.textContent).toContain("mfg-de.ttl imports it");
-    expect(document.querySelector(".df")?.textContent).toContain("Moves it to the trash");
+    const [ontology, other] = document.querySelectorAll(".df .file");
+    expect([...ontology.querySelectorAll(".notes > li")].map((li) => li.textContent)).toEqual(["1 import in 1 ontology depends on it."]);
+    // The whole list waits behind its button, and a file without one has no button.
+    const details = ontology.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector("summary")?.textContent).toBe("Show details");
+    expect([...(details?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(["mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew."]);
+    expect(other.querySelector("details")).toBeNull();
+    // Enter there opens the list; it does not confirm the deletion.
+    details?.querySelector("summary")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await tick();
+    expect(deleted).toEqual([]);
+    expect(document.querySelector(".df")?.textContent).not.toMatch(/trash/i);
     [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Delete")?.click();
     await until10(() => closed);
     expect(deleted).toEqual([["mfg.ttl"]]);
@@ -950,7 +969,7 @@ describe("files of the Project tool window", () => {
       if (cmd === "preview_delete_files") {
         previews++;
         const notes = previews === 1 ? [] : [foreign("Its unsaved changes are lost.")];
-        return { revision: 4, files: [{ path: "a.ttl", kind: "Ontology", notes }], checks: [], trash: true, undoable: true, key: `k${previews}` };
+        return { revision: 4, files: [{ path: "a.ttl", kind: "Ontology", notes, details: [] }], checks: [], trash: true, undoable: true, key: `k${previews}` };
       }
       if (cmd === "delete_files")
         throw previewChanged;
@@ -971,7 +990,7 @@ describe("files of the Project tool window", () => {
   it("delete_files_dialog_says_when_undo_cannot_bring_them_back", async () => {
     mockIPC((cmd) =>
       cmd === "preview_delete_files"
-        ? { revision: 4, files: [{ path: "a.md", kind: "Other", notes: [] }], checks: [], trash: false, undoable: false, key: "k" }
+        ? { revision: 4, files: [{ path: "a.md", kind: "Other", notes: [], details: [] }], checks: [], trash: false, undoable: false, key: "k" }
         : null,
     );
     const w = workspace();

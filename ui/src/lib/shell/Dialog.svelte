@@ -66,7 +66,7 @@
     if (event.defaultPrevented || composing(event)) return;
     if (
       plainEnter(event) && onsubmit && event.target instanceof Element &&
-      !event.target.closest("button, textarea, select, a[href], [contenteditable]:not([contenteditable=false]), [role=listbox], [role=combobox], [role=tree]")
+      !event.target.closest("button, summary, textarea, select, a[href], [contenteditable]:not([contenteditable=false]), [role=listbox], [role=combobox], [role=tree]")
     ) {
       event.preventDefault();
       if (event.repeat || busy) return;

@@ -9,6 +9,7 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use model::hierarchy::declared_entities;
 use model::{DocId, Snapshot, tokens};
+use resolver::Resolution;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -145,8 +146,11 @@ pub struct FileConsequences {
     pub path: String,
     /// What it is.
     pub kind: FileEntryKind,
-    /// What follows from deleting it, from its role in the project, one sentence each.
+    /// What follows from deleting it, from its role in the project, one sentence each. The imports it affects are only
+    /// counted.
     pub notes: Vec<Message>,
+    /// Those imports one by one, shown on demand; empty without any.
+    pub details: Vec<Message>,
 }
 
 /// What deleting files would mean.
@@ -1189,6 +1193,7 @@ fn delete_key(
             file.kind,
             file.notes
                 .iter()
+                .chain(&file.details)
                 .map(Message::key)
                 .collect::<Vec<_>>()
                 .join("\u{1f}")
@@ -1216,7 +1221,8 @@ fn stamp(path: &Utf8Path) -> (u64, Option<std::time::SystemTime>) {
     fs::symlink_metadata(path).map_or((0, None), |meta| (meta.len(), meta.modified().ok()))
 }
 
-/// What deleting the one file `file` would mean, given the files `gone` that go with it.
+/// What deleting the one file `file` would mean, given the files `gone` that go with it, but for the imports it affects
+/// ([`imports_affected`]).
 fn notes_of(
     state: &ProjectState,
     snapshot: &Snapshot,
@@ -1224,20 +1230,6 @@ fn notes_of(
     gone: &BTreeSet<Utf8PathBuf>,
 ) -> Vec<Message> {
     let mut notes = Vec::new();
-    let rel = |p: &Utf8Path| crate::paths::shown(&state.root, p);
-    let importers =
-        |matches: &dyn Fn(&resolver::Resolution) -> bool| -> BTreeMap<String, Vec<String>> {
-            let mut by_iri: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for import in state.imports.iter() {
-                if matches(&import.resolution) && !gone.contains(&import.from) {
-                    by_iri
-                        .entry(import.iri.clone())
-                        .or_default()
-                        .push(rel(&import.from));
-                }
-            }
-            by_iri
-        };
     if let Some(info) = state.documents.iter().find(|d| d.path == file)
         && let Some(document) = snapshot.document(info.id)
     {
@@ -1276,45 +1268,80 @@ fn notes_of(
                 names = same(some(&orphans, snapshot))
             ));
         }
-        let to_it = importers(&|r| match r {
-            resolver::Resolution::Catalog { file: f, .. }
-            | resolver::Resolution::ProjectFile { file: f }
-            | resolver::Resolution::File { file: f } => f == file,
-            resolver::Resolution::Web { .. } | resolver::Resolution::Unresolved { .. } => false,
-        });
-        for (iri, from) in to_it {
-            notes.push(msg!(
-                "note-imported",
-                files = text(from.join(", ")),
-                count = number(from.len()),
-                iri = text(iri)
-            ));
-        }
     } else if state.catalogs.contains_key(file) {
-        let through = importers(
-            &|r| matches!(r, resolver::Resolution::Catalog { catalog, .. } if catalog == file),
-        );
-        if through.is_empty() {
+        let used = state.imports.iter().any(|import| {
+            matches!(&import.resolution, Resolution::Catalog { catalog, .. } if catalog == file)
+                && !gone.contains(&import.from)
+        });
+        if !used {
             notes.push(msg!("note-catalog-unused"));
-        } else {
-            let files: BTreeSet<_> = through.values().flatten().collect();
-            notes.push(msg!(
-                "note-imports-affected",
-                count = number(through.values().map(Vec::len).sum::<usize>()),
-                files = number(files.len())
-            ));
-        }
-        for (iri, from) in through {
-            notes.push(msg!(
-                "note-catalog-used",
-                iri = text(iri),
-                files = text(from.join(", "))
-            ));
         }
     } else if state.settings_file(settings::PROJECT_SETTINGS).as_deref() == Some(file) {
         notes.push(msg!("note-project-settings"));
     }
     notes
+}
+
+/// The imports of files that stay which `path`, a file or a folder, takes part in, given the files `gone` that go with
+/// it: how many there are, and one sentence for each file of `path` and imported IRI. An import whose file and catalog
+/// both go counts once, at its file.
+fn imports_affected(
+    state: &ProjectState,
+    path: &Utf8Path,
+    gone: &BTreeSet<Utf8PathBuf>,
+) -> (Option<Message>, Vec<(Utf8PathBuf, Message)>) {
+    let goes = |file: &&Utf8PathBuf| file.starts_with(path) && gone.contains(*file);
+    let mut importers: BTreeMap<(&Utf8PathBuf, bool, &str), BTreeSet<&Utf8Path>> = BTreeMap::new();
+    for import in state.imports.iter().filter(|i| !gone.contains(&i.from)) {
+        let (file, catalog) = match &import.resolution {
+            Resolution::Catalog { file, catalog, .. } => (Some(file), Some(catalog)),
+            Resolution::ProjectFile { file } | Resolution::File { file } => (Some(file), None),
+            Resolution::Web { .. } | Resolution::Unresolved { .. } => (None, None),
+        };
+        let part = (file.filter(goes).map(|file| (file, false)))
+            .or_else(|| catalog.filter(goes).map(|catalog| (catalog, true)));
+        if let Some((part, is_catalog)) = part {
+            importers
+                .entry((part, is_catalog, &import.iri))
+                .or_default()
+                .insert(&import.from);
+        }
+    }
+    let count: usize = importers.values().map(BTreeSet::len).sum();
+    let ontologies: BTreeSet<_> = importers.values().flatten().collect();
+    let summary = (count > 0).then(|| {
+        msg!(
+            "note-imports-affected",
+            count = number(count),
+            files = number(ontologies.len())
+        )
+    });
+    let details = importers
+        .iter()
+        .map(|((part, is_catalog, iri), from)| {
+            let files: Vec<_> = from
+                .iter()
+                .map(|from| crate::paths::shown(&state.root, from))
+                .collect();
+            let files = files.join(", ");
+            let detail = if *is_catalog {
+                msg!(
+                    "note-catalog-used",
+                    iri = text((*iri).to_owned()),
+                    files = text(files)
+                )
+            } else {
+                msg!(
+                    "note-imported",
+                    files = text(files),
+                    count = number(from.len()),
+                    iri = text((*iri).to_owned())
+                )
+            };
+            ((*part).clone(), detail)
+        })
+        .collect();
+    (summary, details)
 }
 
 /// What deleting `paths` (relative with `/`) would mean.
@@ -1331,21 +1358,22 @@ pub(crate) fn preview_delete_files(
     let mut files_out = Vec::new();
     for (rel, path) in &targets {
         let folder = path.is_dir();
+        let (affected, details) = imports_affected(state, path, &gone);
+        let of_file = |file: &Utf8Path, note: Message| {
+            if !folder {
+                return note;
+            }
+            let name = file.strip_prefix(path).unwrap_or(file).to_string();
+            msg!("note-of-file", file = text(name), note = message(note))
+        };
         let mut notes = Vec::new();
         if folder {
             let below = files_below(path);
             notes.push(msg!("note-holds", count = number(below.len())));
+            notes.extend(affected);
             for file in &below {
-                for note in notes_of(state, snapshot, file, &gone) {
-                    let name = file
-                        .strip_prefix(path)
-                        .map_or_else(|_| file.to_string(), ToString::to_string);
-                    notes.push(msg!(
-                        "note-of-file",
-                        file = text(name),
-                        note = message(note)
-                    ));
-                }
+                let own = notes_of(state, snapshot, file, &gone);
+                notes.extend(own.into_iter().map(|note| of_file(file, note)));
             }
             let tabs = state.session.lock_tabs();
             for info in &state.documents {
@@ -1357,6 +1385,7 @@ pub(crate) fn preview_delete_files(
             }
         } else {
             notes = notes_of(state, snapshot, path, &gone);
+            notes.extend(affected);
         }
         if notes.is_empty() {
             notes.push(msg!("note-nothing-depends"));
@@ -1375,6 +1404,10 @@ pub(crate) fn preview_delete_files(
             path: rel.clone(),
             kind,
             notes,
+            details: details
+                .into_iter()
+                .map(|(file, detail)| of_file(&file, detail))
+                .collect(),
         });
     }
     if !trash

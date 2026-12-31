@@ -1817,8 +1817,13 @@ export type FileConsequences = {
 	path: string,
 	/**  What it is. */
 	kind: FileEntryKind,
-	/**  What follows from deleting it, from its role in the project, one sentence each. */
+	/**
+	 *  What follows from deleting it, from its role in the project, one sentence each. The imports it affects are only
+	 *  counted.
+	 */
 	notes: Message[],
+	/**  Those imports one by one, shown on demand; empty without any. */
+	details: Message[],
 };
 
 /**  One file or folder. */
