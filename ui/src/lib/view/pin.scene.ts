@@ -94,3 +94,68 @@ for (const kind of ["entity", "ontology"] as const) {
     });
   }
 }
+
+/** The room between the IRI in the bar and the toolbar beside it. */
+const unused = () => document.querySelector(".vtools")!.getBoundingClientRect().left - document.querySelector(".float .fiw")!.getBoundingClientRect().right;
+
+/** An ontology in a wide view, where the box with its source keeps the pin far from the edge, scrolled until the line
+ *  with the IRI is no longer drawn. */
+async function scrolledFar(run: (ws: Workspace, app: HTMLElement, list: HTMLElement) => Promise<void>) {
+  mockApp(LOOKS[0], (cmd, args) => (cmd === "view_ontology" ? mfgView() : cmd === "view_entity" ? machineView() : coreMock(cmd, args)));
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.pinIri = true;
+  ws.openTab({ type: "ontology", doc: 3 });
+  applyMotion(false);
+  await mounted(ViewTab, { ws, tab: ws.tab(ws.active)! }, async () => {
+    const app = document.getElementById("app")!;
+    const inList = () => document.querySelector(".cell .iri .ftools [aria-pressed]") !== null;
+    await until(inList, "the IRI line");
+    app.style.cssText = "width: 1100px; height: 160px";
+    await settled();
+    await frame();
+    const list = document.querySelector<HTMLElement>('.editor [role="tree"]')!;
+    list.scrollTop = list.scrollHeight;
+    await until(() => !inList() && inBar(), "the line only in the bar");
+    await frame();
+    expect(unused(), "as far from the edge as in the list").toBeGreaterThan(100);
+    await run(ws, app, list);
+  });
+  ws.stop();
+}
+
+test("the_iri_in_the_bar_has_room_after_the_view_became_narrow_while_its_line_was_out_of_sight", async () => {
+  await scrolledFar(async (_ws, app, list) => {
+    app.style.width = "420px";
+    await settled();
+    await frame();
+    expect(inBar()).toBe(true);
+    expect(unused()).toBeLessThan(20);
+    // Drawn again, the line says where its pin is.
+    list.scrollTop = 0;
+    await until(() => !inBar(), "the line in the list");
+    const at = pin();
+    list.scrollTop = 80;
+    await until(inBar, "the bar");
+    await frame();
+    expect(Math.abs(pin().left - at.left)).toBeLessThan(0.6);
+  });
+});
+
+test("the_iri_in_the_bar_does_not_take_the_place_of_the_pin_of_the_target_before", async () => {
+  await scrolledFar(async (ws, _app, list) => {
+    const tab = ws.tab(ws.active)!;
+    tab.target = { type: "entity", iri: machineView().iri };
+    tab.key = "another";
+    const shows = () => document.querySelector(".editor .iri")?.textContent?.includes(machineView().iri) ?? false;
+    // Out of sight at once, as a jump to a row further down does.
+    await until(() => {
+      if (shows()) list.scrollTop = list.scrollHeight;
+      return shows() && inBar();
+    }, "the IRI of the class in the bar");
+    await settled();
+    await frame();
+    expect(unused()).toBeLessThan(20);
+  });
+});

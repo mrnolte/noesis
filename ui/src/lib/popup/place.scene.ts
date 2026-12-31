@@ -14,7 +14,10 @@ import { Hover } from "./hover.svelte";
 
 afterEach(() => page.viewport(1280, 800));
 
-/** The popup of `iri` with this many axioms; that of A names B in each, any other nothing. */
+/** A name without a place to break it. */
+const LONG = "AVeryLongNameWithoutAnyBlank".repeat(8);
+
+/** The popup of `iri` with this many axioms; that of A names B in each, any other only a long word. */
 const view = (iri: string, axioms: number): ReferenceView => ({
   revision: 4,
   partial: false,
@@ -27,7 +30,7 @@ const view = (iri: string, axioms: number): ReferenceView => ({
   imported_from: null,
   deprecated: false,
   annotations: [],
-  axioms: Array.from({ length: axioms }, () => ({ group: foreign("SubClass Of"), tokens: iri === "urn:a" ? [{ type: "Entity" as const, kind: "Class" as const, iri: "urn:b", text: "a class with a name as long as names of classes can be" }] : [] })),
+  axioms: Array.from({ length: axioms }, () => ({ group: foreign("SubClass Of"), tokens: iri === "urn:a" ? [{ type: "Entity" as const, kind: "Class" as const, iri: "urn:b", text: "a class with a name as long as names of classes can be" }] : [{ type: "Keyword" as const, text: LONG }] })),
   more_axioms: 0,
   usages: 0,
   namespace: "urn:",
@@ -58,17 +61,22 @@ const inWindow = (inner: DOMRect) => {
 const apart = (a: DOMRect, b: DOMRect) => expect(a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right, "one covers the other").toBe(true);
 
 /** A popup window of this size with an element at `left`, `top`; `axioms` answers how many the popup has at a revision.
- *  Its problem has `fixes` quick fixes, each with a preview of `lines` lines. */
+ *  Its problem has `fixes` quick fixes, each with a preview of `lines` lines. That of B has `others` axioms, once `after`
+ *  lets the answer go. With `area` (CSS) the element lies in an editor there, and `left` and `top` count from its edge. */
 async function stage(
   size: [number, number],
   at: { left: number; top: number },
   axioms: () => number,
   run: (hover: Hover, anchor: HTMLElement, props: { revision: number }) => Promise<void>,
-  { fixes = 2, lines = 4 }: { fixes?: number; lines?: number } = {},
+  { fixes = 2, lines = 4, others = 0, after, area }: { fixes?: number; lines?: number; others?: number; after?: Promise<void>; area?: string } = {},
 ) {
   await page.viewport(...size);
   mockApp(LOOKS[0], (cmd, args) => {
-    if (cmd === "view_reference") return view(args.iri as string, args.iri === "urn:a" ? axioms() : 0);
+    if (cmd === "view_reference") {
+      if (args.iri === "urn:a") return view("urn:a", axioms());
+      const other = view(args.iri as string, others);
+      return after ? after.then(() => other) : other;
+    }
     if (cmd === "diagnostics_by_id") return [{ ...problem, fixes: NAMES.slice(0, fixes).map(fixNamed) }];
     if (cmd === "preview_quick_fix") return { key: "p", files: [], label: foreign("Fix"), added: Array.from({ length: lines }, () => ({ tokens: [{ type: "Keyword", text: "added" }], depth: 0 })), removed: [], other: [], warnings: [], confirm: false };
     return coreMock(cmd, args);
@@ -88,7 +96,15 @@ async function stage(
     anchor.id = "anchor";
     anchor.textContent = "Element";
     anchor.style.cssText = `position:absolute;left:${at.left}px;top:${at.top}px`;
-    document.body.append(anchor);
+    const editor = document.createElement("div");
+    if (area) {
+      editor.id = "area";
+      editor.dataset.popupBounds = "";
+      editor.style.cssText = `position:absolute;${area}`;
+      onTestFinished(() => editor.remove());
+      document.body.append(editor);
+    }
+    (area ? editor : document.body).append(anchor);
     await run(hover, anchor, props);
   });
 }
@@ -141,6 +157,61 @@ test("a_swapped_popup_takes_the_size_of_its_content_under_the_pointer", async ()
     apart(after, box("#anchor"));
   });
 });
+
+/** The popup lies in the editor, beside its element, and reads without scrolling sideways. */
+function standsInArea() {
+  const [popup, area] = [box(".gpop"), box("#area")];
+  expect(popup.left, "left").toBeGreaterThanOrEqual(area.left);
+  expect(popup.right, "right").toBeLessThanOrEqual(area.right);
+  expect(popup.top, "top").toBeGreaterThanOrEqual(area.top);
+  expect(popup.bottom, "bottom").toBeLessThanOrEqual(area.bottom);
+  apart(popup, box("#anchor"));
+  const inner = document.querySelector<HTMLElement>(".gpop-s")!;
+  expect(inner.scrollWidth, "as wide as its content").toBeLessThanOrEqual(inner.clientWidth);
+}
+
+for (const [name, at] of [
+  ["right", { left: 520, top: 40 }],
+  ["bottom", { left: 20, top: 440 }],
+] as const) {
+  // An editor with room around it: the popup must not take that of the window.
+  const area = "left:200px;top:80px;width:600px;height:480px";
+
+  test(`long_content_that_comes_late_stays_in_the_editor_at_its_${name}`, async () => {
+    let count = 1;
+    await stage([1280, 800], at, () => count, async (hover, anchor, props) => {
+      hover.showAt(anchor, { type: "entity", iri: "urn:a" });
+      await until(() => document.querySelector(".gpop .pop-iri") !== null, "the popup");
+      await settled();
+      standsInArea();
+      count = 40;
+      props.revision = 5;
+      await until(() => document.querySelectorAll(".gpop .grp").length === 40, "the long content");
+      await settled();
+      standsInArea();
+    }, { area });
+  });
+
+  test(`what_a_click_shows_here_stays_in_the_editor_at_its_${name}`, async () => {
+    let answer = () => {};
+    const after = new Promise<void>((resolve) => (answer = resolve));
+    await stage([1280, 800], at, () => 2, async (hover, anchor) => {
+      hover.showAt(anchor, { type: "entity", iri: "urn:a" });
+      await until(() => document.querySelectorAll('.gpop [data-ref="urn:b"]').length === 2, "the popup");
+      await settled();
+      await userEvent.click(document.querySelector<HTMLElement>('.gpop [data-ref="urn:b"]')!);
+      await until(() => document.querySelector(".gpop .back") !== null, "the way back");
+      // Before the answer, and with its long content.
+      await settled();
+      standsInArea();
+      answer();
+      await until(() => document.querySelectorAll(".gpop .grp").length === 40, "the content of the other");
+      await settled();
+      standsInArea();
+      expect(document.querySelector<HTMLElement>(".gpop-s")!.scrollHeight).toBeGreaterThan(document.querySelector<HTMLElement>(".gpop-s")!.clientHeight);
+    }, { area, others: 40, after });
+  });
+}
 
 test("the_preview_in_a_small_window_leaves_its_row_and_the_pointer_free", async () => {
   await stage([640, 420], { left: 200, top: 60 }, () => 0, async (hover, anchor) => {

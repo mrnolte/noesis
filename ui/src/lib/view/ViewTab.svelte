@@ -154,14 +154,25 @@
   const PIN_TOP = 3;
   /** Where the pin of the line in the list lies when last drawn: beneath the top of its item, and how far from the right
    *  edge of the view the line ends for it. The bar takes it over there, so that it stands still. */
-  let pinAt = $state.raw({ top: 5, right: 0 });
+  const UNMEASURED = { top: 5, right: 0 };
+  let pinAt = $state.raw(UNMEASURED);
+  /** What `pinAt` holds for: the target and the width of the view. */
+  let pinOf = "";
   let editorElement: HTMLElement | undefined = $state();
   function measurePin() {
-    const tools = list?.element()?.querySelector(`.cell[data-key="${CSS.escape(anchorKey)}"] .iri .ftools:has([aria-pressed])`);
+    const editor = editorElement?.getBoundingClientRect();
+    if (!editor?.width) return;
+    const now = `${current.key} ${editor.width}`;
+    const tools = list?.element()?.querySelector(`.cell[data-key="${CSS.escape(anchorKey)}"] .iri .ftools [aria-pressed]`)?.closest(".ftools");
     const [cell, line, field] = [".cell", ".iri", ".fbw"].map((selector) => tools?.closest(selector)?.getBoundingClientRect());
-    if (!tools || !editorElement || !cell?.height || !line || !field) return;
+    if (!tools || !cell?.height || !line || !field) {
+      // The line is too far away to be drawn: in another width its place would take the room of the IRI in the bar.
+      if (now !== pinOf) pinAt = UNMEASURED;
+      return;
+    }
+    pinOf = now;
     const pin = tools.getBoundingClientRect();
-    const next = { top: pin.top - cell.top, right: editorElement.getBoundingClientRect().right - line.right + field.right - pin.right };
+    const next = { top: pin.top - cell.top, right: editor.right - line.right + field.right - pin.right };
     if (next.top !== pinAt.top || next.right !== pinAt.right) pinAt = next;
   }
 
