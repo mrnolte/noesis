@@ -235,6 +235,35 @@ fn a_refused_change_is_told_once() {
     assert!(text.contains(": refused why="), "{text}");
 }
 
+/// The window says what is different now, the log the revisions, and nothing of what the files hold.
+#[test]
+fn a_conflict_is_told_with_its_revisions() {
+    let log = log_at(Level::INFO);
+    let folder = project(&[("a.ttl", A_TTL)]);
+    let core = core();
+    let a = doc(&open(&core, &folder), "a.ttl");
+    let old = latest(&core);
+    set_prefix(&core, a, "secret").unwrap_or_else(|e| panic!("{e}"));
+    log.clear();
+    let refused = core.execute(TransactionDto {
+        label: api::foreign("Hidden Label"),
+        expected: old,
+        commands: vec![CommandDto::RemovePrefix {
+            doc: a.into(),
+            prefix: "secret".to_owned(),
+        }],
+    });
+    assert!(answered(refused).is_none());
+    let text = log.text();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let now = core.snapshots().latest().revision();
+    assert!(text.contains(&format!("now at {now}")), "{text}");
+    assert!(text.contains("based on "), "{text}");
+    for hidden in ["secret", "Hidden Label"] {
+        assert!(!text.contains(hidden), "{text}");
+    }
+}
+
 #[test]
 fn a_save_that_fails_is_told_once_with_its_file() {
     let log = log_at(Level::INFO);

@@ -627,14 +627,12 @@ impl Core {
                 }
                 Err(rejection) => {
                     let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+                    let targets = [vec![analysis::Target::Document(doc)]];
                     let diagnostics = crate::diagnostic::rejection::diagnostics(
-                        &rejection,
-                        &snapshot,
-                        &sources,
-                        &[vec![analysis::Target::Document(doc)]],
+                        &rejection, None, &snapshot, &sources, &targets,
                     );
                     return Ok(not_taken(
-                        crate::refusal::rejection(&rejection),
+                        crate::refusal::rejection(&rejection, &snapshot, &targets),
                         diagnostics,
                     ));
                 }

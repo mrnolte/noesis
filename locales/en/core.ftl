@@ -138,7 +138,8 @@ problem-axioms-beyond-target-closure = { $count ->
    *[other] { $count } axioms are
     } beyond the target { $target } of the imports closure of { $name }
 problem-command-read-only = The command changes read-only documents
-problem-command-conflict = Change not applied. { $why }
+problem-command-conflict = “{ $command }” was not applied: { $why }
+problem-change-conflict = The change was not applied: { $why }
 problem-command-invalid = The command was rejected
 problem-syntax-expected = Syntax error: { $expected } expected
 problem-syntax = Syntax error: the text cannot be parsed here
@@ -912,14 +913,27 @@ read-only-reason = { $reason ->
     [WriteProtected] write-protected
    *[LockedBySetting] locked by a setting
     }
-refused-conflict = conflict: based on { $expected }, now at { $current }: { $why }
-refused-overlap = changed meanwhile: { $parts }
-refused-history = history no longer available
-refused-revision = expected revision { $expected } does not exist yet (now at { $current })
+refused-conflict = newer changes conflict with it ({ $changes })
+refused-history = there are too many newer changes to rule out a conflict
+refused-history-in = there are too many newer changes to rule out a conflict in { $files }
+refused-revision = it is based on a state of the project that does not exist
 refused-source-pending = the source text of { $doc } is still being mapped
-touch-header = header of { $doc }
-touch-prefix = prefix { $prefix } of { $doc }
-touch-text = text of { $doc }
+conflict-entry = the entry in { $file } now reads “{ $entry }”
+conflict-entries-removed = { $count ->
+    [one] the entry was
+   *[other] { $count } entries were
+    } removed from { $file }
+conflict-header = the header of { $file } now has the ontology IRI <{ $iri }>
+conflict-header-version = the header of { $file } now has the ontology IRI <{ $iri }> and the version IRI <{ $version }>
+conflict-header-none = the header of { $file } now has no ontology IRI
+conflict-prefix = the prefix { $prefix } in { $file } now stands for <{ $namespace }>
+conflict-prefix-removed = the prefix { $prefix } was removed from { $file }
+conflict-text = the text of { $file } has changed
+conflict-file-closed = its file is no longer open
+conflict-more = { $count } more { $count ->
+    [one] change
+   *[other] changes
+    }
 invalid-no-document = no document { $doc }
 invalid-no-component = no component { $id }
 invalid-key-in-use = { $id } holds a component already
@@ -1423,7 +1437,6 @@ unresolved-not-http = Neither a file nor an HTTP(S) IRI
 unresolved-offline = Offline and not in the cache
 unresolved-http = The server answered { $status }
 error-check-panicked = The check stopped unexpectedly: { $why }
-touch-component = an axiom ({ $axiom })
 
 ## Why a text does not take a change, load or parse
 

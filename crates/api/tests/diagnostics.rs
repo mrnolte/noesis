@@ -4126,8 +4126,22 @@ fn a_header_conflict_of_both_iris_points_at_the_ontology() {
     core.execute(set("x")).expect("change");
     let err = core.execute(set("y")).expect_err("conflict");
     let d = &ErrorDto::from(&err).diagnostics[0];
-    assert!(d.message.english().contains("based on"));
-    assert!(d.message.english().contains("now at"));
+    let file = f.project.join("main.ttl");
+    assert_eq!(
+        d.message.english(),
+        format!(
+            "“Header” was not applied: newer changes conflict with it (the header of {file} now has the ontology IRI \
+             <http://e/x> and the version IRI <http://e/x/1>)"
+        )
+    );
+    assert_eq!(
+        d.message.plain(api::Language::German, |path| path
+            .file_name()
+            .unwrap_or_default()
+            .to_owned()),
+        "„Header“ wurde nicht ausgeführt: Neuere Änderungen stehen im Konflikt damit (der Kopf von main.ttl hat jetzt \
+         die Ontologie-IRI <http://e/x> und die Versions-IRI <http://e/x/1>)"
+    );
     assert_eq!(d.locations.len(), 1, "{:?}", d.locations);
     assert!(
         matches!(d.locations[0].anchor, Some(api::Anchor::Document { .. })),
@@ -4189,6 +4203,162 @@ fn version_conflict_points_at_the_version_iri() {
             })
         ),
         "version conflict points at the wrong header field: {anchor:?}"
+    );
+}
+
+/// A conflict names what the user wanted, what it is about and how that is now: no revision and no id of the core.
+#[test]
+fn a_conflict_names_the_command_its_target_and_how_it_is_now() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    let text = format!(
+        "{ONTOLOGY}\n:A a owl:Class .\n:B a owl:Class .\n:C a owl:Class .\n:B rdfs:subClassOf :A .\n"
+    );
+    fs::write(f.project.join("main.ttl"), text).expect("write");
+    let (core, _) = open(&f.project);
+    let doc = doc_of(&core);
+    let run = |label: &str, expected, commands| {
+        core.execute(TransactionDto {
+            label: api::foreign(label.to_owned()),
+            expected,
+            commands,
+        })
+    };
+    let axiom = |wanted: &str| {
+        let snapshot = core.snapshots().latest();
+        let document = snapshot.document(doc).expect("document");
+        document
+            .store()
+            .iter()
+            .find(|(_, c)| {
+                let tokens = model::tokens::component(c, document.prefixes());
+                model::tokens::plain(&tokens) == wanted
+            })
+            .map(|(key, _)| model::AxiomId { doc, key })
+            .unwrap_or_else(|| panic!("no {wanted}"))
+    };
+    let said = |label: &str, expected, commands| {
+        let error = ErrorDto::from(&run(label, expected, commands).expect_err("conflict"));
+        let message = &error.diagnostics[0].message;
+        // What a window says after words of its own does not name the command again.
+        assert!(
+            !error.message.english().contains(label),
+            "{}",
+            error.message
+        );
+        api::Language::ALL.map(|language| {
+            message.plain(language, |path| {
+                path.file_name().unwrap_or_default().to_owned()
+            })
+        })
+    };
+    let prefix = |namespace: &str| CommandDto::SetPrefix {
+        doc: doc.into(),
+        prefix: "ex".to_owned(),
+        namespace: namespace.to_owned(),
+    };
+
+    let old = revision(&core);
+    run("Prefix", old, vec![prefix("http://e/one#")]).expect("prefix");
+    assert_eq!(
+        said("Add Prefix", old, vec![prefix("http://e/two#")]),
+        [
+            "“Add Prefix” was not applied: newer changes conflict with it (the prefix `ex:` in main.ttl now stands for \
+             <http://e/one#>)",
+            "„Add Prefix“ wurde nicht ausgeführt: Neuere Änderungen stehen im Konflikt damit (das Präfix `ex:` in \
+             main.ttl steht jetzt für <http://e/one#>)",
+        ]
+    );
+    let old = revision(&core);
+    let remove = CommandDto::RemovePrefix {
+        doc: doc.into(),
+        prefix: "ex".to_owned(),
+    };
+    run("Remove", old, vec![remove]).expect("remove");
+    let gone = said("Edit Prefix", old, vec![prefix("http://e/two#")]);
+    assert!(
+        gone[0].contains("the prefix `ex:` was removed from main.ttl"),
+        "{gone:?}"
+    );
+    assert!(
+        gone[1].contains("das Präfix `ex:` wurde aus main.ttl entfernt"),
+        "{gone:?}"
+    );
+
+    // An axiom somebody else changed, then one that is gone.
+    let id = axiom("B SubClassOf A");
+    let old = revision(&core);
+    core.edit_field(api::edit::FieldEditDto {
+        target: api::edit::FieldTarget::Row {
+            id: id.into(),
+            annotation: None,
+            subject: Some("http://e/o#B".to_owned()),
+        },
+        value: api::edit::FieldValueDto::Text {
+            text: "C".to_owned(),
+        },
+        expected: old,
+    })
+    .expect("edit");
+    let delete = || vec![CommandDto::RemoveComponent { id: id.into() }];
+    let changed = said("Delete Axiom", old, delete());
+    assert!(
+        changed[0].contains("the entry in main.ttl now reads “B SubClassOf C”"),
+        "{changed:?}"
+    );
+    assert!(
+        changed[1].contains("der Eintrag in main.ttl lautet jetzt „B SubClassOf C“"),
+        "{changed:?}"
+    );
+    let old = revision(&core);
+    run("Delete", old, delete()).expect("delete");
+    let gone = said("Delete Axiom", old, delete());
+    assert!(
+        gone[0].contains("the entry was removed from main.ttl"),
+        "{gone:?}"
+    );
+    assert!(
+        gone[1].contains("der Eintrag wurde aus main.ttl entfernt"),
+        "{gone:?}"
+    );
+}
+
+/// So far back that nobody can tell what collides: the message names the command and where it goes.
+#[test]
+fn a_conflict_beyond_the_history_names_the_command_and_its_file() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let doc = doc_of(&core);
+    let prefix = |label: &str, expected, namespace: String| {
+        core.execute(TransactionDto {
+            label: api::foreign(label.to_owned()),
+            expected,
+            commands: vec![CommandDto::SetPrefix {
+                doc: doc.into(),
+                prefix: "far".to_owned(),
+                namespace,
+            }],
+        })
+    };
+    let old = revision(&core);
+    for at in 0..=commands::HISTORY {
+        let now = core.snapshots().latest().revision().into();
+        prefix("Prefix", now, format!("http://e/{at}#")).expect("prefix");
+    }
+    let refused = prefix("Add Prefix", old, "http://e/late#".to_owned()).expect_err("conflict");
+    let message = &ErrorDto::from(&refused).diagnostics[0].message;
+    assert_eq!(
+        api::Language::ALL.map(|language| {
+            message.plain(language, |path| {
+                path.file_name().unwrap_or_default().to_owned()
+            })
+        }),
+        [
+            "“Add Prefix” was not applied: there are too many newer changes to rule out a conflict in main.ttl",
+            "„Add Prefix“ wurde nicht ausgeführt: Es gibt zu viele neuere Änderungen, um einen Konflikt in main.ttl \
+             auszuschließen",
+        ]
     );
 }
 

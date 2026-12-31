@@ -58,7 +58,7 @@ impl Core {
         };
         let Ok(state) = self.project() else {
             let (result, revision) = plain()?;
-            return self.step(result.map_err(|r| self.rejected(r, &[]))?, revision);
+            return self.step(result.map_err(|r| self.rejected(r, None, &[]))?, revision);
         };
         let session = Arc::clone(&state.session);
         drop(state);
@@ -83,7 +83,7 @@ impl Core {
                     None => return self.step(None, revision),
                 },
                 (result, revision) => {
-                    return self.step(result.map_err(|r| self.rejected(r, &[]))?, revision);
+                    return self.step(result.map_err(|r| self.rejected(r, None, &[]))?, revision);
                 }
             },
         };
@@ -252,7 +252,7 @@ impl Core {
                 // The user decides about all the refusal names, and only about that.
                 let shown =
                     (!all && Waiting::reads_back(&rejection)).then(|| rejection.read_backs());
-                let mut error = self.rejected(rejection, &targets);
+                let mut error = self.rejected(rejection, Some(&tx.label), &targets);
                 if let Some(shown) = shown
                     && let ApiError::Rejected(refused) = &mut error
                 {
@@ -376,20 +376,21 @@ impl Core {
     /// `rejection` as the writer would refuse a transaction without targets: for tests of how refusals are shown.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn refuse(&self, rejection: Rejection) -> ApiError {
-        self.rejected(rejection, &[])
+        self.rejected(rejection, None, &[])
     }
 
-    /// The refusal `rejection` of the writer, located in the latest texts; `targets` are those of the commands of the
-    /// refused transaction, empty where none was sent. A change that came in between may move the places a little:
+    /// The refusal `rejection` of the writer, located in the latest texts; `label` and `targets` are those of the refused
+    /// transaction and its commands, none where none was sent. A change that came in between may move the places a little:
     /// the writer does not hand out the snapshot it refused on.
     pub(super) fn rejected(
         &self,
         rejection: Rejection,
+        label: Option<&commands::Label>,
         targets: &[Vec<analysis::Target>],
     ) -> ApiError {
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         ApiError::Rejected(Box::new(crate::Refused::new(
-            rejection, &snapshot, &sources, targets,
+            rejection, label, &snapshot, &sources, targets,
         )))
     }
 

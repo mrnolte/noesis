@@ -75,9 +75,11 @@ fn violation(kind: &ViolationKind) -> Option<Target> {
     }
 }
 
-/// The rejection's locations and typed details; never inserted into the findings cache.
+/// The rejection's locations and typed details; never inserted into the findings cache. `label` names what was refused,
+/// where that has a name.
 pub(crate) fn diagnostics(
     rejection: &Rejection,
+    label: Option<&commands::Label>,
     snapshot: &Snapshot,
     sources: &Sources,
     commands: &[Vec<Target>],
@@ -104,9 +106,14 @@ pub(crate) fn diagnostics(
             locations[0].clone(),
             match rule {
                 rules::COMMAND_READ_ONLY => msg!("problem-command-read-only"),
-                rules::COMMAND_CONFLICT => {
-                    msg!("problem-command-conflict", why = message(detail.clone()))
-                }
+                rules::COMMAND_CONFLICT => match label {
+                    Some(label) => msg!(
+                        "problem-command-conflict",
+                        command = message(label.into()),
+                        why = message(detail.clone())
+                    ),
+                    None => msg!("problem-change-conflict", why = message(detail.clone())),
+                },
                 _ => msg!("problem-command-invalid"),
             },
             (rule != rules::COMMAND_CONFLICT).then_some(detail),
@@ -124,6 +131,7 @@ pub(crate) fn diagnostics(
     let docs = |docs: Vec<DocId>| docs.into_iter().map(Target::Document).collect();
     // A rejection that does not say what conflicts is about what the commands meant to change.
     let asked = || commands.iter().flatten().cloned().collect::<Vec<_>>();
+    let why = || crate::refusal::rejection(rejection, snapshot, commands);
     match rejection {
         Rejection::Invalid(violations) => violations
             .iter()
@@ -144,7 +152,7 @@ pub(crate) fn diagnostics(
         Rejection::ReadOnly(read_only) => vec![make(
             rules::COMMAND_READ_ONLY,
             docs(read_only.iter().map(|d| d.doc).collect()),
-            crate::refusal::rejection(rejection),
+            why(),
         )],
         Rejection::Conflict { cause, .. } => vec![make(
             rules::COMMAND_CONFLICT,
@@ -154,18 +162,12 @@ pub(crate) fn diagnostics(
                 }
                 ConflictCause::HistoryExpired => asked(),
             },
-            crate::refusal::rejection(rejection),
+            why(),
         )],
-        Rejection::UnknownRevision { .. } => vec![make(
-            rules::COMMAND_CONFLICT,
-            asked(),
-            crate::refusal::rejection(rejection),
-        )],
-        Rejection::SourcePending(doc) => vec![make(
-            rules::COMMAND_INVALID,
-            docs(vec![*doc]),
-            crate::refusal::rejection(rejection),
-        )],
+        Rejection::UnknownRevision { .. } => vec![make(rules::COMMAND_CONFLICT, asked(), why())],
+        Rejection::SourcePending(doc) => {
+            vec![make(rules::COMMAND_INVALID, docs(vec![*doc]), why())]
+        }
     }
 }
 

@@ -139,7 +139,8 @@ problem-axioms-beyond-target-closure = { $count ->
    *[other] { $count } Axiome gehen
     } über das Ziel { $target } der Importhülle von { $name } hinaus
 problem-command-read-only = Der Befehl ändert schreibgeschützte Dokumente
-problem-command-conflict = Änderung nicht übernommen. { $why }
+problem-command-conflict = „{ $command }“ wurde nicht ausgeführt: { $why }
+problem-change-conflict = Die Änderung wurde nicht ausgeführt: { $why }
 problem-command-invalid = Der Befehl wurde abgelehnt
 problem-syntax-expected = Syntaxfehler: { $expected } erwartet
 problem-syntax = Syntaxfehler: Der Text lässt sich hier nicht lesen
@@ -913,14 +914,27 @@ read-only-reason = { $reason ->
     [WriteProtected] Schreibschutz der Datei
    *[LockedBySetting] durch eine Einstellung gesperrt
     }
-refused-conflict = Konflikt: geplant auf { $expected }, jetzt { $current }: { $why }
-refused-overlap = inzwischen geändert: { $parts }
-refused-history = der Verlauf reicht nicht so weit zurück
-refused-revision = Die erwartete Revision { $expected } gibt es noch nicht (jetzt { $current })
+refused-conflict = Neuere Änderungen stehen im Konflikt damit ({ $changes })
+refused-history = Es gibt zu viele neuere Änderungen, um einen Konflikt auszuschließen
+refused-history-in = Es gibt zu viele neuere Änderungen, um einen Konflikt in { $files } auszuschließen
+refused-revision = Sie beruht auf einem Stand des Projekts, den es nicht gibt
 refused-source-pending = Der Quelltext von { $doc } wird noch zugeordnet
-touch-header = Kopf von { $doc }
-touch-prefix = Präfix { $prefix } von { $doc }
-touch-text = Text von { $doc }
+conflict-entry = der Eintrag in { $file } lautet jetzt „{ $entry }“
+conflict-entries-removed = { $count ->
+    [one] der Eintrag wurde
+   *[other] { $count } Einträge wurden
+    } aus { $file } entfernt
+conflict-header = der Kopf von { $file } hat jetzt die Ontologie-IRI <{ $iri }>
+conflict-header-version = der Kopf von { $file } hat jetzt die Ontologie-IRI <{ $iri }> und die Versions-IRI <{ $version }>
+conflict-header-none = der Kopf von { $file } hat jetzt keine Ontologie-IRI
+conflict-prefix = das Präfix { $prefix } in { $file } steht jetzt für <{ $namespace }>
+conflict-prefix-removed = das Präfix { $prefix } wurde aus { $file } entfernt
+conflict-text = der Text von { $file } wurde geändert
+conflict-file-closed = die Datei ist nicht mehr geöffnet
+conflict-more = { $count } weitere { $count ->
+    [one] Änderung
+   *[other] Änderungen
+    }
 invalid-no-document = Es gibt kein Dokument { $doc }
 invalid-no-component = Es gibt keine Komponente { $id }
 invalid-key-in-use = { $id } hat schon eine Komponente
@@ -1424,7 +1438,6 @@ unresolved-not-http = Weder eine Datei noch eine HTTP(S)-IRI
 unresolved-offline = Offline und nicht im Cache
 unresolved-http = Der Server antwortete mit { $status }
 error-check-panicked = Die Prüfung ist abgestürzt: { $why }
-touch-component = ein Axiom ({ $axiom })
 
 ## Warum ein Text eine Änderung nicht aufnimmt, nicht lädt oder nicht gelesen wird
 

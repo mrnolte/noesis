@@ -2,10 +2,12 @@
 //! writer says stays in its own words, and what the system says where it is none of its usual reasons
 //! ([`system_error`]).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::io;
 use std::sync::Arc;
 
+use analysis::Target;
 use camino::Utf8Path;
 use commands::save::SaveError;
 use commands::{ConflictCause, InputError, Rejection, Touch, ViolationKind};
@@ -13,7 +15,7 @@ use model::LoadError;
 use model::language::{NameProblem, TargetError};
 use model::manchester::EntryProblem;
 use model::wellformed::Malformed;
-use model::{Comp, ReadOnly, ReadOnlyReason, SerializeError};
+use model::{Comp, DocId, Document, ReadOnly, ReadOnlyReason, SerializeError, Snapshot};
 use resolver::{LoadFailure, OpenError};
 use settings::{Form, Layer, SettingsError, Unfit, Wrong};
 use syntax::{
@@ -369,27 +371,32 @@ fn read_only(err: &ReadOnly) -> Message {
     )
 }
 
-pub(crate) fn rejection(err: &Rejection) -> Message {
+/// Why the writer refused a change with these `targets`; what else changed as `snapshot` holds it, never as it was.
+pub(crate) fn rejection(err: &Rejection, snapshot: &Snapshot, targets: &[Vec<Target>]) -> Message {
     match err {
         Rejection::ReadOnly(documents) => msg!(
             "refused-read-only-documents",
             documents = message(joined(documents.iter().map(read_only)))
         ),
-        Rejection::Conflict {
-            expected,
-            current,
-            cause,
-        } => msg!(
-            "refused-conflict",
-            expected = same(id(expected)),
-            current = same(id(current)),
-            why = message(conflict(cause))
-        ),
-        Rejection::UnknownRevision { expected, current } => msg!(
-            "refused-revision",
-            expected = same(id(expected)),
-            current = same(id(current))
-        ),
+        Rejection::Conflict { cause, .. } => match cause {
+            ConflictCause::Overlap(touches) => msg!(
+                "refused-conflict",
+                changes = message(joined(changes(touches, snapshot)))
+            ),
+            ConflictCause::HistoryExpired => {
+                let docs: BTreeSet<_> = targets.iter().flatten().map(Target::doc).collect();
+                let files: Vec<_> = docs
+                    .into_iter()
+                    .filter_map(|doc| Some(file_of(snapshot.document(doc)?)))
+                    .collect();
+                if files.is_empty() {
+                    msg!("refused-history")
+                } else {
+                    msg!("refused-history-in", files = list(files))
+                }
+            }
+        },
+        Rejection::UnknownRevision { .. } => msg!("refused-revision"),
         Rejection::SourcePending(doc) => msg!("refused-source-pending", doc = same(id(doc))),
         Rejection::Invalid(violations) => msg!(
             "refused-invalid",
@@ -398,27 +405,91 @@ pub(crate) fn rejection(err: &Rejection) -> Message {
     }
 }
 
-pub(crate) fn conflict(cause: &ConflictCause) -> Message {
-    match cause {
-        ConflictCause::Overlap(touches) => msg!(
-            "refused-overlap",
-            parts = message(joined(touches.iter().map(touch)))
-        ),
-        ConflictCause::HistoryExpired => msg!("refused-history"),
-    }
+fn file_of(document: &Document) -> Arg {
+    Arg::file(document.path().to_owned())
 }
 
-fn touch(touch: &Touch) -> Message {
-    match touch {
-        Touch::Component(at) => msg!("touch-component", axiom = text(format!("{at:?}"))),
-        Touch::Header(doc) => msg!("touch-header", doc = same(id(doc))),
-        Touch::Prefix(doc, prefix) => msg!(
-            "touch-prefix",
-            prefix = code(format!("{prefix}:")),
-            doc = same(id(doc))
-        ),
-        Touch::Text(doc) => msg!("touch-text", doc = same(id(doc))),
+/// What `touches` are in `snapshot`: the first few one by one, what is gone counted for each file.
+fn changes(touches: &[Touch], snapshot: &Snapshot) -> Vec<Message> {
+    const NAMED: usize = 3;
+    let mut gone: BTreeMap<DocId, usize> = BTreeMap::new();
+    let mut out = Vec::new();
+    let mut more = 0;
+    for touch in touches {
+        let Some(document) = snapshot.document(touch.doc()) else {
+            let closed = msg!("conflict-file-closed");
+            if !out.contains(&closed) {
+                out.push(closed);
+            }
+            continue;
+        };
+        match change(touch, document) {
+            None => *gone.entry(touch.doc()).or_default() += 1,
+            Some(change) if out.len() < NAMED => out.push(change),
+            Some(_) => more += 1,
+        }
     }
+    out.extend(gone.into_iter().filter_map(|(doc, count)| {
+        let document = snapshot.document(doc)?;
+        Some(msg!(
+            "conflict-entries-removed",
+            count = number(count),
+            file = same(file_of(document))
+        ))
+    }));
+    if more > 0 {
+        out.push(msg!("conflict-more", count = number(more)));
+    }
+    out
+}
+
+/// What `touch` is now in its `document`; `None` for a component that is gone.
+fn change(touch: &Touch, document: &Document) -> Option<Message> {
+    let file = file_of(document);
+    Some(match touch {
+        Touch::Component(at) => {
+            let component = document.store().get(at.key)?;
+            let tokens = model::tokens::component(component, document.prefixes());
+            let shown = crate::diagnostic::telling::title_of(&model::tokens::plain(&tokens));
+            msg!("conflict-entry", entry = text(shown), file = same(file))
+        }
+        Touch::Header(_) => {
+            let id = document.store().ontology_ids().next().map(|(_, id)| id);
+            let iri = id.and_then(|id| id.iri.as_ref());
+            let version = id.and_then(|id| id.viri.as_ref());
+            match (iri, version) {
+                (Some(iri), Some(version)) => msg!(
+                    "conflict-header-version",
+                    file = same(file),
+                    iri = text(iri.to_string()),
+                    version = text(version.to_string())
+                ),
+                (Some(iri), None) => msg!(
+                    "conflict-header",
+                    file = same(file),
+                    iri = text(iri.to_string())
+                ),
+                (None, _) => msg!("conflict-header-none", file = same(file)),
+            }
+        }
+        Touch::Prefix(_, prefix) => {
+            let name = Arg::code(format!("{prefix}:"));
+            match document.prefixes().get(prefix) {
+                Some(namespace) => msg!(
+                    "conflict-prefix",
+                    prefix = same(name),
+                    file = same(file),
+                    namespace = text(namespace.to_owned())
+                ),
+                None => msg!(
+                    "conflict-prefix-removed",
+                    prefix = same(name),
+                    file = same(file)
+                ),
+            }
+        }
+        Touch::Text(_) => msg!("conflict-text", file = same(file)),
+    })
 }
 
 pub(crate) fn violation(kind: &ViolationKind) -> Message {
