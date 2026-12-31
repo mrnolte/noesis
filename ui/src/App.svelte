@@ -69,8 +69,10 @@
   const theme: Theme = $derived(uiSettings.current?.theme ?? "System");
   /** „Select in Project/Entities Window“ from a tab: what the docked lists select. */
   const goals = new ListGoals(() => ws.project?.root ?? null);
+  /** Another project, not what else is told of the one that is open. */
+  const root = $derived(ws.project?.root ?? null);
   $effect(() => {
-    void ws.project?.root;
+    void root;
     // What the lists of a closed project did not take is gone, also when it opens again.
     return () => goals.clear();
   });

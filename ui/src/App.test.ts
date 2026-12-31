@@ -4,7 +4,7 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "./App.svelte";
 import { mfgView, shownAt } from "./lib/fixtures";
-import { cleanUp, mountTest, until } from "./test/helpers";
+import { cleanUp, emitCore, mountTest, until } from "./test/helpers";
 import { foreign } from "./lib/i18n/i18n.svelte";
 
 
@@ -207,8 +207,8 @@ describe("App", () => {
     expect(goals[0]).toMatchObject({ project: "/p", goal: { type: "Problems", ids: expect.arrayContaining(["d0", "d50"]) } });
   });
 
-  /** A project window whose active tab shows the ontology 3 and whose trees list one class. */
-  async function projectWindow() {
+  /** A project window whose active tab shows the ontology 3 and whose trees list one class, once `listed`. */
+  async function projectWindow(listed: Promise<void> = Promise.resolve()) {
     const calls: { cmd: string; args: Record<string, unknown> }[] = [];
     const leaf = { iri: "http://e/CNC", name: "CNC", shown: { text: "CNC", lang: null }, kind: "Class", imported: false, origin: "Current", children: 0 };
     mockIPC(
@@ -224,7 +224,7 @@ describe("App", () => {
           case "undo_state":
             return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
           case "entity_kinds":
-            return { revision: 4, kinds: [{ kind: "Class", count: 1 }] };
+            return listed.then(() => ({ revision: 4, kinds: [{ kind: "Class", count: 1 }] }));
           case "entity_children":
             return { revision: 4, total: 1, offset: 0, nodes: [leaf] };
           case "entity_path":
@@ -269,7 +269,22 @@ describe("App", () => {
     await tick();
     await emit("select-in-list-event", entityGoal("/p"));
     await until(() => of("open_tool_window").length === opened + 2);
+    expect(of("set_tool_goal")).toEqual([{ goal: entityGoal("/p").asked }, { goal: entityGoal("/p").asked }]);
     expect(calls.findLastIndex((call) => call.cmd === "set_tool_goal")).toBeLessThan(calls.findLastIndex((call) => call.cmd === "open_tool_window"));
+  });
+
+  it("a_list_that_still_loads_selects_what_was_asked_though_the_project_changed", async () => {
+    let answer: () => void = () => {};
+    const waits = new Promise<void>((resolve) => (answer = resolve));
+    const { of } = await projectWindow(waits);
+    await emit("select-in-list-event", entityGoal("/p"));
+    await tick();
+    // Its name changed, not the project.
+    await emitCore("ProjectRenamed", { name: "Plant" });
+    await until(() => document.body.textContent?.includes("Plant") === true);
+    expect(of("entity_path")).toEqual([]);
+    answer();
+    await until(() => selectedEntity().includes("CNC"));
   });
 
   it("status bar shows the format the core read", async () => {
