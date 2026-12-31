@@ -234,7 +234,7 @@
         // in two pages, as each names its own.
         const own = `i:${id}:${name}`;
         const key = holders.get(own) === page ? own : `${own}@${page}`;
-        out.push({ type: "item", key, group, index, item, stale, outdated: stale && answers !== undefined && answers.outdated.has(index % PAGE), name });
+        out.push({ type: "item", key, group, index, item, stale, outdated: stale && (answers.outdated.has(index % PAGE) || (details?.pending === true && item.row === null)), name });
       }
     };
     if (profileGroup) {

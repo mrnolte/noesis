@@ -370,6 +370,24 @@ describe("pages of the language window as the model changes", () => {
     }
   });
 
+  it("a_violation_without_an_axiom_may_be_out_of_date_while_computing", async () => {
+    const about = { message: foreign("Uses a reserved IRI"), row: null, location: { ...LOCATION, axiom: null }, category: foreign("IRI"), mark: null };
+    const items = [violating("Machine", 1), about as never];
+    const { ws, change, done } = mountComputing(() => items, () => ({ revision: 5, axioms: [now("Machine", 1)] }));
+    try {
+      const marks = () => qa(".it").map((it) => it.textContent?.includes("out of date"));
+      await until(() => marks().length === 2);
+      expect(marks()).toEqual([false, false]);
+      change();
+      await until(() => marks().includes(true));
+      expect(marks()).toEqual([false, true]);
+      await done();
+      await until(() => !marks().includes(true));
+    } finally {
+      ws.stop();
+    }
+  });
+
   it("a_late_answer_for_the_names_leaves_a_newer_page", async () => {
     let items = [violating("Machine", 1)];
     const late = deferred<unknown>();
