@@ -233,7 +233,7 @@ it("a_name_in_the_title_of_a_fix_is_part_of_its_button", async () => {
   });
   expect(fix(0).querySelector("[data-ref], [data-href], [data-file], [tabindex], [title]")).toBeNull();
   const name = fix(0).querySelector<HTMLElement>(".ref")!;
-  expect(name.textContent).toBe("urn:b");
+  expect(name.textContent).toBe("<urn:b>");
   enter(name);
   enter(fix(0));
   await rested();

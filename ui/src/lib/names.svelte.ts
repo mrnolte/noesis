@@ -242,6 +242,11 @@ function saidName(iri: string, cut: boolean): string | null {
   return cut ? cutName(iri, name.text) : onOneLine(name.text);
 }
 
+/** The entity `iri` on a button, as {@link labelsOf} names it in a menu. */
+export function labelNameOf(iri: string, cut: boolean): string {
+  return saidName(iri, cut) ?? `<${iri}>`;
+}
+
 /** What an entry of a menu or a button says, and its tip, if that says more. */
 export interface Label {
   label: string;
@@ -259,11 +264,6 @@ export function labelsApart(texts: { cut: string; whole: string }[]): Label[] {
  *  names are whole. */
 export function labelsOf(messages: Message[]): Label[] {
   return labelsApart(messages.map((message) => ({ cut: wordedBy(message, (iri) => saidName(iri, true)), whole: worded(message) })));
-}
-
-/** The entity `iri` on a button, as {@link nameOf} names it. */
-export function cutNameOf(iri: string): string {
-  return cutName(iri, nameOf(iri));
 }
 
 /** The entity `iri` in a menu, as {@link nameOr} names it. */

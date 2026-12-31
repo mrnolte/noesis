@@ -334,6 +334,22 @@ it("a_problem_menu_and_its_popup_tell_long_iris_apart_and_a_notice_shows_them_wh
   expect(document.querySelector(".balloon .text")?.textContent?.trim()).toBe(`Replace with ${iris[1]}`);
 });
 
+it("a_problem_menu_and_its_popup_name_an_entity_without_a_name_alike", async () => {
+  const iris = [`${NS}Unnamed`, "https://ontologies.example.org/manufacturing/machines-and-tools/releases/2026-12-31"];
+  const fix = (iri: string) => ({ title: msg("fix-replace-with", { entity: { type: "Entity" as const, value: iri } }), kind: { type: "Change" as const, components: 1 }, key: iri, name: iri });
+  const d: Diagnostic = { id: "d1", rule: "r", severity: "Warning", locations: [], message: foreign("P"), detail: null, related: [], suppressible: true, fixes: iris.map(fix) };
+  mockIPC((cmd, args) => {
+    if (cmd === "diagnostics_by_id") return [d];
+    if (cmd !== "entity_names") return null;
+    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((iri) => ({ text: `<${iri}>`, shared: null, own: false })) };
+  }, { shouldMockEvents: true });
+  await ws.session.names.load(iris);
+  const entries = fixesList.items!({ ws, d }).map((entry) => (entry.kind === "item" ? [entry.label, entry.title ?? ""] : []));
+  mountTest(ProblemArea, { target: document.body, props: { ws, ids: ["d1"], revision: 4, asked: true } });
+  await until(() => document.querySelectorAll(".fix").length === 2);
+  expect([...document.querySelectorAll<HTMLElement>(".fix")].map((b) => [b.querySelector(".ft")?.textContent, b.title])).toEqual(entries);
+});
+
 it("the_owners_of_a_usage_are_told_apart_in_their_menu", async () => {
   const iris = ["2026-11-30", "2026-12-31"].map((version) => `https://ontologies.example.org/manufacturing/machines-and-tools/releases/${version}`);
   for (const iri of iris) known[iri] = iri;
