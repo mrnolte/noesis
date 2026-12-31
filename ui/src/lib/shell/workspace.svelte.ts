@@ -34,7 +34,7 @@ import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { heldName } from "../names.svelte";
+import { heldName, irisInMessage } from "../names.svelte";
 import { type Given, msg, noticeId, sameMessage, t, withIris, worded } from "../i18n/i18n.svelte";
 import { runFix } from "../problems/quickfix";
 import type { Pending, Reveal } from "../problems/navigate";
@@ -143,6 +143,9 @@ export interface ClosedTab {
 
 /** How many closed tabs a window keeps. */
 const CLOSED_MAX = 30;
+
+/** How long a notice waits for the names of its entities, in milliseconds. */
+const NAMES_WAIT = 1000;
 
 /** Where a tab leads to what it shows in the lists of the project window. */
 export interface Lists {
@@ -888,10 +891,20 @@ export class Workspace {
     }
   }
 
+  /** What a popup with `messages` waits for, so that it shows its entities by their names from the start; `null`: they
+   *  are there. A core that does not answer holds it back only shortly. */
+  private namesIn(messages: Message[]): Promise<unknown> | null {
+    const iris = messages.flatMap((message) => [...irisInMessage(message)]);
+    const { names } = this.session;
+    if (names.has(iris)) return null;
+    return Promise.race([names.load(iris), new Promise((resolve) => setTimeout(resolve, NAMES_WAIT))]);
+  }
+
   /** Shows `notice` as a popup. */
   notify(notice: Notice) {
     if (notice.kind === "warning" && !notice.reported) sendLog({ type: "Warning", id: noticeId(notice.text) });
-    this.notifications.add(notice.kind, notice.text, notice.action ? [{ label: notice.label ?? msg("notify-details"), run: notice.action }] : []);
+    const actions = notice.action ? [{ label: notice.label ?? msg("notify-details"), run: notice.action }] : [];
+    this.notifications.add(notice.kind, notice.text, actions, this.namesIn([notice.text, ...actions.map((action) => action.label)]));
   }
 
   /** The newest info or warning shown as a popup. */
@@ -949,7 +962,8 @@ export class Workspace {
         : [];
     // A failed copy of an error message adds no second error.
     const copy: NotificationAction = { label: msg("action-copy"), secondary: true, run: () => void copyText(withIris(message), () => {}) };
-    return this.notifications.add("error", message, show ? [...place, ...navigate, copy] : [...navigate, ...place, copy]);
+    const actions = show ? [...place, ...navigate, copy] : [...navigate, ...place, copy];
+    return this.notifications.add("error", message, actions, this.namesIn([message, ...actions.map((action) => action.label)]));
   }
 
   /** The quick fixes of an error about the file `path`, once the core said what it is: open its document, show it in

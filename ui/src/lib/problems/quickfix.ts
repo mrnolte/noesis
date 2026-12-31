@@ -5,7 +5,7 @@ import { commands, type Diagnostic, type Message, type QuickFixPreview } from ".
 import { call, previewChanged } from "../api/core";
 import { untilGoingOn } from "../async/goingon.svelte";
 import { msg } from "../i18n/i18n.svelte";
-import { irisInPreview, withNames } from "../names.svelte";
+import { irisInPreview, irisInProblems, withNames } from "../names.svelte";
 import type { Ticket } from "../async/requests";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
@@ -213,12 +213,12 @@ export function problemIds(marked: HTMLElement[]): string[] {
   return [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ").filter(Boolean) ?? []))];
 }
 
-/** The problems `ids` as they are now, with their fixes; `null` if the lookup failed, which is reported, or the
+/** The problems `ids` as they are now, with their fixes and the names they show; `null` if the lookup failed, which is reported, or the
  *  project left the window meanwhile. */
 export async function problemsNow(ws: Workspace, ids: string[]): Promise<Diagnostic[] | null> {
   const session = ws.session;
   try {
-    const found = await call(commands.diagnosticsById(ids));
+    const found = await withNames(call(commands.diagnosticsById(ids)), irisInProblems);
     return session.alive ? found : null;
   } catch (err) {
     if (session.alive) ws.report(err);

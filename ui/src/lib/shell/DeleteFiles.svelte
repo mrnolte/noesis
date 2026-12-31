@@ -15,6 +15,7 @@
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
   import { t, worded } from "../i18n/i18n.svelte";
+  import { irisInMessage, withNames } from "../names.svelte";
 
   let { ws, paths, onclose }: { ws: Workspace; paths: string[]; onclose: () => void } = $props();
 
@@ -26,7 +27,9 @@
 
   function load() {
     const session = ws.session;
-    void call(commands.previewDeleteFiles(paths))
+    void withNames(call(commands.previewDeleteFiles(paths)), ({ files, checks }) =>
+      [...files.flatMap((file) => [...file.notes, ...file.details]), ...checks.map((check) => check.message)].flatMap((message) => [...irisInMessage(message)]),
+    )
       .then((p) => (preview = p))
       .catch((err) => {
         if (!shown() || !session.alive) return;

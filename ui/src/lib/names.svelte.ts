@@ -71,6 +71,12 @@ export class EntityNames {
     return name?.own ? name.text : null;
   }
 
+  /** Whether the names of all `iris` are there. */
+  has(iris: Iterable<string>): boolean {
+    for (const iri of iris) if (!this.held.has(iri)) return false;
+    return true;
+  }
+
   /** Has the names of `iris` there, for what shows them next: resolves when they are, or when the core gives none. */
   async load(iris: Iterable<string>): Promise<void> {
     const wanted: string[] = [];

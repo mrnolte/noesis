@@ -3,16 +3,20 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { cleanUp, emitCore, mountTest, pressAt, stubClipboard, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, stubClipboard, unmountTest, until } from "../../test/helpers";
 import { fixesList, copyMessage } from "../actions/problem";
 import type { AnnotationCell, ChangeRow, Diagnostic, EntityView, LiteralText, Row, TokenDto } from "../api/bindings";
 import { entity, machineView, patchOf, row, withIds } from "../fixtures";
-import { foreign, msg } from "../i18n/i18n.svelte";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { irisInText } from "../names.svelte";
 import PopupBody from "../popup/PopupBody.svelte";
 import ChangeShown from "../problems/ChangeShown.svelte";
 import Message from "../problems/Message.svelte";
+import { problemsNow } from "../problems/quickfix";
 import RichText from "../row/RichText.svelte";
+import Balloons from "../shell/Balloons.svelte";
+import DeleteEntities from "../shell/DeleteEntities.svelte";
+import DeleteFiles from "../shell/DeleteFiles.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import ViewTab from "./ViewTab.svelte";
 
@@ -236,4 +240,78 @@ it("a_later_answer_names_nothing_in_the_next_project", async () => {
   ws.session.end();
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(before.of(ASSET)?.text).toBe("asset");
+});
+
+const NAMED = { type: "Entity" as const, value: ASSET };
+const deletion = msg("undo-delete", { name: NAMED });
+
+/** The names come only once the test says so. */
+function namesLater(answers: Record<string, unknown> = {}): () => void {
+  let go!: () => void;
+  const wait = new Promise<void>((resolve) => (go = resolve));
+  mockIPC(async (cmd, args) => {
+    if (cmd !== "entity_names") return answers[cmd] ?? null;
+    await wait;
+    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((iri) => ({ text: known[iri], shared: null, own: true })) };
+  }, { shouldMockEvents: true });
+  return go;
+}
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+it("problems_looked_up_for_a_menu_come_with_their_names", async () => {
+  const problem = { id: "d1", rule: "r", severity: "Warning", locations: [], message: foreign("P"), detail: null, related: [], suppressible: true, fixes: [{ title: deletion, kind: { type: "Change", components: 1 }, key: "k", name: "k" }] };
+  const go = namesLater({ diagnostics_by_id: [problem] });
+  let title: string | undefined;
+  const looked = problemsNow(ws, ["d1"]).then((found) => (title = worded(found![0].fixes[0].title)));
+  await pause();
+  expect(title).toBeUndefined();
+  go();
+  await looked;
+  expect(title).toBe("Delete asset");
+});
+
+it("the_dialogs_for_deleting_show_names_from_the_start", async () => {
+  const checks = [{ blocker: false, message: deletion }];
+  const text = () => document.querySelector(".dlg-c")?.textContent ?? "";
+  let go = namesLater({ preview_delete_entities: { revision: 4, removed: [], per_document: [], checks } });
+  const first = mountTest(DeleteEntities, { target: document.body, props: { ws, iris: [MACHINE], names: ["Machine"], onclose: () => {} } });
+  await pause();
+  expect(text().trim()).toBe("…");
+  go();
+  await until(() => text().includes("Delete asset"));
+  await unmountTest(first);
+  ws.session.names.end();
+  ws = new Workspace();
+  ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+  go = namesLater({ preview_delete_files: { revision: 4, files: [{ path: "a.ttl", kind: "Ontology", notes: [deletion], details: [deletion] }], checks: [], trash: true, undoable: true, key: "k" } });
+  mountTest(DeleteFiles, { target: document.body, props: { ws, paths: ["a.ttl"], onclose: () => {} } });
+  await pause();
+  expect(text().trim()).toBe("…");
+  go();
+  await until(() => text().includes("Delete asset"));
+});
+
+it("a_notice_shows_once_its_names_are_there", async () => {
+  const go = namesLater();
+  mountTest(Balloons, { target: document.body, props: { notifications: ws.notifications } });
+  const balloons = () => [...document.querySelectorAll(".balloon .text")].map((e) => e.textContent?.trim());
+  ws.notify({ kind: "info", text: deletion });
+  ws.notify({ kind: "info", text: foreign("Nothing to name") });
+  await pause();
+  expect(balloons()).toEqual(["Nothing to name"]);
+  go();
+  await until(() => balloons().length === 2);
+  expect(balloons()).toContain("Delete asset");
+  // Known by now: at once.
+  ws.notify({ kind: "warning", text: deletion });
+  flushSync();
+  expect(balloons()).toHaveLength(3);
+});
+
+it("a_notice_does_not_wait_long_for_a_core_that_says_nothing", async () => {
+  namesLater();
+  ws.notify({ kind: "warning", text: deletion });
+  expect(ws.notifications.balloons).toEqual([]);
+  await until(() => ws.notifications.balloons.length === 1);
 });
