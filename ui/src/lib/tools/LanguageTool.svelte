@@ -28,6 +28,7 @@
   import { TREE_ROW } from "../view/skeleton";
   import { treeKey } from "./treekeys";
   import type { ToolLayout } from "./layout.svelte";
+  import Hit from "./Hit.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
 
@@ -66,6 +67,7 @@
   onDestroy(() => {
     loads.end();
     pageAsks.end();
+    if (searchTimer !== null) clearTimeout(searchTimer);
     answered();
   });
   /** What the search field holds, as the core is asked with it (a moment after typing). */
@@ -617,12 +619,12 @@
                 >
                   <!-- As in the Problems window: what it is, where, and its kind small and grey at the end. -->
                   {#if r.item.message}
-                    <span class="msg"><Message text={r.item.message} /></span>
-                    {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} /></span>{/if}
+                    <span class="msg"><Message text={r.item.message} query={search} /></span>
+                    {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>{/if}
                   {:else if r.item.row}
-                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} /></span>
+                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>
                   {/if}
-                  {#if r.item.category}<span class="rule">{worded(r.item.category)}</span>{/if}
+                  {#if r.item.category}<span class="rule"><Hit text={worded(r.item.category)} query={search} /></span>{/if}
                 </div>
               {:else}
                 <div class="it" class:flat={profileGroup !== null} class:sel={selected === r.key} {...told(r)} aria-busy="true"><span class="bone"></span></div>
