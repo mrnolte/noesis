@@ -852,9 +852,8 @@
       return true;
     }
     const opened = new Set([...but, id]);
-    // With each group open again nothing is left of closing all, and one that comes later is open. What a search leaves
-    // out was not to be seen.
-    if (search === "" && opened.size >= groups.length && groups.every((group) => opened.has(keyOf(group.key)))) {
+    // With each group open again nothing is left of closing all, and one that comes later is open.
+    if (complete && opened.size >= groups.length && groups.every((group) => opened.has(keyOf(group.key)))) {
       const { [grouping]: _, ...others } = allCollapsed;
       fold({ collapsed: collapsed.filter((c) => !opened.has(c)), allCollapsed: others });
     } else fold({ collapsed, allCollapsed: { ...allCollapsed, [grouping]: [...opened] } });
@@ -942,6 +941,11 @@
         ]
       : []),
   ]);
+
+  /** Whether `groups` are all there are: those of a pill, or without a filter and a search those of a finished check. */
+  const complete = $derived(
+    settled && (pill !== null || (filtered.length === 0 && search === "" && answered === query && summary?.partial === false && checking === null)),
+  );
 
   /** The titles of the rules by id, as the settings show them; asked for once they are to show. */
   let ruleTitles = $state.raw<Map<string, MessageText> | null>(null);

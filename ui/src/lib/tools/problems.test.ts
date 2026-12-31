@@ -611,6 +611,50 @@ describe("a problem asked for from an editor", () => {
     extraGroups = [];
   });
 
+  it("all_groups_closed_goes_on_while_a_filter_hides_some", async () => {
+    const more: typeof extraGroups = [["b.ttl", 4, 3]];
+    const hidden: [string, () => void, () => void][] = [
+      ["severities", () => (ws!.problemsUi.severities = ["Warning"]), () => (ws!.problemsUi.severities = [])],
+      ["ontologies", () => ws!.setToolScope("problems", { mode: "Current", chosen: [] }), () => ws!.setToolScope("problems", { mode: "All", chosen: [] })],
+    ];
+    extraGroups = more;
+    await mountTool(false);
+    for (const [what, hide, show] of hidden) {
+      await until(() => titles().length === 2);
+      press("Collapse All");
+      extraGroups = [];
+      hide();
+      await until(() => titles().length === 1);
+      document.querySelector<HTMLElement>(".grp")!.click();
+      await tick();
+      expect(expanded(), what).toEqual(["true"]);
+      extraGroups = more;
+      show();
+      await until(() => titles().length === 2);
+      expect(expanded(), what).toEqual(["true", "false"]);
+      document.querySelectorAll<HTMLElement>(".grp")[1].click();
+      await tick();
+      expect(ws!.problemsUi.allCollapsed, `${what}: all are to be seen and open`).toEqual({});
+    }
+    extraGroups = [];
+  });
+
+  it("all_groups_closed_goes_on_until_the_check_found_every_group", async () => {
+    await mountTool(true);
+    press("Collapse All");
+    await tick();
+    document.querySelector<HTMLElement>(".grp")!.click();
+    await tick();
+    expect(expanded()).toEqual(["true"]);
+    checked = true;
+    extraGroups = [["b.ttl", 4, 3]];
+    stand = 2;
+    await changed(5);
+    await until(() => titles().length === 2);
+    expect(expanded()).toEqual(["true", "false"]);
+    extraGroups = [];
+  });
+
   it("all_groups_closed_is_one_state_with_those_opened_again", async () => {
     extraGroups = [["b.ttl", 4, 3]];
     await mountTool(false);
