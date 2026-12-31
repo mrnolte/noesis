@@ -88,6 +88,7 @@ fn open_trash(
     let core = Core::with(CoreOptions {
         trash: wrap.map(|wrap| wrap(Arc::clone(&folder_trash))),
         user_settings: api::UserSettings::at(user_file),
+        ..CoreOptions::default()
     })
     .unwrap_or_else(|e| panic!("{e}"));
     core.open_project(

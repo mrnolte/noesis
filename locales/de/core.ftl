@@ -963,6 +963,10 @@ error-copy-only-web = Kopieren lässt sich nur eine Ontologie aus dem Web
 error-catalog-outside = Ein Katalog außerhalb des Projekts leitet den Import ins Web
 undo-copy-to-project = { $name } ins Projekt kopieren
 task-refresh = { $address } neu abrufen
+task-ask-servers = Neuere Fassungen von { $count ->
+        [one] einem Import
+       *[other] { $count } Importen
+    } aus dem Web erfragen
 error-offline-cached = Offline; die Kopie im Cache bleibt
 task-copy = { $what ->
     [Items] { $count ->
@@ -1297,7 +1301,8 @@ option-tasks-idle = Wie lange Prüfungen und Indizes nach einer Eingabe warten, 
 option-cache-offline-title = Offline arbeiten
 option-cache-offline = Kein Netzzugriff: Importe aus dem Web kommen nur aus dem Cache. Beim Wechsel zu online werden fehlende Importe aus dem Web geladen.
 option-cache-max-age-days-title = Server erneut fragen nach
-option-cache-max-age-days = Wie lange ein Import aus dem Web im Cache gilt, ohne den Server zu fragen; 0 fragt jedes Mal.
+option-cache-max-age-days = Wie lange ein Import aus dem Web im Cache gilt, ohne den Server zu fragen. Mit 0 fragt jeder Start von Noesis: Das Projekt öffnet aus dem Cache, und was neuer ist, lädt danach.
+option-cache-max-age-days-zero = bei jedem Start
 option-cache-max-age-days-unit = Tagen
 option-cache-timeout-title = Zeitlimit für Server
 option-cache-timeout = Wie lange ein Server im Web für die Antwort brauchen darf, Umleitungen eingeschlossen, und wie lange er beim Senden des Inhalts pausieren darf. Das Herunterladen selbst darf länger dauern.

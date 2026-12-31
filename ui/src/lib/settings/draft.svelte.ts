@@ -667,10 +667,16 @@ function wordsOf(spec: SettingSpecDto): Message[] {
   return [spec.title, spec.description, ...spec.choices.map((choice) => choice.label)];
 }
 
+/** Whether `value` is the number of `spec` that has a meaning of its own instead of being an amount. */
+export function isNamed(spec: SettingSpecDto, value: SettingValueDto | null): boolean {
+  return spec.named !== null && value?.type === spec.named.value.type && value.value === spec.named.value.value;
+}
+
 /** `value` of `spec` as words. */
 export function valueText(spec: SettingSpecDto, value: SettingValueDto | null): string {
   if (value === null) return "";
   if (value.type === "Bool") return t(value.value ? "settings-on" : "settings-off");
+  if (spec.named && isNamed(spec, value)) return worded(spec.named.label);
   if (value.type === "Int") return spec.unit ? t("settings-number", { number: String(value.value), unit: spec.unit }) : String(value.value);
   if (value.type === "Text") {
     const choice = spec.choices.find((c) => c.value === value.value);

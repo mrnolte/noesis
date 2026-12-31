@@ -949,6 +949,7 @@ export interface Messages {
   "option-cache-max-age-days": never;
   "option-cache-max-age-days-title": never;
   "option-cache-max-age-days-unit": never;
+  "option-cache-max-age-days-zero": never;
   "option-cache-offline": never;
   "option-cache-offline-title": never;
   "option-cache-timeout": never;
@@ -1794,6 +1795,7 @@ export interface Messages {
   "target-no-name": "text" | "why";
   "target-several-names": never;
   "task-add-loaded": never;
+  "task-ask-servers": "count";
   "task-check": "file";
   "task-check-model": never;
   "task-check-problems": never;

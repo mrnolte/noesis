@@ -8,6 +8,7 @@ expression: schema
     "kind": "text",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -34,6 +35,7 @@ expression: schema
     "kind": "languages",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -60,6 +62,7 @@ expression: schema
     "kind": "files",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -86,6 +89,7 @@ expression: schema
     "kind": "files",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -113,6 +117,7 @@ expression: schema
     "kind": "names",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -197,6 +202,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -224,6 +230,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -251,6 +258,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "camel",
@@ -292,6 +300,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "title",
@@ -340,6 +349,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "prefixed",
@@ -381,6 +391,7 @@ expression: schema
     "kind": "text",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -407,6 +418,7 @@ expression: schema
     "kind": "namespaces",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -433,6 +445,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -459,6 +472,7 @@ expression: schema
     "kind": "text",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -485,6 +499,7 @@ expression: schema
     "kind": "first-ids",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -511,6 +526,7 @@ expression: schema
     "kind": "text",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -537,6 +553,7 @@ expression: schema
     "kind": "kind-cases",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "upper",
@@ -658,6 +675,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "block",
@@ -699,6 +717,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -725,6 +744,7 @@ expression: schema
     "kind": "text",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -751,6 +771,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -778,6 +799,7 @@ expression: schema
     "kind": "text",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -804,6 +826,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -831,6 +854,7 @@ expression: schema
     "kind": "kind-ontologies",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [
       {
@@ -930,6 +954,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -956,6 +981,7 @@ expression: schema
     "kind": "rules",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": null,
@@ -981,6 +1007,7 @@ expression: schema
     "kind": "flags",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": null,
@@ -1006,6 +1033,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1033,6 +1061,7 @@ expression: schema
     "kind": "files",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1060,6 +1089,7 @@ expression: schema
     "kind": "targets",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": null,
@@ -1083,6 +1113,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "ask",
@@ -1125,6 +1156,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "reject",
@@ -1167,6 +1199,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1203,6 +1236,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1230,6 +1264,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "each_window",
@@ -1271,6 +1306,7 @@ expression: schema
     "kind": "theme",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "system",
@@ -1319,6 +1355,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "system",
@@ -1367,6 +1404,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1399,6 +1437,7 @@ expression: schema
       "id": "option-editor-undo-depth-unit",
       "args": {}
     },
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1425,6 +1464,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1451,6 +1491,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "scroll",
@@ -1499,6 +1540,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1525,6 +1567,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1557,6 +1600,7 @@ expression: schema
       "id": "setting-unit-millis",
       "args": {}
     },
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1583,6 +1627,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1614,6 +1659,16 @@ expression: schema
     "unit": {
       "id": "option-cache-max-age-days-unit",
       "args": {}
+    },
+    "named": {
+      "value": {
+        "type": "Int",
+        "value": 0
+      },
+      "label": {
+        "id": "option-cache-max-age-days-zero",
+        "args": {}
+      }
     },
     "choices": [],
     "names": [],
@@ -1647,6 +1702,7 @@ expression: schema
       "id": "setting-unit-millis",
       "args": {}
     },
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1673,6 +1729,7 @@ expression: schema
     "kind": "text",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1699,6 +1756,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1725,6 +1783,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1751,6 +1810,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1783,6 +1843,7 @@ expression: schema
       "id": "option-save-idle-seconds-unit",
       "args": {}
     },
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1815,6 +1876,7 @@ expression: schema
       "id": "setting-unit-millis",
       "args": {}
     },
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1847,6 +1909,7 @@ expression: schema
       "id": "setting-unit-millis",
       "args": {}
     },
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1879,6 +1942,7 @@ expression: schema
       "id": "setting-unit-millis",
       "args": {}
     },
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1905,6 +1969,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1931,6 +1996,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1957,6 +2023,7 @@ expression: schema
     "kind": "bool",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -1989,6 +2056,7 @@ expression: schema
       "id": "setting-unit-millis",
       "args": {}
     },
+    "named": null,
     "choices": [],
     "names": [],
     "default": {
@@ -2015,6 +2083,7 @@ expression: schema
     "kind": "choice",
     "range": null,
     "unit": null,
+    "named": null,
     "choices": [
       {
         "value": "ask",

@@ -62,7 +62,9 @@ pub use app_settings::{
     ExternalDrop, LanguageChoice, Theme, UiSettingChange, UiSettingsDto, WideTables,
     unsaved_on_close,
 };
-pub use core::{Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList};
+pub use core::{
+    AskedServers, Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList,
+};
 pub use diagnostic::settings::{RuleDto, RuleExampleDto, RuleGroupDto, rule_catalog};
 pub use diagnostic::view::{
     ProblemFilter, ProblemFilterPart, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage,

@@ -44,6 +44,10 @@ pub struct OpenOptions {
     /// Whether the project's files are watched and reloaded when they change. The app turns
     /// it on; the CLI and tests mostly leave it off.
     pub watch: bool,
+    /// Whether opening uses the web imports in the cache without waiting for their servers where the settings ask
+    /// these every time (`cache.max_age_days` is 0): they are asked in the background once the project is open. The app
+    /// turns it on; `noesis` asks before it checks.
+    pub ask_later: bool,
 }
 
 /// How to close a project.
@@ -261,8 +265,11 @@ pub(crate) fn load(
     settings: &settings::Settings,
     group: &TaskGroup,
 ) -> Result<resolver::Project, ApiError> {
-    let mut project =
-        resolver::open(target, &resolver_options(options, settings), group).map_err(open_error)?;
+    let mut resolving = resolver_options(options, settings);
+    if options.ask_later && resolving.web.max_age.is_zero() {
+        resolving.web.max_age = Duration::MAX;
+    }
+    let mut project = resolver::open(target, &resolving, group).map_err(open_error)?;
     for document in &mut project.documents {
         document.editable = locked(settings, &document.path, document.editable);
     }

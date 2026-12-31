@@ -10,7 +10,7 @@
   import LearnMore from "../LearnMore.svelte";
   import Hit from "../tools/Hit.svelte";
   import { hitRange } from "../tools/hit";
-  import { type SettingsDraft, valueText } from "./draft.svelte";
+  import { isNamed, type SettingsDraft, valueText } from "./draft.svelte";
   import LayerSwitch from "./LayerSwitch.svelte";
   import ListSetting from "./ListSetting.svelte";
   import Note from "../shell/Note.svelte";
@@ -136,7 +136,7 @@
           oninput={(e) => draft.type(spec, layer, e.currentTarget.value)}
           onblur={() => draft.typed()}
         />
-        {#if spec.unit}<span class="unit">{worded(spec.unit)}</span>{/if}
+        {#if spec.named && isNamed(spec, value)}<span class="unit">{worded(spec.named.label)}</span>{:else if spec.unit}<span class="unit">{worded(spec.unit)}</span>{/if}
       </span>
     {/if}
     {#if draft.isOfRule(spec)}

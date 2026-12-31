@@ -3725,6 +3725,14 @@ export type SettingLayer =
 /**  One document's entry in the project's settings. */
 "Document";
 
+/**  A number with a meaning of its own. */
+export type SettingNamedDto = {
+	/**  The number. */
+	value: SettingValueDto,
+	/**  What it means. */
+	label: Message,
+};
+
 /**  What is wrong with an option in a file. */
 export type SettingProblemDto = {
 	/**  The layer of the file. */
@@ -3753,6 +3761,8 @@ export type SettingSpecDto = {
 	range: [number, number] | null,
 	/**  What its number counts, for `int` and `millis`: „ms“, „days“. */
 	unit: Message | null,
+	/**  The number that means something of its own instead of an amount, and what. */
+	named: SettingNamedDto | null,
 	/**  What to choose from, for `choice` and `theme`, and for the values of `kind-cases`. */
 	choices: SettingChoiceDto[],
 	/**  The names the entries of a table can have, for `kind-cases` and `kind-ontologies`; empty where any can be. */

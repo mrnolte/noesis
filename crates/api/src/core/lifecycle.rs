@@ -106,6 +106,15 @@ impl Core {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        let asking = state
+            .session
+            .asking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(group) = asking {
+            self.inner.tasks.cancel(group);
+        }
         let docs: BTreeSet<DocId> = state.documents.iter().map(|info| info.id).collect();
         self.inner.mapping.forget(&docs);
         let label = msg!("undo-close-project", name = text(self.display_name(&state)));
@@ -147,6 +156,8 @@ impl Core {
                 group.cancel();
             }
         }
+        // Before the cache is read: who is asked from here on may have something newer than what loads.
+        let asked = self.inner.asked_servers.so_far();
         let added = self.load_into_writer(target, options, title, &group);
         project::end_group(group, &added);
         let (mut state, documents, revision, pending) = added?;
@@ -190,6 +201,7 @@ impl Core {
         // once the source texts are on their way like after any other opening.
         self.refresh_settings(true);
         self.refresh_suppressions(&state);
+        self.ask_later(&state, &asked);
         // The answer is of this opening alone, whatever opened since.
         let snapshot = self.inner.snapshots.latest();
         let current = snapshot
