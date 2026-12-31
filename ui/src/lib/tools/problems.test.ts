@@ -53,6 +53,9 @@ let gone = false;
 let groupWaits: Promise<void> | null = null;
 let machine = "Machine";
 const looked: string[][] = [];
+/** The groups the core made, whose places are their numbers, and whether each answer had groups. */
+const numbers: string[] = [];
+const sent: boolean[] = [];
 
 /** The groups the core makes of `sources`: every file has its three problems, `lookup` says of each what it is. */
 function groupsOf(sources: ProblemSource[], order: ProblemOrder, lookup: typeof diagnostic): ListedGroup[] {
@@ -105,8 +108,14 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         return lookupWaits ? lookupWaits.then(() => found) : found;
       }
       if (cmd === "problem_groups") {
-        const { sources, order } = args as { sources: ProblemSource[]; order: ProblemOrder };
-        const answer = { revision: 3 + stand, stand, partial, groups: groupsOf(sources, order, lookup) };
+        const { sources, order, known } = args as { sources: ProblemSource[]; order: ProblemOrder; known: number | null };
+        const groups = groupsOf(sources, order, lookup);
+        // As the core: groups the window has are not sent again.
+        const text = JSON.stringify(groups);
+        if (!numbers.includes(text)) numbers.push(text);
+        const made = numbers.indexOf(text);
+        sent.push(made !== known);
+        const answer = { revision: 3 + stand, stand, partial, made, groups: made === known ? null : groups };
         return groupWaits ? groupWaits.then(() => answer) : answer;
       }
       if (cmd === "view_problem_group") {
@@ -496,6 +505,23 @@ describe("a problem asked for from an editor", () => {
     expect(seen.every((now) => now.length === 2)).toBe(true);
     expect(messages()).toHaveLength(3);
     expect(looked).toHaveLength(before);
+  });
+
+  it("the_same_groups_are_not_sent_again_and_their_rows_stay", async () => {
+    await mountTool(false);
+    ws!.problemGrouping = "entity";
+    await until(() => titles()[0] === "No Entity" && messages().length === 3);
+    await sleep(20);
+    const seen = watched(titles);
+    const [answers, looks] = [sent.length, looked.length];
+    // The index tells names apart, and they are as they were.
+    await emitCore("EntityIndexReady", { revision: 4 });
+    await until(() => sent.length === answers + 1);
+    await sleep(20);
+    expect(sent.at(-1)).toBe(false);
+    expect(seen).toEqual([]);
+    expect(messages()).toHaveLength(3);
+    expect(looked).toHaveLength(looks);
   });
 
   it("a_pill_loads_only_the_problems_in_sight", async () => {

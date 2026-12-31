@@ -194,12 +194,15 @@ impl Core {
         })
     }
 
-    /// The problems of `sources` in groups by `order`: their ids only, and no quick fix is planned for them.
+    /// The problems of `sources` in groups by `order`: their ids only, and no quick fix is planned for them. Without the
+    /// groups if they are those `known` names ([`ProblemGroups::made`]): in a large project they take megabytes, and most
+    /// changes of names leave them as they are.
     pub fn problem_groups(
         &self,
         filter: &ProblemFilter,
         sources: &[ProblemSource],
         order: ProblemOrder,
+        known: Option<u64>,
     ) -> Result<ProblemGroups, ApiError> {
         let (revision, partial, index) = self.diagnostic_index_soon()?;
         let state = self.project()?;
@@ -208,11 +211,14 @@ impl Core {
         let docs = self.problem_docs(filter)?;
         let sieve = index.sieve(filter, naming);
         let items = index.of_sources(sources, &sieve, docs.as_ref());
+        let groups = index.grouped(&items, order, |entities| naming().each_apart(entities));
+        let made = crate::diagnostic::view::made_of(&groups);
         Ok(ProblemGroups {
             revision,
             partial,
             stand: index.stand(Some(&sieve)),
-            groups: index.grouped(&items, order, |entities| naming().each_apart(entities)),
+            made,
+            groups: (known != Some(made)).then_some(groups),
         })
     }
 

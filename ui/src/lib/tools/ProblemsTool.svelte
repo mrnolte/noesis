@@ -210,7 +210,9 @@
   const answered = $derived(summary?.query ?? null);
 
   /** The groups the core lists by ids, with what they were asked for; `listed` is `null` if it failed to. */
-  type Grouped = { order: ProblemGrouping; pill: typeof pill; source: Group[]; stand: number | undefined; query: string | null; listed: ListedGroup[] | null };
+  type Asked = { order: ProblemGrouping; pill: typeof pill; source: Group[]; stand: number | undefined; query: string | null };
+  /** `made`: what the core calls `listed`, so that it need not send the same groups again. */
+  type Grouped = Asked & { listed: ListedGroup[] | null; made: number | null };
   /** The last ones: they show until those of the next state are there. */
   let grouped = $state.raw<Grouped | null>(null);
   /** The key of the one group of a pill's problems. */
@@ -224,7 +226,11 @@
   /** Whether the core lists the groups by ids: the file tree of all problems is paged by group instead. */
   const listing = $derived(pill !== null || ws.problemGrouping !== "file");
   /** The listed groups that may show: those of another pill do not. */
-  const listed = $derived(listing && grouped !== null && (pill === null || grouped.pill === pill) ? groupsBy(grouped) : null);
+  const mayShow = $derived(listing && grouped !== null && (pill === null || grouped.pill === pill) ? grouped : null);
+  // Of their own: the same groups of another state do not build the rows anew.
+  const lists = $derived(mayShow?.listed ?? null);
+  const pillTitle = $derived(mayShow?.pill?.title ?? "");
+  const listed = $derived(groupsBy(lists, pillTitle));
   const groups = $derived(listed ?? sourceGroups);
   /** Whether `groups` is of the lists and in the order asked for now, not kept from before. */
   const settled = $derived(
@@ -237,13 +243,13 @@
         grouped.query === answered),
   );
 
-  /** The groups of `of` as they show; their titles are in the language of now. */
-  function groupsBy(of: Grouped): Group[] | null {
+  /** The groups of `listed` as they show, one of a pill with its `title`; the others have theirs in the language of now. */
+  function groupsBy(listed: ListedGroup[] | null, pillTitle: string): Group[] | null {
     return (
-      of.listed?.map(({ key, entity, counts, ids }) => {
+      listed?.map(({ key, entity, counts, ids }) => {
         const [tab, title] =
           key.type === "All"
-            ? [PILL, of.pill?.title ?? ""]
+            ? [PILL, pillTitle]
             : key.type === "Severity"
               ? [`severity:${key.severity}`, worded(SEVERITIES.find(({ severity }) => severity === key.severity)!.label)]
               : [`entity:${key.iri ?? ""}`, key.iri === null ? t("problems-no-entity") : (entity ?? key.iri)];
@@ -254,7 +260,7 @@
 
   /** What the groups are made of: what a pill counted, else what the filter lets through, in the foreground tabs or
    *  everywhere. */
-  function sourcesOf(now: Omit<Grouped, "listed">): ProblemSource[] {
+  function sourcesOf(now: Asked): ProblemSource[] {
     if (now.pill) return [{ type: "Ids", ids: now.pill.ids }];
     if (!byTabs) return [{ type: "All" }];
     return now.source.flatMap(({ key, items }): ProblemSource[] =>
@@ -278,7 +284,7 @@
       // What was found before stays; without anything the filter of the pill would hide everything.
       if (now.pill && grouped?.pill !== now.pill) return void (ws.pillFilter = null);
       ws.report(err);
-      grouped = { ...now, listed: grouped?.listed ?? null };
+      grouped = { ...now, listed: grouped?.listed ?? null, made: grouped?.made ?? null };
     });
     return () => {
       live = false;
@@ -287,12 +293,19 @@
 
   const ORDER = { file: "Given", severity: "Severity", entity: "Entity" } as const;
   /** Asks for the groups of `now`. They show together with the problems in sight: the rows there stay until then. */
-  async function regroup(now: Omit<Grouped, "listed">, live: () => boolean) {
-    const got = await call(commands.problemGroups(now.pill ? { severities: [] } : JSON.parse(now.query ?? "{}"), sourcesOf(now), ORDER[now.order]));
+  async function regroup(now: Asked, live: () => boolean) {
+    const before = grouped?.listed ? grouped : null;
+    const got = await call(commands.problemGroups(now.pill ? { severities: [] } : JSON.parse(now.query ?? "{}"), sourcesOf(now), ORDER[now.order], before?.made ?? null));
     // No answer at all: a window without a core behind it.
     if (!live() || got === null) return;
-    const made: Grouped = { ...now, stand: now.stand === undefined ? undefined : got.stand, listed: got.groups };
-    const found = await lookedUp(groupsBy(made) ?? [], live);
+    const of = now.stand === undefined ? undefined : got.stand;
+    const made: Grouped = { ...now, stand: of, listed: got.groups ?? before?.listed ?? [], made: got.made };
+    // Only names were looked at, and they are as before: the rows stay, `fill` has what they lack.
+    if (got.groups === null && before?.stand === of && before?.query === now.query) {
+      grouped = made;
+      return;
+    }
+    const found = await lookedUp(groupsBy(made.listed, now.pill?.title ?? "") ?? [], live);
     if (!live()) return;
     // What was scrolled past is dropped once it is much.
     const kept = known.size + found.size > 10 * PAGE ? new Map() : known;

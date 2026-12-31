@@ -462,8 +462,11 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
-	/**  The ids of the problems of `sources` under `filter` in groups by severity or entity, or as given. */
-	problemGroups: (filter: ProblemFilter, sources: ProblemSource[], order: ProblemOrder) => typedError<ProblemGroups, ErrorDto>(__TAURI_INVOKE("problem_groups", { filter, sources, order })),
+	/**
+	 *  The ids of the problems of `sources` under `filter` in groups by severity or entity, or as given; without the groups if
+	 *  they are those `known` names.
+	 */
+	problemGroups: (filter: ProblemFilter, sources: ProblemSource[], order: ProblemOrder, known: number | null) => typedError<ProblemGroups, ErrorDto>(__TAURI_INVOKE("problem_groups", { filter, sources, order, known })),
 	/**  Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them. */
 	problemSpot: (ids: string[], filter: ProblemFilter) => typedError<ProblemPlace, ErrorDto>(__TAURI_INVOKE("problem_spot", { ids, filter })),
 	/**  The marks of the scroll bar of a source text. */
@@ -3180,8 +3183,10 @@ export type ProblemGroups = {
 	partial: boolean,
 	/**  As [`ProblemPage::stand`]. */
 	stand: number,
-	/**  The groups with a problem. */
-	groups: ListedGroup[],
+	/**  Another number for other groups: a window that has these already names it when it asks again. */
+	made: number,
+	/**  The groups with a problem; `None` if the window has them already. */
+	groups: ListedGroup[] | null,
 };
 
 /**  A range of a source text with problems, in editor positions. */

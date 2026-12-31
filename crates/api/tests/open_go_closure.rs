@@ -746,14 +746,15 @@ fn go_base_summary_and_page_within_limits() {
     ] {
         let start = Instant::now();
         let groups = core
-            .problem_groups(&filter, &sources, order)
+            .problem_groups(&filter, &sources, order, None)
             .unwrap_or_else(|e| panic!("{e}"));
         let took = start.elapsed();
-        let ids: usize = groups.groups.iter().map(|g| g.ids.len()).sum();
+        let listed = groups.groups.as_deref().unwrap_or_default();
+        let ids: usize = listed.iter().map(|g| g.ids.len()).sum();
         let bytes = serde_json::to_string(&groups).map_or(0, |json| json.len());
         println!(
             "{what}: {took:?}, {} groups, {ids} ids, {bytes} bytes",
-            groups.groups.len()
+            listed.len()
         );
         core.entity_kinds_in(&api::view::EntityScope::default())
             .unwrap_or_else(|e| panic!("{e}"));

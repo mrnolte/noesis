@@ -1591,10 +1591,19 @@ fn problem_groups(
     core.entity_kinds_in(&api::view::EntityScope::default())
         .unwrap_or_else(|e| panic!("{e}"));
     let groups = core
-        .problem_groups(&api::ProblemFilter::default(), sources, order)
+        .problem_groups(&api::ProblemFilter::default(), sources, order, None)
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!groups.partial);
-    groups.groups
+    let known = core
+        .problem_groups(
+            &api::ProblemFilter::default(),
+            sources,
+            order,
+            Some(groups.made),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((known.made, known.groups), (groups.made, None));
+    groups.groups.unwrap_or_else(|| panic!("no groups"))
 }
 
 /// By severity, each problem stands once, in the order of the files; a file and a list of ids are asked for alike, and
@@ -1717,12 +1726,23 @@ fn groups_by_entity_are_named_and_sorted_as_the_settings_say() {
             pair("http://e/a#X3", "X3"),
         ]
     );
+    let known = |known| {
+        core.problem_groups(
+            &api::ProblemFilter::default(),
+            &[api::ProblemSource::All],
+            ProblemOrder::Entity,
+            known,
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let before = known(None).made;
     core.set_setting(
         api::Layer::Project,
         "rendering.names",
         Some(SettingValueDto::List(vec!["prefixed".to_owned()])),
     )
     .unwrap_or_else(|e| panic!("{e}"));
+    assert!(known(Some(before)).groups.is_some(), "other names");
     let names: Vec<String> = named().into_iter().map(|(_, name)| name).collect();
     assert_eq!(names, ["a:X1", "a:X2", "a:X3", "b:X1"]);
 }
@@ -1778,10 +1798,10 @@ fn problems_are_found_by_the_name_shown_and_by_the_short_name() {
         },
     ] {
         let groups = core
-            .problem_groups(&filter, &[source], api::ProblemOrder::Given)
+            .problem_groups(&filter, &[source], api::ProblemOrder::Given, None)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(groups.stand, found("a:x2").0);
-        assert_eq!(groups.groups[0].ids, by_name);
+        assert_eq!(groups.groups.unwrap_or_default()[0].ids, by_name);
     }
 }
 

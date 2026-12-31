@@ -227,7 +227,7 @@ pub enum ProblemGroupKey {
 }
 
 /// How many problems of each severity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Type)]
 pub struct SeverityCounts {
     /// Errors.
     pub error: usize,
@@ -389,7 +389,7 @@ pub enum ProblemOrder {
 }
 
 /// What a group of [`ProblemGroups`] holds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Type)]
 #[serde(tag = "type")]
 pub enum ListedGroupKey {
     /// All problems of the sources.
@@ -407,7 +407,7 @@ pub enum ListedGroupKey {
 }
 
 /// A group of problems, which the window loads by their ids as they come into sight.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Type)]
 pub struct ListedGroup {
     /// What it holds.
     pub key: ListedGroupKey,
@@ -428,8 +428,18 @@ pub struct ProblemGroups {
     pub partial: bool,
     /// As [`ProblemPage::stand`].
     pub stand: u64,
-    /// The groups with a problem.
-    pub groups: Vec<ListedGroup>,
+    /// Another number for other groups: a window that has these already names it when it asks again.
+    pub made: u64,
+    /// The groups with a problem; `None` if the window has them already.
+    pub groups: Option<Vec<ListedGroup>>,
+}
+
+/// The number of `groups`: [`ProblemGroups::made`].
+pub(crate) fn made_of(groups: &[ListedGroup]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    groups.hash(&mut hasher);
+    exact(hasher.finish())
 }
 
 /// A range of a source text with problems, in editor positions.

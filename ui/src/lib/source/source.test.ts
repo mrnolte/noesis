@@ -78,7 +78,7 @@ describe("source editor", () => {
     await until(() => !!document.querySelector(".src .pill"));
     document.querySelector<HTMLButtonElement>(".src .pill")!.click();
     expect(ws.pillFilter?.ids).toEqual(["one", "two"]);
-    expect(asked).toEqual([{ filter: { severities: [] }, sources: [{ type: "File", doc: 3 }], order: "Severity" }]);
+    expect(asked).toEqual([{ filter: { severities: [] }, sources: [{ type: "File", doc: 3 }], order: "Severity", known: null }]);
   });
 
   /** The source of ontology 3 with two problems; `input` answers what is typed, `found` says what the core counts. */

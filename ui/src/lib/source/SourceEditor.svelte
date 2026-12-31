@@ -122,9 +122,9 @@
         return;
       }
       if (of.type !== "ontology") return;
-      const { revision, partial, groups } = await call(commands.problemGroups({ severities: [] }, [{ type: "File", doc: of.doc }], "Severity"));
+      const { revision, partial, groups } = await call(commands.problemGroups({ severities: [] }, [{ type: "File", doc: of.doc }], "Severity", null));
       if (!live) return;
-      const counted = groups.flatMap(({ key, ids }) => (key.type === "Severity" ? ids.map((id) => ({ id, severity: key.severity })) : []));
+      const counted = (groups ?? []).flatMap(({ key, ids }) => (key.type === "Severity" ? ids.map((id) => ({ id, severity: key.severity })) : []));
       counts = { key, counted, viewed: [], revision, checking: partial };
     }
     const timer = setTimeout(() => void read().catch(() => { if (live) counts = null; }), 120);
