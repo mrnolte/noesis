@@ -433,6 +433,7 @@ describe("source editor", () => {
       if (cmd === "source_next_problem") return (hold = true), mark;
       const part = { version: 5, highlights: [], folds: [], broken: [], problems: [mark] };
       if (cmd === "source_decorations") return hold ? new Promise((resolve) => (release = () => resolve(part))) : part;
+      if (cmd === "diagnostics_by_id") return [];
       return null;
     }, { shouldMockEvents: true });
     mockWindows("main");
@@ -455,7 +456,7 @@ describe("source editor", () => {
     // The first lookup answers after the second.
     let release: (value: unknown) => void = () => {};
     const answers = [new Promise((resolve) => (release = resolve)), Promise.resolve([declare("Newer Fix")])];
-    const mark = await markedSource(() => answers.shift());
+    const mark = await markedSource(() => answers.shift() ?? []);
     rightClick(mark);
     rightClick(mark);
     await until(() => (document.body.textContent ?? "").includes("Newer Fix"));
@@ -542,6 +543,7 @@ describe("source editor", () => {
         if (cmd === "open_source") return { editor: 1, view: source(false) };
         if (cmd === "source_next_problem") return (jumped = true), mark;
         if (cmd === "source_decorations") return jumped ? new Promise((resolve) => (marks = () => resolve(part([mark])))) : part([]);
+        if (cmd === "diagnostics_by_id") return [];
         return null;
       },
       { shouldMockEvents: true },
