@@ -857,8 +857,7 @@
       items: PROBLEM_GROUPINGS.map((order): MenuEntry => ({
         kind: "item",
         label: worded(ORDERS[order]),
-        checked: ws.problemGrouping === order ? "✓" : "",
-        toggle: true,
+        checked: ws.problemGrouping === order ? "●" : "",
         run: () => { ws.problemGrouping = order; },
       })),
     },
