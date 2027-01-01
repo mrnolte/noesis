@@ -705,7 +705,7 @@ impl Core {
                 own: *own,
             })
             .collect();
-        let frame = syntax::frame_text(&frames, &entity, &view.name, &parts, &prefixes);
+        let frame = syntax::frame_text(&frames, &entity, &parts, &prefixes);
         let (highlights, folds) = whole_text(&frame.text, syntax::SyntaxLanguage::Manchester);
         let lines = frame
             .origins
