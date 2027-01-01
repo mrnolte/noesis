@@ -843,11 +843,16 @@
   /** Opens the group `id`; `false` if it is open. */
   function unfold(id: string): boolean {
     if (!closed(id)) return false;
-    const but = folding.allCollapsed[groupingOf(id)];
+    const grouping = groupingOf(id);
+    const but = folding.allCollapsed[grouping];
+    const opened = but && new Set([...but, id]);
+    // With the last one opened nothing is left of closing all, and one that comes later is open. It never ends by itself,
+    // nor while groups are hidden or still to come: they stay closed.
+    const ends = opened && complete && groups.every((group) => opened.has(keyOf(group.key)));
     setFolded(
       folding.collapsed.filter((other) => other !== id),
-      groupingOf(id),
-      but && [...but, id],
+      grouping,
+      ends ? undefined : opened && [...opened],
     );
     return true;
   }
@@ -857,22 +862,6 @@
     const { [grouping]: _, ...others } = folding.allCollapsed;
     fold({ collapsed, allCollapsed: but ? { ...others, [grouping]: but } : others });
   }
-
-  // With each group open again nothing is left of closing all, and one that comes later is open: once the last is opened,
-  // or none is hidden or to be found any more.
-  $effect(() => {
-    if (!complete || groups.length === 0) return;
-    const grouping = ws.problemGrouping;
-    const opened = new Set(folding.allCollapsed[grouping]);
-    if (opened.size < groups.length || !groups.every((group) => opened.has(keyOf(group.key)))) return;
-    untrack(() =>
-      setFolded(
-        folding.collapsed.filter((id) => !opened.has(id)),
-        grouping,
-        undefined,
-      ),
-    );
-  });
 
   function expandAll(open: boolean) {
     const { collapsed, allCollapsed } = folding;
@@ -956,9 +945,14 @@
       : []),
   ]);
 
-  /** Whether `groups` are all there are: those of a pill, or without a filter and a search those of a finished check. */
+  /** Whether the check of the language targets runs, which adds problems of its own. */
+  const checkingTargets = $derived(ws.tasks.some((t) => t.title.id === "task-check-targets"));
+  /** Whether `groups` are all there are: those of a pill, or without a filter and a search those of finished checks that
+   *  know the source texts. */
   const complete = $derived(
-    settled && (pill !== null || (filtered.length === 0 && search === "" && answered === query && summary?.partial === false && checking === null)),
+    settled &&
+      (pill !== null ||
+        (filtered.length === 0 && search === "" && answered === query && summary?.partial === false && summary.positioned && checking === null && !checkingTargets)),
   );
 
   /** The titles of the rules by id, as the settings show them; asked for once they are to show. */

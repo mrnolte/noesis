@@ -2,7 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { quickFixes } from "../actions/edit";
-import type { Diagnostic, ListedGroup, ProblemOrder, ProblemSource, Severity, SeverityCounts } from "../api/bindings";
+import type { Diagnostic, ListedGroup, ProblemOrder, ProblemSource, Severity, SeverityCounts, TaskStatusDto } from "../api/bindings";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -23,6 +23,8 @@ afterEach(() => cleanUp({ afterUnmount: () => {
   machine = "Machine";
   gone = false;
   checked = false;
+  positioned = true;
+  extraGroups = [];
 } }));
 
 const place = (file: string, line: number) => ({ file, line, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null });
@@ -49,6 +51,8 @@ let pageWaits: Promise<void> | null = null;
 let lookupWaits: Promise<void> | null = null;
 /** Whether the check of a window mounted while it ran is over. */
 let checked = false;
+/** Whether the problems have their places in the texts. */
+let positioned = true;
 /** Whether the core knows none of the problems looked up by id. */
 let gone = false;
 
@@ -136,7 +140,7 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
           title: file,
           counts: { error: 0, warning, weak_warning: 0, info: 0, ...counts },
         });
-        return { revision: 3 + stand, stand, partial: partial && !checked, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
+        return { revision: 3 + stand, stand, partial: partial && !checked, positioned, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
       if (cmd === "request_close") return true;
       if (cmd === "rule_catalog" && noRules) return Promise.reject({ code: "Internal", message: foreign("no rules") });
@@ -680,28 +684,65 @@ describe("a problem asked for from an editor", () => {
     extraGroups = [];
   });
 
-  it("all_groups_closed_ends_with_the_check_or_the_filter_if_each_is_open_by_then", async () => {
+  it("all_groups_closed_goes_on_while_the_places_or_the_language_targets_are_to_come", async () => {
+    const targets: TaskStatusDto = { id: 1, parent: null, title: msg("task-check-targets"), kind: "Index", priority: "Low", cancellable: false, state: "Running", progress: null, step: null, eta_ms: null, docs: [], fetches: null };
+    const late: [string, () => void, () => void][] = [
+      ["places", () => (positioned = false), () => (positioned = true)],
+      ["targets", () => (ws!.tasks = [targets]), () => (ws!.tasks = [])],
+    ];
+    await mountTool(false);
+    for (const [what, wait, come] of late) {
+      wait();
+      extraGroups = [];
+      await changed(3 + ++stand);
+      await until(() => titles().length === 1);
+      await sleep(200);
+      press("Collapse All");
+      await tick();
+      document.querySelector<HTMLElement>(".grp")!.click();
+      await tick();
+      expect(expanded(), what).toEqual(["true"]);
+      come();
+      extraGroups = [["b.ttl", 4, 3]];
+      await changed(3 + ++stand);
+      await until(() => titles().length === 2);
+      expect(expanded(), what).toEqual(["true", "false"]);
+    }
+  });
+
+  it("all_groups_closed_ends_only_when_the_user_opens_the_last_one", async () => {
     await mountTool(true);
-    press("Collapse All");
-    await tick();
-    document.querySelector<HTMLElement>(".grp")!.click();
-    await tick();
-    expect(ws!.problemsUi.allCollapsed, "more may be found").toEqual({ file: ["/p/a.ttl"] });
+    const openFirst = async () => {
+      press("Collapse All");
+      await tick();
+      document.querySelector<HTMLElement>(".grp")!.click();
+      await tick();
+    };
+    await openFirst();
     checked = true;
-    stand = 2;
-    await changed(5);
-    await until(() => Object.keys(ws!.problemsUi.allCollapsed).length === 0);
-    expect(expanded()).toEqual(["true"]);
+    await changed(3 + ++stand);
+    await sleep(200);
+    expect(ws!.problemsUi.allCollapsed, "the check ended").toEqual({ file: ["/p/a.ttl"] });
 
     ws!.problemsUi.severities = ["Warning"];
     await tick();
-    press("Collapse All");
-    await tick();
-    document.querySelector<HTMLElement>(".grp")!.click();
-    await tick();
-    expect(ws!.problemsUi.allCollapsed, "others may be hidden").toEqual({ file: ["/p/a.ttl"] });
+    await openFirst();
     ws!.problemsUi.severities = [];
-    await until(() => Object.keys(ws!.problemsUi.allCollapsed).length === 0);
+    await sleep(200);
+    expect(ws!.problemsUi.allCollapsed, "the filter ended").toEqual({ file: ["/p/a.ttl"] });
+
+    extraGroups = [["b.ttl", 4, 3]];
+    await changed(3 + ++stand);
+    await until(() => titles().length === 2);
+    await openFirst();
+    extraGroups = [];
+    await changed(3 + ++stand);
+    await until(() => titles().length === 1);
+    await sleep(200);
+    expect(ws!.problemsUi.allCollapsed, "the closed one is gone").toEqual({ file: ["/p/a.ttl"] });
+
+    await openFirst();
+    expect(ws!.problemsUi.allCollapsed).toEqual({});
     expect(expanded()).toEqual(["true"]);
   });
 
