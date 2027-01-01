@@ -16,11 +16,12 @@ use model::wellformed::{is_absolute_iri, is_full_iri};
 use model::{Document, EntityKind, Iri, Prefixes, Snapshot, facts, tokens};
 use serde::Serialize;
 use specta::Type;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::EntityIndex;
 use crate::dto::{RevisionDto, SharedStr};
+use crate::imports::Importers;
 
 /// The name an entity shows, with where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -328,26 +329,30 @@ pub(crate) struct LabelValue {
 
 /// The short names of entities where they name the entity itself and not its place in one file: for all documents one.
 pub(crate) struct ShortNames {
-    /// The documents that can be changed, then the others.
-    documents: [Vec<Arc<Document>>; 2],
+    /// The documents alike for this together, first those that go first.
+    documents: Vec<Vec<Arc<Document>>>,
 }
 
 impl ShortNames {
-    /// The short names with the prefixes of `snapshot`.
-    pub(crate) fn new(snapshot: &Snapshot) -> ShortNames {
-        let (own, others) = snapshot
-            .documents()
-            .cloned()
-            .partition(|document| document.editable().is_editable());
+    /// The short names with the prefixes of `snapshot`, whose documents `importers` import.
+    pub(crate) fn new(snapshot: &Snapshot, importers: &Importers) -> ShortNames {
+        let mut alike: BTreeMap<(bool, usize), Vec<Arc<Document>>> = BTreeMap::new();
+        for document in snapshot.documents() {
+            let locked = !document.editable().is_editable();
+            let importers = importers.get(&document.id()).copied().unwrap_or(0);
+            let documents = alike.entry((locked, importers)).or_default();
+            documents.push(Arc::clone(document));
+        }
         ShortNames {
-            documents: [own, others],
+            documents: alike.into_values().collect(),
         }
     }
 
-    /// The short name of `iri`: with a prefix of a document that can be changed before one of an import, and of these
-    /// of one that declares it before the others. Of several the alphabetically first, and the default prefix, which
-    /// leaves only the end of the IRI, last: so neither the order nor the names of the files count. The IRI in angle
-    /// brackets if no document has a prefix for it.
+    /// The short name of `iri`: with a prefix of a document that can be changed before one that cannot, of these of the
+    /// one the fewest others import, so of a document before those it imports, and then of one that declares it before
+    /// the others. Of several the alphabetically first, and the default prefix, which leaves only the end of the IRI,
+    /// last: so neither the order nor the names of the files count. The IRI in angle brackets if no document has a
+    /// prefix for it.
     pub(crate) fn of(&self, iri: &Iri) -> String {
         for documents in &self.documents {
             let (declaring, others): (Vec<_>, Vec<_>) = documents
@@ -624,10 +629,14 @@ impl Names {
 }
 
 /// The name of `iri` from all documents of `snapshot`, without telling it apart from others (that takes the index).
-pub(crate) fn name_of(snapshot: &Snapshot, iri: &str, names: &Names) -> NameDto {
-    let shorts = ShortNames::new(snapshot);
-    let (at, name) = first_of(snapshot, iri, names, &shorts);
-    names.dto(at, &name, &shorts, None)
+pub(crate) fn name_of(
+    snapshot: &Snapshot,
+    iri: &str,
+    names: &Names,
+    shorts: &ShortNames,
+) -> NameDto {
+    let (at, name) = first_of(snapshot, iri, names, shorts);
+    names.dto(at, &name, shorts, None)
 }
 
 #[cfg(test)]
@@ -735,10 +744,11 @@ impl Naming {
     pub(crate) fn new(
         snapshot: Snapshot,
         names: Arc<Names>,
+        importers: &Importers,
         index: Option<Arc<EntityIndex>>,
     ) -> Naming {
         Naming {
-            shorts: ShortNames::new(&snapshot),
+            shorts: ShortNames::new(&snapshot, importers),
             snapshot,
             names,
             index,
@@ -810,7 +820,7 @@ impl Naming {
             .iter()
             .map(|iri| {
                 self.name(iri)
-                    .unwrap_or_else(|| name_of(&self.snapshot, iri, &self.names))
+                    .unwrap_or_else(|| name_of(&self.snapshot, iri, &self.names, &self.shorts))
                     .text
             })
             .collect();

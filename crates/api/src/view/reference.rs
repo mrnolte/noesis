@@ -258,6 +258,7 @@ pub(crate) fn view_reference(
         key(a).cmp(&key(b))
     });
     described.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    let shorts = ShortNames::new(snapshot, state.imports.graph(snapshot).importers());
     let more_axioms = described.len().saturating_sub(POPUP_AXIOMS);
     let name_prefixes = declared_in
         .or_else(|| scope.first().and_then(|d| snapshot.document(*d)))
@@ -276,8 +277,8 @@ pub(crate) fn view_reference(
         partial: false,
         revision: snapshot.revision().into(),
         iri: iri_text.to_owned(),
-        name: ShortNames::new(snapshot).of(&iri),
-        shown: name_of(snapshot, iri_text, &state.names),
+        name: shorts.of(&iri),
+        shown: name_of(snapshot, iri_text, &state.names, &shorts),
         kinds: kinds.into_iter().map(EntityKindDto::from).collect(),
         declared_in: declared_in.map(|d| DocRef::of(state, d)),
         editable,

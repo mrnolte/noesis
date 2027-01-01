@@ -536,7 +536,8 @@ pub(crate) fn view_entity_rows(
     placed.sort_unstable_by(|a, b| (&a.text, a.row.id).cmp(&(&b.text, b.row.id)));
 
     let kinds: BTreeSet<EntityKind> = placed.iter().filter_map(|p| p.kind).collect();
-    let name = ShortNames::new(snapshot).of(&iri);
+    let shorts = ShortNames::new(snapshot, state.imports.graph(snapshot).importers());
+    let name = shorts.of(&iri);
     let editable = placed
         .iter()
         .any(|p| p.slot == Slot::Declaration && p.row.provenance.editable);
@@ -662,7 +663,7 @@ pub(crate) fn view_entity_rows(
         revision: snapshot.revision().into(),
         iri: iri_text.to_owned(),
         name,
-        shown: name_of(snapshot, iri_text, &state.names),
+        shown: name_of(snapshot, iri_text, &state.names, &shorts),
         kinds: kinds.into_iter().map(EntityKindDto::from).collect(),
         editable,
         imported_from,

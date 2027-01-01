@@ -56,7 +56,8 @@ fn fitting_index(state: &ProjectState, snapshot: &model::Snapshot) -> Option<Arc
         .index
         .clone()?;
     let fits = index.revision() == snapshot.revision() || index.fits(snapshot);
-    (fits && index.names_as(&state.names)).then_some(index)
+    let graph = state.imports.graph(snapshot);
+    (fits && index.names_as(&state.names, graph.importers(), snapshot.revision())).then_some(index)
 }
 
 /// The build of the entity index under way; ending it, however the builder leaves, lets the next one start and
@@ -241,7 +242,13 @@ impl Core {
         if index.is_none() {
             self.entity_index_soon(state);
         }
-        Naming::new(snapshot.clone(), Arc::clone(&state.names), index)
+        let graph = state.imports.graph(snapshot);
+        Naming::new(
+            snapshot.clone(),
+            Arc::clone(&state.names),
+            graph.importers(),
+            index,
+        )
     }
 
     /// Has the entity index of the latest revision built, on a thread that waits for it; at most one such thread. It has
@@ -308,19 +315,20 @@ impl Core {
         let project = self.project()?;
         let snapshot = self.inner.snapshots.latest();
         let revision = snapshot.revision();
+        let importers = Arc::clone(project.imports.graph(&snapshot).importers());
         let cache = &project.session.entities;
         let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(index) = &state.index
                 && index.revision() >= revision
-                && index.names_as(&project.names)
+                && index.names_as(&project.names, &importers, revision)
             {
                 return Ok(Arc::clone(index));
             }
             // Only source texts arrived since (or the revision moved otherwise): the documents are the same.
             if let Some(index) = &state.index
                 && index.fits(&snapshot)
-                && index.names_as(&project.names)
+                && index.names_as(&project.names, &importers, revision)
             {
                 let index = Arc::new(index.at(revision));
                 state.index = Some(Arc::clone(&index));
@@ -358,6 +366,7 @@ impl Core {
             .submit(Indexing {
                 snapshot,
                 names,
+                importers: Arc::clone(&importers),
                 only: None,
             })
             .wait();
@@ -367,7 +376,8 @@ impl Core {
         let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
         let result = crate::task::done(outcome).inspect(|index| {
             let newer = state.index.as_ref().is_none_or(|old| {
-                old.revision() < index.revision() || !old.names_as(&project.names)
+                old.revision() < index.revision()
+                    || !old.names_as(&project.names, &importers, revision)
             });
             if newer && current {
                 state.index = Some(Arc::clone(index));
@@ -406,13 +416,14 @@ impl Core {
         let revision = snapshot.revision();
         let cache = &state.session.entities;
         let names = Arc::clone(&state.names);
+        let importers = Arc::clone(state.imports.graph(&snapshot).importers());
         let kept = || {
             let state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
             state
                 .scoped
                 .as_ref()
                 .filter(|(at, docs, index)| {
-                    *at == revision && *docs == only && index.names_as(&names)
+                    *at == revision && *docs == only && index.names_as(&names, &importers, revision)
                 })
                 .map(|(_, _, index)| Arc::clone(index))
         };
@@ -439,6 +450,7 @@ impl Core {
             .submit(Indexing {
                 snapshot,
                 names: Arc::clone(&names),
+                importers: Arc::clone(&importers),
                 only: Some(wanted),
             })
             .wait();
@@ -601,6 +613,7 @@ impl Core {
 struct Indexing {
     snapshot: model::Snapshot,
     names: Arc<crate::view::Names>,
+    importers: Arc<crate::imports::Importers>,
     /// The documents it reads; `None`: all.
     only: Option<Vec<DocId>>,
 }
@@ -625,6 +638,7 @@ impl Task for Indexing {
         Ok(EntityIndex::build(
             &self.snapshot,
             &self.names,
+            &self.importers,
             self.only.as_deref(),
         ))
     }

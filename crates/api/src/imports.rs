@@ -2,8 +2,8 @@
 //! Every question „where does this import lead“ goes through [`Resolutions`]; nothing searches the resolver's list
 //! itself.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use model::{AxiomKey, Component, ComponentKind, DocId, Snapshot};
@@ -139,11 +139,17 @@ pub(crate) struct Edge {
     pub(crate) target: Option<DocId>,
 }
 
+/// How many documents import each document, directly or indirectly, without being imported by it in turn: fewer for a
+/// document than for any it imports.
+pub(crate) type Importers = BTreeMap<DocId, usize>;
+
 /// The import components of each document of one snapshot and the documents they resolved to.
 #[derive(Debug)]
 pub(crate) struct ImportGraph {
     /// Each document's imports in key order.
     edges: HashMap<DocId, Vec<Edge>>,
+    /// Counted when first asked for.
+    importers: OnceLock<Arc<Importers>>,
 }
 
 impl ImportGraph {
@@ -173,13 +179,58 @@ impl ImportGraph {
                 (document.id(), edges)
             })
             .collect();
-        ImportGraph { edges }
+        ImportGraph {
+            edges,
+            importers: OnceLock::new(),
+        }
     }
 
     /// The imports of `doc` in key order; none for a document the snapshot does not have.
     pub(crate) fn edges(&self, doc: DocId) -> &[Edge] {
         self.edges.get(&doc).map_or(&[], Vec::as_slice)
     }
+
+    /// How many documents import each one.
+    pub(crate) fn importers(&self) -> &Arc<Importers> {
+        self.importers.get_or_init(|| {
+            let closures: HashMap<DocId, BTreeSet<DocId>> = self
+                .edges
+                .keys()
+                .map(|doc| {
+                    let targets = |doc| self.edges(doc).iter().filter_map(|e| e.target).collect();
+                    (*doc, closure(*doc, targets).into_iter().collect())
+                })
+                .collect();
+            let mut importers: Importers = self.edges.keys().map(|doc| (*doc, 0)).collect();
+            for (doc, closure) in &closures {
+                for imported in closure {
+                    if closures
+                        .get(imported)
+                        .is_some_and(|back| !back.contains(doc))
+                    {
+                        *importers.entry(*imported).or_default() += 1;
+                    }
+                }
+            }
+            Arc::new(importers)
+        })
+    }
+}
+
+/// `doc` and every document it imports directly or indirectly, breadth first; `next` gives the ones of one document.
+pub(crate) fn closure(doc: DocId, next: impl Fn(DocId) -> Vec<DocId>) -> Vec<DocId> {
+    let mut seen = BTreeSet::from([doc]);
+    let mut order = vec![doc];
+    let mut queue = VecDeque::from([doc]);
+    while let Some(current) = queue.pop_front() {
+        for target in next(current) {
+            if seen.insert(target) {
+                order.push(target);
+                queue.push_back(target);
+            }
+        }
+    }
+    order
 }
 
 #[cfg(test)]
@@ -301,5 +352,45 @@ mod tests {
             .unwrap_or_else(|| panic!("no edge"));
         assert_eq!(edge.target, None);
         assert!(!project.state.imports.fit(&after));
+    }
+
+    /// A document counts fewer importers than any it imports, also through others; documents that import each other
+    /// count the same.
+    #[test]
+    fn importers_are_counted_without_those_imported_in_turn() {
+        let (_cache, project) = acme();
+        let snapshot = project.writer.snapshot();
+        let graph = project.state.imports.graph(&snapshot);
+        let count = |file: &str| {
+            let document = snapshot
+                .documents()
+                .find(|d| d.path().file_name() == Some(file))
+                .unwrap_or_else(|| panic!("{file}"));
+            graph.importers()[&document.id()]
+        };
+        assert_eq!(count("mfg-de.ttl"), 0);
+        assert_eq!(count("mfg.ttl"), 1);
+        assert_eq!(count("bfo-2020.owl"), 2);
+
+        // The first imports the second, which imports the third and is imported by it.
+        let ids: Vec<DocId> = snapshot.documents().map(|d| d.id()).take(3).collect();
+        let key = graph.edges.values().flatten().next().map(|edge| edge.key);
+        let key = key.unwrap_or_else(|| panic!("no import"));
+        let edge = |target: usize| Edge {
+            key,
+            iri: String::new(),
+            target: Some(ids[target]),
+        };
+        let circle = ImportGraph {
+            edges: [
+                (ids[0], vec![edge(1)]),
+                (ids[1], vec![edge(2)]),
+                (ids[2], vec![edge(1)]),
+            ]
+            .into(),
+            importers: OnceLock::new(),
+        };
+        let counts: Vec<usize> = ids.iter().map(|id| circle.importers()[id]).collect();
+        assert_eq!(counts, [0, 1, 1]);
     }
 }

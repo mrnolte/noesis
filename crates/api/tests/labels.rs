@@ -767,6 +767,60 @@ fn a_prefix_comes_from_a_file_that_can_be_changed() {
     }
 }
 
+/// The prefix of a file goes before the one of a file it imports, though both can be changed and only the imported one
+/// declares the entity; also through a file between them. Without the import it is the one of the file that declares it.
+#[test]
+fn a_prefix_comes_from_the_importing_file_before_the_imported_one() {
+    let importing = |name: &str, prefix: &str, import: &str| {
+        format!(
+            "@prefix {prefix}: <http://e/dul#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<http://e/{name}> a owl:Ontology ; owl:imports <http://e/{import}> .\n"
+        )
+    };
+    let own = "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+               <http://e/main#State> a <http://www.w3.org/2002/07/owl#Class> ; rdfs:label \"State\" .\n";
+    let state = "http://e/dul#State";
+    let f = folder_with(own, None);
+    for (file, text) in [
+        (
+            "dul.ttl",
+            SHARED_TTL.replace("PREFIX", "a").replace("NAME", "dul"),
+        ),
+        ("between.ttl", importing("between", "b", "dul")),
+        ("top.ttl", importing("top", "z", "between")),
+    ] {
+        fs::write(f.path.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let core = open(&f.path, &[]);
+    settled_names(&core, &[state]);
+    assert_eq!(everywhere(&core, state), "z:State (State)");
+    for (file, expected) in [
+        ("top.ttl", "b:State (State)"),
+        ("between.ttl", "a:State (State)"),
+    ] {
+        let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+        let doc = info
+            .documents
+            .iter()
+            .find(|d| d.path.path().file_name() == Some(file));
+        let doc = doc.unwrap_or_else(|| panic!("{file}")).id;
+        let view = core.view_ontology(doc).unwrap_or_else(|e| panic!("{e}"));
+        core.execute(TransactionDto {
+            label: api::foreign("Delete Import"),
+            commands: vec![CommandDto::RemoveComponent {
+                id: view.imports[0].row.id,
+            }],
+            expected: view.revision,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        settled_names(&core, &[state]);
+        assert_eq!(
+            everywhere(&core, state),
+            expected,
+            "without the import of {file}"
+        );
+    }
+}
+
 const PROPERTIES_TTL: &str = r#"@prefix : <http://e/main#> .
 @prefix dc: <http://purl.org/dc/elements/1.1/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
