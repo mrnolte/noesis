@@ -721,7 +721,7 @@ it("every_control_has_its_title_and_what_is_said_about_it", async () => {
   await opened(realFiles());
   for (const id of pages()) {
     show(id!);
-    for (const control of document.querySelectorAll<HTMLElement>("[data-key] :is(input, select, [role=radio])")) {
+    for (const control of document.querySelectorAll<HTMLElement>("[data-key] :is(input, select, [role=radio], [role=combobox])")) {
       // The rows of the tree of rules say themselves what they are; its filter sets nothing.
       if (control.closest("[role=tree], .filter")) continue;
       const group = control.closest('[role="radiogroup"]');

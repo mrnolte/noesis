@@ -166,7 +166,8 @@ test("a_rule_and_a_suppression_change_with_one_undo", async () => {
   const rules = option("diagnostics.rules");
   await (await byText(b, `${rules} button`, "This Project")).click();
   await b.$(`${rules} [role="treeitem"][data-key="rule:prefix.unused"] .name`).click();
-  await b.$(`${rules} [data-rule="prefix.unused"] select`).selectByAttribute("value", "Error");
+  await b.$(`${rules} [data-rule="prefix.unused"] [role="combobox"]`).click();
+  await b.$('[role="listbox"] [role="option"][data-value="Error"]').click();
   await (await byText(b, ".suppressed button", "Unsuppress")).click();
   await press(b, "OK");
   await dialogClosed(b);

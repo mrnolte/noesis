@@ -3,7 +3,7 @@
 // dialog in a small window; in both themes and languages.
 
 import { afterEach, expect, test } from "vitest";
-import { page as screen } from "vitest/browser";
+import { page as screen, userEvent } from "vitest/browser";
 import { CATALOG, PAGES, SCHEMA } from "../../test/settings";
 import type { SettingEntryDto, SettingLayer, SettingsStateDto, SettingValueDto, SuppressionDto } from "../api/bindings";
 import { foreign, msg } from "../i18n/i18n.svelte";
@@ -316,6 +316,17 @@ for (const look of LOOKS) {
     await scene(look, "inspections", "rules-off", ofRules(), () => chooseRule("prefix.unused"));
   });
 
+  // The severities a rule can have, with the one of the user.
+  test(`scene_settings_rules_severities_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "inspections", "rules-severities", ofRules(), async () => {
+      await chooseRule("import.unresolved");
+      // Not by the pointer: the frame of the focus in the scenes after it would depend on it.
+      document.querySelector<HTMLElement>(".rules .detail [role=combobox]")!.click();
+      await until(() => document.querySelector("[role=listbox]") !== null, "the severities");
+    });
+  });
+
   // The example of a rule with a line longer than its column, also in the smallest window.
   for (const [name, width, height] of [
     ["example", 1000, 700],
@@ -447,4 +458,58 @@ test("the_switch_of_an_option_does_not_cover_its_choices_in_a_small_dialog", asy
     await settled();
     expect(content.scrollWidth - content.clientWidth, "wider than its room").toBe(0);
   });
+});
+
+for (const look of LOOKS.filter(({ language }) => language === "English")) {
+  test(`the_background_of_the_chosen_rule_is_that_of_every_list: ${look.name}`, async () => {
+    await dialogOn(look, "inspections", ofRules(), PAGES, [], async () => {
+      await chooseRule("import.unresolved");
+      const tree = document.querySelector<HTMLElement>("[role=dialog] [role=tree]")!;
+      const row = tree.querySelector<HTMLElement>('[aria-selected="true"]')!;
+      const probe = document.createElement("i");
+      document.body.append(probe);
+      const color = (token: string) => ((probe.style.background = `var(${token})`), getComputedStyle(probe).backgroundColor);
+      const [active, idle] = [color("--bg-select"), color("--bg-select-idle")];
+      probe.remove();
+      const shown = () => [getComputedStyle(row).backgroundColor, getComputedStyle(row).boxShadow];
+      tree.focus();
+      await settled();
+      expect(shown()).toEqual([active, "none"]);
+      document.querySelector<HTMLElement>(".rules .filter input")!.focus();
+      await settled();
+      expect(shown()).toEqual([idle, "none"]);
+      await userEvent.hover(row);
+      expect(shown()).toEqual([idle, "none"]);
+    });
+  });
+}
+
+test.each([[1000, 700], [640, 420]])("the_severities_show_whole_beside_their_field: %i × %i", async (width, height) => {
+  await screen.viewport(width, height);
+  for (const look of LOOKS.filter(({ theme }) => theme === "light")) {
+    await dialogOn(look, "inspections", ofRules(), PAGES, [], async () => {
+      await chooseRule("import.unresolved");
+      const field = document.querySelector<HTMLElement>(".rules .detail [role=combobox]")!;
+      // At the lower edge of the window, and at the upper one.
+      for (const block of ["end", "start"] as const) {
+        field.scrollIntoView({ block });
+        await userEvent.click(field);
+        await until(() => document.querySelector("[role=listbox]") !== null, "the severities");
+        await settled();
+        const [at, list] = [field, document.querySelector(".pop")!].map((element) => element.getBoundingClientRect());
+        expect(list.top >= at.bottom || list.bottom <= at.top, "covers its field").toBe(true);
+        expect(list.width).toBeGreaterThanOrEqual(at.width);
+        for (const option of document.querySelectorAll("[role=option]")) {
+          const box = option.getBoundingClientRect();
+          expect(box.top >= 0 && box.bottom <= height && box.right <= width, option.textContent!).toBe(true);
+          expect(option.scrollWidth - option.clientWidth, `${option.textContent}: cut off`).toBe(0);
+        }
+        // A press beside it shuts the list alone, and the field keeps the keys.
+        await userEvent.click(document.querySelector<HTMLElement>(".anchored .back")!, { position: { x: 2, y: 2 } });
+        expect(document.querySelector("[role=listbox]")).toBeNull();
+        expect(document.querySelector("[role=dialog]")).not.toBeNull();
+        expect(document.activeElement).toBe(field);
+      }
+    });
+  }
 });

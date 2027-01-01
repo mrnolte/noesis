@@ -2,6 +2,8 @@
 
 import type { Message, RuleDto, RuleGroupDto, SettingLayer, SettingSpecDto, SettingValueDto, Severity } from "../api/bindings";
 import { oneOf, t, worded } from "../i18n/i18n.svelte";
+import { icons } from "../icons";
+import { SEVERITY_ICON } from "../problems/severity";
 import type { EditedLayer, SettingsDraft } from "./draft.svelte";
 
 export const RULES = "diagnostics.rules";
@@ -13,6 +15,9 @@ export type Choice = "Off" | Severity;
 /** No entry in the project: the layers before decide. */
 export const UNSET = "";
 export const CHOICES: Choice[] = ["Off", "Info", "WeakWarning", "Warning", "Error"];
+
+/** The sign of what a rule is set to: that of its problems, or that it is off. */
+export const iconOf = (choice: Choice): string => (choice === "Off" ? icons.prohibit : SEVERITY_ICON[choice]);
 
 /** An entry of the table of rules or of groups. */
 export interface EntryOf {

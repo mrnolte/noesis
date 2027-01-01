@@ -18,6 +18,7 @@
   import RuleExample from "./RuleExample.svelte";
   import RulesTree from "./RulesTree.svelte";
   import SettingRow from "./SettingRow.svelte";
+  import SeverityField, { type SeverityChoice } from "./SeverityField.svelte";
   import { CHOICES, type Choice, type EntryOf, entryText, fromUser, groupOn, GROUPS, ofGroup, ofRule, OF_RULES, OPTIONS_OF, personal, problemText, ruleBefore, ruleChosen, RULES, setGroup, setRule, UNSET } from "./rules";
 
   let {
@@ -45,7 +46,7 @@
   let root: HTMLElement | undefined = $state();
 
   /** The first control of the rule chosen: its severity, or what turns its group on. */
-  const control = () => root?.querySelector<HTMLElement>(".detail :is(select, .on):not(:disabled)");
+  const control = () => root?.querySelector<HTMLElement>(".detail :is([role=combobox], .on):not(:disabled)");
 
   $effect(() => {
     if (draft.state === null) return;
@@ -64,7 +65,7 @@
     const inDetail = row?.closest(".detail") != null;
     what();
     await tick();
-    const next = row?.querySelector<HTMLElement>(":is(select, input):not(:disabled)") ?? (inDetail ? root?.querySelector<HTMLElement>("[role=tree]") : null);
+    const next = row?.querySelector<HTMLElement>(":is([role=combobox], select, input):not(:disabled)") ?? (inDetail ? root?.querySelector<HTMLElement>("[role=tree]") : null);
     (next ?? root?.closest<HTMLElement>("[role=dialog]"))?.focus();
   }
 
@@ -72,6 +73,14 @@
     const severity = msg("settings-rule-choice", { choice: oneOf(choice) });
     return worded(choice === rule.severity ? msg("settings-rule-is-default", { severity }) : severity);
   };
+
+  /** What `rule` can be set to on the layer. Not set in the project, it shows as what counts then. */
+  function choicesOf(rule: RuleDto): SeverityChoice[] {
+    const own = CHOICES.map((choice) => ({ value: choice, shows: choice, text: choiceText(rule, choice) }));
+    if (layer !== "Project") return own;
+    const before = ruleBefore(draft, rule);
+    return [{ value: UNSET, shows: before, text: t("settings-rule-unset", { severity: msg("settings-rule-choice", { choice: oneOf(before) }) }) }, ...own];
+  }
 </script>
 
 {#snippet resetHere(of: EntryOf, title: Message)}
@@ -156,18 +165,16 @@
             {/if}
             <div class="line">
               <label for={field}>{t("settings-rule-severity")}</label>
-              <select
-                class="in"
+              <SeverityField
                 id={field}
+                label={t("settings-rule-severity")}
+                choices={choicesOf(rule)}
                 value={ruleChosen(draft, rule, layer)}
                 disabled={!on || locked !== null}
                 title={on ? undefined : t("settings-group-off")}
-                aria-describedby="{on ? '' : `${id}-off `}{field}-says {field}-about"
-                onchange={(e) => setRule(draft, rule, layer, e.currentTarget.value as Choice | typeof UNSET)}
-              >
-                {#if layer === "Project"}<option value={UNSET}>{t("settings-rule-unset", { severity: msg("settings-rule-choice", { choice: oneOf(ruleBefore(draft, rule)) }) })}</option>{/if}
-                {#each CHOICES as choice (choice)}<option value={choice}>{choiceText(rule, choice)}</option>{/each}
-              </select>
+                describedby="{on ? '' : `${id}-off `}{field}-says {field}-about"
+                onchange={(to) => setRule(draft, rule, layer, to)}
+              />
             </div>
             <div class="about">
               <div id="{field}-about">{@render notes(ofRule(rule), rule.title, rule)}</div>
@@ -270,9 +277,6 @@
   .detail .line {
     align-items: center;
     margin-top: 6px;
-  }
-  select.in {
-    flex: 0 1 210px;
   }
   p {
     margin: 6px 0;
