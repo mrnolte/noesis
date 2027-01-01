@@ -108,6 +108,7 @@
   }
   .page {
     overflow: auto;
+    overscroll-behavior: none;
     padding: 12px 18px;
     background: var(--bg-editor);
   }

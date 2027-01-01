@@ -1379,6 +1379,10 @@ fn comment_runs(open: &Open) -> Vec<TextRun> {
                 }
                 TextBlock::List { items, .. } => items.iter().for_each(|item| runs(item, out)),
                 TextBlock::Quote { blocks } => runs(blocks, out),
+                TextBlock::Table { head, rows, .. } => {
+                    let cells = head.iter().chain(rows.iter().flatten());
+                    cells.for_each(|cell| out.extend(cell.iter().cloned()));
+                }
                 TextBlock::Code { .. } | TextBlock::Rule { .. } => {}
             }
         }
