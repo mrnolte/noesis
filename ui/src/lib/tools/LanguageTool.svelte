@@ -17,7 +17,7 @@
   import { openLocation } from "../problems/navigate";
   import TagPill from "../row/TagPill.svelte";
   import TargetPopup from "../row/TargetPopup.svelte";
-  import { irisInMessage, irisInTokens, withNames } from "../names.svelte";
+  import { irisInMessage, irisInTokens, shownText, withNames } from "../names.svelte";
   import Tokens from "../row/Tokens.svelte";
   import DlName from "../row/DlName.svelte";
   import { PROFILE_TITLES, targetsText, writeTargets } from "../row/targets";
@@ -31,6 +31,7 @@
   import type { ToolLayout } from "./layout.svelte";
   import { itemFoundBy } from "./foundby";
   import FoundBy from "./FoundBy.svelte";
+  import { cutTip } from "../popup/cutTip";
   import Hit from "./Hit.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
@@ -701,10 +702,10 @@
                   <!-- As in the Problems window: what it is, where, and its kind small and grey at the end. -->
                   {#if r.item.message}
                     <span class="msg"><Message text={r.item.message} query={search} /><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span>
-                    {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>{/if}
+                    {#if r.item.row}<span class="where ax" use:cutTip={shownText(r.item.row.tokens)}><Tokens tokens={r.item.row.tokens} query={search} /></span>{/if}
                   {:else if r.item.row}
                     <span class="found"
-                      ><span class="msg ax"><Tokens tokens={r.item.row.tokens} query={search} /></span><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span
+                      ><span class="msg ax" use:cutTip={shownText(r.item.row.tokens)}><Tokens tokens={r.item.row.tokens} query={search} /></span><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span
                     >
                   {/if}
                   {#if r.outdated}<span class="rule" title={t("language-item-outdated-tip")}>{t("language-item-outdated")}</span>{/if}
@@ -916,7 +917,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* The axiom gives way to what the search found it by, which breaks where that alone is too long. */
+  /* The axiom gives way to what the search found it by, which takes at most 60 % of the width, also beside a short axiom,
+     and breaks there. */
   .found {
     flex: 1;
     min-width: 0;

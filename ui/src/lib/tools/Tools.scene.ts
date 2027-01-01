@@ -6,7 +6,8 @@ import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { Arg, Diagnostic, LanguageDetails, LanguagePage, Location } from "../api/bindings";
 import { entity, row } from "../fixtures";
-import { msg, oneOf } from "../i18n/i18n.svelte";
+import { msg, oneOf, t } from "../i18n/i18n.svelte";
+import { tipOwner } from "../popup/tooltip";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
 import { Workspace } from "../shell/workspace.svelte";
 import { cleanUp, windowKeys } from "../../test/helpers";
@@ -107,7 +108,8 @@ for (const look of LOOKS) {
   }
 }
 
-test("what_an_axiom_was_found_by_shows_however_long_the_axiom_is", async () => {
+/** The Language window with a long axiom, whose text is `whole`, and a short one; `find` searches it. */
+async function longAxiom(scene: (at: { rows: () => HTMLElement[]; find: (text: string) => Promise<void>; whole: string }) => Promise<void>) {
   const [CONTROLS, LONG] = [`${MFG}controls`, `${MFG}Long`];
   const label = "eine Maschine mit einer sehr langen Bezeichnung ".repeat(4).trim();
   const names: Record<string, string> = { [CONTROLS]: "steuert", [LONG]: label };
@@ -129,6 +131,13 @@ test("what_an_axiom_was_found_by_shows_however_long_the_axiom_is", async () => {
     rows()[0].closest<HTMLElement>('[role="tree"]')!.focus();
     await userEvent.keyboard("{Control>}f{/Control}");
     const find = async (text: string) => userEvent.fill(document.querySelector<HTMLInputElement>('[role="search"] input')!, text);
+    await scene({ rows, find, whole: `${label} SubClassOf steuert` });
+  }).finally(cleanUp);
+  ws.stop();
+}
+
+test("what_an_axiom_was_found_by_shows_however_long_the_axiom_is", async () => {
+  await longAxiom(async ({ rows, find }) => {
     for (const text of ["controls", "long subclassof controls"]) {
       await find(text);
       await until(() => document.querySelector(".it .by mark")?.textContent?.toLowerCase() === text, `what was found by ${text}`);
@@ -148,8 +157,25 @@ test("what_an_axiom_was_found_by_shows_however_long_the_axiom_is", async () => {
     const [axiom, by] = [".ax", ".by"].map((selector) => rows()[1].querySelector(selector)!);
     const words = [...axiom.querySelectorAll("*")].filter((element) => !by.contains(element) && !element.contains(by)).map((element) => element.getBoundingClientRect().right);
     expect(by.getBoundingClientRect().left - Math.max(...words)).toBeLessThan(16);
-  }).finally(cleanUp);
-  ws.stop();
+  });
+});
+
+test("a_cut_axiom_has_its_whole_text_as_its_tooltip", async () => {
+  await longAxiom(async ({ rows, find, whole }) => {
+    const tips = () => rows().map((row) => row.querySelector(".ax")!.getAttribute("data-tip"));
+    await until(() => tips()[0] !== null, "the tooltip of the long axiom");
+    expect(tips()).toEqual([whole, null]);
+    // A hit where the axiom is cut off; what it was found by keeps its own tooltip.
+    await find("steuert");
+    await until(() => document.querySelector(".ax mark") !== null, "the hit");
+    await settled();
+    expect(tips()).toEqual([whole, null]);
+    await find("controls");
+    await until(() => document.querySelector(".by mark") !== null, "what it was found by");
+    await settled();
+    expect(tips()[0]).toBe(whole);
+    expect(tipOwner(document.querySelector(".by mark"))?.getAttribute("data-tip")).toBe(t("found-by"));
+  });
 });
 
 for (const { name, tool, tab, rows, above } of [

@@ -71,8 +71,8 @@ export async function unreadable(scene: string, unjudged: readonly Unjudged[] = 
   return problems;
 }
 
-/** What axe says of the text of the page. Lines of a source text that end beneath what floats over it are judged without
- *  that: it covers them on purpose, and which ones depends on the font, so on the system. */
+/** What axe says of the text of the page. Lines of a source text that end beneath what floats over it, their start left of
+ *  it, are judged without that: it covers them on purpose, and which ones depends on the font, so on the system. */
 async function judged(): Promise<AxeResults[]> {
   const result = await axe.run(document, OPTIONS);
   const floating = [...document.querySelectorAll<HTMLElement>(".over")].filter((over) => over.parentElement?.querySelector(".cm-line"));
@@ -80,7 +80,9 @@ async function judged(): Promise<AxeResults[]> {
   for (const rule of result.incomplete) {
     rule.nodes = rule.nodes.filter(({ element, any }) => {
       const overlapped = (any[0]?.data as Finding | null)?.messageKey === "bgOverlap";
-      if (!overlapped || !element?.closest(".cm-line") || !floating.some((over) => meet(over, element))) return true;
+      const line = element?.closest(".cm-line");
+      const covering = element ? floating.filter((over) => meet(over, element)) : [];
+      if (!overlapped || !element || !line || covering.length === 0 || covering.some((over) => !startsLeftOf(line, over))) return true;
       beneath.add(element);
       return false;
     });
@@ -90,6 +92,16 @@ async function judged(): Promise<AxeResults[]> {
   for (const over of floating) over.style.display = "none";
   const without = await axe.run([...beneath] as unknown as ElementContext, OPTIONS).finally(() => floating.forEach((over, i) => (over.style.display = before[i])));
   return [result, without];
+}
+
+/** Whether the first letter of `line`, and so the start of each of its rows, lies left of `over`. */
+function startsLeftOf(line: Element, over: Element): boolean {
+  const first = document.createTreeWalker(line, NodeFilter.SHOW_TEXT, (node) => (node.nodeValue ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)).nextNode();
+  if (first === null) return false;
+  const letter = document.createRange();
+  letter.setStart(first, 0);
+  letter.setEnd(first, 1);
+  return letter.getBoundingClientRect().right <= over.getBoundingClientRect().left;
 }
 
 /** Whether `over` covers some of `element`. */
