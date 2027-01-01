@@ -591,6 +591,31 @@ describe("a problem asked for from an editor", () => {
     extraGroups = [];
   });
 
+  it("a_group_opened_or_closed_in_the_foreground_tabs_after_closing_all_stays_so_without_them", async () => {
+    extraGroups = [["b.ttl", 4, 3]];
+    await mountTool(false);
+    await until(() => titles().length === 2);
+    ws!.openTab({ type: "file", path: "a.ttl" }, "a.ttl", "File");
+    ws!.problemsUi.collapsed = ["/p/a.ttl"];
+    for (const open of [true, false]) {
+      ws!.problemsUi.foreground = true;
+      await until(() => titles().join() === "a.ttl");
+      press("Collapse All");
+      await tick();
+      document.querySelector<HTMLElement>(".grp")!.click();
+      await tick();
+      expect(expanded()).toEqual(["true"]);
+      if (!open) {
+        document.querySelector<HTMLElement>(".grp")!.click();
+        await tick();
+      }
+      ws!.problemsUi.foreground = false;
+      await until(() => titles().length === 2);
+      expect(expanded()).toEqual([String(open), "true"]);
+    }
+    extraGroups = [];
+  });
+
   it("all_groups_closed_ends_once_each_is_open_again", async () => {
     extraGroups = [["b.ttl", 4, 3]];
     await mountTool(false);
@@ -653,6 +678,31 @@ describe("a problem asked for from an editor", () => {
     await until(() => titles().length === 2);
     expect(expanded()).toEqual(["true", "false"]);
     extraGroups = [];
+  });
+
+  it("all_groups_closed_ends_with_the_check_or_the_filter_if_each_is_open_by_then", async () => {
+    await mountTool(true);
+    press("Collapse All");
+    await tick();
+    document.querySelector<HTMLElement>(".grp")!.click();
+    await tick();
+    expect(ws!.problemsUi.allCollapsed, "more may be found").toEqual({ file: ["/p/a.ttl"] });
+    checked = true;
+    stand = 2;
+    await changed(5);
+    await until(() => Object.keys(ws!.problemsUi.allCollapsed).length === 0);
+    expect(expanded()).toEqual(["true"]);
+
+    ws!.problemsUi.severities = ["Warning"];
+    await tick();
+    press("Collapse All");
+    await tick();
+    document.querySelector<HTMLElement>(".grp")!.click();
+    await tick();
+    expect(ws!.problemsUi.allCollapsed, "others may be hidden").toEqual({ file: ["/p/a.ttl"] });
+    ws!.problemsUi.severities = [];
+    await until(() => Object.keys(ws!.problemsUi.allCollapsed).length === 0);
+    expect(expanded()).toEqual(["true"]);
   });
 
   it("all_groups_closed_is_one_state_with_those_opened_again", async () => {

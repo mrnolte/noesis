@@ -832,33 +832,47 @@
     return null;
   }
 
+  // What the user does to one group also counts for it by itself: it holds where not all are closed, too.
   function toggle(group: Group) {
     const id = keyOf(group.key);
     if (unfold(id)) return;
-    const { collapsed, allCollapsed } = folding;
-    const but = allCollapsed[groupingOf(id)];
-    if (but) fold({ collapsed, allCollapsed: { ...allCollapsed, [groupingOf(id)]: but.filter((other) => other !== id) } });
-    else fold({ collapsed: [...collapsed, id], allCollapsed });
+    const but = folding.allCollapsed[groupingOf(id)];
+    setFolded([...folding.collapsed, id], groupingOf(id), but?.filter((other) => other !== id));
   }
 
   /** Opens the group `id`; `false` if it is open. */
   function unfold(id: string): boolean {
     if (!closed(id)) return false;
-    const { collapsed, allCollapsed } = folding;
-    const grouping = groupingOf(id);
-    const but = allCollapsed[grouping];
-    if (!but) {
-      fold({ collapsed: collapsed.filter((c) => c !== id), allCollapsed });
-      return true;
-    }
-    const opened = new Set([...but, id]);
-    // With each group open again nothing is left of closing all, and one that comes later is open.
-    if (complete && opened.size >= groups.length && groups.every((group) => opened.has(keyOf(group.key)))) {
-      const { [grouping]: _, ...others } = allCollapsed;
-      fold({ collapsed: collapsed.filter((c) => !opened.has(c)), allCollapsed: others });
-    } else fold({ collapsed, allCollapsed: { ...allCollapsed, [grouping]: [...opened] } });
+    const but = folding.allCollapsed[groupingOf(id)];
+    setFolded(
+      folding.collapsed.filter((other) => other !== id),
+      groupingOf(id),
+      but && [...but, id],
+    );
     return true;
   }
+
+  /** Folds to `collapsed`; `but`: all of `grouping` are closed but these. */
+  function setFolded(collapsed: string[], grouping: ProblemGrouping, but: string[] | undefined) {
+    const { [grouping]: _, ...others } = folding.allCollapsed;
+    fold({ collapsed, allCollapsed: but ? { ...others, [grouping]: but } : others });
+  }
+
+  // With each group open again nothing is left of closing all, and one that comes later is open: once the last is opened,
+  // or none is hidden or to be found any more.
+  $effect(() => {
+    if (!complete || groups.length === 0) return;
+    const grouping = ws.problemGrouping;
+    const opened = new Set(folding.allCollapsed[grouping]);
+    if (opened.size < groups.length || !groups.every((group) => opened.has(keyOf(group.key)))) return;
+    untrack(() =>
+      setFolded(
+        folding.collapsed.filter((id) => !opened.has(id)),
+        grouping,
+        undefined,
+      ),
+    );
+  });
 
   function expandAll(open: boolean) {
     const { collapsed, allCollapsed } = folding;
