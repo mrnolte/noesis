@@ -21,7 +21,7 @@
   } from "@codemirror/view";
   import { defaultKeymap } from "@codemirror/commands";
   import { codeFolding, foldGutter, foldKeymap } from "@codemirror/language";
-  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type Message, type ModelChanged } from "../api/bindings";
+  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type Message, type ModelChanged, type SourceView } from "../api/bindings";
   import { logError, sendLog } from "../shell/errors";
   import { call, CoreError, messageOf } from "../api/core";
   import { OnItsWay, untilGoingOn } from "../async/goingon.svelte";
@@ -66,6 +66,9 @@
   let stale = false;
   /** The text shows as it was read, its mapping still runs: read-only, loaded anew once it is mapped. */
   let partial = false;
+  /** The file of the text shown was read again and its new text is not there yet: the one shown stays, locked, until the
+   *  next event. */
+  let awaited = false;
   const fromCore = Annotation.define<boolean>();
   const editable = new Compartment();
   let decorationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -555,6 +558,9 @@
     if (old !== null && old !== next && queue?.editor !== old) closeEditor(old);
   }
 
+  /** The core read the file of `source` again and has no text of it to show yet. */
+  const isOnItsWay = (source: SourceView) => source.partial && source.text === "";
+
   async function loadDocument(doc: number, ticket: Ticket) {
     const key = loading;
     const reload = reloads.next();
@@ -565,8 +571,17 @@
         closeEditor(opened.editor);
         return;
       }
-      adopt(opened.editor);
       const source = opened.view;
+      if (shown === key && view && isOnItsWay(source)) {
+        closeEditor(opened.editor);
+        // Loaded anew with the next event.
+        partial = true;
+        awaited = true;
+        follow(source);
+        return;
+      }
+      awaited = false;
+      adopt(opened.editor);
       reason = source.reason;
       language = source.language;
       textVersion = source.version;
@@ -638,7 +653,9 @@
       if (!request.current) return;
       const source = opened.view;
       follow(source);
+      awaited = isOnItsWay(source);
       if (queue?.busy()) stale = true;
+      else if (awaited) stale = false;
       else {
         stale = false;
         if (source.version >= textBase()) take(source.text, source.version);
@@ -819,7 +836,15 @@
     const stop = ws.subscribe(changed, id);
     const stopRebuild = ws.onRebuild(hold, id);
     // The problems changed: their marks follow.
-    const stopProblems = ws.onDiagnostics(() => { pillRevision++; requestDecorations(); }, id);
+    const stopProblems = ws.onDiagnostics(() => {
+      pillRevision++;
+      requestDecorations();
+      // Also where the new text failed, which no change of the text tells.
+      if (awaited && target.type === "ontology" && shown === current.key && shownTicket) {
+        if (partial) void loadDocument(target.doc, shownTicket);
+        else void refresh(target.doc);
+      }
+    }, id);
     // The text being mapped can be colored now: the request that found it not yet asks again.
     const stopColors = ws.onProvisionalColors((doc) => {
       if (target.type === "ontology" && target.doc === doc) requestDecorations();

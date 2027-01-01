@@ -80,6 +80,45 @@ describe("changes while a source loads", () => {
     expect(reads).toBe(2);
   });
 
+  it.each([false, true])("a_text_read_again_stays_locked_until_the_new_one_is_there (being mapped before: %s)", async (mapping) => {
+    const preparing = { text: "", partial: true, editable: false, reason: foreign("Preparing") };
+    let view: Record<string, unknown> = { ...source(3, "first\nsecond\nthird"), ...(mapping ? { partial: true, editable: false, reason: foreign("Mapping") } : {}) };
+    let editors = 0;
+    const { w, tab } = workspace((cmd, a) => (cmd === "open_source" ? { editor: a.editor ?? ++editors, view } : null));
+    await w.listen();
+    mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    await until(() => w.sources.size === 1);
+    const text = () => w.sources.get(tab.id)!.state;
+    const shown = w.sources.get(tab.id);
+    shown!.dispatch({ selection: { anchor: 8 } });
+    view = { ...source(3), ...preparing, version: 6 };
+    await emitCore("ModelChanged", changed(6, { rerender: true }));
+    await until(() => document.querySelector(".src-bar")?.textContent?.includes("Preparing") ?? false);
+    expect([w.sources.get(tab.id) === shown, text().doc.toString(), text().selection.main.head, text().readOnly]).toEqual([true, "first\nsecond\nthird", 8, true]);
+    view = { ...source(3, "first\nsecond\nthird\nfourth"), version: 7 };
+    await emitCore("ModelChanged", changed(7, { rerender: true }));
+    await until(() => text().doc.toString().endsWith("fourth"));
+    expect([text().readOnly, document.querySelector(".src-bar")]).toEqual([false, null]);
+    if (!mapping) expect(text().selection.main.head).toBe(8);
+  });
+
+  it("a_text_read_again_that_cannot_be_mapped_shows_why_once_the_problems_change", async () => {
+    let view: Record<string, unknown> = source(3, "before");
+    const { w, tab } = workspace((cmd, a) => (cmd === "open_source" ? { editor: a.editor ?? 1, view } : null));
+    await w.listen();
+    mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    await until(() => w.sources.size === 1);
+    const bar = (text: string) => document.querySelector(".src-bar")?.textContent?.includes(text) ?? false;
+    view = { ...source(3, ""), version: 6, partial: true, editable: false, reason: foreign("Preparing") };
+    await emitCore("ModelChanged", changed(6, { rerender: true }));
+    await until(() => bar("Preparing"));
+    // No change of the text follows a mapping that failed.
+    view = { ...view, partial: false, reason: foreign("Unparsed") };
+    await emitCore("DiagnosticsChanged", { revision: 6, added: [], removed: [], changed: [], all: true });
+    await until(() => bar("Unparsed"));
+    expect(w.sources.get(tab.id)?.state.doc.toString()).toBe("");
+  });
+
   it("a_change_of_the_target_before_does_not_load_the_next_one_twice", async () => {
     const second = deferred<unknown>();
     const reads: unknown[] = [];
