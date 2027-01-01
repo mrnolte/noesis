@@ -59,6 +59,11 @@
   $effect(() => {
     if (disabled) open = false;
   });
+  // Set from elsewhere: what is marked would undo it.
+  $effect(() => {
+    void at;
+    open = false;
+  });
   $effect(() => {
     list?.children[marked]?.scrollIntoView({ block: "nearest" });
   });
@@ -110,7 +115,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (composing(event)) return;
     const opens = event.key === "F4" || (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp"));
-    if (open && tabKey(event)) return take(marked);
+    if (open && tabKey(event) && !event.ctrlKey && !event.metaKey && !event.altKey) return take(marked);
     const types = typing(event);
     // Shift alone is part of a capital letter.
     if (!types && event.key !== "Shift") typed = "";

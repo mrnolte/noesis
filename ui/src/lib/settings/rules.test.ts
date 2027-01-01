@@ -1200,3 +1200,33 @@ it("a_word_typed_finds_its_severity", async () => {
   type("f x");
   expect([shown(UNUSED), list()]).toEqual(["Fehler", null]);
 });
+
+it("the_list_of_severities_shuts_once_another_one_is_set", async () => {
+  const { files } = await opened();
+  click(select(UNUSED));
+  expect(marked()).toBe("Warning (Default)");
+  files.entries = [at("User", RULES, UNUSED, text("Error"))];
+  await emitCore("SettingsChanged", { keys: [RULES], layers: [RULES] });
+  await until(() => shown(UNUSED) === "Error");
+  expect(list()).toBeNull();
+  key("Tab");
+  expect(shown(UNUSED)).toBe("Error");
+});
+
+it("only_tab_alone_or_with_shift_takes_the_marked_severity", async () => {
+  await opened();
+  select(UNUSED).focus();
+  for (const [more, found] of [
+    [{ ctrlKey: true }, "Warning (Default)"],
+    [{}, "Error"],
+    [{ shiftKey: true }, "Off"],
+  ] as const) {
+    key("F4");
+    key(found === "Off" ? "Home" : "End");
+    // The focus goes on.
+    expect(key("Tab", more)).toBe(false);
+    expect(shown(UNUSED)).toBe(found);
+    if ("ctrlKey" in more) key("Escape");
+    expect(list()).toBeNull();
+  }
+});
