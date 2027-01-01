@@ -1319,6 +1319,27 @@ describe("entity tab", () => {
     expect(loads).toBe(1);
   });
 
+  it.each(["in another order", "patched"])("a_view_that_comes_after_its_tab_closed_changes_nothing: %s", async (how) => {
+    let answer: (view: EntityView) => void = () => {};
+    mockIPC((cmd) =>
+      cmd === "view_entity"
+        ? new Promise((resolve) => (answer = resolve))
+        : cmd === "view_entity_patch"
+          ? new Promise((resolve) => (answer = (view) => resolve(patchOf(view, []))))
+          : null,
+    );
+    const state = machineState(machineView(4));
+    const before = state.view;
+    if (how === "patched") void state.renamed();
+    else state.reorder();
+    state.dispose();
+    answer(machineView(4));
+    await sleep(20);
+    expect(state.view).toBe(before);
+    // The next project can have another document with the same id.
+    expect([...ws!.documents.keys()]).toEqual([]);
+  });
+
   it("a_text_put_back_after_a_refusal_is_told_no_more", async () => {
     await mountMachine({ current: machineView(4) }, (cmd) => {
       if (cmd === "edit_field") throw { code: "Rejected", message: foreign("no such class") };
