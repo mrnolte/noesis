@@ -202,6 +202,9 @@ impl Mapping {
             return;
         }
         state.deferred.insert(task.doc, task);
+        drop(state);
+        // Whoever waits for the document starts it.
+        self.changed.notify_all();
     }
 
     /// The text of the pending `doc` as it was read, with its language; `None` once it is mapped or gone.
@@ -353,7 +356,7 @@ impl Mapping {
         }
     }
 
-    /// Waits until none of `docs` is pending, raising their mapping first. Fails if a mapping
+    /// Waits until none of `docs` is pending, raising their mapping, also one a reload puts off meanwhile. Fails if a mapping
     /// failed, the project of one it waited for was closed, or the core shuts down.
     pub(crate) fn wait(&self, docs: &BTreeSet<DocId>) -> Result<(), ApiError> {
         self.raise(docs);
@@ -378,6 +381,13 @@ impl Mapping {
             }
             if !docs.iter().any(|doc| state.pending.contains_key(doc)) {
                 return Ok(());
+            }
+            // Read again meanwhile, and the mapping of that put off: it starts only for someone who waits.
+            if docs.iter().any(|doc| state.deferred.contains_key(doc)) {
+                drop(state);
+                self.raise(docs);
+                state = self.lock();
+                continue;
             }
             state = self
                 .changed
@@ -627,6 +637,33 @@ mod tests {
         (Text::new(s), SyntaxLanguage::Turtle)
     }
 
+    /// A document without its source text yet, and a mapping of it for each of `generations`.
+    fn put_off(mapping: &Arc<Mapping>, generations: [u64; 2]) -> (DocId, [MapSource; 2]) {
+        let mut writer = commands::Writer::new();
+        let (parsed, source) = syntax::read_functional_pending("Ontology(<urn:test>)");
+        let doc = writer.add_document_pending(
+            "a.ofn".into(),
+            model::Editable::default(),
+            parsed,
+            &source,
+        );
+        let version = writer.snapshot().document(doc).cloned().unwrap();
+        let tasks = generations.map(|generation| {
+            let (parsed, source) = syntax::read_functional_pending("Ontology(<urn:test>)");
+            MapSource {
+                title: crate::message::foreign("Map a.ofn"),
+                doc,
+                source,
+                components: parsed.components,
+                version: Arc::clone(&version),
+                mapping: Arc::downgrade(mapping),
+                generation,
+                deliver: Box::new(|_, _, _, _| true),
+            }
+        });
+        (doc, tasks)
+    }
+
     #[test]
     fn raising_a_source_between_registration_and_deferral_starts_it() {
         let mapping = Arc::new(Mapping::default());
@@ -636,33 +673,42 @@ mod tests {
             flag.store(true, Ordering::SeqCst);
             None
         }));
-        let (parsed, source) = syntax::read_functional_pending("Ontology(<urn:test>)");
-        let components = parsed.components.clone();
-        let mut writer = commands::Writer::new();
-        let doc = writer.add_document_pending(
-            "a.ofn".into(),
-            model::Editable::default(),
-            parsed,
-            &source,
-        );
-        let version = writer.snapshot().document(doc).cloned().unwrap();
-        let generation = 1;
-        assert!(mapping.register(doc, generation, (source.text().clone(), source.language())));
+        let (doc, [task, _]) = put_off(&mapping, [1, 2]);
+        assert!(mapping.register(doc, 1, text("source")));
         mapping.raise(&BTreeSet::from([doc]));
-        mapping.defer(MapSource {
-            title: crate::message::foreign("Map a.ofn"),
-            doc,
-            source,
-            components,
-            version,
-            mapping: Arc::downgrade(&mapping),
-            generation,
-            deliver: Box::new(|_, _, _, _| true),
-        });
+        mapping.defer(task);
         assert!(
             started.load(Ordering::SeqCst),
             "a prior request must start the deferred mapping"
         );
+    }
+
+    #[test]
+    fn a_source_read_again_and_put_off_while_someone_waits_is_mapped() {
+        let mapping = Arc::new(Mapping::default());
+        let (sent, started) = std::sync::mpsc::channel();
+        mapping.set_start(Box::new(move |task: MapSource| {
+            let _ = sent.send(task.generation);
+            None
+        }));
+        let (doc, [first, second]) = put_off(&mapping, [1, 2]);
+        assert!(mapping.register(doc, 1, text("opened")));
+        mapping.defer(first);
+        // Its task runs, as far as the mapping knows, and a reload reads the file again.
+        drop(mapping.lock().deferred.remove(&doc));
+        let waiting = {
+            let mapping = Arc::clone(&mapping);
+            std::thread::spawn(move || mapping.wait(&BTreeSet::from([doc])))
+        };
+        while !mapping.lock().raised.contains(&doc) {
+            std::thread::yield_now();
+        }
+        assert!(mapping.register(doc, 2, text("reloaded")));
+        mapping.defer(second);
+        let guard = std::time::Duration::from_secs(10);
+        assert_eq!(started.recv_timeout(guard), Ok(2), "nobody maps it");
+        mapping.close();
+        assert!(waiting.join().is_ok());
     }
 
     #[test]
