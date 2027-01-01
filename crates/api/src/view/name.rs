@@ -62,7 +62,7 @@ pub struct EntityName {
 }
 
 /// The content languages of the project, as they are spelt there, the language of the interface, and the languages of
-/// the system, lower case, in their order.
+/// the system, lower case, in their order and as the system gives them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Languages {
     project: Vec<String>,
@@ -72,8 +72,7 @@ pub struct Languages {
 
 impl Languages {
     /// The project's languages as its settings give them, without those that are no language tag, and the system's
-    /// (`system`, as the UI reports them, e.g. `de-DE`): each of those first with its full tag, then its primary
-    /// language (`de-DE`, then `de`).
+    /// (`system`, as the UI reports them, e.g. `de-DE`).
     pub fn new(project: Option<Vec<String>>, system: &[String]) -> Languages {
         let project = unique(
             project
@@ -82,11 +81,7 @@ impl Languages {
                 .map(|tag| tag.trim().to_owned())
                 .filter(|tag| is_language_tag(tag)),
         );
-        let system = unique(system.iter().flat_map(|tag| {
-            let tag = tag.trim().to_lowercase();
-            let primary = tag.split('-').next().unwrap_or_default().to_owned();
-            [tag, primary]
-        }));
+        let system = unique(system.iter().map(|tag| tag.trim().to_lowercase()));
         Languages {
             project,
             interface: None,
@@ -102,6 +97,21 @@ impl Languages {
         }
     }
 
+    /// The languages of the system: each first with its full tag, then its primary language (`de-DE`, then `de`).
+    fn system(&self) -> Vec<String> {
+        let tags = self.system.iter();
+        unique(tags.flat_map(|tag| [tag.clone(), primary(tag).to_owned()]))
+    }
+
+    /// The language of the interface: first as the system speaks it, each region in its order, then alone.
+    fn interface(&self) -> Vec<String> {
+        let Some(language) = self.interface.map(Language::tag) else {
+            return Vec::new();
+        };
+        let spoken = self.system.iter().filter(|tag| primary(tag) == language);
+        unique(spoken.cloned().chain([language.to_owned()]))
+    }
+
     /// The content languages the project's settings give, without the system's.
     pub fn project(&self) -> &[String] {
         &self.project
@@ -111,15 +121,16 @@ impl Languages {
     /// `de-DE`).
     pub fn content(&self) -> Vec<String> {
         if self.project.is_empty() {
-            self.system
-                .iter()
-                .filter(|tag| !tag.contains('-'))
-                .cloned()
-                .collect()
+            unique(self.system.iter().map(|tag| primary(tag).to_owned()))
         } else {
             self.project.clone()
         }
     }
+}
+
+/// The primary language of `tag`: `de` of `de-DE`.
+fn primary(tag: &str) -> &str {
+    tag.split('-').next().unwrap_or_default()
 }
 
 /// `tags` without empty and repeated ones, in their order; tags compare without case, and the first spelling stays.
@@ -142,7 +153,7 @@ pub enum NameLang {
     Tag(String),
     /// The content languages of the project, in their order.
     Project,
-    /// The language the interface shows.
+    /// The language the interface shows, in its regions of the system first.
     Interface,
     /// The languages of the system, in their order.
     System,
@@ -450,12 +461,8 @@ impl Names {
                         NameLang::Untagged => vec![Some(None)],
                         NameLang::Tag(tag) => vec![Some(Some(tag.to_lowercase()))],
                         NameLang::Project => tags(&languages.project),
-                        NameLang::Interface => languages
-                            .interface
-                            .map(|language| Some(Some(language.tag().to_owned())))
-                            .into_iter()
-                            .collect(),
-                        NameLang::System => tags(&languages.system),
+                        NameLang::Interface => tags(&languages.interface()),
+                        NameLang::System => tags(&languages.system()),
                         NameLang::Any => vec![None],
                     };
                     for lang in langs {
@@ -850,7 +857,7 @@ mod tests {
         let system = ["de-DE".to_owned(), "en-US".to_owned(), "de".to_owned()];
         let project = [" EN ", "de-CH", "en", "de-ch"].map(str::to_owned);
         let languages = Languages::new(Some(project.to_vec()), &system);
-        assert_eq!(languages.system, ["de-de", "de", "en-us", "en"]);
+        assert_eq!(languages.system(), ["de-de", "de", "en-us", "en"]);
         // As spelt, for what is written; names compare without case.
         assert_eq!(languages.project, ["EN", "de-CH"]);
         let source = NameSource::Annotation {

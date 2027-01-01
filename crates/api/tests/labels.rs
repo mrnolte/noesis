@@ -987,6 +987,35 @@ fn each_language_names_an_entity_in_its_turn() {
     }
 }
 
+/// The language of the interface counts as the system speaks it, its regions in their order, before the language alone
+/// and before the other languages of the system.
+#[test]
+fn a_region_of_the_system_goes_before_the_language_of_the_interface_alone() {
+    let labels = [
+        ("de-CH", "Velo"),
+        ("de-AT", "Radl"),
+        ("de", "Fahrrad"),
+        ("fr-CH", "vélo"),
+        ("de-LI", "Anderswo"),
+    ];
+    let mut text = PROPERTIES_TTL.to_owned();
+    for from in 0..labels.len() {
+        let has: Vec<String> = labels[from..]
+            .iter()
+            .rev()
+            .map(|(lang, name)| format!("\"{name}\"@{lang}"))
+            .collect();
+        text += &format!(":N{from} a owl:Class ; rdfs:label {} .\n", has.join(" , "));
+    }
+    let f = folder_with(&text, None);
+    let core = open_as(&f.path, &["fr-CH", "de-CH", "de-AT"], &user(&f, "de"));
+    for (from, (_, name)) in labels.iter().enumerate().take(4) {
+        assert_eq!(text_of(&core, &format!("N{from}")), *name);
+    }
+    // A region the system does not speak counts for nothing.
+    assert_eq!(text_of(&core, "N4"), "N4");
+}
+
 fn text_of(core: &Core, name: &str) -> String {
     everywhere(core, &main(name))
 }
