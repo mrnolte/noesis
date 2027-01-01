@@ -61,7 +61,7 @@ const nameless = (all: string[]) => all.filter((stop) => /^(|generic|none|presen
 
 test("every_stop_of_tab_in_the_project_window_has_a_name_and_a_role", async () => {
   const b = app.browser;
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   await leaveFocusMode(b);
   await idle(b);
   await checked(b);

@@ -160,7 +160,7 @@ test("a_merge_names_the_label_both_replaced", async () => {
     const file = join(app.project as string, "ontologies", "mfg.ttl");
     const base = readFileSync(file, "utf8");
     await switchTo(b, "main");
-    await openEntity(b, "Classes", "Machine", "Maschine");
+    await openEntity(b, "Classes", "Machine", "machine");
     await (await b.$(`${annotation("altLabel", "equipment")} [aria-label="Edit Annotation Value"]`)).click();
     await shortcut(b, [Key.Ctrl, "a"]);
     await type(b, "own gear");
@@ -175,7 +175,7 @@ test("a_merge_names_the_label_both_replaced", async () => {
 
     const merged = '[role="dialog"][aria-label="mfg.ttl Merged"]';
     await until(b, () => b.$(merged).isExisting(), "said what both replaced");
-    expect(await textOf(await b.$(merged).getElement())).toMatch(/(?:^|\s)altLabel\s+"own gear"@en \(yours\), "their gear"@en \(file\)/);
+    expect(await textOf(await b.$(merged).getElement())).toMatch(/(?:^|\s)skos:altLabel\s+"own gear"@en \(yours\), "their gear"@en \(file\)/);
     await (await dialogButton(b, "OK")).click();
     await annotationRow(b, "altLabel", "own gear");
     await annotationRow(b, "altLabel", "their gear");
@@ -188,7 +188,7 @@ test("a_field_keeps_its_text_when_its_row_and_a_name_change_on_disk", async () =
     const file = join(app.project as string, "ontologies", "mfg.ttl");
     const base = readFileSync(file, "utf8");
     await switchTo(b, "main");
-    await openEntity(b, "Classes", "Machine", "Maschine");
+    await openEntity(b, "Classes", "Machine", "machine");
     await (await b.$(`${annotation("altLabel", "equipment")} [aria-label="Edit Annotation Value"]`)).click();
     await shortcut(b, [Key.Ctrl, "a"]);
     await type(b, "typed here");
@@ -292,7 +292,7 @@ test("the_views_beside_the_source_of_a_deleted_ontology_follow_the_change", asyn
     await annotationRow(b, "versionInfo", "2.3.0");
     await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
     await b.$(".cm-content").waitForDisplayed({ timeout: 10_000 });
-    await openEntity(b, "Classes", "Machine", "Maschine");
+    await openEntity(b, "Classes", "Machine", "machine");
     await annotationRow(b, "label", "Maschine");
 
     // Moved out of the project with the app: the tab of the source closes with its document.
@@ -309,7 +309,7 @@ test("a_quick_fix_gone_before_it_is_applied_changes_nothing", async () => {
   await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;
     const file = join(app.project as string, "ontologies", "mfg.ttl");
-    const problem = "steuert has no inverse";
+    const problem = "controls has no inverse";
     await switchTo(b, "main");
     await openFromProject(b, "mfg.ttl");
     await contextMenu(b, await treeRow(b, "Problems", "controls", problem));

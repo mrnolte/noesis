@@ -60,29 +60,29 @@ test("a_project_is_opened_changed_saved_and_closed_without_a_pointer", async () 
     await shortcut(b, [Key.Ctrl, "f"]);
     await until(b, async () => (await focused(b)) === "Filter Entities", "the filter has the focus");
     await type(b, "Machine");
-    await until(b, () => b.execute(() => [...document.querySelectorAll('[role="tree"][aria-label="Entities"] [role="treeitem"]')].some((row) => row.textContent?.includes("Maschine"))), "the class is found");
+    await until(b, () => b.execute(() => [...document.querySelectorAll('[role="tree"][aria-label="Entities"] [role="treeitem"]')].some((row) => row.textContent?.includes("machine"))), "the class is found");
     // Down leads from the filter into the tree.
     const chosen = () => b.execute(() => document.querySelector('[role="tree"][aria-label="Entities"] [aria-selected="true"]')?.textContent?.trim() ?? "");
-    for (let i = 0; i < 3 && !/Maschine$/.test(await chosen()); i++) await shortcut(b, [Key.Down]);
+    for (let i = 0; i < 3 && !/machine$/.test(await chosen()); i++) await shortcut(b, [Key.Down]);
     await shortcut(b, [Key.Enter]);
-    await b.$('.editor [role="tree"][aria-label="Maschine"]').waitForDisplayed({ timeout: 10_000, timeoutMsg: "Enter does not open the class" });
+    await b.$('.editor [role="tree"][aria-label="machine"]').waitForDisplayed({ timeout: 10_000, timeoutMsg: "Enter does not open the class" });
 
     // Its label.
-    const inView = () => b.execute(() => document.activeElement?.closest('.editor [role="tree"][aria-label="Maschine"]') !== null);
+    const inView = () => b.execute(() => document.activeElement?.closest('.editor [role="tree"][aria-label="machine"]') !== null);
     for (let i = 0; i < 60 && !(await inView()); i++) await shortcut(b, [Key.Tab]);
-    await press(b, [Key.Down], "label machine");
+    await press(b, [Key.Down], "rdfs:label machine");
     await shortcut(b, [Key.Enter]);
     await until(b, async () => (await focused(b)) === "Annotation Value", "the value has the focus");
     await shortcut(b, [Key.Ctrl, "a"]);
     await type(b, "machine by keys");
     await shortcut(b, [Key.Enter]);
-    await until(b, async () => (await focused(b)) === "label machine by keys", "the changed row has the focus");
+    await until(b, async () => (await focused(b)) === "rdfs:label machine by keys", "the changed row has the focus");
     await shortcut(b, [Key.Ctrl, "s"]);
     await until(b, () => readFileSync(file, "utf8").includes('"machine by keys"@en'), "the label is saved", 15_000);
 
     // Undo, and the file is as before.
     await shortcut(b, [Key.Ctrl, "z"]);
-    await b.$('.editor [role="group"][aria-label="label machine"]').waitForExist({ timeout: 10_000, timeoutMsg: "the label is not back" });
+    await b.$('.editor [role="group"][aria-label="rdfs:label machine"]').waitForExist({ timeout: 10_000, timeoutMsg: "the label is not back" });
     await shortcut(b, [Key.Ctrl, "s"]);
     await until(b, () => readFileSync(file, "utf8") === before, "the file is as before", 15_000);
 

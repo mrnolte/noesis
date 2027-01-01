@@ -39,13 +39,13 @@ const editing = (b: Browser) => until(b, () => b.execute(() => document.activeEl
 async function twoAnnotations(app: App) {
   const b = app.browser;
   await switchTo(b, "main");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   const annotated =
     "\n[ rdf:type owl:Axiom ;\n  owl:annotatedSource :Machine ;\n  owl:annotatedProperty rdfs:subClassOf ;\n  owl:annotatedTarget :Asset ;\n" +
     '  rdfs:comment "alpha"@de , "beta"@en\n] .\n';
   writeFileSync(`${mfg(app)}.writing`, readFileSync(mfg(app), "utf8") + annotated);
   renameSync(`${mfg(app)}.writing`, mfg(app));
-  const count = b.$('[role="group"][aria-label="Anlagegut"] .kids');
+  const count = b.$('[role="group"][aria-label="asset"] .kids');
   await count.waitForDisplayed({ timeout: 15_000, timeoutMsg: "the annotations from the file do not show" });
   await count.click();
   const first = await annotationRow(b, "comment", "alpha");
@@ -58,7 +58,7 @@ async function twoAnnotations(app: App) {
 
 /** The comments in the view, from top to bottom. */
 const comments = (b: Browser) =>
-  b.execute((of) => [...document.querySelectorAll(of)].map((row) => row.getAttribute("aria-label")?.slice("comment ".length)), annotation("comment"));
+  b.execute((of) => [...document.querySelectorAll(of)].map((row) => row.getAttribute("aria-label")?.slice("rdfs:comment ".length)), annotation("comment"));
 
 test("a_field_opened_before_its_neighbour_moved_edits_its_own_annotation", async () => {
   await withApp(OPTIONS, async (app) => {
@@ -121,14 +121,14 @@ test("what_is_typed_on_in_a_new_row_stays_with_its_entity_when_the_tab_shows_ano
     // The preview tab shows what is selected in the tree.
     const shows = (name: string) =>
       until(b, () => b.execute((name: string) => document.querySelector(`.editor [role="tree"][aria-label="${name}"]`) !== null, name), `the view of ${name}`);
-    await (await treeRow(b, "Classes", "Machine", "Maschine")).click();
-    await shows("Maschine");
-    const other = await treeRow(b, "Classes", "Component", "Komponente");
+    await (await treeRow(b, "Classes", "Machine", "machine")).click();
+    await shows("machine");
+    const other = await treeRow(b, "Classes", "Component", "component");
     await b.execute((row: HTMLElement) => row.setAttribute("data-other", ""), other as unknown as HTMLElement);
     await b.execute(() => document.querySelector<HTMLElement>('[data-key="g:class.subClassOf"] .add')!.click());
     await editing(b);
     await typeAnd(b, ["hasComponent some Sensor", "hasComponent some Controller"], "[data-other] .tmain");
-    await shows("Komponente");
+    await shows("component");
     await shortcut(b, [Key.Ctrl, "s"]);
     // The statements about `name` in the current ontology, to which new axioms go.
     const file = join(app.project as string, "ontologies", "mfg-de.ttl");
@@ -145,7 +145,7 @@ test("closing_the_project_saves_what_is_typed_in_an_open_field", async () => {
   await withApp(OPTIONS, async (app) => {
     const b = app.browser;
     await switchTo(b, "main");
-    await openEntity(b, "Classes", "Machine", "Maschine");
+    await openEntity(b, "Classes", "Machine", "machine");
     await (await b.$(`${annotation("altLabel", "equipment")} [aria-label="Edit Annotation Value"]`)).click();
     await shortcut(b, [Key.Ctrl, "a"]);
     await type(b, "typed before closing");

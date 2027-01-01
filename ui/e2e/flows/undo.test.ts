@@ -104,7 +104,7 @@ test("undo_and_redo_of_every_change_give_the_same_files", { timeout: 300_000 }, 
     };
     await switchTo(b, "main");
 
-    await openEntity(b, "Classes", "Machine", "Maschine");
+    await openEntity(b, "Classes", "Machine", "machine");
     await checked(b);
     await change("deleting an annotation", () => rowMenu(b, annotation("label", "machine"), "row.delete"));
     await change("editing a value", async () => {
@@ -112,26 +112,26 @@ test("undo_and_redo_of_every_change_give_the_same_files", { timeout: 300_000 }, 
       await fill(b, 'mächine 𝔐 "q" \\ x');
     });
     await change("editing an expression", async () => {
-      await rowMenu(b, named("Betriebstemperatur some xsd:decimal"), "row.edit");
+      await rowMenu(b, named("operating temperature some xsd:decimal"), "row.edit");
       await fill(b, "operatingTemperature some xsd:integer");
     });
     await change("annotating an axiom", async () => {
-      await rowMenu(b, named("Anlagegut"), "row.annotate");
+      await rowMenu(b, named("asset"), "row.annotate");
       await fill(b, "rdfs:comment");
       await b.pause(300);
       await fill(b, "why");
     });
-    await change("deleting a general class axiom", () => rowMenu(b, named("Maschine and (hat Komponente some Spindel) SubClassOf CNC-Maschine"), "row.delete"));
-    await change("deleting a key", () => rowMenu(b, named("Seriennummer"), "row.delete"));
+    await change("deleting a general class axiom", () => rowMenu(b, named("machine and (has component some spindle) SubClassOf CNC machine"), "row.delete"));
+    await change("deleting a key", () => rowMenu(b, named("serial number"), "row.delete"));
     await change("moving an axiom", async () => {
-      await rowMenu(b, named("Anlagegut"), "axioms.move");
+      await rowMenu(b, named("asset"), "axioms.move");
       await until(b, () => b.execute(() => document.querySelector('[role="dialog"]') !== null), "the dialog");
       await b.execute(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((one) => one.textContent?.trim().startsWith("mfg-de"))?.click());
       await (await dialogButton(b, "Move")).click();
       await dialogClosed(b);
     });
 
-    await openEntity(b, "Object Properties", "hasComponent", "hat Komponente");
+    await openEntity(b, "Object Properties", "hasComponent", "has component");
     await checked(b);
     await change("switching a characteristic on", () => press(b, "Transitive"));
     await change("switching a characteristic off", () => press(b, "Asymmetric"));
@@ -154,7 +154,7 @@ test("undo_and_redo_of_every_change_give_the_same_files", { timeout: 300_000 }, 
       await dialogClosed(b);
     });
     await change("deleting an entity", async () => {
-      await contextMenu(b, await treeRow(b, "Classes", "Sensor", "Sensor"));
+      await contextMenu(b, await treeRow(b, "Classes", "Sensor", "sensor"));
       await choose(b, "tree.delete");
       await (await dialogButton(b, "Delete")).click();
       await dialogClosed(b);

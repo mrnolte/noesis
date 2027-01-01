@@ -18,7 +18,7 @@ afterAll(async () => {
 test("flow_edit_entity", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
 
   const row = await annotationRow(b, "label", "machine");
   await row.$('[aria-label="Edit Annotation Value"]').click();

@@ -30,7 +30,7 @@ test("flow_new_entity", async () => {
 test("flow_move_and_delete", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
 
   // The English label moves from `mfg` to `mfg-de`: its row then names that ontology.
   const row = await annotationRow(b, "label", "machine");

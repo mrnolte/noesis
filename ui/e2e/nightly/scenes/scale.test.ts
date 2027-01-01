@@ -19,7 +19,7 @@ for (const look of LOOKS.filter(({ name }) => name === "dark" || name === "light
         await switchTo(b, "main");
         await drawAtScale(b, scale, SIZE);
 
-        await openEntity(b, say("kind-plural-title", { kind: "Class" }), "Machine", "Maschine");
+        await openEntity(b, say("kind-plural-title", { kind: "Class" }), "Machine", look.language === "en" ? "machine" : "Maschine");
         await leaveFocusMode(b);
         await shoot(b, `scaled-entity-view-${look.name}`);
 

@@ -61,20 +61,22 @@ export async function openFromProject(browser: Browser, name: string) {
   await row.doubleClick();
 }
 
-/** The annotation properties the flows look for, each by the name its rows show. */
+/** The annotation properties the flows look for, each by the name its rows show: without a label of its own the short
+ *  form, which tells the vocabulary. */
 const ANNOTATIONS = {
-  altLabel: "http://www.w3.org/2004/02/skos/core#altLabel",
-  comment: "http://www.w3.org/2000/01/rdf-schema#comment",
-  label: "http://www.w3.org/2000/01/rdf-schema#label",
-  title: "http://purl.org/dc/terms/title",
-  versionInfo: "http://www.w3.org/2002/07/owl#versionInfo",
+  altLabel: { shown: "skos:altLabel", iri: "http://www.w3.org/2004/02/skos/core#altLabel" },
+  comment: { shown: "rdfs:comment", iri: "http://www.w3.org/2000/01/rdf-schema#comment" },
+  label: { shown: "rdfs:label", iri: "http://www.w3.org/2000/01/rdf-schema#label" },
+  title: { shown: "dcterms:title", iri: "http://purl.org/dc/terms/title" },
+  versionInfo: { shown: "owl:versionInfo", iri: "http://www.w3.org/2002/07/owl#versionInfo" },
 };
 
 /** The selector of the row of an annotation: named after the property, as it shows, and the value (any without one), and
  *  of that very property. */
 export function annotation(property: keyof typeof ANNOTATIONS, value?: string): string {
-  const named = value === undefined ? `[aria-label^="${property} "]` : `[aria-label=${JSON.stringify(`${property} ${value}`)}]`;
-  return `[role="group"]${named}:has([data-ref="${ANNOTATIONS[property]}"])`;
+  const { shown, iri } = ANNOTATIONS[property];
+  const named = value === undefined ? `[aria-label^="${shown} "]` : `[aria-label=${JSON.stringify(`${shown} ${value}`)}]`;
+  return `[role="group"]${named}:has([data-ref="${iri}"])`;
 }
 
 /** The row of the annotation `property` with `value` of the open view. */

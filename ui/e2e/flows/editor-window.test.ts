@@ -7,11 +7,11 @@ import { annotation, leaveFocusMode, openEntity } from "../support/project";
 import { byLabel, byText, choose, contextMenu, dialogClosed, dismiss, Key, shortcut, switchTo, switchToShowing, textOf, until } from "../support/ui";
 
 // Three views, each in an editor window of its own: Machine has a label to move and two counted problems for F2
-// („Replace with speicherprogrammierbare Steuerung“), QualityStandard has no comment (a fix with an input, Info),
+// („Replace with programmable logic controller“), QualityStandard has no comment (a fix with an input, Info),
 // controls has no inverse (a fix with a preview of two axioms, Info).
-const MACHINE = { tool: "Classes", text: "Machine", label: "Maschine", iri: "https://w3id.org/acme/mfg#Machine" };
+const MACHINE = { tool: "Classes", text: "Machine", label: "machine", iri: "https://w3id.org/acme/mfg#Machine" };
 const QUALITY = { tool: "Classes", text: "QualityStandard", label: "QualityStandard", iri: "https://w3id.org/acme/qa#QualityStandard" };
-const CONTROLS = { tool: "Object Properties", text: "controls", label: "steuert", iri: "https://w3id.org/acme/mfg#controls" };
+const CONTROLS = { tool: "Object Properties", text: "controls", label: "controls", iri: "https://w3id.org/acme/mfg#controls" };
 type Entity = typeof MACHINE;
 
 const view = (e: Entity) => `[role="tree"][aria-label="${e.label}"]`;
@@ -116,7 +116,7 @@ test("editor_window_f2_next_problem", async () => {
   await editorOf(b, MACHINE);
   await (await byText(b, `${view(MACHINE)} *`, MACHINE.iri)).click();
   await shortcut(b, [Key.F2]);
-  await byText(b, "button.fix", "Replace with speicherprogrammierbare Steuerung", 5_000);
+  await byText(b, "button.fix", "Replace with programmable logic controller", 5_000);
 });
 
 test("a_tab_of_an_editor_window_selects_its_entity_in_the_project_window", async () => {
