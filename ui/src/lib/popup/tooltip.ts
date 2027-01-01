@@ -2,7 +2,7 @@
 // corners and without a frame. The WebView draws `title` attributes in the system's style, so the tooltip takes the
 // text from the `title` of the element under the pointer (moving it to `data-tip`, which the WebView ignores) and
 // shows it after a short delay. A line break in the text starts a new line. An entry of a menu whose label is cut shows
-// its tooltip also when a key goes to it.
+// its tooltip also when a key goes to it. While a popup is open at something in an element, the element shows none.
 
 import { uiSettings } from "../settings.svelte";
 import { shown, whileShown } from "../shell/shown";
@@ -11,6 +11,27 @@ import { shown, whileShown } from "../shell/shown";
 const SWITCH_MS = 300;
 /** The distance between the element and its tooltip, and to the window's edges, in px. */
 const GAP = 6;
+
+/** The elements with an open popup, and what the tooltips of the pages do when one opens or closes. */
+const withPopup = new Set<Element>();
+const popupListeners = new Set<(at: Element) => void>();
+
+/** A popup is open at `element`: what `element` lies in shows no tooltip over it. Returns the function that says it
+ *  closed. */
+export function popupOpenAt(element: Element): () => void {
+  const tell = () => popupListeners.forEach((listener) => listener(element));
+  withPopup.add(element);
+  tell();
+  return () => {
+    withPopup.delete(element);
+    tell();
+  };
+}
+
+/** Whether a popup is open at something in `owner`; one at `owner` itself does not count. */
+function popupIn(owner: Element): boolean {
+  return [...withPopup].some((at) => at !== owner && owner.contains(at));
+}
 
 /** The element whose tooltip the pointer at `target` asks for: the nearest with a `title` or a `data-tip`. Its
  *  `title` moves to `data-tip`. */
@@ -143,6 +164,17 @@ export function installTooltips(doc: Document = document) {
     keyed = false;
   }
 
+  popupListeners.add((at) => {
+    if (!owner || at === owner || !owner.contains(at)) return;
+    if (timer !== 0) clearTimeout(timer);
+    timer = 0;
+    unwatch?.();
+    unwatch = null;
+    tip.hidden = true;
+    // The pointer still rests on the owner: its tooltip waits anew once the popup is gone.
+    const delay = uiSettings.current?.tooltipMs;
+    if (delay !== undefined && !popupIn(owner)) timer = window.setTimeout(show, delay);
+  });
   doc.addEventListener(
     "pointerover",
     (event) => {
@@ -155,7 +187,7 @@ export function installTooltips(doc: Document = document) {
       pointer = event.clientX;
       // Without the user's settings no tooltip shows.
       const delay = uiSettings.current?.tooltipMs;
-      if (delay === undefined) return;
+      if (delay === undefined || popupIn(owner)) return;
       if (quick) show();
       else timer = window.setTimeout(show, delay);
     },

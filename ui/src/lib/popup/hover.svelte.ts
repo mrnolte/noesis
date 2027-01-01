@@ -98,7 +98,7 @@ export class Hover {
   private byKey = false;
   ctrl = $state(false);
   /** The element whose popup shows. */
-  private element: HTMLElement | null = null;
+  element: HTMLElement | null = $state.raw(null);
   /** A bulb or a scroll bar mark positions the popup; its contents still belong to the marked text. */
   private origin: HTMLElement | null = null;
 

@@ -17,6 +17,7 @@
   import PopupBody from "./PopupBody.svelte";
   import { portal } from "./portal";
   import { type Beside, popupContext } from "./side.svelte";
+  import { popupOpenAt } from "./tooltip";
 
   const context = popupContext();
   const id = $props.id();
@@ -67,6 +68,8 @@
       })
       .catch(() => {});
   });
+
+  $effect(() => (popup && row ? popupOpenAt(row) : undefined));
 
   /** Whether it is to be seen: its answer may still come, or never. */
   export function shows(): boolean {

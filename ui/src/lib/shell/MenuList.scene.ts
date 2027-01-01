@@ -131,6 +131,20 @@ test("a_long_tooltip_stays_inside_a_narrow_window", async () => {
   }
 });
 
+test("a_tooltip_longer_than_the_window_is_high_ends_inside_it", async () => {
+  onTestFinished(() => page.viewport(1280, 800));
+  await page.viewport(360, 200);
+  const entries: MenuEntry[] = [{ kind: "item", label: "Delete", title: `Delete ${"and more of its name ".repeat(60)}`, cut: true, run: () => {} }];
+  await mounted(MenuList, { entries, left: 16, top: 16, label: "Fixes", onclose: () => {} }, async () => {
+    const tip = tooltips();
+    await settled();
+    document.querySelector(".menu-pop button")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientX: 30 }));
+    await expect.poll(() => tip.hidden).toBe(false);
+    const at = tip.getBoundingClientRect();
+    expect([at.top, at.bottom]).toEqual([6, 194]);
+  });
+});
+
 test("paths_of_recent_projects_line_up_with_and_without_remove", async () => {
   const projects = ["current", "other"].map((name) => ({ name, path: `/work/${name}`, folder: true, opened_ms: 0, missing: false }));
   const entries = recentEntries(projects, projects[0].path, () => {}, () => {});

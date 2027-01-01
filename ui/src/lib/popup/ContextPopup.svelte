@@ -14,6 +14,7 @@
   import { CONTEXT, holding, inside, place, widths, type Placed } from "./layout";
   import PopupBody from "./PopupBody.svelte";
   import SidePopup from "./SidePopup.svelte";
+  import { popupOpenAt } from "./tooltip";
   import ProblemArea from "../problems/ProblemArea.svelte";
   import { composing } from "../shell/keys";
   import type { Workspace } from "../shell/workspace.svelte";
@@ -185,6 +186,8 @@
     observer.observe(content);
     return () => observer.disconnect();
   });
+
+  $effect(() => (popup && hover.element ? popupOpenAt(hover.element) : undefined));
 
   /** Whether a menu of the popup is open: Escape is its own. */
   const menuOpen = () => popup?.querySelector('[role="menu"]') != null;

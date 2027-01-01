@@ -931,8 +931,10 @@ button {
   z-index: var(--z-drag);
   /* As wide as its text, also while it is measured where the last one showed, near the right edge. */
   width: max-content;
-  /* Never wider than a narrow tool window, with the gap to its edges (`GAP` in tooltip.ts). */
+  /* Never wider than a narrow tool window nor higher than the window, with the gap to its edges (`GAP` in tooltip.ts). */
   max-width: min(440px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  overflow: hidden;
   padding: 5px 9px;
   border-radius: var(--radius-control);
   background: var(--bg-popup);
