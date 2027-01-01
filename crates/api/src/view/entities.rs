@@ -260,6 +260,8 @@ struct Seen {
     editable: bool,
     /// Its kinds, one bit per place in [`KINDS`], by the documents the index reads.
     kinds: u8,
+    /// Whether any document declares it as an annotation property.
+    annotation_property: bool,
     /// Every document that declares it.
     docs: Vec<DocId>,
 }
@@ -340,9 +342,11 @@ impl EntityIndex {
                 let entry = seen.entry(iri.clone()).or_insert(Seen {
                     editable: false,
                     kinds: 0,
+                    annotation_property: false,
                     docs: Vec::new(),
                 });
                 entry.editable |= editable;
+                entry.annotation_property |= *kind == EntityKind::AnnotationProperty;
                 if !entry.docs.contains(&id) {
                     entry.docs.push(id);
                 }
@@ -365,15 +369,17 @@ impl EntityIndex {
         };
         let shorts = ShortNames::new(snapshot);
         // Each entity with its first name and the step that gives it.
-        let first: Vec<(Subject<'_>, (usize, String))> = in_parallel_chunks(&seen, |(iri, _)| {
-            let subject = Subject {
-                iri: iri.as_ref(),
-                labels: labels_of(iri),
-                short: shorts.of(iri),
-            };
-            let first = names.first(&subject);
-            (subject, first)
-        });
+        let first: Vec<(Subject<'_>, (usize, String))> =
+            in_parallel_chunks(&seen, |(iri, info)| {
+                let subject = Subject {
+                    iri: iri.as_ref(),
+                    labels: labels_of(iri),
+                    short: shorts.of(iri),
+                    annotation_property: info.annotation_property,
+                };
+                let first = names.first(&subject);
+                (subject, first)
+            });
         // Names that several entities would share: each takes the next of its sources that no other of them
         // could have.
         let mut told: FxMap<usize, (usize, String, String)> = FxMap::default();

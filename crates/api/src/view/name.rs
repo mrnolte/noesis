@@ -1,7 +1,8 @@
 //! The names of entities (setting „Ontologies › Rendering“): a
 //! name comes from an ordered list of sources, the first that gives one counts. A source is an annotation with a
 //! property and a language (one tag, none, the content languages of the project, those of the system, any), the IRI's
-//! fragment, the prefixed name, or the whole IRI. Among labels of one source the alphabetically first counts, so the
+//! fragment, the prefixed name, or the whole IRI. With the default list an annotation property has its prefixed name
+//! before the fragment. Among labels of one source the alphabetically first counts, so the
 //! choice is stable over reloads; an empty one counts for none. Two entities with the same name take, each, the next
 //! source of the list that tells them apart; the name they share may follow in parentheses („SOMA:State (State)“).
 //! Only the entity index sees all names, so only it tells them apart.
@@ -11,7 +12,7 @@ use model::annotation::is_language_tag;
 use model::label::{SKOS_PREF_LABEL, labels_of};
 use model::vocab::RDFS_LABEL;
 use model::wellformed::{is_absolute_iri, is_full_iri};
-use model::{Document, Iri, Prefixes, Snapshot, tokens};
+use model::{Document, EntityKind, Iri, Prefixes, Snapshot, facts, tokens};
 use serde::Serialize;
 use specta::Type;
 use std::collections::HashMap;
@@ -236,6 +237,9 @@ pub(crate) fn keep_spelling(old: &[String], new: &mut [String]) {
 pub struct Rendering {
     /// The sources, in their order.
     pub sources: Vec<NameSource>,
+    /// An annotation property without a label shows its short name before the fragment: `skos:definition`, which says
+    /// whose it is. So with the default list; a list of one's own counts as it stands.
+    pub prefixed_properties: bool,
     /// Two entities with the same name take the next source that tells them apart.
     pub disambiguate: bool,
     /// The name they share follows in parentheses.
@@ -263,10 +267,12 @@ impl Rendering {
                 .collect()
         };
         let mut sources = parse(settings.get(&RENDERING_NAMES));
+        let default = parse(RENDERING_NAMES.default_value());
         if sources.is_empty() {
-            sources = parse(RENDERING_NAMES.default_value());
+            sources.clone_from(&default);
         }
         Rendering {
+            prefixed_properties: sources == default,
             sources,
             disambiguate: settings.get(&RENDERING_DISAMBIGUATE),
             show_ambiguous: settings.get(&RENDERING_SHOW_AMBIGUOUS),
@@ -283,6 +289,8 @@ enum Step {
         /// `None`: any; `Some(None)`: without a tag; `Some(Some(tag))`: that tag, lower case.
         lang: Option<Option<String>>,
     },
+    /// The short name of an annotation property, if it has a prefix to show.
+    PrefixedProperty,
     Fragment,
     Prefixed,
     Iri,
@@ -347,6 +355,28 @@ pub(crate) struct Subject<'a> {
     pub(crate) labels: Vec<&'a LabelValue>,
     /// Its short name ([`ShortNames::of`]).
     pub(crate) short: String,
+    /// Whether it is an annotation property ([`is_annotation_property`]).
+    pub(crate) annotation_property: bool,
+}
+
+/// Whether `iri` names an annotation property: a document declares it as one, or none declares it and one uses it so.
+/// One that is a class too still has one name, and it is where annotations are read that the name has to say most.
+fn is_annotation_property(snapshot: &Snapshot, iri: &Iri) -> bool {
+    let mut declared = snapshot
+        .documents()
+        .flat_map(|document| document.store().declarations(iri))
+        .peekable();
+    if declared.peek().is_some() {
+        return declared.any(|(kind, _)| kind == EntityKind::AnnotationProperty);
+    }
+    snapshot.documents().any(|document| {
+        let store = document.store();
+        store
+            .by_iri(iri)
+            .filter_map(|key| store.get(key))
+            .flat_map(facts::uses_and_literal_datatypes)
+            .any(|(kind, used)| kind == EntityKind::AnnotationProperty && used == *iri)
+    })
 }
 
 /// The rendering with the languages of the project and the system: what names an entity.
@@ -401,7 +431,12 @@ impl Names {
                         push(Step::Annotation { property: at, lang });
                     }
                 }
-                NameSource::Fragment => push(Step::Fragment),
+                NameSource::Fragment => {
+                    if rendering.prefixed_properties {
+                        push(Step::PrefixedProperty);
+                    }
+                    push(Step::Fragment);
+                }
                 NameSource::Prefixed => push(Step::Prefixed),
                 NameSource::Iri => push(Step::Iri),
             }
@@ -472,6 +507,13 @@ impl Names {
                 .map(|label| label.text.as_str())
                 .min()
                 .map(str::to_owned),
+            Step::PrefixedProperty => subject
+                .short
+                .split_once(':')
+                .filter(|(prefix, _)| {
+                    subject.annotation_property && !prefix.is_empty() && !prefix.starts_with('<')
+                })
+                .map(|_| subject.short.clone()),
             Step::Fragment => iri
                 .rsplit(['#', '/'])
                 .next()
@@ -544,7 +586,7 @@ impl Names {
                 }
             }
             Some(Step::Fragment) => msg!("name-from-fragment"),
-            Some(Step::Prefixed) => match name.split_once(':') {
+            Some(Step::Prefixed | Step::PrefixedProperty) => match name.split_once(':') {
                 Some(("", _)) => msg!("name-from-default-prefix"),
                 Some((prefix, _)) if !name.starts_with('<') => {
                     msg!("name-from-prefix", prefix = text(prefix.to_owned()))
@@ -587,6 +629,7 @@ fn first_of(snapshot: &Snapshot, iri: &str, names: &Names, shorts: &ShortNames) 
         iri,
         labels: values.iter().collect(),
         short: shorts.of(&subject),
+        annotation_property: is_annotation_property(snapshot, &subject),
     })
 }
 
@@ -908,6 +951,7 @@ mod tests {
                 iri: "http://e/A",
                 labels: labels.iter().collect(),
                 short: "<http://e/A>".to_owned(),
+                annotation_property: false,
             };
             names.first(&subject).1
         };

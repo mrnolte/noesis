@@ -749,3 +749,104 @@ fn a_prefix_comes_from_a_file_that_can_be_changed() {
         );
     }
 }
+
+const PROPERTIES_TTL: &str = r#"@prefix : <http://e/main#> .
+@prefix dc: <http://purl.org/dc/elements/1.1/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<http://e/main> a owl:Ontology ; skos:note "told" .
+skos:definition a owl:AnnotationProperty .
+dc:license a owl:AnnotationProperty .
+dcterms:license a owl:AnnotationProperty .
+:safetyNote a owl:AnnotationProperty ; rdfs:label "Sicherheitshinweis" .
+:reviewNote a owl:AnnotationProperty .
+<http://e/x#origin> a owl:AnnotationProperty .
+skos:Concept a owl:Class .
+skos:both a owl:AnnotationProperty , owl:Class .
+skos:related a owl:ObjectProperty .
+:A a owl:Class ; skos:definition "a" ; rdfs:label "a" .
+"#;
+
+const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
+
+/// An annotation property without a label shows its short form, which says whose vocabulary it is of, and needs no
+/// parentheses; with a label it shows that, and without a prefix the end of its IRI. Other entities keep theirs.
+#[test]
+fn annotation_properties_without_a_label_show_their_prefix() {
+    let skos = |name: &str| format!("{SKOS}{name}");
+    let expected = [
+        (skos("definition"), "skos:definition"),
+        (
+            "http://purl.org/dc/elements/1.1/license".to_owned(),
+            "dc:license",
+        ),
+        (
+            "http://purl.org/dc/terms/license".to_owned(),
+            "dcterms:license",
+        ),
+        (main("safetyNote"), "Sicherheitshinweis"),
+        // The default prefix says nothing.
+        (main("reviewNote"), "reviewNote"),
+        ("http://e/x#origin".to_owned(), "origin"),
+        // Used, but declared nowhere.
+        (skos("note"), "skos:note"),
+        // Also a class: still one name, the one its annotations are read by.
+        (skos("both"), "skos:both"),
+        (skos("Concept"), "Concept"),
+        (skos("related"), "related"),
+    ];
+    let f = folder_with(PROPERTIES_TTL, None);
+    let core = open(&f.path, &[]);
+    for round in ["before the index", "from the index"] {
+        for (iri, text) in &expected {
+            assert_eq!(everywhere(&core, iri), *text, "{round}");
+        }
+        settled_names(&core, &[]);
+    }
+    let listed = core
+        .entity_children_in(
+            &EntityScope::default(),
+            EntityKindDto::AnnotationProperty,
+            None,
+            0,
+            50,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        shown(&listed.nodes),
+        [
+            "dc:license",
+            "dcterms:license",
+            "origin",
+            "reviewNote",
+            "Sicherheitshinweis",
+            "skos:both",
+            "skos:definition"
+        ]
+    );
+    assert_eq!(
+        in_english(listed.nodes[0].shown.clone()),
+        name("dc:license", "From the Short Name with Prefix dc:")
+    );
+}
+
+/// Whoever put the sources in an order of their own gets names by that; the default list written out is the default.
+#[test]
+fn a_list_of_ones_own_names_annotation_properties_too() {
+    let f = folder_with(
+        PROPERTIES_TTL,
+        Some("[rendering]\nnames = [\"rdfs:label\", \"fragment\", \"prefixed\"]\n"),
+    );
+    let core = open(&f.path, &[]);
+    let definition = format!("{SKOS}definition");
+    settled_names(&core, &[]);
+    assert_eq!(everywhere(&core, &definition), "definition");
+    let default = settings::options::RENDERING_NAMES.default_value();
+    let default = SettingValueDto::List(default);
+    change_setting(&core, "rendering.names", default);
+    settled_names(&core, &[]);
+    assert_eq!(everywhere(&core, &definition), "skos:definition");
+}

@@ -362,7 +362,7 @@ How long checks and indexes wait after input before they go on.
 
 <h3 id="rendering-names">Sources of Names</h3>
 
-Where the name of an entity comes from: the first source that gives one counts. Without entries, the default sources count.
+Where the name of an entity comes from: the first source that gives one counts. Without entries, the default sources count; with them, an annotation property without a label shows its prefix too, e.g. `skos:definition`.
 
 - Key: `rendering.names`
 - Value: a list of `rdfs:label`, `skos:prefLabel` or the IRI of another annotation property, each for texts without a language, or with `@` for some: `@en` for a language, `@project` for the content languages, `@system` for the languages of the system, `@*` for all; or `fragment` for the end of the IRI, `prefixed` for the prefixed name, `iri` for the whole IRI
