@@ -1,6 +1,6 @@
 // The menu: every kind of entry, in both themes and languages.
 
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { installTooltips } from "../popup/tooltip";
 import { uiSettings } from "../settings.svelte";
@@ -101,6 +101,34 @@ test("a_tooltip_after_one_at_the_right_edge_leaves_the_menu_free", async () => {
     const menu = document.querySelector(".menu-pop")!.getBoundingClientRect();
     expect(at.right <= menu.left || at.top >= menu.bottom).toBe(true);
   });
+});
+
+test("a_long_tooltip_stays_inside_a_narrow_window", async () => {
+  const entries: MenuEntry[] = ["Copy", "Delete"].map((label) => ({ kind: "item", label, title: `${label} ${"and more of its name ".repeat(12)}`, cut: true, run: () => {} }));
+  onTestFinished(() => page.viewport(1280, 800));
+  for (const width of [220, 360, 1280]) {
+    await page.viewport(width, 800);
+    await mounted(MenuList, { entries, left: 16, top: 16, label: "Fixes", focusFirst: true, onclose: () => {} }, async () => {
+      const tip = tooltips();
+      await settled();
+      document.querySelector(".menu-pop button")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientX: 30 }));
+      await expect.poll(() => tip.hidden).toBe(false);
+      const inside = () => {
+        const at = tip.getBoundingClientRect();
+        expect(at.left, `${width}`).toBeGreaterThanOrEqual(6);
+        expect(at.right, `${width}`).toBeLessThanOrEqual(width - 6);
+        if (width === 1280) expect(at.width).toBe(440);
+        return at;
+      };
+      inside();
+      // Chosen with a key, it leaves the menu free as well.
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.poll(() => (tip.hidden ? "" : tip.textContent)).toContain("Delete and more");
+      const at = inside();
+      const menu = document.querySelector(".menu-pop")!.getBoundingClientRect();
+      expect(at.left >= menu.right || at.top >= menu.bottom, `${width}`).toBe(true);
+    });
+  }
 });
 
 test("paths_of_recent_projects_line_up_with_and_without_remove", async () => {
