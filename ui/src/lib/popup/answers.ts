@@ -1,5 +1,6 @@
 // Shared context-popup answers of the newest revision, by target; planned entities override fetched answers.
 
+import { createSubscriber } from "svelte/reactivity";
 import {
   commands,
   type DocumentView,
@@ -49,6 +50,19 @@ export function invalidateAnswers() {
   cache.invalidate();
 }
 
+/** Tells the popups that show to ask anew. */
+let askAnew = () => {};
+const followOrder = createSubscriber((update) => {
+  askAnew = update;
+  return () => (askAnew = () => {});
+});
+
+/** The settings order rows in another way: every answer comes again, also in the popups that show. */
+export function answersReordered() {
+  invalidateAnswers();
+  askAnew();
+}
+
 /** The document the popups are asked from: the current ontology; the entity popup then shows the import paths
  *  that lead to its declaration. Set by the window. */
 let fromDoc: () => number | null = () => null;
@@ -87,8 +101,9 @@ function ask(target: HoverTarget): Promise<Answer> {
   }
 }
 
-/** The answer for `target` at `revision`, if it is known. */
+/** The answer for `target` at `revision`, if it is known. An effect that asks runs again when the order changes. */
 export function cachedAnswer(target: HoverTarget, revision: number): Answer | null {
+  followOrder();
   if (target.type === "problem") return { type: "none" };
   const plan = target.type === "entity" ? planned.get(target.iri) : undefined;
   if (plan) return { type: "planned", entity: plan };

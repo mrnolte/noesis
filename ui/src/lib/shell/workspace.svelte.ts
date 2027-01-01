@@ -33,6 +33,7 @@ import type { AxiomIdDto, EntityKindDto, Message, RowOrder, TabTransfer, WideTab
 import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
+import { answersReordered } from "../popup/answers";
 import { openLocation } from "../problems/navigate";
 import { heldName, irisInMessage } from "../names.svelte";
 import { type Given, msg, noticeId, sameMessage, t, withIris, worded } from "../i18n/i18n.svelte";
@@ -661,6 +662,7 @@ export class Workspace {
         this.nameListeners.tell();
         return;
       case "OrderChanged":
+        answersReordered();
         this.orderListeners.tell();
         return;
       case "ImportsAsked":

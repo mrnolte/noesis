@@ -13,7 +13,7 @@ import { ProjectSession } from "../shell/session.svelte";
 import { followLink, forgetLinks, linkTarget } from "./links";
 import { RevisionCache } from "./revisioned";
 import SidePopup from "./SidePopup.svelte";
-import { cleanUp, mountTest, uiSettingsOf } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, uiSettingsOf } from "../../test/helpers";
 import { reactive } from "../../test/state.svelte";
 import { uiSettings } from "../settings.svelte";
 import { foreign } from "../i18n/i18n.svelte";
@@ -119,6 +119,48 @@ describe("popup answers", () => {
     await pending;
     expect(cachedAnswer(target, 4)).toBeNull();
     expect(await answerFor(target, 4)).toMatchObject({ view: { title: "new" } });
+  });
+
+  it("answers_are_asked_again_when_the_order_changes", async () => {
+    mockWindows("main");
+    let calls = 0;
+    mockIPC((cmd) => (cmd === "view_reference" ? (calls++, reference("urn:a", "A")) : null), { shouldMockEvents: true });
+    const ws = new Workspace();
+    ws.listen();
+    const target: HoverTarget = { type: "entity", iri: "urn:a" };
+    await answerFor(target, 4);
+    await emitCore("OrderChanged", { revision: 4 });
+    await answerFor(target, 4);
+    expect(calls).toBe(2);
+    ws.stop();
+  });
+
+  it.each(["of the pointer", "beside a list"])("an_open_popup_follows_another_order: %s", async (which) => {
+    mockWindows("main");
+    let name = "before";
+    mockIPC((cmd) => (cmd === "view_reference" ? reference("urn:a", name) : null), { shouldMockEvents: true });
+    const ws = new Workspace();
+    ws.listen();
+    const target: HoverTarget = { type: "entity", iri: "urn:a" };
+    if (which === "beside a list") {
+      const list = document.createElement("div");
+      const row = document.createElement("div");
+      list.append(row);
+      document.body.append(list);
+      mountTest(SidePopup, { target: document.body, props: { target, list, row, revision: 4 } });
+    } else {
+      const hover = new Hover(() => {});
+      detach = hover.attach(document);
+      mountTest(ContextPopup, { target: document.body, props: { hover, revision: 4, tagClass: () => "" } });
+      hover.showAt(anchor(), target);
+    }
+    await settle();
+    expect(document.body.textContent).toContain("before");
+    name = "after";
+    await emitCore("OrderChanged", { revision: 4 });
+    await settle();
+    expect(document.body.textContent).toContain("after");
+    ws.stop();
   });
 
   it("answers_of_older_revisions_are_not_kept", async () => {
