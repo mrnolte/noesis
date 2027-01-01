@@ -285,6 +285,66 @@ test("the_pill_makes_way_for_the_caret_and_a_place_found_beneath_it", async () =
   });
 });
 
+test("the_pill_covers_neither_end_of_a_selection_over_several_lines", async () => {
+  await underPill(Array.from({ length: 60 }, () => WIDE), LOOKS[0], async ({ ws, pill, caret }) => {
+    const editor = ws.sources.get(ws.active!)!;
+    editor.focus();
+    const end = (line: number) => editor.state.doc.line(line).to;
+    for (const [anchor, head] of [[2, end(2)], [end(1), end(2)], [end(2), 2], [2, end(3)]]) {
+      editor.dispatch({ selection: { anchor, head } });
+      await settled();
+      expect(apart(pill(), caret()), `${anchor} to ${head}`).toBe(true);
+      const from = editor.coordsAtPos(Math.min(anchor, head))!;
+      expect(apart(pill(), new DOMRect(from.left, from.top, 1, from.bottom - from.top)), `the start of ${anchor} to ${head}`).toBe(true);
+    }
+  });
+});
+
+test("the_pill_only_makes_way_downwards_while_a_selection_is_dragged", async () => {
+  await underPill(Array.from({ length: 60 }, () => WIDE), LOOKS[0], async ({ ws, pill, caret }) => {
+    const editor = ws.sources.get(ws.active!)!;
+    const home = pill();
+    const at = (line: number, column: number) => {
+      const { left, top, bottom } = editor.coordsAtPos(editor.state.doc.line(line).from + column)!;
+      return { clientX: left + 1, clientY: (top + bottom) / 2, bubbles: true, cancelable: true, button: 0, detail: 1 };
+    };
+    const places: number[] = [];
+    const press = at(1, 4);
+    editor.contentDOM.dispatchEvent(new PointerEvent("pointerdown", { ...press, buttons: 1 }));
+    editor.contentDOM.dispatchEvent(new MouseEvent("mousedown", { ...press, buttons: 1 }));
+    for (const [line, column] of [[1, 40], [1, 104], [2, 104], [2, 20], [2, 104], [3, 104], [2, 104], [1, 104], [1, 40]]) {
+      document.dispatchEvent(new MouseEvent("mousemove", { ...at(line, column), buttons: 1 }));
+      await settled();
+      expect(editor.state.doc.lineAt(editor.state.selection.main.head).number, "the line dragged to").toBe(line);
+      expect(apart(pill(), caret()), `dragged to line ${line}, column ${column}`).toBe(true);
+      places.push(pill().top);
+    }
+    expect(places[0], "not in its way yet").toBe(home.top);
+    expect(places, "never back up").toEqual(places.toSorted((a, b) => a - b));
+    expect(places.at(-1)).toBeGreaterThan(home.top);
+    const release = at(1, 40);
+    document.dispatchEvent(new PointerEvent("pointerup", release));
+    document.dispatchEvent(new MouseEvent("mouseup", release));
+    await settled();
+    expect(pill(), "once released").toEqual(home);
+  });
+});
+
+test("the_pill_is_back_at_its_place_once_the_caret_is_scrolled_out_of_sight", async () => {
+  await underPill(Array.from({ length: 60 }, () => WIDE), LOOKS[0], async ({ pill, caret }) => {
+    const home = pill();
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{End}");
+    await until(() => pill().top > home.top, "the way made for the caret");
+    const text = document.querySelector(".cm-scroller")!;
+    text.scrollTop = 400;
+    await until(() => pill().top === home.top, "its place");
+    text.scrollTop = 0;
+    await until(() => pill().top > home.top, "the way made again");
+    expect(apart(pill(), caret())).toBe(true);
+  });
+});
+
 test("a_mark_of_the_scroll_bar_leads_to_a_line_beside_the_pill", async () => {
   await underPill(["", ...Array.from({ length: 60 }, () => WIDE)], LOOKS[0], async ({ pill }) => {
     document.querySelector(".ovs-mark")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));

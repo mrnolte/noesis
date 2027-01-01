@@ -19,17 +19,27 @@ export interface OverText {
   floating: (element: HTMLElement) => () => void;
 }
 
-/** One for each editor component. Scrolling alone moves nothing; the text never moves. */
+/** How long the text stands still before the place counts anew after scrolling. */
+const SCROLLED_MS = 100;
+
+/** One for each editor component. The text never moves. What floats stands still while the text scrolls, and only makes
+ *  way downwards while a selection is dragged with the mouse. */
 export function overText(): OverText {
   let view: EditorView | null = null;
   let element: HTMLElement | null = null;
   let frame = 0;
+  let scrolled: ReturnType<typeof setTimeout> | undefined;
+  /** The mouse button went down in the text and is not up yet. */
+  let dragging = false;
+  /** From the top of the editor to the element. */
+  let top = TOP;
 
   function place() {
     frame = 0;
     // Hidden, there is nothing to measure.
     if (!view || !element?.offsetHeight) return;
-    element.style.top = `${topFor(view, element)}px`;
+    top = topFor(view, element, dragging ? top : TOP);
+    element.style.top = `${top}px`;
   }
 
   // In a frame of its own: an editor scrolls to a new selection only after it told of it.
@@ -43,12 +53,29 @@ export function overText(): OverText {
       view = made;
       resized?.observe(made.dom);
       later();
+      const listeners = new AbortController();
+      const { signal } = listeners;
+      const released = () => {
+        if (!dragging) return;
+        dragging = false;
+        later();
+      };
+      made.dom.addEventListener("pointerdown", (event) => { if (event.button === 0) dragging = true; }, { signal });
+      window.addEventListener("pointerup", released, { signal, capture: true });
+      window.addEventListener("pointercancel", released, { signal, capture: true });
+      made.scrollDOM.addEventListener("scroll", () => {
+        clearTimeout(scrolled);
+        scrolled = setTimeout(later, SCROLLED_MS);
+      }, { signal, passive: true });
       return {
         update(update) {
           if (update.docChanged || update.selectionSet) later();
         },
         destroy() {
           resized?.unobserve(made.dom);
+          listeners.abort();
+          clearTimeout(scrolled);
+          dragging = false;
           if (view === made) view = null;
         },
       };
@@ -68,25 +95,25 @@ export function overText(): OverText {
   };
 }
 
-/** Where `element` starts beneath the top of the editor: at its own place, or beneath the last row there with an end
- *  of the selection that reaches it. */
-function topFor(view: EditorView, element: HTMLElement): number {
+/** Where `element` starts beneath the top of the editor: at `top`, or further down, beneath each row with an end of the
+ *  selection that reaches it there. */
+function topFor(view: EditorView, element: HTMLElement, top: number): number {
   const editor = view.dom.getBoundingClientRect();
-  const home = { top: editor.top + TOP, bottom: editor.top + TOP + element.offsetHeight };
   const { left, right } = element.getBoundingClientRect();
   const { from, to, empty } = view.state.selection.main;
   const [start, end] = [view.coordsAtPos(from), view.coordsAtPos(to, empty ? 1 : -1)];
-  let top = TOP;
+  // From the upper to the lower end: making way for one can lead onto the other.
   for (const at of [start, end]) {
     if (!at) continue;
     const middle = (at.top + at.bottom) / 2;
     const row = { top: middle - LINE_HEIGHT / 2, bottom: middle + LINE_HEIGHT / 2 };
-    if (row.top >= home.bottom - 1 || row.bottom <= home.top + 1) continue;
+    const above = editor.top + top;
+    if (row.top >= above + element.offsetHeight - 1 || row.bottom <= above + 1) continue;
     const inRow = (other: Rect | null): other is Rect => other !== null && Math.abs((other.top + other.bottom) / 2 - middle) < LINE_HEIGHT / 2;
     // A selection over several rows goes on to the edge of the text in this one.
     const first = inRow(start) ? start.left : -Infinity;
     const last = inRow(end) ? end.right : Infinity;
-    if (last + BESIDE > left && first < right) top = Math.max(top, row.bottom - editor.top);
+    if (last + BESIDE > left && first < right) top = Math.round(row.bottom - editor.top);
   }
-  return Math.round(top);
+  return top;
 }
