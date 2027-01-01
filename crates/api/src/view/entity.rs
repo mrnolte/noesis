@@ -536,7 +536,7 @@ pub(crate) fn view_entity_rows(
     placed.sort_unstable_by(|a, b| (&a.text, a.row.id).cmp(&(&b.text, b.row.id)));
 
     let kinds: BTreeSet<EntityKind> = placed.iter().filter_map(|p| p.kind).collect();
-    let shorts = ShortNames::new(snapshot, state.imports.graph(snapshot).importers());
+    let shorts = ShortNames::new(snapshot, state.imports.graph(snapshot).counts());
     let name = shorts.of(&iri);
     let editable = placed
         .iter()

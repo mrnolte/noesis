@@ -16,12 +16,13 @@ use model::wellformed::{is_absolute_iri, is_full_iri};
 use model::{Document, EntityKind, Iri, Prefixes, Snapshot, facts, tokens};
 use serde::Serialize;
 use specta::Type;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::EntityIndex;
 use crate::dto::{RevisionDto, SharedStr};
-use crate::imports::Importers;
+use crate::imports::ImportCounts;
 
 /// The name an entity shows, with where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -334,13 +335,13 @@ pub(crate) struct ShortNames {
 }
 
 impl ShortNames {
-    /// The short names with the prefixes of `snapshot`, whose documents `importers` import.
-    pub(crate) fn new(snapshot: &Snapshot, importers: &Importers) -> ShortNames {
-        let mut alike: BTreeMap<(bool, usize), Vec<Arc<Document>>> = BTreeMap::new();
+    /// The short names with the prefixes of `snapshot`, whose documents import as many others as `imports` says.
+    pub(crate) fn new(snapshot: &Snapshot, imports: &ImportCounts) -> ShortNames {
+        let mut alike: BTreeMap<(bool, Reverse<usize>), Vec<Arc<Document>>> = BTreeMap::new();
         for document in snapshot.documents() {
             let locked = !document.editable().is_editable();
-            let importers = importers.get(&document.id()).copied().unwrap_or(0);
-            let documents = alike.entry((locked, importers)).or_default();
+            let imports = imports.get(&document.id()).copied().unwrap_or(0);
+            let documents = alike.entry((locked, Reverse(imports))).or_default();
             documents.push(Arc::clone(document));
         }
         ShortNames {
@@ -349,7 +350,7 @@ impl ShortNames {
     }
 
     /// The short name of `iri`: with a prefix of a document that can be changed before one that cannot, of these of the
-    /// one the fewest others import, so of a document before those it imports, and then of one that declares it before
+    /// one that imports the most others, so of a document before those it imports, and then of one that declares it before
     /// the others. Of several the alphabetically first, and the default prefix, which leaves only the end of the IRI,
     /// last: so neither the order nor the names of the files count. The IRI in angle brackets if no document has a
     /// prefix for it.
@@ -744,11 +745,11 @@ impl Naming {
     pub(crate) fn new(
         snapshot: Snapshot,
         names: Arc<Names>,
-        importers: &Importers,
+        imports: &ImportCounts,
         index: Option<Arc<EntityIndex>>,
     ) -> Naming {
         Naming {
-            shorts: ShortNames::new(&snapshot, importers),
+            shorts: ShortNames::new(&snapshot, imports),
             snapshot,
             names,
             index,

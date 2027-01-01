@@ -768,7 +768,8 @@ fn a_prefix_comes_from_a_file_that_can_be_changed() {
 }
 
 /// The prefix of a file goes before the one of a file it imports, though both can be changed and only the imported one
-/// declares the entity; also through a file between them. Without the import it is the one of the file that declares it.
+/// declares the entity; also through a file between them, and before the one of a file that no other has to do with.
+/// Without the import it is the one of the file that declares it.
 #[test]
 fn a_prefix_comes_from_the_importing_file_before_the_imported_one() {
     let importing = |name: &str, prefix: &str, import: &str| {
@@ -784,6 +785,10 @@ fn a_prefix_comes_from_the_importing_file_before_the_imported_one() {
         (
             "dul.ttl",
             SHARED_TTL.replace("PREFIX", "a").replace("NAME", "dul"),
+        ),
+        (
+            "alone.ttl",
+            SHARED_TTL.replace("PREFIX", "c").replace("NAME", "alone"),
         ),
         ("between.ttl", importing("between", "b", "dul")),
         ("top.ttl", importing("top", "z", "between")),

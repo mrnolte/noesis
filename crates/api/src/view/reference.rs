@@ -258,7 +258,7 @@ pub(crate) fn view_reference(
         key(a).cmp(&key(b))
     });
     described.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    let shorts = ShortNames::new(snapshot, state.imports.graph(snapshot).importers());
+    let shorts = ShortNames::new(snapshot, state.imports.graph(snapshot).counts());
     let more_axioms = described.len().saturating_sub(POPUP_AXIOMS);
     let name_prefixes = declared_in
         .or_else(|| scope.first().and_then(|d| snapshot.document(*d)))

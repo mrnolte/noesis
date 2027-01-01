@@ -139,9 +139,9 @@ pub(crate) struct Edge {
     pub(crate) target: Option<DocId>,
 }
 
-/// How many documents import each document, directly or indirectly, without being imported by it in turn: fewer for a
-/// document than for any it imports.
-pub(crate) type Importers = BTreeMap<DocId, usize>;
+/// How many others each document imports, directly or indirectly: more for a document than for any it imports, unless
+/// they import each other.
+pub(crate) type ImportCounts = BTreeMap<DocId, usize>;
 
 /// The import components of each document of one snapshot and the documents they resolved to.
 #[derive(Debug)]
@@ -149,7 +149,7 @@ pub(crate) struct ImportGraph {
     /// Each document's imports in key order.
     edges: HashMap<DocId, Vec<Edge>>,
     /// Counted when first asked for.
-    importers: OnceLock<Arc<Importers>>,
+    counts: OnceLock<Arc<ImportCounts>>,
 }
 
 impl ImportGraph {
@@ -181,7 +181,7 @@ impl ImportGraph {
             .collect();
         ImportGraph {
             edges,
-            importers: OnceLock::new(),
+            counts: OnceLock::new(),
         }
     }
 
@@ -190,29 +190,12 @@ impl ImportGraph {
         self.edges.get(&doc).map_or(&[], Vec::as_slice)
     }
 
-    /// How many documents import each one.
-    pub(crate) fn importers(&self) -> &Arc<Importers> {
-        self.importers.get_or_init(|| {
-            let closures: HashMap<DocId, BTreeSet<DocId>> = self
-                .edges
-                .keys()
-                .map(|doc| {
-                    let targets = |doc| self.edges(doc).iter().filter_map(|e| e.target).collect();
-                    (*doc, closure(*doc, targets).into_iter().collect())
-                })
-                .collect();
-            let mut importers: Importers = self.edges.keys().map(|doc| (*doc, 0)).collect();
-            for (doc, closure) in &closures {
-                for imported in closure {
-                    if closures
-                        .get(imported)
-                        .is_some_and(|back| !back.contains(doc))
-                    {
-                        *importers.entry(*imported).or_default() += 1;
-                    }
-                }
-            }
-            Arc::new(importers)
+    /// How many others each document imports.
+    pub(crate) fn counts(&self) -> &Arc<ImportCounts> {
+        self.counts.get_or_init(|| {
+            let targets = |doc| self.edges(doc).iter().filter_map(|e| e.target).collect();
+            let count = |doc: &DocId| (*doc, closure(*doc, targets).len() - 1);
+            Arc::new(self.edges.keys().map(count).collect())
         })
     }
 }
@@ -354,10 +337,10 @@ mod tests {
         assert!(!project.state.imports.fit(&after));
     }
 
-    /// A document counts fewer importers than any it imports, also through others; documents that import each other
-    /// count the same.
+    /// A document counts more imports than any it imports, also through others; documents that import each other count
+    /// the same.
     #[test]
-    fn importers_are_counted_without_those_imported_in_turn() {
+    fn a_document_counts_more_imports_than_those_it_imports() {
         let (_cache, project) = acme();
         let snapshot = project.writer.snapshot();
         let graph = project.state.imports.graph(&snapshot);
@@ -366,11 +349,11 @@ mod tests {
                 .documents()
                 .find(|d| d.path().file_name() == Some(file))
                 .unwrap_or_else(|| panic!("{file}"));
-            graph.importers()[&document.id()]
+            graph.counts()[&document.id()]
         };
-        assert_eq!(count("mfg-de.ttl"), 0);
+        assert_eq!(count("mfg-de.ttl"), 2);
         assert_eq!(count("mfg.ttl"), 1);
-        assert_eq!(count("bfo-2020.owl"), 2);
+        assert_eq!(count("bfo-2020.owl"), 0);
 
         // The first imports the second, which imports the third and is imported by it.
         let ids: Vec<DocId> = snapshot.documents().map(|d| d.id()).take(3).collect();
@@ -388,9 +371,9 @@ mod tests {
                 (ids[2], vec![edge(1)]),
             ]
             .into(),
-            importers: OnceLock::new(),
+            counts: OnceLock::new(),
         };
-        let counts: Vec<usize> = ids.iter().map(|id| circle.importers()[id]).collect();
-        assert_eq!(counts, [0, 1, 1]);
+        let counts: Vec<usize> = ids.iter().map(|id| circle.counts()[id]).collect();
+        assert_eq!(counts, [2, 1, 1]);
     }
 }

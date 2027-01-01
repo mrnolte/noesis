@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::dto::{DocIdDto, RevisionDto};
-use crate::imports::Importers;
+use crate::imports::ImportCounts;
 use crate::message::msg;
 use crate::view::EntityKindDto;
 use crate::view::name::{LabelValue, NameDto, Names, ShortNames, Subject};
@@ -232,8 +232,8 @@ pub(crate) struct EntityIndex {
     documents: Vec<Weak<Document>>,
     /// How it names entities.
     names: Arc<Names>,
-    /// The imports its short names are chosen by.
-    importers: Arc<Importers>,
+    /// How many others each document imports: its short names depend on it.
+    imports: Arc<ImportCounts>,
 }
 
 /// The entities of one kind; an entity's id is its place in the order of the names shown.
@@ -292,12 +292,12 @@ impl Entry {
 }
 
 impl EntityIndex {
-    /// The index of `snapshot`, whose documents `importers` import, its entities named after `names`. The documents are
-    /// read and the names made on several threads: the GO closure declares about 90 000 entities.
+    /// The index of `snapshot`, whose documents import as many others as `imports` says, its entities named after
+    /// `names`. The documents are read and the names made on several threads: the GO closure declares about 90 000 entities.
     pub(crate) fn build(
         snapshot: &Snapshot,
         names: &Arc<Names>,
-        importers: &Arc<Importers>,
+        imports: &Arc<ImportCounts>,
         only: Option<&[DocId]>,
     ) -> EntityIndex {
         let only: Option<FxSet<DocId>> = only.map(|docs| docs.iter().copied().collect());
@@ -371,7 +371,7 @@ impl EntityIndex {
                 .flatten()
                 .collect()
         };
-        let shorts = ShortNames::new(snapshot, importers);
+        let shorts = ShortNames::new(snapshot, imports);
         // Each entity with its first name and the step that gives it.
         let first: Vec<(Subject<'_>, (usize, String))> =
             in_parallel_chunks(&seen, |(iri, info)| {
@@ -559,7 +559,7 @@ impl EntityIndex {
             kinds: Arc::new(kinds),
             documents: documents.iter().map(|d| Arc::downgrade(d)).collect(),
             names: Arc::clone(names),
-            importers: Arc::clone(importers),
+            imports: Arc::clone(imports),
         }
     }
 
@@ -572,10 +572,10 @@ impl EntityIndex {
         })
     }
 
-    /// Whether the index names entities as `names` does where `importers` import the documents of the revision `at`; an
-    /// index of a later one has the imports of that.
-    pub(crate) fn names_as(&self, names: &Names, importers: &Importers, at: Revision) -> bool {
-        *self.names == *names && (self.revision > at || *self.importers == *importers)
+    /// Whether the index names entities as `names` does where the documents of the revision `at` import as many others as
+    /// `imports` says; an index of a later revision has the counts of that.
+    pub(crate) fn names_as(&self, names: &Names, imports: &ImportCounts, at: Revision) -> bool {
+        *self.names == *names && (self.revision > at || *self.imports == *imports)
     }
 
     /// Whether `snapshot` has the same documents as the index: only source texts or the revision differ.
@@ -595,7 +595,7 @@ impl EntityIndex {
             kinds: Arc::clone(&self.kinds),
             documents: self.documents.clone(),
             names: Arc::clone(&self.names),
-            importers: Arc::clone(&self.importers),
+            imports: Arc::clone(&self.imports),
         }
     }
 
@@ -606,7 +606,7 @@ impl EntityIndex {
             kinds: Arc::clone(&self.kinds),
             documents: after.documents().map(Arc::downgrade).collect(),
             names: Arc::clone(&self.names),
-            importers: Arc::clone(&self.importers),
+            imports: Arc::clone(&self.imports),
         }
     }
 
