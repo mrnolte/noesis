@@ -1150,3 +1150,15 @@ it("the_list_of_severities_shuts_once_nothing_can_be_set", async () => {
   await until(() => select(UNUSED).disabled);
   expect(list()).toBeNull();
 });
+
+it("a_click_on_the_severity_gives_it_the_focus", async () => {
+  await opened();
+  select(UNUSED);
+  // WebKit gives a pressed button no focus.
+  button("Cancel").focus();
+  click(select(UNUSED));
+  expect(document.activeElement).toBe(select(UNUSED));
+  // Shuts the list alone, not the dialog.
+  key("Escape");
+  expect([list(), closed]).toEqual([null, 0]);
+});

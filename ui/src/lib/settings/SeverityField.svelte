@@ -58,6 +58,8 @@
   });
 
   function show() {
+    // WebKit gives a pressed button no focus; without it the keys would go to what is behind the list.
+    field?.focus({ preventScroll: true });
     marked = Math.max(0, at);
     open = true;
   }
