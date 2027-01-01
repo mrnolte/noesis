@@ -631,6 +631,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	inspectPaths: (paths: string[]) => typedError<InspectedPaths, ErrorDto>(__TAURI_INVOKE("inspect_paths", { paths })),
 	/**  The text of a file for the text tab: relative to the project folder or absolute. */
 	readFile: (path: string) => typedError<FileText, ErrorDto>(__TAURI_INVOKE("read_file", { path })),
+	/**  The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not. */
+	markdownFile: (path: string, text: string) => typedError<TextBlock[], ErrorDto>(__TAURI_INVOKE("markdown_file", { path, text })),
 	/**  Writes the text tab's text to its file, only if the file is in the version `expected`. */
 	writeFile: (path: string, text: string, expected: FileVersionDto) => typedError<string, ErrorDto>(__TAURI_INVOKE("write_file", { path, text, expected })),
 	/**  The sources whose names `folder` of the project has already, each by its index, with what is there. */
@@ -1013,6 +1015,17 @@ export type ClosedPart = {
 	/**  Whether it was pinned. */
 	pinned?: boolean,
 };
+
+/**  How a column of a table is aligned. */
+export type ColumnAlign = 
+/**  Not said. */
+"None" | 
+/**  To the left. */
+"Left" | 
+/**  Centered. */
+"Center" | 
+/**  To the right. */
+"Right";
 
 /**
  *  Commands without axiom content, sent directly by the UI. Field edits use the edit API, which builds the
@@ -4496,7 +4509,7 @@ export type TaskStatusDto = {
 };
 
 /**
- *  A block of a literal. Leaf blocks carry `gap`: the lines of the source text between the leaf before and this one
+ *  A block of a literal or of a Markdown file. Leaf blocks carry `gap`: the lines of the source text between the leaf before and this one
  *  (blank lines, code fences, list markers on lines of their own). The view keeps their room, so that the raw text in
  *  the editor is as high as the rendered one. Containers (lists, items, quotes) nest and have no gap of their own.
  */
@@ -4513,6 +4526,8 @@ runs: TextRun[] } |
 gap: number; 
 /**  Its level, 1 to 6. */
 level: number; 
+/**  What a link within the document names it by, as on GitHub; `None` in a literal. */
+anchor: string | null; 
 /**  The runs of the heading. */
 runs: TextRun[] } | 
 /**  A code block, as written; references in it are not recognized. */
@@ -4533,6 +4548,16 @@ highlights: HighlightDto[] } |
 { type: "Rule"; 
 /**  Lines before it, see [`TextBlock`]. */
 gap: number } | 
+/**  A table; in files only, a literal shows its text. */
+{ type: "Table"; 
+/**  Lines before it, see [`TextBlock`]. */
+gap: number; 
+/**  How each column is aligned. */
+align: ColumnAlign[]; 
+/**  The cells of the head, one per column. */
+head: TextRun[][]; 
+/**  The rows below it, each with one cell per column. */
+rows: TextRun[][][] } | 
 /**  A list. */
 { type: "List"; 
 /**  The number of the first item of an ordered list; `None` for bullets. */

@@ -40,6 +40,15 @@ describe("code and formulas in literals", () => {
     expect(code?.querySelector(".cm-str")?.textContent).toBe("Pizza");
   });
 
+  it("a_table_shows_its_head_its_cells_and_their_alignment", () => {
+    const cell = (text: string) => [{ type: "Text" as const, text, bold: false, italic: false }];
+    const root = render([{ type: "Table", gap: 0, align: ["None", "Right"], head: [cell("a"), cell("b")], rows: [[cell("1"), []]] }]);
+    expect([...root.querySelectorAll('[role="columnheader"]')].map((it) => it.textContent)).toEqual(["a", "b"]);
+    const cells = [...root.querySelectorAll<HTMLElement>('[role="table"] [role="cell"]')];
+    expect(cells.map((it) => it.textContent)).toEqual(["1", ""]);
+    expect(cells.map((it) => it.style.textAlign)).toEqual(["", "right"]);
+  });
+
   it("a_code_block_without_highlights_is_its_text", () => {
     expect(codeRuns("plain", [])).toEqual([{ text: "plain", cls: null }]);
     expect(codeRuns("", [])).toEqual([]);
@@ -89,7 +98,7 @@ describe("code and formulas in literals", () => {
 describe("rich text", () => {
   it("rich_text_shows_headings_and_code_blocks", () => {
     const root = render([
-      { type: "Heading", gap: 0, level: 1, runs: [{ type: "Text", text: "Title", bold: false, italic: false }] },
+      { type: "Heading", gap: 0, level: 1, anchor: null, runs: [{ type: "Text", text: "Title", bold: false, italic: false }] },
       { type: "Code", gap: 1, lang: "ttl", text: ":A a owl:Class .", highlights: [] },
       { type: "Rule", gap: 2 },
       { type: "Quote", blocks: [p("quoted", 1)] },

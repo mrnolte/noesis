@@ -1,6 +1,10 @@
 //! The files of the project and the undoable steps on files.
 
+use std::convert::Infallible;
+
 use super::*;
+use crate::literal::TextBlock;
+use crate::markdown::{self, FileReading};
 
 impl Core {
     /// The entries of `folder` of the project (relative with `/`, `""` for the project folder).
@@ -114,6 +118,20 @@ impl Core {
     pub fn read_file(&self, path: &str) -> Result<FileText, ApiError> {
         let state = self.project()?;
         files::read(&files::resolve(&state.root, path)?, path)
+    }
+
+    /// The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not. HTML shows as
+    /// text, links stay as written. A long text is read on a task, which can be cancelled.
+    pub fn markdown_file(&self, path: &str, text: String) -> Result<Vec<TextBlock>, ApiError> {
+        let state = self.project()?;
+        let file = files::resolve(&state.root, path)?;
+        let reading = MarkdownReading { file, text };
+        if reading.text.len() < MARKDOWN_TASK {
+            let Ok(blocks) =
+                markdown::read(&reading.text, &FileReading, || Ok::<_, Infallible>(()));
+            return Ok(blocks);
+        }
+        crate::task::done(self.inner.tasks.submit(reading).wait()).map(Arc::unwrap_or_clone)
     }
 
     /// Writes the text tab's `text` to the file `path` atomically and returns its new hash. The file must be in the
@@ -615,6 +633,38 @@ impl Task for Refreshing {
                 other => crate::view::attempt(&other).into(),
             })
         })
+    }
+}
+
+/// From how many bytes on a Markdown text is read on a task: shorter ones take a few milliseconds.
+const MARKDOWN_TASK: usize = 256 * 1024;
+
+/// Reading the long Markdown text of a file.
+struct MarkdownReading {
+    file: Utf8PathBuf,
+    text: String,
+}
+
+impl Task for MarkdownReading {
+    type Output = Vec<TextBlock>;
+
+    fn title(&self) -> tasks::Words {
+        let name = self.file.file_name().unwrap_or(self.file.as_str());
+        msg!("task-read", file = text(name.to_owned())).into()
+    }
+
+    fn kind(&self) -> TaskKind {
+        TaskKind::Index
+    }
+
+    fn cancellable(&self) -> bool {
+        true
+    }
+
+    fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
+        ctx.indeterminate();
+        tasks::pause::point("markdown.reading");
+        markdown::read(&self.text, &FileReading, || ctx.checkpoint())
     }
 }
 

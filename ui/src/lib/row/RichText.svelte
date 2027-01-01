@@ -58,6 +58,15 @@
             ><span class="bullet" aria-hidden="true">{block.start === null ? "•" : `${block.start + i}.`}</span
             >{@render blocks(item, true)}</span
           >{/each}</span
+      >{:else if block.type === "Table"}<span class="blk md-table" role="table" style:margin-top={room(block.gap, own)}
+        >{#each [block.head, ...block.rows] as row, r (r)}<span class="md-row" role="row"
+            >{#each row as cell, c (c)}<span
+                class="md-cell"
+                class:md-head={r === 0}
+                role={r === 0 ? "columnheader" : "cell"}
+                style:text-align={block.align[c] === "None" ? undefined : block.align[c]?.toLowerCase()}>{@render runs(cell)}</span
+              >{/each}</span
+          >{/each}</span
       >{:else}<span class="blk md-quote" role="blockquote" style:margin-top={room(firstGap(block.blocks), own)}
         >{@render blocks(block.blocks, true)}</span
       >{/if}{/each}{/snippet}
@@ -120,6 +129,22 @@
     padding-left: 10px;
     border-left: 2px solid var(--border);
     color: var(--text-muted);
+  }
+  .md-table {
+    display: table;
+    border-collapse: collapse;
+  }
+  .md-row {
+    display: table-row;
+  }
+  .md-cell {
+    display: table-cell;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+  }
+  .md-head {
+    font-weight: 700;
+    color: var(--text-strong);
   }
   .md-b {
     font-weight: 700;

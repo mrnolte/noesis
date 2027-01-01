@@ -193,6 +193,21 @@ pub async fn read_file(
     .await
 }
 
+/// The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not.
+#[tauri::command]
+#[specta::specta]
+pub async fn markdown_file(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    path: String,
+    text: String,
+) -> Result<Vec<api::literal::TextBlock>, ErrorDto> {
+    blocking("markdown_file", &windows, &window, move |core| {
+        core.markdown_file(&path, text)
+    })
+    .await
+}
+
 /// Writes the text tab's text to its file, only if the file is in the version `expected`.
 #[tauri::command]
 #[specta::specta]

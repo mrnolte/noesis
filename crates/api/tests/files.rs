@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use api::dto::{ErrorDto, TaskEventDto, TaskIdDto};
 use api::files::{AddSource, CopyPolicy, FileEntryKind, SkipReason, TEXT_LIMIT};
+use api::literal::{TextBlock, TextRun};
 use api::{ApiError, Core, Event, FileVersionDto, OpenOptions};
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -1004,4 +1005,58 @@ fn the_file_search_finds_links_to_files() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(found.total, 1);
     assert_eq!(found.entries[0].kind, FileEntryKind::Other);
+}
+
+#[test]
+fn a_markdown_file_gives_the_blocks_of_the_text_given() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", "# Saved\n")]);
+    let text = "# Not saved\n\n| a |\n|---|\n\n[b](../a.ttl) <b>\n";
+    let blocks = core
+        .markdown_file("docs/notes.md", text.to_owned())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let [
+        TextBlock::Heading {
+            anchor: Some(anchor),
+            ..
+        },
+        TextBlock::Table { .. },
+        TextBlock::Paragraph { runs, .. },
+    ] = blocks.as_slice()
+    else {
+        panic!("{blocks:?}");
+    };
+    assert_eq!(anchor, "not-saved");
+    assert!(
+        matches!(runs.as_slice(), [TextRun::Link { href, .. }, TextRun::Text { text, .. }]
+            if href == "../a.ttl" && text == " <b>"),
+        "{runs:?}"
+    );
+    assert!(matches!(
+        core.markdown_file("../outside.md", String::new()),
+        Err(ApiError::OutsideProject(_))
+    ));
+}
+
+#[test]
+fn reading_a_long_markdown_file_can_be_cancelled() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL)]);
+    let long = "Some *words*.\n\n".repeat(40_000);
+    let whole = core
+        .markdown_file("long.md", long.clone())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(whole.len(), 40_000);
+    let hold = tasks::pause::hold("markdown.reading");
+    let result = thread::scope(|scope| {
+        let reading = scope.spawn(|| core.markdown_file("long.md", long));
+        assert!(hold.reached(GUARD));
+        let task = core.tasks().tasks.pop().expect("the reading is a task");
+        assert!(task.cancellable);
+        core.cancel_task(task.id.into())
+            .unwrap_or_else(|e| panic!("{e}"));
+        hold.release();
+        reading
+            .join()
+            .unwrap_or_else(|_| panic!("reading panicked"))
+    });
+    assert!(matches!(result, Err(ApiError::Cancelled)), "{result:?}");
 }

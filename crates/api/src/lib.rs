@@ -25,6 +25,7 @@ pub mod language;
 pub mod language_details;
 pub mod literal;
 mod mapping;
+mod markdown;
 pub mod message;
 mod names;
 mod new_entity;
