@@ -12,6 +12,9 @@
     shows: Choice;
     text: string;
   }
+
+  /** How long after a letter the next one still belongs to its word, in milliseconds. */
+  const TYPING = 1000;
 </script>
 
 <script lang="ts">
@@ -48,6 +51,9 @@
   let open = $state(false);
   /** The entry the keys are at in the open list. */
   let marked = $state(0);
+  /** The letters typed one soon after the other, and when the last one was. */
+  let typed = "";
+  let typedAt = 0;
   const at = $derived(choices.findIndex((choice) => choice.value === value));
 
   $effect(() => {
@@ -74,33 +80,53 @@
     if (index !== at) onchange(choices[index].value);
   }
 
-  /** Where `event` goes from the entry `from`: the next one a letter begins, round at the end; `null` if nowhere. */
+  /** Whether `event` types a letter of a word: a space only within one, as alone it opens the list. */
+  function typing(event: KeyboardEvent): boolean {
+    if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return false;
+    return event.key !== " " || (typed !== "" && event.timeStamp - typedAt < TYPING);
+  }
+
+  /** The entry that begins with what is typed, from the entry `from` on and round at the end: a letter alone, also one
+   *  typed again and again, goes on to the next one; `null` if none does. */
+  function finds(event: KeyboardEvent, from: number): number | null {
+    typed = (event.timeStamp - typedAt < TYPING ? typed : "") + event.key.toLowerCase();
+    typedAt = event.timeStamp;
+    const again = [...typed].every((letter) => letter === typed[0]);
+    const sought = again ? typed[0] : typed;
+    const begins = choices.map((_, step) => (from + (again ? 1 : 0) + step) % choices.length).find((index) => choices[index].text.toLowerCase().startsWith(sought));
+    return begins ?? null;
+  }
+
+  /** Where `event` goes from the entry `from`; `null` if nowhere. */
   function goes(event: KeyboardEvent, from: number): number | null {
     if (event.ctrlKey || event.metaKey || event.altKey) return null;
     if (event.key === "ArrowDown") return Math.min(from + 1, choices.length - 1);
     if (event.key === "ArrowUp") return Math.max(from - 1, 0);
     if (event.key === "Home") return 0;
     if (event.key === "End") return choices.length - 1;
-    const letter = event.key.toLowerCase();
-    const begins = choices.map((_, step) => (from + 1 + step) % choices.length).find((index) => choices[index].text.toLowerCase().startsWith(letter));
-    return begins ?? null;
+    return null;
   }
 
   function onkeydown(event: KeyboardEvent) {
     if (composing(event)) return;
     const opens = event.key === "F4" || (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp"));
     if (open && tabKey(event)) return take(marked);
-    if (plainEnter(event) || event.key === " ") {
+    const types = typing(event);
+    // Shift alone is part of a capital letter.
+    if (!types && event.key !== "Shift") typed = "";
+    if (!types && (plainEnter(event) || event.key === " ")) {
       if (open) take(marked);
       else show();
     } else if (opens) {
       if (open) open = false;
       else show();
     } else {
-      const to = goes(event, open ? marked : at);
-      if (to === null) return;
-      if (open) marked = to;
-      else take(to);
+      const from = open ? marked : at;
+      const to = types ? finds(event, from) : goes(event, from);
+      if (to === null && !types) return;
+      // A space typed that finds nothing would still press the field.
+      if (to !== null && open) marked = to;
+      else if (to !== null) take(to);
     }
     event.preventDefault();
   }

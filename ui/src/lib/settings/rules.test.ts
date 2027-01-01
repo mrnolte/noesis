@@ -1162,3 +1162,41 @@ it("a_click_on_the_severity_gives_it_the_focus", async () => {
   key("Escape");
   expect([list(), closed]).toEqual([null, 0]);
 });
+
+it("a_word_typed_finds_its_severity", async () => {
+  speak("German");
+  await opened();
+  select(UNUSED).focus();
+  /** When the next key is pressed, in milliseconds. */
+  let now = 0;
+  const type = (word: string) => {
+    for (const letter of word) {
+      const event = new KeyboardEvent("keydown", { key: letter, bubbles: true, cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: (now += 100) });
+      document.activeElement!.dispatchEvent(event);
+      flushSync();
+      // Else the browser would press the field with a space.
+      expect([word, letter, event.defaultPrevented]).toEqual([word, letter, true]);
+    }
+  };
+  for (const [word, found] of [
+    ["fehler", "Fehler"],
+    ["warnung", "Warnung (Standard)"],
+    ["Schwache Warnung", "Schwache Warnung"],
+    ["aus", "Aus"],
+  ]) {
+    now += 2000;
+    type(word);
+    expect([word, shown(UNUSED), list()]).toEqual([word, found, null]);
+  }
+  // The same in the open list, where a space types on as well.
+  now += 2000;
+  type(" ");
+  type("schwache w");
+  expect([marked(), shown(UNUSED)]).toEqual(["Schwache Warnung", "Aus"]);
+  key("Escape");
+  // Within a word a space never opens the list, whatever is found.
+  now += 2000;
+  type("f x");
+  expect([shown(UNUSED), list()]).toEqual(["Fehler", null]);
+});
