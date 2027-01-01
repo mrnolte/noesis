@@ -3531,7 +3531,10 @@ export type ReferenceView = {
 	imported_from: ImportedFrom | null,
 	/**  Whether it has `owl:deprecated true`. */
 	deprecated: boolean,
-	/**  Its annotations, in the order the settings give. */
+	/**
+	 *  Its annotations, in the order the settings give; of a deprecated entity first its replacement and that it is
+	 *  deprecated.
+	 */
 	annotations: ReferenceAnnotation[],
 	/**  The first [`POPUP_AXIOMS`] axioms of its description, in the order of the view. */
 	axioms: PopupAxiom[],

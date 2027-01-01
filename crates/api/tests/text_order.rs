@@ -626,6 +626,58 @@ fn an_entity_orders_its_annotations_like_the_ontology() {
     assert_eq!(shown(), both(["1", "noted", "z", "beside", "a"]));
 }
 
+#[test]
+fn the_popup_of_a_deprecated_entity_begins_with_its_replacement() {
+    const B: &str = "http://example.org/o#B";
+    const C: &str = "http://example.org/o#C";
+    let annotations = r#"rdfs:seeAlso "beside" ; owl:deprecated FLAG ; rdfs:label "a" ;
+    obo:IAO_0100001 :C ; dcterms:isReplacedBy :B ; rdfs:comment "noted" ."#;
+    let text = format!(
+        r#"@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix obo: <http://purl.obolibrary.org/obo/> .
+@prefix : <http://example.org/o#> .
+
+<http://example.org/o> a owl:Ontology .
+
+dcterms:isReplacedBy a owl:AnnotationProperty .
+obo:IAO_0100001 a owl:AnnotationProperty .
+
+:B a owl:Class .
+:C a owl:Class .
+:Old a owl:Class ; {}
+:Kept a owl:Class ; {}
+"#,
+        annotations.replace("FLAG", "true"),
+        annotations.replace("FLAG", "false"),
+    );
+    let (_dir, project) = project_of(&[("o.ttl", &text)]);
+    let old = || annotations_of(&project, "http://example.org/o#Old");
+    let kept = || annotations_of(&project, "http://example.org/o#Kept");
+
+    let (view, popup) = old();
+    assert_eq!(popup, [B, C, "true", "a", "noted", "beside"]);
+    assert_eq!(view[..2], ["a", "noted"], "the view follows the settings");
+    let (view, popup) = kept();
+    assert_eq!(popup, view, "not deprecated");
+    assert_eq!(popup[..2], ["a", "noted"]);
+
+    // Neither the list of the settings nor the order of the document comes before them.
+    first(&project, &["rdfs:seeAlso", "owl:deprecated"]);
+    let (view, popup) = old();
+    assert_eq!(popup, [B, C, "true", "beside", "noted", "a"]);
+    assert_eq!(view[..2], ["beside", "true"]);
+
+    show(&project, "document");
+    let (view, popup) = old();
+    assert_eq!(popup, [B, C, "true", "beside", "a", "noted"]);
+    assert_eq!(view, ["beside", "true", "a", C, B, "noted"]);
+    let (view, popup) = kept();
+    assert_eq!(popup, view, "not deprecated");
+    assert_eq!(view, ["beside", "false", "a", C, B, "noted"]);
+}
+
 /// The same axiom with three annotations of the same value, one of them annotated, in every format that is edited.
 fn annotated_axiom() -> Vec<(&'static str, String)> {
     let nt = |lines: &[(&str, &str, &str)]| -> String {

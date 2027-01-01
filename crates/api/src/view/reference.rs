@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use analysis::names::REPLACEMENT_PROPERTIES;
 use model::frame::{Slot, place};
 use model::{AxiomId, Component, ComponentKind, DocId, EntityKind, Snapshot, tokens};
 use serde::Serialize;
@@ -54,7 +55,8 @@ pub struct ReferenceView {
     pub imported_from: Option<ImportedFrom>,
     /// Whether it has `owl:deprecated true`.
     pub deprecated: bool,
-    /// Its annotations, in the order the settings give.
+    /// Its annotations, in the order the settings give; of a deprecated entity first its replacement and that it is
+    /// deprecated.
     pub annotations: Vec<ReferenceAnnotation>,
     /// The first [`POPUP_AXIOMS`] axioms of its description, in the order of the view.
     pub axioms: Vec<PopupAxiom>,
@@ -179,6 +181,16 @@ pub struct PathStep {
     pub name: String,
 }
 
+/// The place of the annotations of `property` in the popup of a deprecated entity, before the order of the settings:
+/// what replaces it, that it is deprecated, then all others.
+fn deprecation_place(property: &str) -> usize {
+    REPLACEMENT_PROPERTIES
+        .iter()
+        .chain(&[model::vocab::OWL_DEPRECATED])
+        .position(|p| *p == property)
+        .unwrap_or(usize::MAX)
+}
+
 /// The popup of `iri` over [`entity_scope_of`]: the current closure if it mentions the IRI, else all documents.
 pub(crate) fn view_reference(
     state: &ProjectState,
@@ -194,7 +206,7 @@ pub(crate) fn view_reference(
     let mut kinds: BTreeSet<EntityKind> = BTreeSet::new();
     let mut declared_in = None;
     let mut editable = false;
-    let mut annotations: Vec<(Place, ReferenceAnnotation)> = Vec::new();
+    let mut annotations: Vec<((usize, Place), ReferenceAnnotation)> = Vec::new();
     let mut described: Vec<(usize, String, PopupAxiom)> = Vec::new();
     let mut usages = 0;
     let mut deprecated = false;
@@ -229,7 +241,8 @@ pub(crate) fn view_reference(
                     editable: document.editable().is_editable(),
                     cell: annotation_cell(annotation, document.prefixes(), &literals),
                 };
-                annotations.push((order.place(nth, text, key, &comp.component), shown));
+                let place = order.place(nth, text, key, &comp.component);
+                annotations.push(((deprecation_place(&annotation.ap.0), place), shown));
                 continue;
             }
             let placement = place(comp, &iri, document.prefixes());
@@ -253,8 +266,9 @@ pub(crate) fn view_reference(
         }
     }
     annotations.sort_by(|a, b| {
-        let key = |(place, a): &(Place, ReferenceAnnotation)| {
+        let key = |((first, place), a): &((usize, Place), ReferenceAnnotation)| {
             (
+                if deprecated { *first } else { 0 },
                 *place,
                 a.cell.property.text().to_owned(),
                 a.cell.value.text.clone(),
