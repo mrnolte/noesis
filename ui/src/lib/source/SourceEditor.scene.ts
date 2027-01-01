@@ -114,13 +114,22 @@ for (const look of LOOKS) {
   }
 }
 
-test("a_jump_pins_its_popup_where_the_editor_scrolled_to", async () => {
-  // The line is drawn already, just beneath what shows.
+/** A mark of line 15 in an editor of `height`, which writes down where the popups pin. `hold` keeps every frame back from
+ *  then on, so that the editor scrolls no sooner than something reads where a place is; `release` lets them go. */
+async function jumping(
+  height: number,
+  check: (at: { mark: () => number; pinned: number[]; hold: () => void; release: () => void; asked: () => number }) => Promise<void>,
+) {
   const text = highlighted([...Array.from({ length: 14 }, (_, i) => `# line ${i}\n`), ["Wrong", null, "Error"], "\n", ...Array.from({ length: 60 }, () => "# more\n")]);
+  let asked = 0;
   mockApp(LOOKS[0], (cmd, args) => {
     if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text: text.text, editable: true, reason: null } };
-    if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: [], folds: [], broken: [], problems: text.problems, provisional: false };
+    if (cmd === "source_decorations") {
+      asked++;
+      return { version: 4, doc: 3, highlights: [], folds: [], broken: [], problems: text.problems, provisional: false };
+    }
     if (cmd === "source_next_problem") return text.problems[0];
+    if (cmd === "source_problem_marks") return [{ at: 0.2, severity: "Error", line: 15 }];
     if (cmd === "diagnostics_by_id") return [];
     return coreMock(cmd, args);
   });
@@ -135,22 +144,90 @@ test("a_jump_pins_its_popup_where_the_editor_scrolled_to", async () => {
     setPopupContext({ revision: () => 4, tagClass: () => "", showAt: () => undefined, pin: (element) => void pinned.push(element.getBoundingClientRect().top) });
     return (SourceEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
   }) as unknown as typeof SourceEditor;
-  await mounted(editor, { ws, tab }, async () => {
-    const app = document.getElementById("app") as HTMLElement;
-    app.style.cssText = "width: 860px; height: 220px";
-    await until(() => document.querySelector("[data-problems]") !== null, "the mark");
-    await settled();
-    const mark = () => document.querySelector("[data-problems]")!.getBoundingClientRect().top;
+  const frames = window.requestAnimationFrame;
+  let held: FrameRequestCallback[] = [];
+  const hold = () => void (window.requestAnimationFrame = (run) => 1e9 + held.push(run));
+  const release = () => {
+    window.requestAnimationFrame = frames;
+    for (const run of held) frames.call(window, run);
+    held = [];
+  };
+  try {
+    await mounted(editor, { ws, tab }, async () => {
+      const app = document.getElementById("app") as HTMLElement;
+      app.style.cssText = `width: 860px; height: ${height}px`;
+      await until(() => document.querySelector("[data-problems]") !== null, "the mark");
+      await until(() => document.querySelector(".ovs-mark") !== null, "the mark along the scroll bar");
+      await settled();
+      document.querySelector<HTMLElement>(".cm-content")!.focus();
+      const mark = () => document.querySelector("[data-problems]")!.getBoundingClientRect().top;
+      await check({ mark, pinned, hold, release, asked: () => asked });
+    });
+  } finally {
+    release();
+    ws.stop();
+  }
+}
+
+/** The ways to a problem whose popup pins there. */
+const JUMPS = {
+  problem: () => document.querySelector(".cm-content")!.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", keyCode: 113, bubbles: true, cancelable: true })),
+  mark: () => document.querySelector(".ovs-mark")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })),
+};
+
+test("a_jump_pins_its_popup_where_the_editor_scrolled_to", async () => {
+  // The line is drawn already, just beneath what shows.
+  await jumping(220, async ({ mark, pinned }) => {
     expect(mark(), "out of sight").toBeGreaterThan(220);
-    document.querySelector<HTMLElement>(".cm-content")!.focus();
     await userEvent.keyboard("{F2}");
     await until(() => pinned.length > 0, "the popup");
     await settled();
     expect(mark(), "in sight").toBeLessThan(200);
     expect(pinned).toEqual([mark()]);
   });
-  ws.stop();
 });
+
+for (const [way, jump] of Object.entries(JUMPS)) {
+  test(`a_popup_of_a_${way}_pins_where_the_editor_scrolls_to_also_when_the_marks_come_first`, async () => {
+    await jumping(220, async ({ mark, pinned, hold, release }) => {
+      expect(mark(), "out of sight").toBeGreaterThan(220);
+      hold();
+      jump();
+      await until(() => pinned.length > 0, "the popup");
+      release();
+      await settled();
+      expect(mark(), "in sight").toBeLessThan(200);
+      expect(pinned).toEqual([mark()]);
+    });
+  });
+
+  test(`a_popup_of_a_${way}_pins_in_sight_without_scrolling`, async () => {
+    await jumping(600, async ({ mark, pinned }) => {
+      expect(mark(), "in sight").toBeLessThan(500);
+      jump();
+      await until(() => pinned.length > 0, "the popup");
+      await settled();
+      expect(pinned).toEqual([mark()]);
+    });
+  });
+
+  test(`a_popup_of_a_${way}_stays_away_once_the_user_scrolls_on`, async () => {
+    await jumping(220, async ({ pinned, hold, release, asked }) => {
+      const before = asked();
+      const line = () => document.querySelector(".cm-activeLine")?.textContent;
+      hold();
+      jump();
+      await until(() => line() === "Wrong", "the jump");
+      expect(asked(), "the marks are on their way").toBe(before);
+      document.querySelector(".cm-content")!.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
+      await until(() => asked() > before, "the marks");
+      release();
+      await settled();
+      await new Promise((done) => setTimeout(done, 100));
+      expect(pinned).toEqual([]);
+    });
+  });
+}
 
 test("the_text_stays_where_it_is_while_the_problems_are_counted_anew", async () => {
   let answer: ((value: unknown) => void) | undefined;
