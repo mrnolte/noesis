@@ -2,6 +2,8 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { createRawSnippet, flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Diagnostic, QuickFix, QuickFixPreview } from "../api/bindings";
+import { changedSpans, pairs } from "./changedSpan";
+import ChangeShown from "./ChangeShown.svelte";
 import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { problemMenu } from "../actions/problem";
@@ -10,6 +12,36 @@ import { ProjectSession } from "../shell/session.svelte";
 import ViewHost from "../shell/ViewHost.svelte";
 import { app } from "../actions/platform.svelte";
 import { cleanUp, mountTest, noticeText, until } from "../../test/helpers";
+
+it("the_changed_span_leaves_shared_text_and_whole_emoji_alone", () => {
+  expect(changedSpans("name: 😀!", "name: 😃!")).toEqual([{ from: 6, to: 8 }]);
+  expect(changedSpans("abc", "abXc")).toEqual([]);
+  expect(changedSpans("abXc", "abc")).toEqual([{ from: 2, to: 3 }]);
+  expect(changedSpans("abc", "abc")).toEqual([]);
+  expect(changedSpans("", "abc")).toEqual([]);
+});
+
+it("every_changed_part_of_a_line_has_its_own_span", () => {
+  const parts = (text: string, other: string) => changedSpans(text, other).map(({ from, to }) => text.slice(from, to));
+  expect(parts("hasPart some Motor and hasColor only Red", "hasPart some Pump and hasColor only Blue")).toEqual(["Motor", "Red"]);
+  // Words that changed side by side are one part, with the space between them.
+  expect(parts("label one two three", "label four five three")).toEqual(["one two"]);
+  // Too long to compare word by word: from the first change to the last.
+  const long = (word: string) => Array.from({ length: 2000 }, (_, i) => `${word}${i}`).join(" ");
+  expect(changedSpans(`x ${long("a")} y`, `x ${long("b")} y`)).toHaveLength(1);
+});
+
+it("lines_pair_with_the_one_they_became_not_with_the_one_at_their_place", () => {
+  const row = (text: string, depth = 0) => ({ depth, tokens: text.split(" ").flatMap((word, i) => [...(i ? [{ type: "Space" as const, text: " " }] : []), { type: "Punct" as const, text: word }]) });
+  const removed = [row("Machine comment Old"), row("Asset label Thing")];
+  const added = [row("Prefix added first"), row("Machine comment New"), row("Asset label Object")];
+  const lines = (...texts: string[]) => texts.map((text) => ({ text, depth: 0 }));
+  expect(pairs(lines("A label B"), lines("C", "A label D", "A"))).toEqual([[0, 1]]);
+  expect(pairs([{ text: "Machine comment Old", depth: 1 }], lines("Machine comment New"))).toEqual([]);
+  mountTest(ChangeShown, { target: document.body, props: { preview: { key: "p", files: [], label: foreign("Fix"), removed, added, other: [], warnings: [], confirm: false } } });
+  flushSync();
+  expect([...document.querySelectorAll(".line")].map((line) => [...line.querySelectorAll("mark")].map((mark) => mark.textContent))).toEqual([["Old"], ["Thing"], [], ["New"], ["Object"]]);
+});
 
 let ws: Workspace | null = null;
 
@@ -374,10 +406,11 @@ describe("quick fixes", () => {
     const d = { ...diagnostic({ title: title("a"), kind: { type: "Change", components: 1 } }), fixes: ["a", "b", "c", "d"].map(fix) };
     const menu = problemMenu(ws!, [d]);
     const names = (list: Entries) => list.map((e) => (e.kind === "separator" ? "—" : e.label));
-    expect(names(menu).slice(0, 4)).toEqual(["a", "b", "More Quick Fixes (2)", "—"]);
-    const more = menu[2];
+    expect(names(menu).slice(0, 3)).toEqual(["a", "More Quick Fixes (3)", "—"]);
+    expect(names(problemMenu(ws!, [{ ...d, fixes: d.fixes.slice(0, 3) }])).slice(0, 3)).toEqual(["a", "More Quick Fixes (2)", "—"]);
+    const more = menu[1];
     if (more.kind !== "submenu") throw new Error("no submenu");
-    expect(names(more.items)).toEqual(["c", "d"]);
+    expect(names(more.items)).toEqual(["b", "c", "d"]);
     choose(menu, "d");
     await until(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ id: "d1", fix: "d" });

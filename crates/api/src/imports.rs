@@ -2,8 +2,8 @@
 //! Every question „where does this import lead“ goes through [`Resolutions`]; nothing searches the resolver's list
 //! itself.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use model::{AxiomKey, Component, ComponentKind, DocId, Snapshot};
@@ -139,11 +139,17 @@ pub(crate) struct Edge {
     pub(crate) target: Option<DocId>,
 }
 
+/// How many others each document imports, directly or indirectly: more for a document than for any it imports, unless
+/// they import each other.
+pub(crate) type ImportCounts = BTreeMap<DocId, usize>;
+
 /// The import components of each document of one snapshot and the documents they resolved to.
 #[derive(Debug)]
 pub(crate) struct ImportGraph {
     /// Each document's imports in key order.
     edges: HashMap<DocId, Vec<Edge>>,
+    /// Counted when first asked for.
+    counts: OnceLock<Arc<ImportCounts>>,
 }
 
 impl ImportGraph {
@@ -173,13 +179,41 @@ impl ImportGraph {
                 (document.id(), edges)
             })
             .collect();
-        ImportGraph { edges }
+        ImportGraph {
+            edges,
+            counts: OnceLock::new(),
+        }
     }
 
     /// The imports of `doc` in key order; none for a document the snapshot does not have.
     pub(crate) fn edges(&self, doc: DocId) -> &[Edge] {
         self.edges.get(&doc).map_or(&[], Vec::as_slice)
     }
+
+    /// How many others each document imports.
+    pub(crate) fn counts(&self) -> &Arc<ImportCounts> {
+        self.counts.get_or_init(|| {
+            let targets = |doc| self.edges(doc).iter().filter_map(|e| e.target).collect();
+            let count = |doc: &DocId| (*doc, closure(*doc, targets).len() - 1);
+            Arc::new(self.edges.keys().map(count).collect())
+        })
+    }
+}
+
+/// `doc` and every document it imports directly or indirectly, breadth first; `next` gives the ones of one document.
+pub(crate) fn closure(doc: DocId, next: impl Fn(DocId) -> Vec<DocId>) -> Vec<DocId> {
+    let mut seen = BTreeSet::from([doc]);
+    let mut order = vec![doc];
+    let mut queue = VecDeque::from([doc]);
+    while let Some(current) = queue.pop_front() {
+        for target in next(current) {
+            if seen.insert(target) {
+                order.push(target);
+                queue.push_back(target);
+            }
+        }
+    }
+    order
 }
 
 #[cfg(test)]
@@ -301,5 +335,45 @@ mod tests {
             .unwrap_or_else(|| panic!("no edge"));
         assert_eq!(edge.target, None);
         assert!(!project.state.imports.fit(&after));
+    }
+
+    /// A document counts more imports than any it imports, also through others; documents that import each other count
+    /// the same.
+    #[test]
+    fn a_document_counts_more_imports_than_those_it_imports() {
+        let (_cache, project) = acme();
+        let snapshot = project.writer.snapshot();
+        let graph = project.state.imports.graph(&snapshot);
+        let count = |file: &str| {
+            let document = snapshot
+                .documents()
+                .find(|d| d.path().file_name() == Some(file))
+                .unwrap_or_else(|| panic!("{file}"));
+            graph.counts()[&document.id()]
+        };
+        assert_eq!(count("mfg-de.ttl"), 2);
+        assert_eq!(count("mfg.ttl"), 1);
+        assert_eq!(count("bfo-2020.owl"), 0);
+
+        // The first imports the second, which imports the third and is imported by it.
+        let ids: Vec<DocId> = snapshot.documents().map(|d| d.id()).take(3).collect();
+        let key = graph.edges.values().flatten().next().map(|edge| edge.key);
+        let key = key.unwrap_or_else(|| panic!("no import"));
+        let edge = |target: usize| Edge {
+            key,
+            iri: String::new(),
+            target: Some(ids[target]),
+        };
+        let circle = ImportGraph {
+            edges: [
+                (ids[0], vec![edge(1)]),
+                (ids[1], vec![edge(2)]),
+                (ids[2], vec![edge(1)]),
+            ]
+            .into(),
+            counts: OnceLock::new(),
+        };
+        let counts: Vec<usize> = ids.iter().map(|id| circle.counts()[id]).collect();
+        assert_eq!(counts, [2, 1, 1]);
     }
 }

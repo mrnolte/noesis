@@ -14,15 +14,50 @@ pub(super) struct EntityIndexCache {
     /// How often an index over some documents was built, for tests.
     #[cfg(test)]
     pub(super) scoped_builds: std::sync::atomic::AtomicUsize,
+    /// How often a build of the index over all documents began, for tests, and how many of the next ones fail.
+    #[cfg(test)]
+    pub(super) builds: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(super) failing: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Default)]
 struct IndexState {
     index: Option<Arc<EntityIndex>>,
     building: bool,
+    /// Whether a thread has the index built because names were asked for.
+    soon: Soon,
     /// The index of the latest revision over some documents only: its revision, the documents, the index. Like the
     /// one above it holds for the names it was built with.
     scoped: Option<(Revision, Vec<DocId>, Arc<EntityIndex>)>,
+}
+
+/// The thread that has the index built for names.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Soon {
+    /// There is none.
+    #[default]
+    Idle,
+    /// It waits for the index.
+    Waiting,
+    /// It waits, and names found no index that fits since it began: the one it waits for may be of other settings or an
+    /// older revision.
+    Again,
+}
+
+/// The index over all documents that `state` has for `snapshot` with the names of the settings.
+fn fitting_index(state: &ProjectState, snapshot: &model::Snapshot) -> Option<Arc<EntityIndex>> {
+    let index = state
+        .session
+        .entities
+        .state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .index
+        .clone()?;
+    let fits = index.revision() == snapshot.revision() || index.fits(snapshot);
+    let graph = state.imports.graph(snapshot);
+    (fits && index.names_as(&state.names, graph.counts(), snapshot.revision())).then_some(index)
 }
 
 /// The build of the entity index under way; ending it, however the builder leaves, lets the next one start and
@@ -41,6 +76,10 @@ impl Drop for IndexBuild<'_> {
 }
 
 impl EntityIndexCache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, IndexState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The writer changed `before` into `after` with `set`: an index of `before` that the change leaves as it is
     /// holds for `after` too.
     pub(super) fn follow(
@@ -181,18 +220,94 @@ impl Core {
         snapshot: &model::Snapshot,
         iri: &str,
     ) -> Option<NameDto> {
-        let index = state
-            .session
-            .entities
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .index
-            .clone()?;
-        let fits = index.revision() == snapshot.revision() || index.fits(snapshot);
-        (fits && index.names_as(&state.names))
-            .then(|| index.name(iri))
-            .flatten()
+        fitting_index(state, snapshot)?.name(iri)
+    }
+
+    /// The names of the entities `iris`, in that order. It does not wait for the entity index: without one that fits,
+    /// names are not told apart yet, and the index is built in the background; [`Event::EntityIndexReady`] says when.
+    pub fn entity_names(&self, iris: &[String]) -> Result<EntityNames, ApiError> {
+        let state = self.project()?;
+        let snapshot = self.inner.snapshots.latest();
+        let naming = self.naming(&state, &snapshot);
+        Ok(EntityNames {
+            revision: snapshot.revision().into(),
+            settled: naming.settled(),
+            names: iris.iter().map(|iri| naming.shown(iri)).collect(),
+        })
+    }
+
+    /// What names the entities of `snapshot` now; has the index that tells names apart built if there is none.
+    pub(super) fn naming(&self, state: &ProjectState, snapshot: &model::Snapshot) -> Naming {
+        let index = fitting_index(state, snapshot);
+        if index.is_none() {
+            self.entity_index_soon(state);
+        }
+        let graph = state.imports.graph(snapshot);
+        Naming::new(
+            snapshot.clone(),
+            Arc::clone(&state.names),
+            graph.counts(),
+            index,
+        )
+    }
+
+    /// Has the entity index of the latest revision built, on a thread that waits for it; at most one such thread. It has
+    /// it built again if names found none that fits meanwhile, also after a build that failed; after a second failure in
+    /// a row the next question starts anew.
+    fn entity_index_soon(&self, state: &ProjectState) {
+        /// However the thread ends, the next question starts another one.
+        struct Waiting {
+            cache: Arc<EntityIndexCache>,
+            over: bool,
+        }
+        impl Waiting {
+            /// Whether names were asked for in vain since the last build; if not, the thread is over: whoever asks
+            /// from now on starts the next one.
+            fn again(&mut self) -> bool {
+                let mut state = self.cache.lock();
+                let again = state.soon == Soon::Again;
+                state.soon = if again { Soon::Waiting } else { Soon::Idle };
+                self.over = !again;
+                again
+            }
+        }
+        impl Drop for Waiting {
+            fn drop(&mut self) {
+                if !self.over {
+                    self.cache.lock().soon = Soon::Idle;
+                }
+            }
+        }
+        let cache = &state.session.entities;
+        {
+            let mut state = cache.lock();
+            if state.soon != Soon::Idle {
+                state.soon = Soon::Again;
+                return;
+            }
+            state.soon = Soon::Waiting;
+        }
+        let mut waiting = Waiting {
+            cache: Arc::clone(cache),
+            over: false,
+        };
+        let core = self.clone();
+        thread::spawn(move || {
+            let mut failures = 0;
+            loop {
+                // One that fits is there at once.
+                match core.entity_index() {
+                    Ok(_) => failures = 0,
+                    Err(err) => {
+                        logging::debug!("no index names the entities", why = err);
+                        failures += 1;
+                    }
+                }
+                if failures == 2 || !waiting.again() {
+                    return;
+                }
+            }
+        });
     }
 
     /// The entity index of the latest revision with the names of the settings: the one built, or built now on a task.
@@ -200,19 +315,20 @@ impl Core {
         let project = self.project()?;
         let snapshot = self.inner.snapshots.latest();
         let revision = snapshot.revision();
+        let imports = Arc::clone(project.imports.graph(&snapshot).counts());
         let cache = &project.session.entities;
         let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(index) = &state.index
                 && index.revision() >= revision
-                && index.names_as(&project.names)
+                && index.names_as(&project.names, &imports, revision)
             {
                 return Ok(Arc::clone(index));
             }
             // Only source texts arrived since (or the revision moved otherwise): the documents are the same.
             if let Some(index) = &state.index
                 && index.fits(&snapshot)
-                && index.names_as(&project.names)
+                && index.names_as(&project.names, &imports, revision)
             {
                 let index = Arc::new(index.at(revision));
                 state.index = Some(Arc::clone(&index));
@@ -231,6 +347,18 @@ impl Core {
         drop(state);
         let reservation = IndexBuild(cache);
         tasks::pause::point("entity_index.reserved");
+        #[cfg(test)]
+        {
+            cache.builds.fetch_add(1, Ordering::SeqCst);
+            let fails = |left: usize| left.checked_sub(1);
+            if cache
+                .failing
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, fails)
+                .is_ok()
+            {
+                return Err(ApiError::Cancelled);
+            }
+        }
         let names = Arc::clone(&project.names);
         let outcome = self
             .inner
@@ -238,6 +366,7 @@ impl Core {
             .submit(Indexing {
                 snapshot,
                 names,
+                imports: Arc::clone(&imports),
                 only: None,
             })
             .wait();
@@ -247,7 +376,8 @@ impl Core {
         let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
         let result = crate::task::done(outcome).inspect(|index| {
             let newer = state.index.as_ref().is_none_or(|old| {
-                old.revision() < index.revision() || !old.names_as(&project.names)
+                old.revision() < index.revision()
+                    || !old.names_as(&project.names, &imports, revision)
             });
             if newer && current {
                 state.index = Some(Arc::clone(index));
@@ -286,13 +416,14 @@ impl Core {
         let revision = snapshot.revision();
         let cache = &state.session.entities;
         let names = Arc::clone(&state.names);
+        let imports = Arc::clone(state.imports.graph(&snapshot).counts());
         let kept = || {
             let state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
             state
                 .scoped
                 .as_ref()
                 .filter(|(at, docs, index)| {
-                    *at == revision && *docs == only && index.names_as(&names)
+                    *at == revision && *docs == only && index.names_as(&names, &imports, revision)
                 })
                 .map(|(_, _, index)| Arc::clone(index))
         };
@@ -319,6 +450,7 @@ impl Core {
             .submit(Indexing {
                 snapshot,
                 names: Arc::clone(&names),
+                imports: Arc::clone(&imports),
                 only: Some(wanted),
             })
             .wait();
@@ -484,6 +616,7 @@ impl Core {
 struct Indexing {
     snapshot: model::Snapshot,
     names: Arc<crate::view::Names>,
+    imports: Arc<crate::imports::ImportCounts>,
     /// The documents it reads; `None`: all.
     only: Option<Vec<DocId>>,
 }
@@ -508,6 +641,7 @@ impl Task for Indexing {
         Ok(EntityIndex::build(
             &self.snapshot,
             &self.names,
+            &self.imports,
             self.only.as_deref(),
         ))
     }

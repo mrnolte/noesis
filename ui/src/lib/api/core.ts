@@ -1,13 +1,13 @@
 // Small helpers around the generated bindings (./bindings.ts, `just bindings`); no ontology logic here.
 
 import type { ErrorDto, Message } from "./bindings";
-import { foreign, worded } from "../i18n/i18n.svelte";
+import { foreign, withIris } from "../i18n/i18n.svelte";
 
 /** An error with a message for the user. */
 export class Refused extends Error {
   constructor(readonly why: Message) {
-    // For the log, which is English; what shows is the message (`messageOf`).
-    super(worded(why, "en"));
+    // In English and without names of entities, as an error may reach a log; what shows is the message (`messageOf`).
+    super(withIris(why, "en"));
   }
 }
 

@@ -28,9 +28,9 @@ use api::source::{
     EditorId, EntitySourceView, InputDto, InputResult, OpenedSource, SourceDecorations,
 };
 use api::view::{
-    DocumentView, EntityKindDto, EntityKinds, EntityMatches, EntityPage, EntityPatch, EntityPath,
-    EntityScope, ImportPathsView, LinkTarget, NamespaceView, OntologyPatch, ReferenceView,
-    ValueTypeDto,
+    DocumentView, EntityKindDto, EntityKinds, EntityMatches, EntityNames, EntityPage, EntityPatch,
+    EntityPath, EntityScope, ImportPathsView, LinkTarget, NamespaceView, OntologyPatch,
+    ReferenceView, ValueTypeDto,
 };
 use api::{
     ApiError, CloseOptions, Core, Diagnostic, Diagnostics, EntityView, MergeReport, OntologyView,
@@ -212,6 +212,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             problems::suppress_diagnostic,
             problems::suppressions,
             problems::problem_page,
+            problems::problem_groups,
             problems::problem_spot,
             source::source_problem_marks,
             source::source_place,
@@ -229,6 +230,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             views::entity_children,
             views::entity_filter,
             views::entity_path,
+            views::entity_names,
             views::axiom_keys,
             views::find_axioms,
             crate::workspace::workspace_state,

@@ -18,7 +18,7 @@ afterAll(async () => {
 test("flow_start_logs_no_page_error", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   await leaveFocusMode(b);
   await idle(b);
   for (const [width, height] of [[900, 640], [1400, 900], [1280, 800]]) {

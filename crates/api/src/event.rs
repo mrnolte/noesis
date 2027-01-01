@@ -195,7 +195,7 @@ pub struct ModelChanged {
     pub headers: Vec<DocIdDto>,
     /// Prefixes that were set, changed or removed, also those no command names (RDF/XML namespaces).
     pub prefixes: Vec<PrefixRef>,
-    /// Documents whose source text changed.
+    /// Documents whose source text changed, came or could not be prepared.
     pub texts: Vec<DocIdDto>,
     /// Documents written to their files.
     pub saved: Vec<DocIdDto>,

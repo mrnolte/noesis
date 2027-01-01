@@ -14,6 +14,7 @@ use tasks::{Priority, TaskGroup, TaskHandle, TaskKind, TaskManager};
 use serde::Serialize;
 use specta::Type;
 
+use crate::app_settings::LanguageChoice;
 use crate::diagnostic::Diagnostic;
 use crate::dto::DocIdDto;
 use crate::error::ApiError;
@@ -144,8 +145,8 @@ pub(crate) struct ProjectState {
     pub(crate) single_file: Option<Utf8PathBuf>,
     /// The name without one in the settings: the folder's, or the file's for a single file.
     pub(crate) default_name: String,
-    /// How entities are named: the rendering of the settings with the content
-    /// languages of the project and the system's. Read when opening.
+    /// How entities are named: the rendering of the settings with the content languages of the project, the language
+    /// of the interface and the system's.
     pub(crate) names: Arc<Names>,
     /// The content languages, first in the value type popover. Read when opening.
     pub(crate) languages: Arc<[String]>,
@@ -238,22 +239,35 @@ pub(crate) fn locked(
     editable
 }
 
+/// The content languages `settings` and the languages of the system `system` give.
+fn languages_of(settings: &settings::Settings, system: &[String]) -> Languages {
+    Languages::new(
+        Some(settings.get(&settings::options::PROJECT_LANGUAGES)),
+        system,
+    )
+}
+
 /// How entities are named and the content languages, as `settings` and the languages of the system `system` make
-/// them: what is derived again whenever the project is loaded.
+/// them: what is derived again whenever the project is loaded or the interface speaks another language.
 pub(crate) fn naming(
     settings: &settings::Settings,
     system: &[String],
 ) -> (Arc<Names>, Arc<[String]>, Arc<[String]>) {
-    let languages = Languages::new(
-        Some(settings.get(&settings::options::PROJECT_LANGUAGES)),
-        system,
-    );
+    let choice = LanguageChoice::of(settings.get(&settings::options::APPEARANCE_LANGUAGE));
+    let languages = languages_of(settings, system).with_interface(choice.shown(system));
     let rendering = Rendering::from_settings(settings);
     (
         Arc::new(Names::new(&rendering, &languages)),
         languages.content().into(),
         languages.project().into(),
     )
+}
+
+/// How entities of `state` are named whatever the interface speaks: for texts that go into an ontology.
+pub(crate) fn names_for_content(state: &ProjectState) -> Names {
+    let settings = state.settings();
+    let languages = languages_of(&settings, &state.options.system_languages);
+    Names::new(&Rendering::from_settings(&settings), &languages)
 }
 
 /// Loads the project in `target` with its import closure through the file tasks in `group`.

@@ -23,7 +23,7 @@
   } = $props();
 
   const SOURCES = ["Label", "PrefLabel", "Property", "Fragment", "Prefixed", "Iri"] as const;
-  const LANGS = ["Project", "System", "Untagged", "Any", "Tag"] as const;
+  const LANGS = ["Project", "Untagged", "Interface", "System", "Any", "Tag"] as const;
 
   const lang = $derived<NameLangDto | null>(value.type === "Property" ? value.value.lang : value.type === "Label" || value.type === "PrefLabel" ? value.value : null);
 
@@ -39,7 +39,7 @@
   }
   function chooseLang(type: string) {
     if (type === "Tag") setLang({ type, value: "" });
-    else if (type === "Project" || type === "System" || type === "Untagged" || type === "Any") setLang({ type });
+    else if (type === "Project" || type === "Untagged" || type === "Interface" || type === "System" || type === "Any") setLang({ type });
   }
   const example = (type: (typeof SOURCES)[number]): NameSourceDto =>
     type === "Property" ? { type, value: { iri: "", lang: { type: "Untagged" } } } : type === "Label" || type === "PrefLabel" ? { type, value: { type: "Untagged" } } : { type };

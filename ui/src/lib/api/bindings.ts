@@ -462,6 +462,11 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
+	/**
+	 *  The ids of the problems of `sources` under `filter` in groups by severity or entity, or as given; without the groups if
+	 *  they are those `known` names.
+	 */
+	problemGroups: (filter: ProblemFilter, sources: ProblemSource[], order: ProblemOrder, known: number | null) => typedError<ProblemGroups, ErrorDto>(__TAURI_INVOKE("problem_groups", { filter, sources, order, known })),
 	/**  Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them. */
 	problemSpot: (ids: string[], filter: ProblemFilter) => typedError<ProblemPlace, ErrorDto>(__TAURI_INVOKE("problem_spot", { ids, filter })),
 	/**  The marks of the scroll bar of a source text. */
@@ -553,6 +558,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	 */
 	places: number[],
 } | null, ErrorDto>(__TAURI_INVOKE("entity_path", { scope, iri, only })),
+	/**  The names of the entities `iris`, in that order. */
+	entityNames: (iris: string[]) => typedError<EntityNames, ErrorDto>(__TAURI_INVOKE("entity_names", { iris })),
 	/**  Stable keys of the axioms `ids` for the saved UI state; `None` for an id that names nothing. */
 	axiomKeys: (ids: AxiomIdDto[]) => typedError<(string | null)[], ErrorDto>(__TAURI_INVOKE("axiom_keys", { ids })),
 	/**  The axioms the saved `keys` name now; `None` for a key that names nothing any more. */
@@ -799,6 +806,8 @@ export type Arg =
 { type: "Code"; value: string } | 
 /**  Several, worded as an enumeration. */
 { type: "List"; value: Arg[] } | 
+/**  Pieces that read as one, with nothing between them: an axiom with its entities. */
+{ type: "Line"; value: Arg[] } | 
 /**  A message within the message. */
 { type: "Message"; value: Message };
 
@@ -859,8 +868,12 @@ export type AxiomsNow = {
 export type BothValues = {
 	/**  The short name of what it is said of; `None` for the ontology. */
 	subject: string | null,
+	/**  The IRI of that; `None` for the ontology and for an individual without one. */
+	subject_iri: string | null,
 	/**  The short name of the property. */
 	property: string,
+	/**  The IRI of the property. */
+	property_iri: string,
 	/**  The new values of the document. */
 	mine: string[],
 	/**  The new values of the file. */
@@ -1376,11 +1389,36 @@ export type EntityMatches = {
 	nodes: EntityNode[],
 };
 
+/**  The name of one entity a window asked for. */
+export type EntityName = {
+	/**  What shows. */
+	text: string,
+	/**  Its short form, or its IRI in angle brackets where no document has a prefix for it: searches find it by that too. */
+	short: string,
+	/**  The name it shares with other entities, if any: what `text` would be before names are told apart. */
+	shared: string | null,
+	/**
+	 *  Whether it is a name after the settings. If not, no document declares the entity and no label names it: `text`
+	 *  is its short form, and where it is written in a short form of its own, it keeps that.
+	 */
+	own: boolean,
+};
+
+/**  The names of the entities a window asked for. */
+export type EntityNames = {
+	/**  The revision they are of. */
+	revision: RevisionDto,
+	/**  Whether names that entities share are told apart; if not, `EntityIndexReady` says when to ask again. */
+	settled: boolean,
+	/**  The name of each entity asked for, in that order. */
+	names: EntityName[],
+};
+
 /**  One entity in the tree. */
 export type EntityNode = {
 	/**  Its IRI. */
 	iri: string,
-	/**  Its short name with the prefixes of the first document that declares it. */
+	/**  Its short name. */
 	name: string,
 	/**  The name it shows. */
 	shown: NameDto,
@@ -1819,8 +1857,13 @@ export type FileConsequences = {
 	path: string,
 	/**  What it is. */
 	kind: FileEntryKind,
-	/**  What follows from deleting it, from its role in the project, one sentence each. */
+	/**
+	 *  What follows from deleting it, from its role in the project, one sentence each. The imports it affects are only
+	 *  counted.
+	 */
 	notes: Message[],
+	/**  Those imports one by one, shown on demand; empty without any. */
+	details: Message[],
 };
 
 /**  One file or folder. */
@@ -1942,6 +1985,12 @@ export type Goal =
 { type: "Problems"; 
 /**  Their ids. */
 ids: string[] } | 
+/**  Exactly these problems, as counted in an editor, until the user ends the filter. */
+{ type: "Counted"; 
+/**  Their ids. */
+ids: string[]; 
+/**  The name of what the editor shows. */
+title: string } | 
 /**  An entity. */
 { type: "Entity"; 
 /**  Its IRI. */
@@ -2425,6 +2474,31 @@ href: string } |
 /**  Nothing that opens. */
 { type: "Nothing" };
 
+/**  A group of problems, which the window loads by their ids as they come into sight. */
+export type ListedGroup = {
+	/**  What it holds. */
+	key: ListedGroupKey,
+	/**  The name its entity shows, unlike that of every other group. Its text alone: there can be ten thousands. */
+	entity: string | null,
+	/**  The problems in it, by severity. */
+	counts: SeverityCounts,
+	/**  Their ids, in the order of the sources. */
+	ids: string[],
+};
+
+/**  What a group of [`ProblemGroups`] holds. */
+export type ListedGroupKey = 
+/**  All problems of the sources. */
+{ type: "All" } | 
+/**  Those of a severity. */
+{ type: "Severity"; 
+/**  The severity. */
+severity: Severity } | 
+/**  Those of an entity. */
+{ type: "Entity"; 
+/**  Its IRI; `None` for the problems that are of no entity. */
+iri: string | null };
+
 /**  A literal as text blocks. */
 export type LiteralText = {
 	/**  Whether the value was read as Markdown; the editor then shows the formatting bar. */
@@ -2535,7 +2609,7 @@ export type ModelChanged = {
 	headers: DocIdDto[],
 	/**  Prefixes that were set, changed or removed, also those no command names (RDF/XML namespaces). */
 	prefixes: PrefixRef[],
-	/**  Documents whose source text changed. */
+	/**  Documents whose source text changed, came or could not be prepared. */
 	texts: DocIdDto[],
 	/**  Documents written to their files. */
 	saved: DocIdDto[],
@@ -2613,6 +2687,8 @@ export type NameLangDto =
 { type: "Untagged" } | 
 /**  Those in the content languages. */
 { type: "Project" } | 
+/**  Those in the language of the interface. */
+{ type: "Interface" } | 
 /**  Those in the languages of the system. */
 { type: "System" } | 
 /**  All. */
@@ -3111,6 +3187,20 @@ path: string;
 /**  The document, if the file is a loaded one. */
 doc: DocIdDto | null };
 
+/**  Problems in groups other than by file. */
+export type ProblemGroups = {
+	/**  The latest revision. */
+	revision: RevisionDto,
+	/**  As [`ProblemSummary::partial`]. */
+	partial: boolean,
+	/**  As [`ProblemPage::stand`]. */
+	stand: number,
+	/**  Another number for other groups: a window that has these already names it when it asks again. */
+	made: number,
+	/**  The groups with a problem; `None` if the window has them already. */
+	groups: ListedGroup[] | null,
+};
+
 /**  A range of a source text with problems, in editor positions. */
 export type ProblemMark = {
 	/**  From. */
@@ -3122,6 +3212,15 @@ export type ProblemMark = {
 	/**  The diagnostics there. */
 	ids: string[],
 };
+
+/**  What problems are grouped by. */
+export type ProblemOrder = 
+/**  By nothing: one group, in the order of the sources. */
+"Given" | 
+/**  Their severity, the most severe first. */
+"Severity" | 
+/**  The entity whose view has their main place, by the names shown. */
+"Entity";
 
 /**  One page of a group. */
 export type ProblemPage = {
@@ -3148,6 +3247,23 @@ export type ProblemPlace = {
 	/**  Where it is. */
 	spot: ProblemSpot,
 };
+
+/**  Problems to group; several sources together have each problem once. */
+export type ProblemSource = 
+/**  All the Problems window lists under the filter. */
+{ type: "All" } | 
+/**  One of its groups. */
+{ type: "Group"; 
+/**  The group. */
+key: ProblemGroupKey } | 
+/**  The group of the file of a document. */
+{ type: "File"; 
+/**  The document. */
+doc: DocIdDto } | 
+/**  These problems, in this order, whatever the filter; those that are gone are left out. */
+{ type: "Ids"; 
+/**  Their ids. */
+ids: string[] };
 
 /**  Where the Problems window has a problem. */
 export type ProblemSpot = 
@@ -3191,12 +3307,19 @@ export type ProblemSummary = {
 export type ProblemsPart = {
 	/**  The groups the user closed, by key (`project`, or the path of the file). */
 	collapsed?: string[],
+	/**
+	 *  The groupings whose groups the user closed all at once, each with the keys of the groups open nonetheless;
+	 *  `collapsed` says nothing of them.
+	 */
+	all_collapsed?: { [key in string]: string[] },
 	/**  The severities shown (`Error`, `Warning`, `WeakWarning`, `Info`); empty: all. */
 	severities?: string[],
 	/**  Only the problems of the tabs in the foreground. */
 	foreground?: boolean,
 	/**  Whether each problem names its rule. */
 	rules?: boolean,
+	/**  What the problems are grouped by (`file`, `severity`, `entity`); anything else is `file`. */
+	grouping?: string,
 };
 
 /**  An OWL 2 profile. */
@@ -3394,7 +3517,7 @@ export type ReferenceView = {
 	partial: boolean,
 	/**  The IRI. */
 	iri: string,
-	/**  Its short name in the declaring document. */
+	/**  Its short name. */
 	name: string,
 	/**  The name it shows in the popup's head. */
 	shown: NameDto,
@@ -4054,7 +4177,8 @@ export type SourceView = {
 	version: RevisionDto,
 	/**
 	 *  Whether source mapping is pending. The original text can already be shown, but source order,
-	 *  stale marks and source lines are missing until a `ModelChanged` names its mapped text.
+	 *  stale marks and source lines are missing until a `ModelChanged` names its mapped text. If the mapping fails, a
+	 *  `ModelChanged` names it too; the original text stays, read-only.
 	 */
 	partial: boolean,
 	/**  The document. */
@@ -4500,7 +4624,9 @@ kind: EntityKindDto;
 /**  Its IRI. */
 iri: string; 
 /**  The text as written. */
-text: string };
+text: string; 
+/**  Whether the author chose the text (that of a link): it shows as it is, not as the name of the entity. */
+own_text: boolean };
 
 /**  The color theme of every window. */
 export type Theme = 

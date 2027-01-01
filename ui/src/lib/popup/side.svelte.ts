@@ -17,7 +17,7 @@ interface PopupContext {
   /** Shows the context popup of `target` at `element` at once („Show Import Paths“). */
   showAt(element: HTMLElement, target: HoverTarget): void;
   /** Pins the popup of `element` until Esc or a click elsewhere; `ids`: show only these problems. */
-  pin(element: HTMLElement, ids: string[] | null, position: { n: number; of: number } | null): void;
+  pin(element: HTMLElement, ids: string[] | null, position: { n: number; of: number } | null, origin?: HTMLElement): void;
 }
 
 const KEY = Symbol("popup");

@@ -13,6 +13,7 @@
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
   import { t, worded } from "../i18n/i18n.svelte";
+  import { irisInMessage, withNames } from "../names.svelte";
 
   let { ws, iris, names, onclose }: { ws: Workspace; iris: string[]; names: string[]; onclose: () => void } = $props();
 
@@ -25,7 +26,7 @@
 
   function load() {
     const session = ws.session;
-    void call(commands.previewDeleteEntities(iris))
+    void withNames(call(commands.previewDeleteEntities(iris)), ({ checks }) => checks.flatMap((check) => [...irisInMessage(check.message)]))
       .then((p) => {
         if (!shown()) return;
         preview = p;

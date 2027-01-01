@@ -5,6 +5,7 @@
 <script lang="ts">
   import { commands, type AxiomIdDto } from "../api/bindings";
   import { call, conflicting, messageOf } from "../api/core";
+  import { irisInTokens, withNames } from "../names.svelte";
   import Tokens from "../row/Tokens.svelte";
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
@@ -44,7 +45,7 @@
   // The preview of the target chosen now only: one asked for before, also for the same target, does not count.
   const checked = checkedInput(
     () => request,
-    (asked) => (asked === null ? Promise.resolve(null) : call(commands.previewMove(asked.ids, asked.to))),
+    (asked) => (asked === null ? Promise.resolve(null) : withNames(call(commands.previewMove(asked.ids, asked.to)), ({ axioms }) => axioms.flatMap((tokens) => [...irisInTokens(tokens)]))),
     // Shown in the dialog as `failed`, for the target it was asked for only.
     () => {},
     0,

@@ -28,7 +28,19 @@ export function hitRange(text: string, query: string): Range | null {
 
 /** The first match of `query` in `parts`, which read as one text: what of it lies in each, `null` for one it leaves out. */
 export function hitRanges(parts: readonly string[], query: string): (Range | null)[] {
-  const hit = hitRange(parts.join(""), query);
+  return splitRange(parts, hitRange(parts.join(""), query));
+}
+
+/** What of each of `ranges` of the text that `parts` read as lies in each part; `null` for a part they leave out. */
+export function splitRanges(parts: readonly string[], ranges: readonly Range[]): (Range[] | null)[] {
+  const each = ranges.map((range) => splitRange(parts, range));
+  return parts.map((_, i) => {
+    const own = each.flatMap((split) => split[i] ?? []);
+    return own.length > 0 ? own : null;
+  });
+}
+
+function splitRange(parts: readonly string[], hit: Range | null): (Range | null)[] {
   let start = 0;
   return parts.map((part) => {
     const at = start;

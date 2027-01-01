@@ -119,7 +119,7 @@ test("a_tool_window_locates_the_active_tab_from_its_start", async () => {
 test("a_tab_is_selected_in_a_list_that_has_a_window_of_its_own", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   await inOwnWindow(b, "Entities");
   /** „Select in Entities Window“ in the menu of the tab. */
   const select = async () => {
@@ -130,7 +130,7 @@ test("a_tab_is_selected_in_a_list_that_has_a_window_of_its_own", async () => {
   };
   await select();
   await switchToShowing(b, "tool", 'section[aria-label="Entities"]');
-  await b.waitUntil(async () => (await selectedRow(b, "Entities")).includes("Maschine"), { timeout: 10_000, timeoutMsg: "the entity of the tab is not selected" });
+  await b.waitUntil(async () => (await selectedRow(b, "Entities")).includes("machine"), { timeout: 10_000, timeoutMsg: "the entity of the tab is not selected" });
   // Hidden, its window opens again and selects it from its start.
   await (await toolButton(b, "Entities", "Entities Options")).click();
   await choose(b, "tool.hide");
@@ -138,7 +138,7 @@ test("a_tab_is_selected_in_a_list_that_has_a_window_of_its_own", async () => {
   await until(b, async () => (await windowsOf(b, "tool")).length === 0, "tool window gone");
   await select();
   await switchToShowing(b, "tool", 'section[aria-label="Entities"]');
-  await b.waitUntil(async () => (await selectedRow(b, "Entities")).includes("Maschine"), { timeout: 10_000, timeoutMsg: "the entity of the tab is not selected from the start" });
+  await b.waitUntil(async () => (await selectedRow(b, "Entities")).includes("machine"), { timeout: 10_000, timeoutMsg: "the entity of the tab is not selected from the start" });
   // × docks it.
   await b.$('button[aria-label="Close Window"]').click();
   await switchTo(b, "main");
@@ -174,7 +174,7 @@ test("tool_window_project_delete_dialog", async () => {
 test("tool_window_entities_new_subclass_dialog", async () => {
   const b = app.browser;
   await inOwnWindow(b, "Classes");
-  await contextMenu(b, await treeRow(b, "Classes", "Machine", "Maschine"));
+  await contextMenu(b, await treeRow(b, "Classes", "Machine", "machine"));
   await choose(b, "entity.newBelow");
   await dialog(b, "New");
 });

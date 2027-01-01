@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use model::facts::{self, Characteristic, Operand, Shape};
 use model::{AxiomId, DocId, EntityKind, Iri, Snapshot};
 
-use super::{anonymous_forms, entity_kind, finding, named_set, same_classes};
+use super::{anonymous_forms, declarations, entity_kind, finding, named_set, same_classes};
 use crate::engine::Analysis;
 use crate::finding::{Finding, FindingKind, Target};
 use crate::index::{Annotations, Property};
@@ -77,17 +77,27 @@ pub(super) fn pitfalls(
     }
 }
 
+/// Whether an entity of `kind` should have a label, a comment and a place in the model.
+fn is_described(kind: EntityKind) -> bool {
+    kind == EntityKind::Class || is_property(kind)
+}
+
+fn is_property(kind: EntityKind) -> bool {
+    matches!(kind, EntityKind::ObjectProperty | EntityKind::DataProperty)
+}
+
+/// Whether the label `text` is the name of `iri` spelled out.
+fn spells_name(text: &str, iri: &Iri) -> bool {
+    names::normalize_label(text) == names::normalize_label(&names::readable_name(iri))
+}
+
 impl Declared<'_> {
-    /// Whether an entity of its kind should have a label, a comment and a place in the model.
     fn is_described(&self) -> bool {
-        self.kind == EntityKind::Class || self.is_property()
+        is_described(self.kind)
     }
 
     fn is_property(&self) -> bool {
-        matches!(
-            self.kind,
-            EntityKind::ObjectProperty | EntityKind::DataProperty
-        )
+        is_property(self.kind)
     }
 
     fn at(&self) -> Vec<Target> {
@@ -181,10 +191,10 @@ fn missing_language(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Finding>
     }
 }
 
-/// A label longer than the comment, or the same (P20). Examines value pairs in semantic order, never whichever axiom
-/// got the first key.
+/// A label longer than the comment, or the same (P20), or an only label that describes. Examines value pairs in
+/// semantic order, never whichever axiom got the first key; of several, it tells one whose exchange helps.
 fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Finding>) {
-    let Some(annotations) = p.annotations.filter(|_| p.is_described()) else {
+    let Some(annotations) = p.annotations else {
         return;
     };
     let text = |id: &AxiomId| -> Option<(String, String, AxiomId)> {
@@ -201,8 +211,8 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
     let mut comments: Vec<_> = annotations.comments.iter().filter_map(text).collect();
     labels.sort();
     comments.sort();
-    let pair = labels.iter().find_map(|(lang, l, label)| {
-        comments.iter().find_map(|(other_lang, c, comment)| {
+    let pairs = labels.iter().flat_map(|(lang, l, label)| {
+        comments.iter().filter_map(move |(other_lang, c, comment)| {
             if !lang.is_empty() && !other_lang.is_empty() && lang != other_lang {
                 return None;
             }
@@ -210,21 +220,73 @@ fn misused_annotation(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Findin
                 || c.is_empty()
                 || l.eq_ignore_ascii_case(c)
                 || l.split_whitespace().count() > c.split_whitespace().count())
-            .then_some((*label, *comment, l.clone(), c.clone()))
+            .then_some((*label, *comment, l, c))
         })
     });
-    if let Some((label, comment, l, c)) = pair {
+    let describes = |text: &str| {
+        names::describes(text, names::Beside::Nothing) == Some(names::Reads::Described)
+    };
+    // Exchanged with nothing, the same text or another description, the label would still be none that names.
+    let helps = |l: &str, c: &str| names::exchangeable(l, c) && !describes(c);
+    let is_comment = |id: &AxiomId| {
+        p.snapshot.component(*id).is_some_and(|comp| {
+            matches!(facts::shape(&comp.component), Shape::AnnotationAssertion { property, .. }
+                if &*property == model::rdfs!("comment"))
+        })
+    };
+    if let [(lang, text, label)] = &labels[..]
+        && annotations.labels.len() == 1
+        && annotations.uncounted_labels.is_empty()
+        && describes(text)
+        && !spells_name(text, p.iri)
+    {
+        let swapped = pairs.clone().any(|(_, _, l, c)| helps(l, c));
+        let project: Vec<DocId> = p.analysis.context().project.iter().copied().collect();
+        let declared = declarations(p.snapshot, &project, p.iri);
+        if !swapped || !declared.iter().any(|(_, kind, _)| is_described(*kind)) {
+            // One label is one problem, however often and as whatever the entity is declared.
+            if declared.first().map(|(doc, kind, _)| (*doc, *kind)) == Some((p.doc, p.kind)) {
+                out.push(finding(
+                    rule,
+                    format!("{}|{}|label", p.doc.raw(), p.iri),
+                    vec![Target::Literal {
+                        id: *label,
+                        text: text.as_str().into(),
+                    }],
+                    FindingKind::DescribingLabel {
+                        iri: p.iri.clone(),
+                        label: *label,
+                        // Those the description fills as a comment.
+                        empty: (comments.iter())
+                            .filter(|(other_lang, c, comment)| {
+                                c.is_empty()
+                                    && (other_lang.is_empty() || other_lang == lang)
+                                    && comment.doc == label.doc
+                                    && is_comment(comment)
+                            })
+                            .map(|(_, _, comment)| *comment)
+                            .collect(),
+                    },
+                ));
+            }
+            return;
+        }
+    }
+    if p.is_described()
+        && let Some((label, comment, l, c)) =
+            pairs.min_by_key(|(_, _, l, c)| (!helps(l, c), !names::exchangeable(l, c)))
+    {
         out.push(finding(
             rule,
             p.key.clone(),
             vec![
                 Target::Literal {
                     id: label,
-                    text: l.into(),
+                    text: l.as_str().into(),
                 },
                 Target::Literal {
                     id: comment,
-                    text: c.into(),
+                    text: c.as_str().into(),
                 },
             ],
             FindingKind::MisusedAnnotation {

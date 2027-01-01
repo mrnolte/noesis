@@ -5,6 +5,7 @@ import type { ProjectInfo } from "../lib/api/bindings";
 import { answerFor, invalidateAnswers, setPopupFrom } from "../lib/popup/answers";
 import ToolPage from "../tool/ToolPage.svelte";
 import EditorPage from "./EditorPage.svelte";
+import { foreign } from "../lib/i18n/i18n.svelte";
 import { cleanUp, mountTest, until } from "../test/helpers";
 
 afterEach(async () => {
@@ -24,7 +25,7 @@ function core(asked: (from: unknown) => void, startup: Record<string, unknown>, 
       switch (cmd) {
         case "view_reference":
           asked((args as { from: unknown }).from);
-          return { iri: "http://e/A" };
+          return { iri: "http://e/A", annotations: [], axioms: [] };
         case "select_in_project_window":
           return goal((args as { goal: unknown }).goal);
         case "project_info":
@@ -200,6 +201,53 @@ describe("windows of a project", () => {
     await until(() => goal === null);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(asked).toHaveLength(2);
+  });
+
+  it("a_problems_window_of_its_own_lists_what_a_pill_counted", async () => {
+    const counted = (ids: string[], title: string, root = "/p") => ({ project: root, goal: { type: "Counted", ids, title } });
+    let goal: unknown = counted(["a", "b"], "Machine");
+    const found = (id: string) => ({ id, rule: "r", severity: "Warning", locations: [], message: foreign(`Problem ${id}`), detail: null, related: [], fixes: [], suppressible: true });
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "project_info") return project;
+        if (cmd === "undo_state") return { revision: 5, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+        if (cmd === "stream_state") return { seq: 0, tasks: { revision: 5, tasks: [] } };
+        if (cmd === "tool_startup") return { id: "problems", slot: "b", owner: "main", active: null };
+        if (cmd === "problem_summary") return { revision: 5, stand: 1, partial: false, positioned: true, failed: null, groups: [] };
+        if (cmd === "problem_spot") return { revision: 5, stand: 1, spot: { type: "Hidden", by: ["Text"] } };
+        if (cmd === "diagnostics_by_id") return (args as { ids: string[] }).ids.map(found);
+        if (cmd === "problem_groups") {
+          const ids = (args as { sources: { ids: string[] }[] }).sources[0].ids;
+          return { revision: 5, stand: 1, partial: false, groups: [{ key: { type: "All" }, entity: null, counts: { error: 0, warning: ids.length, weak_warning: 0, info: 0 }, ids }] };
+        }
+        if (cmd === "take_tool_goal") {
+          const taken = goal;
+          goal = null;
+          return taken;
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("tool-main-1");
+    mountTest(ToolPage, { target: document.body });
+    const rows = () => [...document.querySelectorAll(".pr > .msg")].map((row) => row.textContent);
+    const chip = () => document.querySelector(".fchip .fl")?.textContent ?? null;
+    await until(() => rows().length === 2);
+    expect([rows(), chip()]).toEqual([["Problem a", "Problem b"], "Machine"]);
+    goal = counted(["c"], "Asset");
+    await emit("tool-goal-event", null);
+    await until(() => chip() === "Asset" && rows().length === 1);
+    // Another project came meanwhile: not its problems.
+    goal = counted(["a"], "Other", "/other");
+    await emit("tool-goal-event", null);
+    await until(() => goal === null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(chip()).toBe("Asset");
+    // One problem to go to can be any: the filter ends.
+    goal = { project: "/p", goal: { type: "Problems", ids: ["x"] } };
+    await emit("tool-goal-event", null);
+    await until(() => chip() === null);
   });
 
   it("a_tool_window_that_cannot_start_closes_instead_of_staying_hidden", async () => {

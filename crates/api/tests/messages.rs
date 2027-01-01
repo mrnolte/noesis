@@ -253,6 +253,10 @@ const ALLOWED: &[(&str, &str)] = &[
     ("AddedFile.source", "a path"),
     ("DocumentView.title", "the title in the ontology"),
     ("DragOver.title", "the name of a tab"),
+    (
+        "Goal.title",
+        "the name of a tab, whose problems are counted",
+    ),
     ("ImportInfo.title", "the title in the ontology"),
     ("ImportedFrom.title", "the title in the ontology"),
     ("OpenDialogWords.title", "words of the window"),

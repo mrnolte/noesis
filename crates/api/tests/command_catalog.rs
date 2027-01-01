@@ -1099,7 +1099,7 @@ fn new_entity_is_one_undo_step() {
     );
     assert_eq!(
         made.applied.label.map(|l| l.english()).as_deref(),
-        Some("New Class Drill")
+        Some("New Class <http://example.org/o#Drill>")
     );
     let after = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(after.undo_len, before.undo_len + 1);
@@ -1577,7 +1577,7 @@ fn reparent_replaces_in_place() {
             reparent(open, "A", Some("B"), Some("C"), false).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             applied.label.map(|l| l.english()).as_deref(),
-            Some("Move A under C")
+            Some("Move <http://example.org/o#A> under <http://example.org/o#C>")
         );
         // The same component, now to C: it keeps its id and place.
         let after = find(open, o, &["SubClassOf", "o#A", "o#C"]);
@@ -1619,9 +1619,9 @@ fn reparent_of_a_class_with_two_parents_adds_one_axiom() {
                 .reparent(&places(["B", "C"]), Some(&to), copy, revision(open))
                 .unwrap_or_else(|e| panic!("copy {copy}: {e}"));
             let done = if copy {
-                "Add A under D"
+                "Add <http://example.org/o#A> under <http://example.org/o#D>"
             } else {
-                "Move A under D"
+                "Move <http://example.org/o#A> under <http://example.org/o#D>"
             };
             assert_eq!(applied.label.map(|l| l.english()).as_deref(), Some(done));
             find(open, o, &["SubClassOf", "o#A", "o#D"]);
@@ -1791,7 +1791,7 @@ fn reparent_to_root_removes() {
         let applied = reparent(open, "A", Some("B"), None, false).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             applied.label.map(|l| l.english()).as_deref(),
-            Some("Move A to the Top Level")
+            Some("Move <http://example.org/o#A> to the Top Level")
         );
         assert!(
             !keys(open, o)
@@ -1840,7 +1840,7 @@ fn delete_entities_removes_every_mention() {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             applied.label.map(|l| l.english()).as_deref(),
-            Some("Delete Class B")
+            Some("Delete Class <http://example.org/o#B>")
         );
         assert!(!keys(open, o).iter().any(|k| k.contains("o#B")));
         find(open, o, &["DeclareClass", "o#A"]);

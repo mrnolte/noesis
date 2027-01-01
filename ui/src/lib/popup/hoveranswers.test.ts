@@ -103,7 +103,7 @@ describe("popup answers", () => {
     const target: HoverTarget = { type: "doc", doc: 42 };
     const a = answerFor(target, 4);
     const b = answerFor(target, 4);
-    answer.resolve({ revision: 4, title: "x" });
+    answer.resolve({ revision: 4, title: "x", annotations: [] });
     await Promise.all([a, b]);
     expect(calls).toBe(1);
   });
@@ -111,18 +111,18 @@ describe("popup answers", () => {
   it("an_answer_coming_after_invalidation_is_not_kept", async () => {
     const old = deferred<unknown>();
     let calls = 0;
-    mockIPC(() => (++calls === 1 ? old.promise : { revision: 4, title: "new" }));
+    mockIPC(() => (++calls === 1 ? old.promise : { revision: 4, title: "new", annotations: [] }));
     const target: HoverTarget = { type: "doc", doc: 42 };
     const pending = answerFor(target, 4);
     invalidateAnswers();
-    old.resolve({ revision: 4, title: "old" });
+    old.resolve({ revision: 4, title: "old", annotations: [] });
     await pending;
     expect(cachedAnswer(target, 4)).toBeNull();
     expect(await answerFor(target, 4)).toMatchObject({ view: { title: "new" } });
   });
 
   it("answers_of_older_revisions_are_not_kept", async () => {
-    mockIPC((_cmd, args) => ({ revision: 0, title: JSON.stringify(args) }));
+    mockIPC((_cmd, args) => ({ revision: 0, title: JSON.stringify(args), annotations: [] }));
     const target: HoverTarget = { type: "doc", doc: 42 };
     await answerFor(target, 4);
     await answerFor(target, 5);

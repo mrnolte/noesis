@@ -3,7 +3,7 @@
 
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { openFromProject, viewRow } from "../support/project";
+import { annotationRow, openFromProject } from "../support/project";
 import { byLabel, byText, choose, dialogClosed, Key, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
 
 let app: App;
@@ -18,7 +18,7 @@ test("flow_source_to_editor", async () => {
   const b = app.browser;
   await switchTo(b, "main");
   await openFromProject(b, "mfg-de.ttl");
-  await viewRow(b, "owl:versionInfo 2.3.0");
+  await annotationRow(b, "versionInfo", "2.3.0");
 
   await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
   const source = b.$(".cm-content");
@@ -32,7 +32,7 @@ test("flow_source_to_editor", async () => {
   await b.pause(1500);
 
   await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
-  await viewRow(b, "rdfs:comment Added in the source text");
+  await annotationRow(b, "comment", "Added in the source text");
 });
 
 test("cancelling_a_window_transfer_keeps_the_refused_source_text", async () => {

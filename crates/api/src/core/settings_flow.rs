@@ -14,7 +14,9 @@ use crate::diagnostic::language::Targets;
 use crate::diagnostic::suppress::SuppressionDto;
 use crate::dto::AppliedDto;
 use crate::error::ApiError;
-use crate::event::{Event, LanguageChanged, OrderChanged, ProjectRenamed, SettingsChanged};
+use crate::event::{
+    Event, LanguageChanged, NamesChanged, OrderChanged, ProjectRenamed, SettingsChanged,
+};
 use crate::message::msg;
 use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
@@ -194,6 +196,9 @@ impl Core {
                 ),
             }
         }
+        if applies(Applies::Names) {
+            self.name_anew();
+        }
         if changed.contains(&options::EDITOR_UNDO_DEPTH.key()) {
             // The steps to redo that went may have kept some.
             self.let_go();
@@ -211,6 +216,43 @@ impl Core {
                 revision: self.inner.snapshots.latest().revision().into(),
             }));
         }
+    }
+
+    /// Names the entities of the open project as the settings in effect say; [`Event::NamesChanged`] tells it if they
+    /// say anything else than before.
+    fn name_anew(&self) {
+        // A reload would put its own state in the place of this one.
+        let _one = self
+            .inner
+            .reloading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut project = self
+                .inner
+                .project
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(state) = project.as_ref() else {
+                return;
+            };
+            let (names, languages, project_languages) =
+                crate::project::naming(&state.settings(), &state.options.system_languages);
+            if *names == *state.names {
+                return;
+            }
+            let next = ProjectState {
+                names,
+                languages,
+                project_languages,
+                ..ProjectState::clone(state)
+            };
+            *project = Some(Arc::new(next));
+        }
+        self.diagnostics_reset();
+        self.inner.events.send(&Event::NamesChanged(NamesChanged {
+            revision: self.inner.snapshots.latest().revision().into(),
+        }));
     }
 
     /// Checks the ontologies against their targets in `after` and tells the views of each whose targets differ from

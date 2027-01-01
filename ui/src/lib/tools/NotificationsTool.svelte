@@ -14,7 +14,7 @@
   let { ws, layout }: { ws: Workspace; layout: ToolLayout } = $props();
 
   const notifications = $derived(ws.notifications);
-  const list = $derived(notifications.list);
+  const list = $derived(notifications.named);
 
   // Shown: read.
   $effect(() => {

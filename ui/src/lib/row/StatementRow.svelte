@@ -6,6 +6,7 @@
   import LockMark from "./LockMark.svelte";
   import Failed from "./icons/Failed.svelte";
   import type { AnnotationCell, FieldError, FieldKind, FieldTarget, Message, NestedAnnotation, Row, ValueTypeDto } from "../api/bindings";
+  import { lineOf, shownText, shownToken, writtenText } from "../names.svelte";
   import { icons } from "../icons";
   import { kindLabel } from "../kinds";
   import type { RowInfo } from "../view/menus";
@@ -238,8 +239,7 @@
     if (props.mode === "nested") {
       void ctx.edit(target(), { type: "Delete" });
     } else if (props.mode === "row") {
-      const text = props.row.tokens.map((t) => t.text).join("");
-      void ctx.run(msg("undo-delete", { name: text }), [{ type: "RemoveComponent", id: props.row.id }]);
+      void ctx.run(msg("undo-delete", { name: lineOf(props.row.tokens) }), [{ type: "RemoveComponent", id: props.row.id }]);
     }
   }
 
@@ -261,7 +261,7 @@
       canDelete,
       canCopyTo: canCopy,
       canMove: !!row && editable && props.mode === "row",
-      text: cell ? `${cell.property.text} ${cell.value.text}` : row ? row.tokens.map((t) => t.text).join("") : "",
+      text: cell ? `${cell.property.text} ${cell.value.text}` : row ? writtenText(row.tokens) : "",
       value: cell ? cell.value.text : null,
       canChangeType: valueEditable,
     };
@@ -309,7 +309,7 @@
   onpointerenter={() => (pointer = true)}
   onpointerleave={() => (pointer = false)}
   bind:this={element}
-  aria-label={cell ? `${cell.property.text} ${cell.value.text}` : row ? row.tokens.map((t) => t.text).join("") : t("row-new")}
+  aria-label={cell ? `${shownToken(cell.property)} ${cell.value.text}` : row ? shownText(row.tokens) : t("row-new")}
 >
   <div class="rb d{Math.min(depth, 3)} {classes(marks?.whole)}" data-problems={ids(marks?.whole)}>
     {#if cell || addKind === "Annotation"}
@@ -331,7 +331,7 @@
             {#snippet display()}
               {#if cell && cell.property.type === "Entity"}
                 {@const mark = marks?.iris.get(cell.property.iri)}
-                <span class="ref k-AnnotationProperty {classes(mark)}" data-ref={cell.property.iri} data-problems={ids(mark)}>{cell.property.text}</span>
+                <span class="ref k-AnnotationProperty {classes(mark)}" data-ref={cell.property.iri} data-problems={ids(mark)}>{shownToken(cell.property)}</span>
               {:else if newProperty !== ""}
                 <span class="k-AnnotationProperty">{newProperty}</span>
               {:else}
@@ -383,7 +383,7 @@
     {:else}
       <span class="axb">
         <FieldBox
-          text={field?.text ?? (row ? row.tokens.map((t) => t.text).join("") : "")}
+          text={field?.text ?? (row ? writtenText(row.tokens) : "")}
           editable={valueEditable}
           mono
           label={addKind === "Iri" ? t("import-new") : props.mode === "add" ? t("row-new-of", { title: props.group.title }) : t("row-expression")}

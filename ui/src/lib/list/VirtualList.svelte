@@ -35,7 +35,7 @@
   }: {
     /** Marks along the scroll bar: where the problems are. */
     marks?: import("../scroll/overlay").RailMark[];
-    onmark?: (key: string) => void;
+    onmark?: (key: string, stroke: HTMLElement) => void;
     /** For a tree that has the focus itself, not its rows: the id of the element of the row the keys are at, `null` for
      *  none. That row has to stay in the DOM (`keep`). */
     active?: string | null;

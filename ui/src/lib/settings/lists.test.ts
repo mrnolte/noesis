@@ -202,7 +202,7 @@ it("an_emptied_list_is_saved_as_empty_and_reset_removes_it", async () => {
   expect(files.sent[0]).toEqual({ layer: "Project", key: NAMES, entry: null, value: names() });
   await press("Reset Sources of Names");
   // The sources of the layer before show again.
-  expect(entries(NAMES)).toHaveLength(10);
+  expect(entries(NAMES)).toHaveLength(12);
   await apply(files, 2);
   expect(files.sent[1].value).toBeNull();
   // A table without entries says nothing, so it is no entry of the file.
@@ -308,6 +308,12 @@ it("name_sources_are_chosen_by_source_and_language", async () => {
   choose(selects(NAMES, 0)[0], "Label");
   await apply(files, 2);
   expect(files.sent[1].value).toEqual(names(label("de"), { type: "PrefLabel", value: { type: "Any" } }));
+  // The languages, as they are called; of them the one of the interface.
+  const languages = [...selects(NAMES, 1)[1].options].map((option) => option.textContent);
+  expect(languages).toEqual(["Content Languages", "Without a Language", "Language of the Interface", "System Languages", "Any Language", "Language Tag"]);
+  choose(selects(NAMES, 1)[1], "Interface");
+  await apply(files, 3);
+  expect(files.sent[2].value).toEqual(names(label("de"), { type: "PrefLabel", value: { type: "Interface" } }));
 });
 
 it("an_entry_no_source_reads_stays_until_it_is_replaced", async () => {

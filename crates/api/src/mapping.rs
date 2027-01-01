@@ -21,6 +21,9 @@ pub(crate) type Deliver = Box<dyn FnOnce(DocId, u64, Arc<Document>, SourceText) 
 /// Submits a mapping task that was put off; `None` if the tasks are gone (the core shuts down).
 pub(crate) type Start = Box<dyn Fn(MapSource) -> Option<TaskHandle<()>> + Send + Sync>;
 
+/// Tells the writer that the mapping of a document (with its number) failed.
+pub(crate) type TellFailed = Box<dyn Fn(DocId, u64) + Send + Sync>;
+
 /// Which documents are pending, and waiting for them.
 #[derive(Default)]
 pub(crate) struct Mapping {
@@ -28,9 +31,19 @@ pub(crate) struct Mapping {
     changed: Condvar,
     /// Starts the mappings put off ([`Mapping::defer`]) once they are raised.
     start: OnceLock<Start>,
+    /// Tells of each mapping that failed.
+    tell_failed: OnceLock<TellFailed>,
 }
 
-/// The text of a pending document as read.
+/// The text of a document without a source text, as read.
+pub(crate) struct UnmappedText {
+    pub(crate) text: Text,
+    pub(crate) language: SyntaxLanguage,
+    /// Why its mapping failed; `None` while it is pending.
+    pub(crate) failed: Option<Message>,
+}
+
+/// The text of a document without a source text, as read.
 struct PendingText {
     text: Text,
     language: SyntaxLanguage,
@@ -120,8 +133,8 @@ impl Task for ScanTask {
 struct State {
     /// The pending documents, with their task once it is submitted.
     pending: HashMap<DocId, Option<TaskHandle<()>>>,
-    /// The text as read, available to the source view until mapping completes, with the block starts found in it
-    /// for its provisional colors; both end with the mapping.
+    /// The text as read, available to the source view until the writer has the mapped one, also after the mapping
+    /// failed, with the block starts found in it for its provisional colors.
     texts: HashMap<DocId, PendingText>,
     /// Documents raised to high priority before their task was submitted.
     raised: HashSet<DocId>,
@@ -140,6 +153,9 @@ struct State {
     generations: HashMap<DocId, u64>,
     /// Test holds that pause mappings before conversion.
     holds: usize,
+    /// Test guards that let mappings fail.
+    #[cfg(any(test, feature = "test-hooks"))]
+    failures: usize,
 }
 
 impl Mapping {
@@ -147,9 +163,28 @@ impl Mapping {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The writer has a new version of `doc` from its revision `generation` on, whose source text is registered with
+    /// [`register`](Self::register) next. Told by the writer with the step that made the version, so that nobody finds
+    /// `doc` without a text and not pending, or hears that the writer refused the text of the version before: whoever
+    /// waits goes on waiting, for the new text.
+    pub(crate) fn expect(&self, doc: DocId, generation: u64) {
+        let mut state = self.lock();
+        if state.forgotten.contains(&doc) {
+            return;
+        }
+        let Some(put_off) = take_over(&mut state, doc, generation) else {
+            return;
+        };
+        state.pending.insert(doc, None);
+        drop(state);
+        drop(put_off);
+        self.changed.notify_all();
+    }
+
     /// Marks `doc` as pending with the mapping `generation`, the writer revision that made it pending, before its
     /// task is submitted: one still running for `doc` stops at its next stage, and its text is dropped. `false`, and
-    /// nothing changes, if a mapping of a later revision is there or `doc` was removed: that one owns the text.
+    /// nothing changes, if a mapping of a later revision is there or `doc` was removed: that one owns the text. Who
+    /// asked for a text [expected](Self::expect) has asked for this one.
     pub(crate) fn register(
         &self,
         doc: DocId,
@@ -160,10 +195,14 @@ impl Mapping {
         if state.forgotten.contains(&doc) {
             return false;
         }
-        let Some(put_off) = take_over(&mut state, doc, generation) else {
-            return false;
-        };
-        state.pending.insert(doc, None);
+        let mut put_off = None;
+        if !is_expected(&state, doc, generation) {
+            let Some(before) = take_over(&mut state, doc, generation) else {
+                return false;
+            };
+            put_off = before;
+            state.pending.insert(doc, None);
+        }
         let (text, language) = text;
         state.texts.insert(
             doc,
@@ -186,6 +225,13 @@ impl Mapping {
         }
     }
 
+    /// Sets what tells the writer of each mapping that failed; the first call counts.
+    pub(crate) fn set_tell_failed(&self, tell: TellFailed) {
+        if self.tell_failed.set(tell).is_err() {
+            logging::warn!("the mapping already has whom to tell of failures");
+        }
+    }
+
     /// Puts off the task of the mapping registered for its document until someone raises or waits for the
     /// document; one raised since its registration starts at once. A newer mapping of the document drops it.
     pub(crate) fn defer(&self, task: MapSource) {
@@ -202,17 +248,22 @@ impl Mapping {
             return;
         }
         state.deferred.insert(task.doc, task);
+        drop(state);
+        // Whoever waits for the document starts it.
+        self.changed.notify_all();
     }
 
-    /// The text of the pending `doc` as it was read, with its language; `None` once it is mapped or gone.
-    pub(crate) fn pending_text(&self, doc: DocId) -> Option<(Text, SyntaxLanguage)> {
-        self.lock()
-            .texts
-            .get(&doc)
-            .map(|t| (t.text.clone(), t.language))
+    /// The text of `doc` as it was read, pending or with a mapping that failed; `None` once it is mapped or gone.
+    pub(crate) fn unmapped_text(&self, doc: DocId) -> Option<UnmappedText> {
+        let state = self.lock();
+        state.texts.get(&doc).map(|t| UnmappedText {
+            text: t.text.clone(),
+            language: t.language,
+            failed: state.failed.get(&doc).cloned(),
+        })
     }
 
-    /// The colors and folds of the editor range `from..to` of the pending `doc`, from the blocks around it parsed
+    /// The colors and folds of the editor range `from..to` of the unmapped `doc`, from the blocks around it parsed
     /// alone, with its text; `None` once it is mapped or gone. Runs on the caller's thread, not under the lock of the
     /// mapping, and never long: if more than [`SCAN_INLINE`] bytes before the range are not scanned for block starts
     /// yet, it answers without colors and gives the [`Scan`] to run as a task, once per text (`None` if one was given);
@@ -304,11 +355,15 @@ impl Mapping {
     }
 
     /// Whether any of `docs` is being mapped now: a view that reads it fills in once it is there. A mapping put off
-    /// does not count, as nothing would end it.
+    /// does not count, as nothing would end it, nor one [expected](Self::expect) that nobody asked for, which may be
+    /// put off.
     pub(crate) fn any_mapping(&self, docs: impl IntoIterator<Item = DocId>) -> bool {
         let state = self.lock();
-        docs.into_iter()
-            .any(|doc| state.pending.contains_key(&doc) && !state.deferred.contains_key(&doc))
+        docs.into_iter().any(|doc| {
+            state.pending.contains_key(&doc)
+                && !state.deferred.contains_key(&doc)
+                && (state.texts.contains_key(&doc) || state.raised.contains(&doc))
+        })
     }
 
     /// Raises the mapping of `docs` to high priority: the user waits for them. A mapping put off starts.
@@ -353,10 +408,11 @@ impl Mapping {
         }
     }
 
-    /// Waits until none of `docs` is pending, raising their mapping first. Fails if a mapping
+    /// Waits until none of `docs` is pending, raising their mapping, also one a reload puts off meanwhile. Fails if a mapping
     /// failed, the project of one it waited for was closed, or the core shuts down.
     pub(crate) fn wait(&self, docs: &BTreeSet<DocId>) -> Result<(), ApiError> {
-        self.raise(docs);
+        // The version of each document whose mapping was raised.
+        let mut raised: HashMap<DocId, Option<u64>> = HashMap::new();
         let mut state = self.lock();
         let waiting: Vec<DocId> = docs
             .iter()
@@ -378,6 +434,23 @@ impl Mapping {
             }
             if !docs.iter().any(|doc| state.pending.contains_key(doc)) {
                 return Ok(());
+            }
+            // At first, and for each version read again meanwhile, whose mapping may be put off for want of anyone who
+            // waits.
+            let raise: BTreeSet<DocId> = docs
+                .iter()
+                .copied()
+                .filter(|doc| state.pending.contains_key(doc))
+                .filter(|doc| {
+                    let version = state.generations.get(doc).copied();
+                    raised.insert(*doc, version) != Some(version)
+                })
+                .collect();
+            if !raise.is_empty() {
+                drop(state);
+                self.raise(&raise);
+                state = self.lock();
+                continue;
             }
             state = self
                 .changed
@@ -413,18 +486,27 @@ impl Mapping {
         self.changed.notify_all();
     }
 
-    /// The mapping `generation` of `doc` failed; the document keeps no source text and commands on it fail. A
-    /// newer mapping of `doc` is not touched: it decides for itself.
+    /// The mapping `generation` of `doc` failed; the document has no source text, only the text as read, and commands
+    /// on it fail. The writer tells everyone who shows it. A newer mapping of `doc` is not touched: it decides for
+    /// itself.
     pub(crate) fn failed(&self, doc: DocId, generation: u64, message: Message) {
         let mut state = self.lock();
-        if is_superseded(&state, doc, generation) {
+        if state.forgotten.contains(&doc) || is_superseded(&state, doc, generation) {
             return;
         }
         state.pending.remove(&doc);
-        state.texts.remove(&doc);
         state.failed.insert(doc, message);
         drop(state);
         self.changed.notify_all();
+        if let Some(tell) = self.tell_failed.get() {
+            tell(doc, generation);
+        }
+    }
+
+    /// Whether the mapping `generation` of `doc` failed and none came since.
+    pub(crate) fn has_failed(&self, doc: DocId, generation: u64) -> bool {
+        let state = self.lock();
+        state.failed.contains_key(&doc) && !is_superseded(&state, doc, generation)
     }
 
     /// The core shuts down: running mappings stop at their next stage, those put off are dropped, waiting ends.
@@ -479,6 +561,13 @@ impl Mapping {
         MappingHold(Arc::clone(self))
     }
 
+    /// Lets every mapping that runs fail until the guard is dropped.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(crate) fn fail(self: &Arc<Self>) -> MappingFailure {
+        self.lock().failures += 1;
+        MappingFailure(Arc::clone(self))
+    }
+
     fn until_released(&self, doc: DocId, generation: u64) {
         let mut state = self.lock();
         while state.holds > 0
@@ -513,6 +602,13 @@ fn take_over(state: &mut State, doc: DocId, generation: u64) -> Option<Option<Ma
     Some(state.deferred.remove(&doc))
 }
 
+/// Whether the text of the mapping `generation` of `doc` is [expected](Mapping::expect) and not registered yet.
+fn is_expected(state: &State, doc: DocId, generation: u64) -> bool {
+    state.generations.get(&doc) == Some(&generation)
+        && state.pending.contains_key(&doc)
+        && !state.texts.contains_key(&doc)
+}
+
 fn is_superseded(state: &State, doc: DocId, generation: u64) -> bool {
     state
         .generations
@@ -532,6 +628,19 @@ impl Drop for MappingHold {
         state.holds = state.holds.saturating_sub(1);
         drop(state);
         self.0.changed.notify_all();
+    }
+}
+
+/// Lets the mappings of the core fail as if the texts did not parse while it lives.
+/// See [`Core::fail_source_mapping`](crate::Core::fail_source_mapping).
+#[cfg(any(test, feature = "test-hooks"))]
+pub struct MappingFailure(Arc<Mapping>);
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Drop for MappingFailure {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.failures = state.failures.saturating_sub(1);
     }
 }
 
@@ -561,6 +670,11 @@ impl Task for MapSource {
         TaskKind::Load
     }
 
+    /// Whoever waits for the text waits until the mapping ends: one cancelled in the queue never would.
+    fn cancellable(&self) -> bool {
+        false
+    }
+
     fn run(self: Box<Self>, ctx: &TaskCtx<()>) -> Result<(), TaskError> {
         let MapSource {
             doc,
@@ -584,6 +698,12 @@ impl Task for MapSource {
                 mapping.is_stopped(doc, generation)
             })
         }));
+        #[cfg(any(test, feature = "test-hooks"))]
+        let mapped = if mapping.lock().failures > 0 {
+            Ok(None)
+        } else {
+            mapped
+        };
         drop(components);
         // Closed or superseded documents must not publish this mapping.
         if mapping.is_dropped(doc, generation) {
@@ -627,6 +747,33 @@ mod tests {
         (Text::new(s), SyntaxLanguage::Turtle)
     }
 
+    /// A document without its source text yet, and a mapping of it for each of `generations`.
+    fn put_off(mapping: &Arc<Mapping>, generations: [u64; 2]) -> (DocId, [MapSource; 2]) {
+        let mut writer = commands::Writer::new();
+        let (parsed, source) = syntax::read_functional_pending("Ontology(<urn:test>)");
+        let doc = writer.add_document_pending(
+            "a.ofn".into(),
+            model::Editable::default(),
+            parsed,
+            &source,
+        );
+        let version = writer.snapshot().document(doc).cloned().unwrap();
+        let tasks = generations.map(|generation| {
+            let (parsed, source) = syntax::read_functional_pending("Ontology(<urn:test>)");
+            MapSource {
+                title: crate::message::foreign("Map a.ofn"),
+                doc,
+                source,
+                components: parsed.components,
+                version: Arc::clone(&version),
+                mapping: Arc::downgrade(mapping),
+                generation,
+                deliver: Box::new(|_, _, _, _| true),
+            }
+        });
+        (doc, tasks)
+    }
+
     #[test]
     fn raising_a_source_between_registration_and_deferral_starts_it() {
         let mapping = Arc::new(Mapping::default());
@@ -636,33 +783,91 @@ mod tests {
             flag.store(true, Ordering::SeqCst);
             None
         }));
-        let (parsed, source) = syntax::read_functional_pending("Ontology(<urn:test>)");
-        let components = parsed.components.clone();
-        let mut writer = commands::Writer::new();
-        let doc = writer.add_document_pending(
-            "a.ofn".into(),
-            model::Editable::default(),
-            parsed,
-            &source,
-        );
-        let version = writer.snapshot().document(doc).cloned().unwrap();
-        let generation = 1;
-        assert!(mapping.register(doc, generation, (source.text().clone(), source.language())));
+        let (doc, [task, _]) = put_off(&mapping, [1, 2]);
+        assert!(mapping.register(doc, 1, text("source")));
         mapping.raise(&BTreeSet::from([doc]));
-        mapping.defer(MapSource {
-            title: crate::message::foreign("Map a.ofn"),
-            doc,
-            source,
-            components,
-            version,
-            mapping: Arc::downgrade(&mapping),
-            generation,
-            deliver: Box::new(|_, _, _, _| true),
-        });
+        mapping.defer(task);
         assert!(
             started.load(Ordering::SeqCst),
             "a prior request must start the deferred mapping"
         );
+    }
+
+    #[test]
+    fn a_source_read_again_and_put_off_while_someone_waits_is_mapped() {
+        let mapping = Arc::new(Mapping::default());
+        let (sent, started) = std::sync::mpsc::channel();
+        mapping.set_start(Box::new(move |task: MapSource| {
+            let _ = sent.send(task.generation);
+            None
+        }));
+        let (doc, [first, second]) = put_off(&mapping, [1, 2]);
+        assert!(mapping.register(doc, 1, text("opened")));
+        mapping.defer(first);
+        // Its task runs, as far as the mapping knows, and a reload reads the file again.
+        drop(mapping.lock().deferred.remove(&doc));
+        let waiting = {
+            let mapping = Arc::clone(&mapping);
+            std::thread::spawn(move || mapping.wait(&BTreeSet::from([doc])))
+        };
+        while !mapping.lock().raised.contains(&doc) {
+            std::thread::yield_now();
+        }
+        assert!(mapping.register(doc, 2, text("reloaded")));
+        mapping.defer(second);
+        let guard = std::time::Duration::from_secs(10);
+        assert_eq!(started.recv_timeout(guard), Ok(2), "nobody maps it");
+        mapping.close();
+        assert!(waiting.join().is_ok());
+    }
+
+    #[test]
+    fn a_source_asked_for_while_it_is_expected_is_mapped_once_it_is_registered() {
+        let mapping = Arc::new(Mapping::default());
+        let (sent, started) = std::sync::mpsc::channel();
+        mapping.set_start(Box::new(move |task: MapSource| {
+            let _ = sent.send(task.generation);
+            None
+        }));
+        let (doc, [first, second]) = put_off(&mapping, [1, 2]);
+        assert!(mapping.register(doc, 1, text("opened")));
+        mapping.defer(first);
+        mapping.expect(doc, 2);
+        assert!(mapping.any_pending([doc]) && !mapping.any_mapping([doc]));
+        assert!(
+            mapping.unmapped_text(doc).is_none(),
+            "the text before is gone"
+        );
+        mapping.raise(&BTreeSet::from([doc]));
+        assert!(mapping.any_mapping([doc]), "it comes for who asked");
+        assert!(started.try_recv().is_err(), "the one before is not mapped");
+        assert!(mapping.register(doc, 2, text("reloaded")));
+        assert!(!mapping.register(doc, 2, text("again")));
+        mapping.defer(second);
+        assert_eq!(started.try_recv(), Ok(2));
+    }
+
+    #[test]
+    fn only_the_failure_of_an_expected_source_counts() {
+        let mapping = Mapping::default();
+        let doc = DocId::from_raw(1);
+        let docs = BTreeSet::from([doc]);
+        assert!(mapping.register(doc, 1, text("opened")));
+        mapping.expect(doc, 2);
+        mapping.failed(doc, 1, msg!("error-source-not-taken"));
+        assert!(mapping.any_pending([doc]));
+        assert!(mapping.register(doc, 2, text("reloaded")));
+        mapping.failed(doc, 2, msg!("error-source-unparsed"));
+        assert!(matches!(
+            mapping.wait(&docs),
+            Err(ApiError::SourceMapping { .. })
+        ));
+        // Read again, it has another chance; removed, nobody waits any longer, whatever the writer says late.
+        mapping.expect(doc, 3);
+        assert!(mapping.any_pending([doc]));
+        mapping.forget(&docs);
+        mapping.expect(doc, 4);
+        assert!(mapping.wait(&docs).is_ok() && !mapping.any_pending([doc]));
     }
 
     #[test]
@@ -672,7 +877,7 @@ mod tests {
         mapping.forget(&BTreeSet::from([doc]));
         assert!(!mapping.register(doc, 1, text("late")));
         assert!(
-            !mapping.any_pending([doc]) && mapping.pending_text(doc).is_none(),
+            !mapping.any_pending([doc]) && mapping.unmapped_text(doc).is_none(),
             "removed documents must stay absent"
         );
     }
@@ -706,8 +911,8 @@ mod tests {
         assert!(mapping.any_pending([doc]));
         assert_eq!(
             mapping
-                .pending_text(doc)
-                .map(|(t, _)| t.to_string())
+                .unmapped_text(doc)
+                .map(|t| t.text.to_string())
                 .as_deref(),
             Some("new")
         );
@@ -727,8 +932,8 @@ mod tests {
         mapping.supersede(doc, 4);
         assert_eq!(
             mapping
-                .pending_text(doc)
-                .map(|(t, _)| t.to_string())
+                .unmapped_text(doc)
+                .map(|t| t.text.to_string())
                 .as_deref(),
             Some("reloaded")
         );

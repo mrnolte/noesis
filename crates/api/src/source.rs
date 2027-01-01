@@ -18,6 +18,7 @@ use crate::diagnostic::view::{DiagnosticIndex, MAX_STRIPE_MARKS, ProblemMark, St
 use crate::dto::{DocIdDto, RevisionDto};
 use crate::edit::RangeDto;
 use crate::error::ApiError;
+use crate::mapping::UnmappedText;
 use crate::message::{Message, msg};
 use crate::view::DocRef;
 
@@ -52,7 +53,8 @@ pub struct SourceView {
     /// The version of the text: it changes when the text of this document changes, not when another one does.
     pub version: RevisionDto,
     /// Whether source mapping is pending. The original text can already be shown, but source order,
-    /// stale marks and source lines are missing until a `ModelChanged` names its mapped text.
+    /// stale marks and source lines are missing until a `ModelChanged` names its mapped text. If the mapping fails, a
+    /// `ModelChanged` names it too; the original text stays, read-only.
     pub partial: bool,
     /// The document.
     pub doc: DocRef,
@@ -223,31 +225,35 @@ pub(crate) fn input_blocked(
     }
 }
 
-/// The source view of `doc`, showing pending text read-only until its mapping is attached.
+/// The source view of `doc`; without a source text, `unmapped` shows read-only.
 pub(crate) fn view_source(
     state: &crate::project::ProjectState,
     snapshot: &Snapshot,
     sources: &Sources,
     doc: DocId,
-    pending: Option<(Text, SyntaxLanguage)>,
+    unmapped: Option<UnmappedText>,
 ) -> Result<SourceView, ApiError> {
     let document = snapshot
         .document(doc)
         .ok_or(ApiError::UnknownDocument(doc))?;
     let format = document.format().name().to_owned();
     let doc_ref = DocRef::of(state, document);
-    // Still being mapped: the text as it was read, read-only until the mapping is done.
+    // Still being mapped, or its mapping failed: the text as it was read.
     if sources.get(doc).is_none()
-        && let Some((text, language)) = pending
+        && let Some(UnmappedText {
+            text,
+            language,
+            failed,
+        }) = unmapped
     {
         return Ok(SourceView {
             version: snapshot.revision().into(),
-            partial: true,
+            partial: failed.is_none(),
             doc: doc_ref,
-            reason: Some(if language == SyntaxLanguage::RdfXml {
-                msg!("source-rdf-xml")
-            } else {
-                msg!("source-mapping")
+            reason: Some(match failed {
+                Some(why) => msg!("source-not-prepared", why = message(why)),
+                None if language == SyntaxLanguage::RdfXml => msg!("source-rdf-xml"),
+                None => msg!("source-mapping"),
             }),
             format,
             language: Some(language_name(language).to_owned()),

@@ -40,7 +40,7 @@
 </script>
 
 {#if shown.length > 0}
-  <div class="balloons" role="region" aria-label={t("tool-notifications")} data-over-modal>
+  <div class="balloons" role="region" aria-label={t("tool-notifications")} data-over-modal style:--shown={shown.length}>
     {#if more > 0}
       <button type="button" class="more" onclick={() => onmore?.()}>{t("popup-more", { count: more })}</button>
     {/if}
@@ -118,17 +118,25 @@
     width: 16px;
     height: 16px;
   }
+  /* All that show fit into the window together: each has its share of the height without the status bar, the button for
+     more, the gaps and its own edges. The padding leaves room for the focus ring of an action. */
   .body {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: calc((100vh - 100px) / var(--shown) - 18px);
+    margin: -3px;
+    padding: 3px;
+    overflow: auto;
+    overscroll-behavior: none;
   }
   .text {
+    min-height: 18px;
     overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-line-clamp: 5;
-    line-clamp: 5;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    max-height: 40vh;
+    overflow: auto;
+    overscroll-behavior: none;
   }
   .count {
     margin-left: 6px;
@@ -139,6 +147,7 @@
     font-size: var(--size-badge);
   }
   .actions {
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
@@ -151,6 +160,8 @@
     color: var(--text-muted);
     cursor: pointer;
     font-size: var(--size-mono);
+    text-align: left;
+    overflow-wrap: anywhere;
   }
   .act.fix {
     color: var(--link);

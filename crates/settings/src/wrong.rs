@@ -103,7 +103,7 @@ pub enum Wrong {
     /// An entry of `rendering.names` names no source.
     #[error(
         "`{0}` in `rendering.names` names no source: `fragment`, `prefixed`, `iri`, or a property with an optional `@` \
-         and a language tag, `project`, `system` or `*`."
+         and a language tag, `project`, `interface`, `system` or `*`."
     )]
     NoNameSource(String),
     /// An entry of the option `key` names no annotation property.

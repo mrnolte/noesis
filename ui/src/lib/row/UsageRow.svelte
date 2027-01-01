@@ -8,6 +8,7 @@
   import { icons } from "../icons";
   import { tab } from "../view/context";
   import { entryKey } from "../view/flatten";
+  import { cutNameOr, labelsApart, lineOf, nameOr, shownText } from "../names.svelte";
   import { badgeLetter } from "../kinds";
   import TableRow from "./TableRow.svelte";
   import Tokens from "./Tokens.svelte";
@@ -25,9 +26,10 @@
 
   const PARTS = { GeneralClassAxioms: msg("section-general-class-axioms"), Header: msg("section-header") } as const;
 
-  /** The text of an owner: the entity's short name, or „mfg › General Class Axioms“. */
-  function ownerText(owner: OwnerDto): string {
-    return owner.type === "Entity" ? owner.text : `${owner.name} › ${worded(PARTS[owner.part])}`;
+  /** The text of an owner: the entity's name, a long one cut by `named` where there is no room, or „mfg › General Class
+   *  Axioms“. */
+  function ownerText(owner: OwnerDto, named = nameOr): string {
+    return owner.type === "Entity" ? named(owner.iri, owner.text) : `${owner.name} › ${worded(PARTS[owner.part])}`;
   }
 
   /** Opens the tab of `owner`. */
@@ -37,8 +39,7 @@
   }
 
   function remove() {
-    const text = row.tokens.map((t) => t.text).join("");
-    void ctx.run(msg("undo-delete", { name: text }), [{ type: "RemoveComponent", id: row.id }]);
+    void ctx.run(msg("undo-delete", { name: lineOf(row.tokens) }), [{ type: "RemoveComponent", id: row.id }]);
   }
 
   let button: HTMLButtonElement | undefined = $state();
@@ -48,16 +49,21 @@
   function go(event?: MouseEvent) {
     if (row.owners.length === 0) return;
     if (row.owners.length === 1) return open(row.owners[0]);
+    const labels = labelsApart(row.owners.map((owner) => ({ cut: ownerText(owner, cutNameOr), whole: ownerText(owner) })));
     menu = {
       ...menuAt(null, button ?? null),
       keyboard: !event?.detail,
       label: title,
-      entries: row.owners.map((owner) => {
+      entries: row.owners.map((owner, i) => {
+        const { label, title } = labels[i];
+        // A name made of the IRI has it already.
+        const more = owner.type === "Entity" ? (title?.includes(owner.iri) ? undefined : owner.iri) : ownerText(owner);
         const kind = owner.type === "Entity" ? (owner.kind ?? "Iri") : "Ontology";
         return {
           kind: "item",
-          label: ownerText(owner),
-          title: owner.type === "Entity" ? owner.iri : ownerText(owner),
+          label,
+          title: [title, more].filter(Boolean).join("\n"),
+          cut: title !== undefined,
           badge: { letter: badgeLetter(kind), kind },
           run: () => open(owner),
         };
@@ -87,7 +93,7 @@
   onpointerleave={() => (pointer = false)}
   bind:this={element}
 >
-  <TableRow table="usages" cls={[editable ? "" : "ro", row.stale ? "stale" : ""].join(" ")} label={row.tokens.map((t) => t.text).join("")}>
+  <TableRow table="usages" cls={[editable ? "" : "ro", row.stale ? "stale" : ""].join(" ")} label={shownText(row.tokens)}>
     <span class="mk">
       {#if row.stale}
         <span class="warn" title={t("row-source-error", { line: String(row.stale.line) })}><Failed /></span>

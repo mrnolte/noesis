@@ -633,7 +633,7 @@
       }}
       {tail}
       marks={stripe}
-      onmark={(key) => void jumpToKey(key)}
+      onmark={(key, stroke) => void jumpToKey(key, stroke)}
     >
       {#snippet item(it, i)}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the items the keys stop at; others have none) -->

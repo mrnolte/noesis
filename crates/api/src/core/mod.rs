@@ -18,6 +18,7 @@
 //! writer record the new file state; [`Core::merge_external`] merges files changed on disk into documents with
 //! unsaved changes. The core saves by itself as [`AutoSave`] says.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::sync::Weak;
@@ -41,16 +42,17 @@ use syntax::{SourceText, Sources};
 use tasks::{Task, TaskCtx, TaskError, TaskId, TaskKind, TaskManager};
 
 use crate::keys::{self, KeyCache};
-#[cfg(any(test, feature = "test-hooks"))]
-use crate::mapping::MappingHold;
 use crate::mapping::{Deliver, MapSource, Mapping};
+#[cfg(any(test, feature = "test-hooks"))]
+use crate::mapping::{MappingFailure, MappingHold};
 use crate::message::{Message, msg};
 use crate::task_docs::TaskDocs;
 
 use crate::diagnostic::Diagnostic;
 use crate::diagnostic::view::{
-    DiagnosticIndex, ProblemFilter, ProblemGroupKey, ProblemMark, ProblemPage, ProblemPlace,
-    ProblemSummary, SourcePlace, StripeMark, ViewProblems,
+    DiagnosticIndex, ProblemFilter, ProblemGroupKey, ProblemGroups, ProblemMark, ProblemOrder,
+    ProblemPage, ProblemPlace, ProblemSource, ProblemSummary, SourcePlace, StripeMark,
+    ViewProblems,
 };
 use crate::dto::{
     AppliedDto, AxiomIdDto, DocIdDto, RevisionDto, TaskStatusDto, TransactionDto, UndoStateDto,
@@ -82,12 +84,12 @@ use crate::source::{
 };
 use crate::view::{
     DerivedCache, DocRef, DocumentView, EntityIndex, EntityKindDto, EntityKinds, EntityMatches,
-    EntityPage, EntityPatch, EntityPath, EntityScope, EntityView, Focus, Follow, ImportPathsView,
-    Imports, LinkTarget, NameDto, NamespaceView, OntologyPatch, OntologyView, PlaceCache,
-    ReferenceView, RowsView, ScopeMode, ViewRef, entity_patch, entity_rows, entity_scope_of,
-    general_class_axiom_rows, link_target, ontology_patch, view_document, view_entity,
-    view_entity_paged, view_entity_rows, view_import_paths, view_namespace, view_ontology,
-    view_reference,
+    EntityNames, EntityPage, EntityPatch, EntityPath, EntityScope, EntityView, Focus, Follow,
+    ImportPathsView, Imports, LinkTarget, NameDto, NamespaceView, Naming, OntologyPatch,
+    OntologyView, PlaceCache, ReferenceView, RowsView, ScopeMode, ViewRef, entity_patch,
+    entity_rows, entity_scope_of, general_class_axiom_rows, link_target, ontology_patch,
+    view_document, view_entity, view_entity_paged, view_entity_rows, view_import_paths,
+    view_namespace, view_ontology, view_reference,
 };
 
 mod asking;
@@ -457,6 +459,8 @@ enum Request {
         text: Box<SourceText>,
         reply: Sender<bool>,
     },
+    /// The mapping `generation` of `doc` failed: everyone who shows the document is told.
+    SourceFailed { doc: DocId, generation: u64 },
     Apply {
         tx: Transaction,
         /// What it takes of what RDF reads back.
@@ -722,6 +726,16 @@ impl Core {
                 Some(inner.tasks.submit_with(task, |id| {
                     inner.task_docs.set(id, vec![doc]);
                 }))
+            }));
+        let requests = Arc::clone(&core.inner.requests);
+        core.inner
+            .mapping
+            .set_tell_failed(Box::new(move |doc, generation| {
+                let requests = requests.lock().unwrap_or_else(PoisonError::into_inner);
+                // Without a writer the core shuts down: nobody is left to tell.
+                if let Some(sender) = requests.as_ref() {
+                    let _ = sender.send(Request::SourceFailed { doc, generation });
+                }
             }));
         thread::Builder::new()
             .name("auto-save".to_owned())

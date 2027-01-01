@@ -2429,3 +2429,93 @@ AnnotationAssertion(rdfs:label :B \"Bee\")";
         assert_eq!(outside, expected);
     }
 }
+
+/// The head of an entity's source is written with the prefixes of the text below it, those of the current ontology,
+/// so that the copied frame is about that entity: also where another file has a prefix for it that means something
+/// else here, and for names that alone read as a keyword or a number.
+#[test]
+fn the_head_of_an_entity_source_reads_back_as_the_entity() {
+    let owl = "@prefix owl: <http://www.w3.org/2002/07/owl#> .";
+    let dir = folder();
+    let core_ttl = format!(
+        "@prefix : <http://e/ns#> .\n@prefix x: <http://e/one#> .\n{owl}\n
+<http://e/core> a owl:Ontology .
+:Machine a owl:Class . :Spindle a owl:Class ; <http://www.w3.org/2000/01/rdf-schema#subClassOf> :Machine .
+:some a owl:Class . :42 a owl:Class . <http://e/two#Tool> a owl:Class .\n"
+    );
+    let app_ttl = format!(
+        "@prefix core: <http://e/ns#> .\n@prefix x: <http://e/two#> .\n{owl}\n
+<http://e/app> a owl:Ontology ; owl:imports <http://e/core> .\n"
+    );
+    for (name, text) in [("core.ttl", core_ttl), ("app.ttl", app_ttl)] {
+        fs::write(dir.path.join(name), text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    for (current, heads) in [
+        (
+            "core.ttl",
+            ["Machine", "Spindle", ":some", ":42", "<http://e/two#Tool>"],
+        ),
+        (
+            "app.ttl",
+            [
+                "core:Machine",
+                "core:Spindle",
+                "core:some",
+                "core:42",
+                "x:Tool",
+            ],
+        ),
+    ] {
+        let open = open_with(
+            &dir.path,
+            Some(CurrentOntology {
+                ontology_iri: None,
+                path: Some(current.into()),
+            }),
+        );
+        let snapshot = open.core.snapshots().latest();
+        let document = snapshot
+            .document(doc(&open, current))
+            .unwrap_or_else(|| panic!("{current}"));
+        let prefixes: String = model::tokens::with_built_in(document.prefixes())
+            .iter()
+            .map(|(name, namespace)| format!("Prefix: {name}: <{namespace}>\n"))
+            .collect();
+        let locals = ["ns#Machine", "ns#Spindle", "ns#some", "ns#42", "two#Tool"];
+        for (local, head) in locals.into_iter().zip(heads) {
+            let iri = format!("http://e/{local}");
+            let source = open
+                .core
+                .view_entity_source(&iri)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .text;
+            assert_eq!(
+                source.lines().next(),
+                Some(format!("Class: {head}").as_str()),
+                "{current}"
+            );
+            let frame = source
+                .split(syntax::OTHER_FRAMES)
+                .next()
+                .unwrap_or_default();
+            let read = model::load(
+                format!("{prefixes}Ontology: <http://e/copy>\n{frame}").as_bytes(),
+                &model::LoadOptions {
+                    format: Some(model::Format::Manchester),
+                    ..model::LoadOptions::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{e}:\n{source}"));
+            let declared: Vec<&str> = read
+                .components
+                .iter()
+                .filter_map(|comp| model::store::declared(&comp.component))
+                .map(|(_, iri)| iri.as_ref())
+                .collect();
+            assert!(
+                declared.contains(&iri.as_str()),
+                "{iri} in {declared:?}:\n{source}"
+            );
+        }
+    }
+}

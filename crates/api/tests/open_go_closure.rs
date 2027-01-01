@@ -657,12 +657,18 @@ fn go_base_delete_right_after_opening() {
 }
 
 /// The Problems window on go-base: the groups ≤ 50 ms and a page of 200 problems
-/// ≤ 20 ms once the findings are built; the first build is only reported.
+/// ≤ 20 ms once the findings are built; a search and the other orders within limits far above what they take, against
+/// work that grows with the square of the problems; the first build is only reported.
 #[test]
 #[ignore = "needs the GO closure (`just fetch-all`) and a release build"]
 fn go_base_summary_and_page_within_limits() {
     const SUMMARY: Duration = Duration::from_millis(50);
     const PAGE: Duration = Duration::from_millis(20);
+    /// The first search makes the text of every problem, the next ones only look in it.
+    const FIRST_SEARCH: Duration = Duration::from_secs(10);
+    const SEARCH: Duration = Duration::from_secs(1);
+    const GROUPS: Duration = Duration::from_secs(3);
+    const GROUPS_BYTES: usize = 40_000_000;
 
     let entries: Vec<_> = testkit::ontologies(Group::Large)
         .into_iter()
@@ -718,6 +724,50 @@ fn go_base_summary_and_page_within_limits() {
     );
     assert!(summarized <= SUMMARY, "{summarized:?}");
     assert!(paged <= PAGE, "{paged:?}");
+    // The first search builds the index that tells names apart, and then finds other names.
+    core.entity_kinds_in(&api::view::EntityScope::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    for (what, text, limit) in [
+        ("search", "membrane", FIRST_SEARCH),
+        ("search for more", "membrane p", SEARCH),
+        ("search for less", "membrane", SEARCH),
+    ] {
+        let filter = api::ProblemFilter {
+            text: Some(text.to_owned()),
+            ..filter.clone()
+        };
+        let start = Instant::now();
+        let found = core
+            .problem_summary(&filter)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let took = start.elapsed();
+        println!("{what}: {took:?}, {} groups", found.groups.len());
+        assert!(took <= limit, "{what}: {took:?}, limit {limit:?}");
+    }
+    // The other orders name every problem at once.
+    let sources = [api::ProblemSource::All];
+    for (what, order) in [
+        ("by severity", api::ProblemOrder::Severity),
+        ("by entity", api::ProblemOrder::Entity),
+        ("by entity, asked again", api::ProblemOrder::Entity),
+    ] {
+        let start = Instant::now();
+        let groups = core
+            .problem_groups(&filter, &sources, order, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let took = start.elapsed();
+        let listed = groups.groups.as_deref().unwrap_or_default();
+        let ids: usize = listed.iter().map(|g| g.ids.len()).sum();
+        let bytes = serde_json::to_string(&groups).map_or(0, |json| json.len());
+        println!(
+            "{what}: {took:?}, {} groups, {ids} ids, {bytes} bytes",
+            listed.len()
+        );
+        assert!(took <= GROUPS, "{what}: {took:?}, limit {GROUPS:?}");
+        assert!(bytes <= GROUPS_BYTES, "{what}: {bytes} bytes");
+        core.entity_kinds_in(&api::view::EntityScope::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 /// The check of the GO folder (17 files) runs while the source texts are mapped and does

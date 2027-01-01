@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 const PROBLEM = '[role="tree"][aria-label="Problems"] [role="treeitem"]';
-const NO_LANGUAGE = "Text without language tag in comment";
+const NO_LANGUAGE = "Text without language tag in rdfs:comment";
 const NO_INVERSE = "controls has no inverse";
 
 // The list is long and draws only the rows in sight: the tool window's filter (Ctrl+F) narrows it to `text` first.

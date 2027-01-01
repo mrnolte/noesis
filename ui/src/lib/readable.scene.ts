@@ -51,6 +51,26 @@ test("an_exception_holds_for_its_scene_and_must_have_a_hit", async () => {
   expect(await unreadable("made-up", exceptions)).toEqual(["no text in .page needs the exception: covered"]);
 });
 
+test("a_source_text_beneath_what_floats_over_it_is_judged_without_that", async () => {
+  const source = (color: string, pill = "#000", over = "", line = "cm-line", left = 20) =>
+    `${JUDGED}<div style="position: relative; background: #fff">
+      <div class="over" style="position: absolute; top: 0; left: ${left}px; z-index: 1; width: 60px; height: 20px; background: #fff; color: ${pill}">7</div>
+      <div class="${line}" style="line-height: 20px"><span style="color: ${color}">A line of the text</span></div><div class="cm-line"></div>${over}</div>`;
+  app.innerHTML = source("#000");
+  expect(await unreadable("made-up")).toEqual([]);
+  expect(getComputedStyle(app.querySelector(".over")!).display, "there again").toBe("block");
+  app.innerHTML = source("#777");
+  expect(await unreadable("made-up"), "a pale text").toEqual([expect.stringMatching(/“A line of the text”: #777777 on #ffffff has 4\.47:1/)]);
+  app.innerHTML = source("#000", "#777");
+  expect(await unreadable("made-up"), "what floats is pale").toEqual([expect.stringMatching(/“7”: #777777 on #ffffff has 4\.47:1/)]);
+  app.innerHTML = source("#000", "#000", `<div style="position: absolute; inset: 0; z-index: 0"></div>`);
+  expect(await unreadable("made-up"), "something else covers it too").toEqual([expect.stringContaining("“A line of the text”: cannot be judged (bgOverlap)")]);
+  app.innerHTML = source("#000", "#000", "", "row");
+  expect(await unreadable("made-up"), "no line of a source text").toEqual([expect.stringContaining("“A line of the text”: cannot be judged (bgOverlap)")]);
+  app.innerHTML = source("#000", "#000", "", "cm-line", 0);
+  expect(await unreadable("made-up"), "what floats covers the start of the line").toEqual([expect.stringContaining("“A line of the text”: cannot be judged (bgOverlap)")]);
+});
+
 test("a_text_a_scrolling_list_cuts_off_needs_no_exception", async () => {
   const list = (height: number, over = "") =>
     `${JUDGED}<div style="background: #fff; color: #000; font-size: 16px; line-height: 30px">

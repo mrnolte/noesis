@@ -60,15 +60,15 @@ test("a_project_is_opened_changed_saved_and_closed_without_a_pointer", async () 
     await shortcut(b, [Key.Ctrl, "f"]);
     await until(b, async () => (await focused(b)) === "Filter Entities", "the filter has the focus");
     await type(b, "Machine");
-    await until(b, () => b.execute(() => [...document.querySelectorAll('[role="tree"][aria-label="Entities"] [role="treeitem"]')].some((row) => row.textContent?.includes("Maschine"))), "the class is found");
+    await until(b, () => b.execute(() => [...document.querySelectorAll('[role="tree"][aria-label="Entities"] [role="treeitem"]')].some((row) => row.textContent?.includes("machine"))), "the class is found");
     // Down leads from the filter into the tree.
     const chosen = () => b.execute(() => document.querySelector('[role="tree"][aria-label="Entities"] [aria-selected="true"]')?.textContent?.trim() ?? "");
-    for (let i = 0; i < 3 && !/Maschine$/.test(await chosen()); i++) await shortcut(b, [Key.Down]);
+    for (let i = 0; i < 3 && !/machine$/.test(await chosen()); i++) await shortcut(b, [Key.Down]);
     await shortcut(b, [Key.Enter]);
-    await b.$('.editor [role="tree"][aria-label="Maschine"]').waitForDisplayed({ timeout: 10_000, timeoutMsg: "Enter does not open the class" });
+    await b.$('.editor [role="tree"][aria-label="machine"]').waitForDisplayed({ timeout: 10_000, timeoutMsg: "Enter does not open the class" });
 
     // Its label.
-    const inView = () => b.execute(() => document.activeElement?.closest('.editor [role="tree"][aria-label="Maschine"]') !== null);
+    const inView = () => b.execute(() => document.activeElement?.closest('.editor [role="tree"][aria-label="machine"]') !== null);
     for (let i = 0; i < 60 && !(await inView()); i++) await shortcut(b, [Key.Tab]);
     await press(b, [Key.Down], "rdfs:label machine");
     await shortcut(b, [Key.Enter]);

@@ -4,8 +4,8 @@
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { openFromProject } from "../support/project";
-import { byLabel, choose, contextMenu, fileHolds, Key, mainMenu, shortcut, switchTo, type, until } from "../support/ui";
+import { annotation, annotationRow, openFromProject } from "../support/project";
+import { choose, contextMenu, fileHolds, Key, mainMenu, shortcut, switchTo, type, until } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -22,7 +22,7 @@ test("flow_edit_ontology", async () => {
   await openFromProject(b, "mfg-de.ttl");
 
   // An annotation on the annotation `owl:versionInfo`, over the row's context menu.
-  await contextMenu(b, await byLabel(b, "owl:versionInfo 2.3.0", "group"));
+  await contextMenu(b, await annotationRow(b, "versionInfo", "2.3.0"));
   await choose(b, "row.annotate");
   await until(b, async () => (await b.execute(() => document.activeElement?.getAttribute("aria-label"))) === "Annotation Property", "property field focused");
   await type(b, "rdfs:comment");
@@ -30,21 +30,21 @@ test("flow_edit_ontology", async () => {
   await until(b, async () => (await b.execute(() => document.activeElement?.getAttribute("aria-label"))) === "Annotation Value", "value field focused");
   await type(b, "Checked by the flow test");
   await shortcut(b, [Key.Enter]);
-  await byLabel(b, "rdfs:comment Checked by the flow test", "group");
+  await annotationRow(b, "comment", "Checked by the flow test");
 
   // A field: the version info.
-  const value = await b.$('[role="group"][aria-label="owl:versionInfo 2.3.0"] [aria-label="Edit Annotation Value"]');
+  const value = await b.$(`${annotation("versionInfo", "2.3.0")} [aria-label="Edit Annotation Value"]`);
   await value.click();
   await shortcut(b, [Key.Ctrl, "a"]);
   await type(b, "2.3.1");
   await shortcut(b, [Key.Enter]);
-  await byLabel(b, "owl:versionInfo 2.3.1", "group");
+  await annotationRow(b, "versionInfo", "2.3.1");
 
   // Undo takes the field back, Redo brings it again.
   await shortcut(b, [Key.Ctrl, "z"]);
-  await byLabel(b, "owl:versionInfo 2.3.0", "group");
+  await annotationRow(b, "versionInfo", "2.3.0");
   await mainMenu(b, "Edit", "edit.redo");
-  await byLabel(b, "owl:versionInfo 2.3.1", "group");
+  await annotationRow(b, "versionInfo", "2.3.1");
 
   await shortcut(b, [Key.Ctrl, "s"]);
   await fileHolds(b, file, (text) => text.includes('"2.3.1"') && text.includes("Checked by the flow test"), "saved");
@@ -60,7 +60,7 @@ test("the_keyboard_goes_on_after_a_field_a_deleted_row_and_a_new_prefix", async 
   const has = async (what: string, check: (key: string) => boolean) => until(b, async () => check((await focused()) ?? ""), what);
 
   // Escape in a field, then the arrow keys go on from its row.
-  await (await b.$('[role="group"][aria-label^="owl:versionInfo"] [aria-label="Edit Annotation Value"]')).click();
+  await (await b.$(`${annotation("versionInfo")} [aria-label="Edit Annotation Value"]`)).click();
   await shortcut(b, [Key.Escape]);
   await has("the row after Escape", (key) => key.startsWith("r:"));
   const row = await focused();
@@ -70,7 +70,7 @@ test("the_keyboard_goes_on_after_a_field_a_deleted_row_and_a_new_prefix", async 
   await has("the row again", (key) => key === row);
 
   // Escape in the property of a new annotation ends it, and nothing takes the focus back.
-  await contextMenu(b, await byLabel(b, "owl:versionInfo 2.3.1", "group"));
+  await contextMenu(b, await annotationRow(b, "versionInfo", "2.3.1"));
   await choose(b, "row.annotate");
   await until(b, async () => (await label()) === "Annotation Property", "property field focused");
   await shortcut(b, [Key.Escape]);

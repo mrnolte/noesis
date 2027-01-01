@@ -224,10 +224,30 @@ export class TreeModel<N> {
     const key = path[path.length - 1];
     const there = await this.openRows([], [key], Object.fromEntries(path.map((above, i) => [above, places[i] ?? -1])));
     if (!there.has(key)) return null;
+    this.reveal(key);
+    return key;
+  }
+
+  /** Opens the row `parent` and loads its children up to the node `id`; returns the key of its row, or `null` if
+   *  `parent` or `id` is not there. */
+  async rowBelow(parent: string, id: string): Promise<string | null> {
+    const known: Places = new Map();
+    const places = Object.fromEntries(this.path(parent).map((above) => [above, this.placeOf(above, known) ?? -1]));
+    if (!(await this.openRows([parent], [], places)).has(parent)) return null;
+    const key = `${parent}${SEP}${id}`;
+    for (let page = 0; ; page++) {
+      if (this.find(key)) return key;
+      const [node, level] = [this.find(parent), this.levels.get(parent)];
+      if (!node || !level || page * PAGE >= level.total) return null;
+      if (level.pages.get(page) !== "loaded" && !(await this.page(parent, node, page))) return null;
+    }
+  }
+
+  /** Selects the row `key`, which the tree scrolls to. */
+  reveal(key: string) {
     this.selected = key;
     this.selection.only(key);
     this.revealed++;
-    return key;
   }
 
   /** The open rows, the focus and the selection, with the place of each among its siblings, to keep while the tool

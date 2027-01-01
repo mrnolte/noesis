@@ -129,16 +129,12 @@ impl Core {
                 ));
                 crate::diagnostic::fixes::once_each(&snapshot, commands)
             }
-            crate::diagnostic::fixes::Action::Inverse {
-                doc,
-                property,
-                name,
-            } => {
+            crate::diagnostic::fixes::Action::Inverse { doc, property } => {
                 let inverse = crate::diagnostic::fixes::plan_inverse(
                     &state,
                     &snapshot,
                     &sources,
-                    (doc, &property, name),
+                    (doc, &property),
                     created.map(str::to_owned),
                 )?;
                 (made, warnings) = (inverse.created, inverse.warnings);

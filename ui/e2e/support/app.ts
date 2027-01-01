@@ -411,8 +411,9 @@ async function ready(browser: WebdriverIO.Browser, withProject: boolean) {
 
 /** The environment of the driver, which the app inherits (on Windows elevated, the WebView's arguments go into the
  *  machine policy instead, `webview.ts`): fixed scale, no throttling of hidden windows, and German as the language of
- *  the system. The app shows labels in the system's languages (`navigator.languages`); the flows and
- *  scenes expect the German labels of acme-mfg („Maschine“) on every machine, also on an English CI runner. */
+ *  the system (`navigator.languages`) on every machine, also on an English CI runner. So what flows and scenes say of
+ *  names holds everywhere: acme-mfg shows its English labels („machine“) in English and its German ones („Maschine“)
+ *  in German, and the language of the interface counts before another one of the system. */
 function driverEnv(options: StartOptions): NodeJS.ProcessEnv {
   const env = { ...process.env };
   if (windows) {

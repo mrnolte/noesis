@@ -138,6 +138,12 @@ expression: schema
         {
           "type": "Label",
           "value": {
+            "type": "Interface"
+          }
+        },
+        {
+          "type": "Label",
+          "value": {
             "type": "System"
           }
         },
@@ -158,6 +164,12 @@ expression: schema
           "type": "PrefLabel",
           "value": {
             "type": "Untagged"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "Interface"
           }
         },
         {
@@ -1397,7 +1409,7 @@ expression: schema
       "User"
     ],
     "when": null,
-    "applies": "on-read"
+    "applies": "names"
   },
   {
     "key": "appearance.animations",

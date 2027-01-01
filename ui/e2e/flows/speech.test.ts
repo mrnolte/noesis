@@ -46,12 +46,12 @@ test("flow_every_window_follows_the_language", async () => {
   await switchTo(b, "main");
 
   // An entity in an editor window, the project tree in a tool window.
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   await leaveFocusMode(b);
   await (await byLabel(b, "Tab Actions")).click();
   await choose(b, "tab.moveToNewWindow");
-  const editor = await switchToShowing(b, "editor", '[role="tree"][aria-label="Maschine"]');
-  await byText(b, '[role="tree"][aria-label="Maschine"] *', MACHINE);
+  const editor = await switchToShowing(b, "editor", '[role="tree"][aria-label="machine"]');
+  await byText(b, '[role="tree"][aria-label="machine"] *', MACHINE);
 
   // A change that can be undone, and text no file has yet.
   const main = await switchTo(b, "main");
@@ -77,6 +77,9 @@ test("flow_every_window_follows_the_language", async () => {
   const undoInEnglish = await undoEntry(b);
   expect(undoInEnglish).toMatch(/^Undo/);
 
+  /** Waits until the class has the name `name` in the tree of the project window, where the filter found it. */
+  const classIs = (name: string) => byText(b, '[role="tree"] [role="treeitem"]', name);
+  await classIs("machine");
   await speakIn(b, "de");
   for (const [window, words] of [
     [main, `button[aria-label="${say("menu-main")}"]`],
@@ -88,11 +91,13 @@ test("flow_every_window_follows_the_language", async () => {
     expect(await b.execute(() => document.documentElement.lang)).toBe("de");
   }
   // The texts of the core in the editor window too: a context menu and the names of its entries.
+  await b.$('[role="tree"][aria-label="Maschine"]').waitForDisplayed({ timeout: 10_000, timeoutMsg: "the entity has no German name" });
   await contextMenu(b, await byText(b, '[role="tree"][aria-label="Maschine"] *', MACHINE));
   await menuItem(b, say("kind-new-below-asking", { kind: "Class" }));
   await dismiss(b);
 
   await b.switchToWindow(main);
+  await classIs("Maschine");
   expect(await typed()).toBe(true);
   const undoInGerman = await undoEntry(b);
   expect(undoInGerman).toContain(say("action-undo"));
@@ -104,6 +109,7 @@ test("flow_every_window_follows_the_language", async () => {
 
   await speakIn(b, "en");
   await byLabel(b, "Main Menu");
+  await classIs("machine");
   await mainMenu(b, "View");
   await dismiss(b);
 });

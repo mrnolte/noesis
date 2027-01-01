@@ -11,6 +11,8 @@
   import { external } from "../source/input";
   import { applyEditorEdits, breaksFrom, editorText, fileText, lineBreaks, type EditorEdit } from "./lineBreaks";
   import { editorTheme, setStripe } from "../source/theme";
+  import OverText from "../source/OverText.svelte";
+  import { overText } from "../source/overText";
   import { decorationField, setPart } from "../source/decorations";
   import { Requests } from "../async/requests";
   import { call } from "../api/core";
@@ -41,9 +43,10 @@
 
   const path = $derived(tab.target.type === "file" ? tab.target.path : "");
   const popups = popupContext();
+  const over = overText();
   /** The context menu on a marked range. */
   let menu: OpenMenu | null = $state(null);
-  const fixes = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null), (open) => (menu = open));
+  const fixes = editorFixes(() => ws, () => view, (element, ids, bulb) => popups.pin(element, ids, null, bulb), (open) => (menu = open));
   const loads = new Requests();
   let diagnostics = $state.raw<TextProblems | null>(null);
   let marks: ProblemMark[] = [];
@@ -63,7 +66,7 @@
             at: (doc.lineAt(mark.from).number - 1) / Math.max(1, doc.lines - 1),
             key: String(i),
           })),
-          onmark: (key) => jump(marks[Number(key)]),
+          onmark: (key, stroke) => jump(marks[Number(key)], stroke),
         }),
       ],
     });
@@ -89,7 +92,7 @@
     void refresh();
   });
 
-  function jump(mark: ProblemMark | undefined) {
+  function jump(mark: ProblemMark | undefined, origin?: HTMLElement) {
     if (!mark || !view || path !== shown) return;
     const editor = view;
     const { from, to } = mark;
@@ -108,7 +111,7 @@
         el = [...editor.dom.querySelectorAll<HTMLElement>("[data-problems]")].find((it) =>
           it.dataset.problems?.split(" ").includes(mark.ids[0]) && editor.posAtDOM(it, 0) === from);
       }
-      if (el) popups.pin(el, mark.ids, null);
+      if (el) popups.pin(el, mark.ids, null, origin);
     });
   }
 
@@ -148,6 +151,7 @@
             ...historyKeymap, ...defaultKeymap,
           ]),
           editorTheme,
+          over.extension,
           decorationField,
           fixes.problems,
           EditorView.lineWrapping,
@@ -259,18 +263,18 @@
 
 <div class="text" role="presentation" onfocusin={(event) => enterPlace(fixes.place, event.currentTarget)}>
   {#if error}<p class="error" role="alert">{worded(error)}</p>{/if}
-  {#if diagnostics && diagnostics.problems.length > 0}
-    <div class="problems">
-      <ProblemPills
-        problems={{ counted: diagnostics.problems, revision: diagnostics.revision, pending: false, checking: diagnostics.partial }}
-        leads={ws.openTool !== null}
-        onjump={goTo}
-        onstep={step}
-        onopen={(ids) => (ws.openTool ? ws.showProblems(ids) : goTo(ids[0]))}
-      />
-    </div>
-  {/if}
   <div class="body">
+    {#if diagnostics && diagnostics.problems.length > 0}
+      <OverText place={over}>
+        <ProblemPills
+          problems={{ counted: diagnostics.problems, revision: diagnostics.revision, pending: false, checking: diagnostics.partial }}
+          leads={ws.openTool !== null}
+          onjump={goTo}
+          onstep={step}
+          onopen={(ids) => (ws.openTool ? ws.showCountedProblems(ids, tab.title) : goTo(ids[0]))}
+        />
+      </OverText>
+    {/if}
     <div class="host" role="presentation" bind:this={host} onkeydowncapture={leaveNumbers}></div>
     {#if shown === null && !error}<div class="wait"><Skeleton shape="text" /></div>{/if}
   </div>
@@ -289,11 +293,6 @@
     position: relative;
     flex: 1;
     min-height: 0;
-  }
-  .problems {
-    display: flex;
-    justify-content: flex-end;
-    padding: 2px 12px;
   }
   .host {
     height: 100%;

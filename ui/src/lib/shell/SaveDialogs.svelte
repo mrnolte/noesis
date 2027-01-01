@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import Dialog from "./Dialog.svelte";
+  import { nameOr } from "../names.svelte";
   import type { Workspace } from "./workspace.svelte";
   import { type Given, msg, oneOf, t, worded } from "../i18n/i18n.svelte";
 
@@ -110,7 +111,7 @@
             <ul class="both" aria-label={t("save-merged-both-in", { name: file })}>
               {#each merged.both as both, i (i)}
                 <li>
-                  <span class="file">{both.subject ?? file} {both.property}</span>
+                  <span class="file">{both.subject === null ? file : both.subject_iri === null ? both.subject : nameOr(both.subject_iri, both.subject)} {nameOr(both.property_iri, both.property)}</span>
                   {t("save-merged-both-values", { mine: both.mine.join(", "), theirs: both.theirs.join(", ") })}
                 </li>
               {/each}

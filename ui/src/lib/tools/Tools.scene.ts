@@ -1,14 +1,19 @@
 // The tool windows Problems and Language with a selected row: problems of every severity, one at two places; the
 // constructs of a description logic name with an open one, and what an axiom breaks of a profile.
 
-import { type Component, tick } from "svelte";
+import { type Component, mount, tick, unmount } from "svelte";
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { Arg, Diagnostic, LanguageDetails, LanguagePage, Location } from "../api/bindings";
+import type { Arg, Diagnostic, LanguageDetails, LanguagePage, Location, ReferenceView, TokenDto } from "../api/bindings";
 import { entity, row } from "../fixtures";
-import { msg, oneOf } from "../i18n/i18n.svelte";
+import { msg, oneOf, t } from "../i18n/i18n.svelte";
+import { clearAnswers } from "../popup/answers";
+import ContextPopup from "../popup/ContextPopup.svelte";
+import { Hover } from "../popup/hover.svelte";
+import { installTooltips, tipOwner } from "../popup/tooltip";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
 import { Workspace } from "../shell/workspace.svelte";
+import { cleanUp, windowKeys } from "../../test/helpers";
 import EntitiesTool from "./EntitiesTool.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
@@ -104,6 +109,178 @@ for (const look of LOOKS) {
       ws.stop();
     });
   }
+}
+
+const referenceTo = (iri: string): ReferenceView => ({
+  revision: 4,
+  partial: false,
+  iri,
+  name: iri.slice(MFG.length),
+  shown: { text: iri.slice(MFG.length), source: msg("name-from-fragment"), ambiguous: null },
+  kinds: ["Class"],
+  declared_in: null,
+  editable: true,
+  imported_from: null,
+  deprecated: false,
+  annotations: [],
+  axioms: [],
+  more_axioms: 0,
+  usages: 1,
+  namespace: MFG,
+  paths: [],
+});
+
+/** The Language window with a long axiom, whose text is `whole`, and a short one; `find` searches it. Both begin with
+ *  the keyword `lead`, if given. */
+async function longAxiom(scene: (at: { rows: () => HTMLElement[]; find: (text: string) => Promise<void>; whole: string }) => Promise<void>, lead?: string) {
+  const [CONTROLS, LONG] = [`${MFG}controls`, `${MFG}Long`];
+  const label = "eine Maschine mit einer sehr langen Bezeichnung ".repeat(4).trim();
+  const names: Record<string, string> = { [CONTROLS]: "steuert", [LONG]: label };
+  const before: TokenDto[] = lead ? [{ type: "Keyword", text: lead }, { type: "Space", text: " " }] : [];
+  const tokens = (subject: string) => [...before, entity(subject.slice(MFG.length), subject), { type: "Space" as const, text: " " }, { type: "Keyword" as const, text: "SubClassOf" }, { type: "Space" as const, text: " " }, entity("controls", CONTROLS)];
+  mockApp(LOOKS[0], (cmd, args) => {
+    if (cmd === "entity_names") return { revision: 4, settled: true, names: (args.iris as string[]).map((iri) => ({ text: names[iri] ?? "B", short: iri.slice(MFG.length), shared: null, own: true })) };
+    if (cmd === "view_reference") return referenceTo(args.iri as string);
+    if (cmd === "language_page") return { ...items(false), items: [LONG, `${MFG}B`].map((subject, i) => ({ ...items(false).items[i], row: row(86 + i, tokens(subject)) })) };
+    return core(cmd, args);
+  });
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.languageUi = { ...ws.languageUi, doc: 3, tab: "name", focus: "I" };
+  await mounted(LanguageTool, { ws, layout: new ToolLayout() }, async () => {
+    (document.getElementById("app") as HTMLElement).style.cssText = "width: 760px; height: 260px";
+    const rows = () => [...document.querySelectorAll<HTMLElement>('.it[role="treeitem"]:not([aria-busy])')];
+    await until(() => rows().length === 2, "the rows");
+    windowKeys(ws);
+    rows()[0].closest<HTMLElement>('[role="tree"]')!.focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    await until(() => document.querySelector('[role="search"] input') !== null, "the search field");
+    const find = async (text: string) => userEvent.fill(document.querySelector<HTMLInputElement>('[role="search"] input')!, text);
+    await scene({ rows, find, whole: `${lead ? `${lead} ` : ""}${label} SubClassOf steuert` });
+  }).finally(cleanUp);
+  ws.stop();
+}
+
+test("what_an_axiom_was_found_by_shows_however_long_the_axiom_is", async () => {
+  await longAxiom(async ({ rows, find }) => {
+    for (const text of ["controls", "long subclassof controls"]) {
+      await find(text);
+      await until(() => document.querySelector(".it .by mark")?.textContent?.toLowerCase() === text, `what was found by ${text}`);
+      await settled();
+      const edge = rows()[0].getBoundingClientRect();
+      const mark = document.querySelector(".it .by mark")!;
+      for (const box of mark.getClientRects()) {
+        expect(box.right, text).toBeLessThanOrEqual(edge.right);
+        expect(box.bottom, text).toBeLessThanOrEqual(edge.bottom);
+        expect(mark.contains(document.elementFromPoint(box.right - 2, (box.top + box.bottom) / 2)), `${text} is not cut off`).toBe(true);
+      }
+    }
+    // Close behind a short axiom.
+    await find("controls");
+    await until(() => rows()[1]?.querySelector(".by mark") != null, "the short axiom");
+    await settled();
+    const [axiom, by] = [".ax", ".by"].map((selector) => rows()[1].querySelector(selector)!);
+    const words = [...axiom.querySelectorAll("*")].filter((element) => !by.contains(element) && !element.contains(by)).map((element) => element.getBoundingClientRect().right);
+    expect(by.getBoundingClientRect().left - Math.max(...words)).toBeLessThan(16);
+  });
+});
+
+test("a_cut_axiom_has_its_whole_text_as_its_tooltip", async () => {
+  await longAxiom(async ({ rows, find, whole }) => {
+    const tips = () => rows().map((row) => row.querySelector(".ax")!.getAttribute("data-tip"));
+    await until(() => tips()[0] !== null, "the tooltip of the long axiom");
+    expect(tips()).toEqual([whole, null]);
+    // A hit where the axiom is cut off; what it was found by keeps its own tooltip.
+    await find("steuert");
+    await until(() => document.querySelector(".ax mark") !== null, "the hit");
+    await settled();
+    expect(tips()).toEqual([whole, null]);
+    await find("controls");
+    await until(() => document.querySelector(".by mark") !== null, "what it was found by");
+    await settled();
+    expect(tips()[0]).toBe(whole);
+    expect(tipOwner(document.querySelector(".by mark"))?.getAttribute("data-tip")).toBe(t("found-by"));
+  });
+});
+
+/** The pointer over a cut axiom that begins with a keyword, in a window with popups and tooltips after the waits of the
+ *  user's settings: `to` moves it onto the keyword or the name after it. */
+async function pointedAt(scene: (at: { to: (what: "keyword" | "name") => Promise<void>; popup: () => boolean; tip: () => string | null; whole: string }) => Promise<void>) {
+  installTooltips();
+  const tooltip = [...document.querySelectorAll<HTMLElement>(".tip")].at(-1)!;
+  await longAxiom(async ({ rows, whole }) => {
+    // The page began empty.
+    document.body.append(tooltip);
+    const hover = new Hover(() => undefined);
+    const detach = hover.attach(document);
+    const popups = mount(ContextPopup, { target: document.body, props: { hover, revision: 4, tagClass: () => "" } });
+    try {
+      const axiom = rows()[0].querySelector(".ax")!;
+      await until(() => axiom.hasAttribute("data-tip"), "the tooltip of the long axiom");
+      await scene({
+        to: (what) => userEvent.hover(axiom.querySelector(what === "name" ? "[data-ref]" : ".k-Keyword")!, { position: { x: 5, y: 5 } }),
+        popup: () => document.querySelector("[data-popup]") !== null,
+        tip: () => (tooltip.hidden ? null : tooltip.textContent),
+        whole,
+      });
+    } finally {
+      detach();
+      await unmount(popups);
+      clearAnswers();
+    }
+  }, "not");
+}
+
+/** Longer than both the popup and the tooltip wait. */
+const bothWaited = () => new Promise((done) => setTimeout(done, 900));
+
+test("a_name_in_a_cut_axiom_shows_its_popup_without_the_tooltip_of_the_axiom", async () => {
+  await pointedAt(async ({ to, popup, tip, whole }) => {
+    await to("name");
+    await bothWaited();
+    expect([popup(), tip()]).toEqual([true, null]);
+    // Back on the axiom beside the name, the popup goes and the tooltip may come.
+    await to("keyword");
+    await until(() => tip() !== null, "the tooltip");
+    expect([popup(), tip()]).toEqual([false, whole]);
+  });
+});
+
+test("the_tooltip_of_a_cut_axiom_goes_when_the_popup_of_a_name_in_it_opens", async () => {
+  await pointedAt(async ({ to, popup, tip, whole }) => {
+    await to("keyword");
+    await bothWaited();
+    expect([popup(), tip()]).toEqual([false, whole]);
+    await to("name");
+    await bothWaited();
+    expect([popup(), tip()]).toEqual([true, null]);
+  });
+});
+
+for (const { name, tool, tab, rows, above } of [
+  { ...TOOLS[0], above: ".cnts" },
+  { ...TOOLS[1], above: ".grp .cnt" },
+  { ...TOOLS[2], above: ".targets" },
+]) {
+  test(`rows_end_where_what_is_above_them_ends: ${name}`, async () => {
+    mockApp(LOOKS[0], (cmd, args) => (cmd === "language_page" ? items(true) : core(cmd, args)));
+    const ws = new Workspace();
+    ws.project = projectInfo();
+    ws.current = 3;
+    ws.languageUi = { ...ws.languageUi, doc: 3, tab, focus: tab === "name" ? "I" : null };
+    await mounted(tool, { ws, layout: new ToolLayout() }, async () => {
+      (document.getElementById("app") as HTMLElement).style.cssText = "width: 760px; height: 260px";
+      const ends = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].map((element) => element.getBoundingClientRect().right);
+      const row = ':is(.pr > .where, .it > .rule)';
+      await until(() => ends(row).length >= rows, `the rows of ${name}`);
+      await settled();
+      const all = [...ends(above), ...ends(row)];
+      expect(all.length).toBeGreaterThan(rows);
+      expect(new Set(all.map(Math.round)).size, all.join()).toBe(1);
+    });
+    ws.stop();
+  });
 }
 
 for (const { name, tool, title, level } of [

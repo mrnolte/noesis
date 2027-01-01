@@ -5,10 +5,11 @@
 import { commands, type Diagnostic, type UiSettingChange } from "../api/bindings";
 import { call } from "../api/core";
 import { rulePage } from "../docs";
-import { msg, t, worded } from "../i18n/i18n.svelte";
+import { msg, t, withIris, worded } from "../i18n/i18n.svelte";
 import { icons } from "../icons";
+import { labelsOf } from "../names.svelte";
 import { hasSource, openSource } from "../problems/navigate";
-import { NO_QUICK_FIXES, runFix, SHOWN_FIXES, suppress, switchRuleOff } from "../problems/quickfix";
+import { NO_QUICK_FIXES, runFix, visibleFixCount, suppress, switchRuleOff } from "../problems/quickfix";
 import { changeUiSetting, uiSettings } from "../settings.svelte";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
@@ -35,9 +36,11 @@ export const fixesList = defineAction<ProblemContext>({
   // A problem without a fix says so, greyed out.
   items: (c) => {
     if (c.d.fixes.length === 0) return [{ kind: "item", label: worded(NO_QUICK_FIXES), disabled: true, run: () => {} }];
-    const fixes = c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: worded(fix.title), icon: icons.lightbulb, tone: c.d.severity === "Error" ? "Error" : "Warning", run: () => void runFix(c.ws, c.d, i) }));
-    const more = fixes.slice(SHOWN_FIXES);
-    return more.length === 0 ? fixes : [...fixes.slice(0, SHOWN_FIXES), { kind: "submenu", label: t("problems-more-fixes", { count: more.length }), icon: icons.lightbulb, items: more }];
+    const labels = labelsOf(c.d.fixes.map((fix) => fix.title));
+    const fixes = labels.map((label, i): MenuEntry => ({ kind: "item", ...label, cut: label.title !== undefined, icon: icons.lightbulb, tone: c.d.severity === "Error" ? "Error" : "Warning", run: () => void runFix(c.ws, c.d, i) }));
+    const count = visibleFixCount(fixes.length);
+    const more = fixes.slice(count);
+    return more.length === 0 ? fixes : [...fixes.slice(0, count), { kind: "submenu", label: t("problems-more-fixes", { count: more.length }), icon: icons.lightbulb, items: more }];
   },
 });
 
@@ -96,7 +99,7 @@ export const editRule = defineAction<ProblemContext>({
 
 export const learnMore = defineAction<ProblemContext>({
   id: "problem.learnMore",
-  icon: icons.bookOpen,
+  icon: icons.question,
   name: msg("learn-more"),
   group: msg("menu-problems"),
   scope: "app",
@@ -114,7 +117,7 @@ export const copyMessage = defineAction<ProblemContext>({
   name: msg("action-copy-message"),
   group: msg("menu-problems"),
   scope: "app",
-  run: (c) => void c.ws.copyText(worded(c.d.message)),
+  run: (c) => void c.ws.copyText(withIris(c.d.message)),
 });
 
 /** What to do about the rule of a problem. */
@@ -149,9 +152,10 @@ function menuOfEach(layout: MenuLayout<ProblemContext>, ws: Workspace, diagnosti
     const { run } = entry;
     return { ...entry, run: () => { before?.(); if (session.alive) run(); } };
   };
+  const headings = labelsOf(diagnostics.map((d) => d.message));
   return sectionsOf(
     diagnostics
-      .map((d) => ({ heading: worded(d.message), entries: entries(layout, { ws, d, inSource }).map(guarded) }))
+      .map((d, i) => ({ heading: headings[i], entries: entries(layout, { ws, d, inSource }).map(guarded) }))
       .filter((section) => section.entries.length > 0),
   );
 }

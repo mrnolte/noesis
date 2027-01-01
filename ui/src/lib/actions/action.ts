@@ -39,8 +39,8 @@ export interface Action<C> {
   /** A tooltip that says more than the title. */
   readonly tip?: Message | (() => Message);
   readonly enabled?: (ctx: C) => Enabled;
-  /** „✓“ for a switch that is on, „●“ for the choice made, else nothing. */
-  readonly checked?: (ctx: C) => "✓" | "●" | "";
+  /** Only for a switch: „✓“ while it is on, else nothing. The choices of a list are its `items`. */
+  readonly checked?: (ctx: C) => "✓" | "";
   /** A sign before its title in a menu. */
   readonly icon?: string | ((ctx: C) => string | undefined);
   /** Whether it is offered at all at a place with `ctx` (Add Annotation only for a row that takes one); else it is

@@ -267,18 +267,26 @@ impl Core {
         doc: DocId,
     ) -> Result<(SourceView, Option<Arc<SourceText>>), ApiError> {
         self.inner.mapping.raise(&BTreeSet::from([doc]));
-        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
-        let pending = self.inner.mapping.pending_text(doc);
-        let mut view = view_source(state, &snapshot, &sources, doc, pending)?;
-        view.partial = self.partial(&sources, [doc]);
-        if view.partial && view.text.is_empty() {
+        let (mut snapshot, mut sources) = self.inner.snapshots.latest_with_sources();
+        tasks::pause::point("source_view.read");
+        let unmapped = self.inner.mapping.unmapped_text(doc);
+        // Read again, and its text is not here yet.
+        let expected = unmapped.is_none() && self.partial(&sources, [doc]);
+        if sources.get(doc).is_none() && unmapped.is_none() && !expected {
+            // Mapped meanwhile: the source text is there now. Otherwise the format has none.
+            (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        }
+        let as_read = unmapped.is_some() || expected;
+        let mut view = view_source(state, &snapshot, &sources, doc, unmapped)?;
+        if expected {
+            view.partial = true;
             view.reason = Some(msg!("source-preparing"));
         }
         let source = sources.get(doc).cloned();
         let mut editors = state.session.lock_editors();
         view.version = match &source {
             Some(source) => editors.version(doc, source, snapshot.revision()),
-            None if view.partial => editors.pending_version(doc, snapshot.revision()),
+            None if as_read => editors.pending_version(doc, snapshot.revision()),
             None => snapshot.revision(),
         }
         .into();
@@ -628,14 +636,12 @@ impl Core {
                 }
                 Err(rejection) => {
                     let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+                    let targets = [vec![analysis::Target::Document(doc)]];
                     let diagnostics = crate::diagnostic::rejection::diagnostics(
-                        &rejection,
-                        &snapshot,
-                        &sources,
-                        &[vec![analysis::Target::Document(doc)]],
+                        &rejection, None, &snapshot, &sources, &targets,
                     );
                     return Ok(not_taken(
-                        crate::refusal::rejection(&rejection),
+                        crate::refusal::rejection(&rejection, &snapshot, &targets),
                         diagnostics,
                     ));
                 }
@@ -708,7 +714,7 @@ impl Core {
                 own: *own,
             })
             .collect();
-        let frame = syntax::frame_text(&frames, &entity, &view.name, &parts, &prefixes);
+        let frame = syntax::frame_text(&frames, &entity, &parts, &prefixes);
         let (highlights, folds) = whole_text(&frame.text, syntax::SyntaxLanguage::Manchester);
         let lines = frame
             .origins

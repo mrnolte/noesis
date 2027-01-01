@@ -98,7 +98,13 @@ export class Hover {
   private byKey = false;
   ctrl = $state(false);
   /** The element whose popup shows. */
-  private element: HTMLElement | null = null;
+  element: HTMLElement | null = $state.raw(null);
+  /** A bulb or a scroll bar mark positions the popup; its contents still belong to the marked text. */
+  private origin: HTMLElement | null = null;
+
+  atOrigin(at: Element): boolean {
+    return this.pinned && !!this.origin?.contains(at);
+  }
   /** The element the pointer rests on while its popup is still to open (timer or link resolution). */
   private waiting: HTMLElement | null = null;
   /** Link resolutions of the hover, and of clicks in the popup; both end with `detach`. */
@@ -374,14 +380,15 @@ export class Hover {
 
   /** Pins the popup of what `element` stands for (its reference and its problems, `ids`: only these problems), until Esc
    *  or a click elsewhere. */
-  pinElement(element: HTMLElement, ids: string[] | null, position: { n: number; of: number } | null = null) {
+  pinElement(element: HTMLElement, ids: string[] | null, position: { n: number; of: number } | null = null, origin?: HTMLElement) {
     const target: HoverTarget | null = ids ? { type: "problem", problems: ids } : targetOf(element);
-    if (target) this.pin(element, target, position);
+    if (target) this.pin(element, target, position, origin);
   }
 
   /** Shows `target` at `element` and keeps it until Esc or a click elsewhere. */
-  pin(element: HTMLElement, target: HoverTarget, position: { n: number; of: number } | null = null) {
+  pin(element: HTMLElement, target: HoverTarget, position: { n: number; of: number } | null = null, origin?: HTMLElement) {
     this.clear();
+    this.origin = origin ?? null;
     this.element = element;
     this.target = null;
     if (!this.show(element, target)) return;
@@ -397,6 +404,7 @@ export class Hover {
    *  when it replaces a pinned one. */
   showAt(element: HTMLElement, target: HoverTarget) {
     this.clear();
+    this.origin = null;
     this.giveBack = null;
     this.pinned = false;
     this.position = null;
@@ -425,7 +433,7 @@ export class Hover {
   }
 
   private measure(element: HTMLElement) {
-    this.rect = element.getBoundingClientRect();
+    this.rect = (this.origin?.isConnected ? this.origin : element).getBoundingClientRect();
     this.bounds = element.closest("[data-popup-bounds]")?.getBoundingClientRect() ?? null;
   }
 
@@ -484,6 +492,7 @@ export class Hover {
     this.unwatch?.();
     this.unwatch = null;
     this.element = null;
+    this.origin = null;
     this.target = null;
     this.rect = null;
     this.bounds = null;

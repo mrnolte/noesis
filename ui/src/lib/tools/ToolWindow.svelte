@@ -259,7 +259,8 @@
   .tabline {
     flex: none;
     height: 31px;
-    padding: 2px 8px 0 4px;
+    /* What stands at its end ends where the rows below end. */
+    padding: 2px 12px 0 4px;
     background: linear-gradient(var(--border), var(--border)) left bottom / 100% 1px no-repeat;
   }
   .headfind.beside {

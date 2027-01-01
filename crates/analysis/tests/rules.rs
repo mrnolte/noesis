@@ -543,6 +543,249 @@ fn misused_annotation_is_independent_of_component_order() {
     }
 }
 
+/// How often the misuse of the annotations `annotations` of `:RelatedAgent`, declared as `kind`, is reported.
+fn misused(kind: &str, annotations: &str) -> usize {
+    let text =
+        format!("Ontology(<http://e/o> Declaration({kind}(:RelatedAgent))\n{annotations}\n)");
+    of(&single(&text), ids::MODELING_MISUSED_ANNOTATION).len()
+}
+
+const DESCRIPTION: &str = "Relates an agent to its preference quality.";
+
+#[test]
+fn a_single_label_that_describes_is_found() {
+    let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{DESCRIPTION}\"@en)");
+    for kind in [
+        "Class",
+        "ObjectProperty",
+        "DataProperty",
+        "AnnotationProperty",
+        "Datatype",
+        "NamedIndividual",
+    ] {
+        assert_eq!(misused(kind, &label), 1, "{kind}");
+    }
+    for label in [
+        format!("AnnotationAssertion(rdfs:label :RelatedAgent \"  {DESCRIPTION}\n\")"),
+        // Paragraphs are no name, however short.
+        "AnnotationAssertion(rdfs:label :RelatedAgent \"Cuts metal.\n\nTurns.\"@en)".to_owned(),
+        // Beside a longer comment, the same one, and a shorter one that describes too: exchanging would not help.
+        format!(
+            "{label} AnnotationAssertion(rdfs:comment :RelatedAgent \"It relates an agent to all that it prefers.\"@en)"
+        ),
+        format!("{label} AnnotationAssertion(rdfs:comment :RelatedAgent \"{DESCRIPTION}\"@en)"),
+        format!(
+            "{label} AnnotationAssertion(rdfs:comment :RelatedAgent \"Preference qualities.\n\nOf agents.\"@en)"
+        ),
+    ] {
+        let text = format!("Ontology(<http://e/o> Declaration(Class(:RelatedAgent)) {label})");
+        let analysis = single(&text);
+        let found = of(&analysis, ids::MODELING_MISUSED_ANNOTATION);
+        assert_eq!(found.len(), 1, "{label}");
+        assert_eq!(found[0].targets.len(), 1, "only the label: {label}");
+    }
+    // Once for an entity of several kinds, and once where several ontologies of the project declare it.
+    let text = format!(
+        "Declaration(NamedIndividual(:RelatedAgent)) Declaration(Class(:RelatedAgent)) {label}"
+    );
+    let f = fixture(&[
+        (true, &format!("Ontology(<http://e/a> {text})")),
+        (
+            true,
+            "Ontology(<http://e/b> Import(<http://e/a>) Declaration(Class(:RelatedAgent)))",
+        ),
+    ]);
+    assert_eq!(of(&f.analysis(), ids::MODELING_MISUSED_ANNOTATION).len(), 1);
+    // Exchanged with a shorter comment it is told as before, and only so.
+    let text = format!("{text} AnnotationAssertion(rdfs:comment :RelatedAgent \"related\"@en)");
+    let analysis = single(&format!("Ontology(<http://e/a> {text})"));
+    let found = of(&analysis, ids::MODELING_MISUSED_ANNOTATION);
+    assert_eq!(found.len(), 1);
+    assert!(matches!(
+        found[0].kind,
+        FindingKind::MisusedAnnotation { .. }
+    ));
+}
+
+#[test]
+fn a_long_name_is_no_description() {
+    for name in [
+        "Convention on International Trade in Endangered Species of Wild Fauna and Flora",
+        "Consolidated Milling and Turning Machines of Ohio Inc.",
+        "Related agent.",
+        "the milling\n                                        machine\n\n",
+    ] {
+        let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{name}\"@en)");
+        assert_eq!(misused("Class", &label), 0, "{name}");
+    }
+    // The name itself, spelled out, however it ends.
+    let text = "Ontology(<http://e/o> Declaration(Class(:ThisClassIsForAllThatIsLeftOverInTheEnd))\n\
+        AnnotationAssertion(rdfs:label :ThisClassIsForAllThatIsLeftOverInTheEnd \"This class is for all that is left over in the end.\"@en))";
+    assert!(of(&single(text), ids::MODELING_MISUSED_ANNOTATION).is_empty());
+}
+
+#[test]
+fn another_label_leaves_the_description_alone() {
+    let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{DESCRIPTION}\"@en)");
+    for other in [
+        "rdfs:label :RelatedAgent \"related agent\"@en",
+        "rdfs:label :RelatedAgent \"Agent mit Bezug\"@de",
+        "rdfs:label :RelatedAgent \"RA\"",
+        "<http://www.w3.org/2004/02/skos/core#prefLabel> :RelatedAgent \"related agent\"@en",
+    ] {
+        let both = format!("{label} AnnotationAssertion({other})");
+        assert_eq!(misused("Class", &both), 0, "{other}");
+    }
+}
+
+/// A question may be a title, and a short form at the end of one has its period too.
+#[test]
+fn a_question_or_a_short_form_at_the_end_is_no_description() {
+    for name in [
+        "What does an agent prefer to all of the others?",
+        "代理人が他の全てのものよりも好むものは一体何であり、それは何故そうなのであろうか、誰が知っているのか？",
+        "ما الذي يفضله الوكيل على جميع الوكلاء الآخرين في هذا؟",
+        "Milling machines, turning machines, saws etc.",
+        "Classification of living things by Woese et al.",
+        "Unidentified plants of the genus Taraxacum sp.",
+        "Unidentified plants of the genus Taraxacum spp.",
+        "Taraxacum officinale, the plants of any other subsp.",
+        "Taraxacum officinale, the plants of any other var.",
+        "Fräsmaschinen, Drehmaschinen, Sägen, Bohrer usw.",
+        "Fräsmaschinen und Drehmaschinen, Bohrmaschinen bzw.",
+        "Handbook of all the milling machines of Ohio, vol.",
+        "Handbook of all the milling machines of Ohio, No.",
+        "Handbuch aller Fräsmaschinen der Stadt Ohio, Nr.",
+    ] {
+        let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{name}\"@en)");
+        assert_eq!(misused("Class", &label), 0, "{name}");
+    }
+    for description in [
+        "代理人が他の全てのものよりも好むものを表す性質であり、それは常に一つの代理人に関係しているものである！",
+        "यह एक ऐसा गुण है जो किसी अभिकर्ता को उसकी पसंद से जोड़ता है।",
+        // The word, not the short form of a number.
+        "It tells whether an agent prefers anything, yes or no.",
+        // The question comes with its answer, or in paragraphs.
+        "What does an agent prefer? What it chooses first.",
+        "What does an agent prefer?\n\nWhat does it choose?",
+    ] {
+        let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{description}\"@en)");
+        assert_eq!(misused("Class", &label), 1, "{description}");
+    }
+}
+
+/// Of the pairs of a label and a comment, the one whose exchange helps is told.
+#[test]
+fn the_pair_that_can_be_exchanged_is_told() {
+    let text = |comments: &[&str]| {
+        let comments: String = (comments.iter())
+            .map(|c| format!("AnnotationAssertion(rdfs:comment :RelatedAgent \"{c}\"@en)\n"))
+            .collect();
+        format!(
+            "Ontology(<http://e/o> Declaration(Class(:RelatedAgent))\n\
+             AnnotationAssertion(rdfs:label :RelatedAgent \"{DESCRIPTION}\"@en)\n{comments})"
+        )
+    };
+    let told = |comments: &[&str]| -> Vec<String> {
+        let analysis = single(&text(comments));
+        let found = of(&analysis, ids::MODELING_MISUSED_ANNOTATION);
+        assert_eq!(found.len(), 1, "{comments:?}");
+        (found[0].targets.iter())
+            .map(|target| match target {
+                analysis::Target::Literal { text, .. } => text.to_string(),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    for others in [
+        &["", "related"][..],
+        &[DESCRIPTION, "related"],
+        // Before the name, and it describes as well.
+        &["An agent.\n\nIt prefers.", "related"],
+    ] {
+        assert_eq!(told(others), [DESCRIPTION, "related"], "{others:?}");
+    }
+    // Exchanged with nothing, nothing would name the entity.
+    assert_eq!(told(&[""]), [DESCRIPTION]);
+}
+
+/// The settings may leave out a property that usually labels: with a value of it, the description is not the only label.
+#[test]
+fn a_label_of_a_property_that_names_nothing_is_another_label() {
+    const LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";
+    const PREF_LABEL: &str = "http://www.w3.org/2004/02/skos/core#prefLabel";
+    for (counted, other) in [(LABEL, PREF_LABEL), (PREF_LABEL, LABEL)] {
+        let mut f = fixture(&[(
+            true,
+            &format!(
+                "Ontology(<http://e/o> Declaration(Class(:RelatedAgent))\n\
+                 AnnotationAssertion(<{counted}> :RelatedAgent \"{DESCRIPTION}\"@en))"
+            ),
+        )]);
+        let mut context = f.context();
+        context.labels = analysis::names::LabelProperties::new(vec![counted.to_owned()]);
+        let mut analysis = analysis::Analysis::new(context.clone(), &f.snapshot());
+        let count = |a: &analysis::Analysis| of(a, ids::MODELING_MISUSED_ANNOTATION).len();
+        assert_eq!(count(&analysis), 1, "{counted}");
+        let named = || {
+            let named = model::annotation::build(
+                other,
+                "related agent",
+                &model::annotation::ValueType::Plain,
+            );
+            std::sync::Arc::new(model::annotation::annotated(
+                model::annotation::assertion(&model::iri("http://e/RelatedAgent"), named),
+                model::Annotations::new(),
+            ))
+        };
+        let mut added = None;
+        common::edit(&mut f, &mut analysis, |change, docs| {
+            let store = change.document_mut(docs[0]).expect("document").store_mut();
+            let key = store.insert(named()).expect("insert");
+            let id = model::AxiomId { doc: docs[0], key };
+            added = Some(id);
+            (Vec::new(), vec![id])
+        });
+        assert_eq!(count(&analysis), 0, "{counted} beside {other}");
+        let rebuilt = analysis::Analysis::new(context.clone(), &f.snapshot());
+        assert_eq!(common::all(&analysis), common::all(&rebuilt));
+        common::edit(&mut f, &mut analysis, |change, docs| {
+            let id = added.expect("added");
+            let store = change.document_mut(docs[0]).expect("document").store_mut();
+            store.remove(id.key).expect("remove");
+            (vec![id], Vec::new())
+        });
+        assert_eq!(count(&analysis), 1, "{counted} alone again");
+    }
+}
+
+/// `%20` in an IRI is a space of the name.
+#[test]
+fn a_label_that_spells_an_escaped_name_is_no_description() {
+    for (name, label) in [
+        (
+            "This%20class%20is%20for%20all%20that%20is%20left%20over%20here",
+            "This class is for all that is left over here.",
+        ),
+        (
+            "Ger%C3%A4te_die_%C3%BCbrig_bleiben_wenn_alles_andere_fertig_ist",
+            "Geräte, die übrig bleiben, wenn alles andere fertig ist.",
+        ),
+    ] {
+        let text = format!(
+            "Ontology(<http://e/o> Declaration(Class(<http://e/{name}>))\n\
+             AnnotationAssertion(rdfs:label <http://e/{name}> \"{label}\"@en))"
+        );
+        assert!(
+            of(&single(&text), ids::MODELING_MISUSED_ANNOTATION).is_empty(),
+            "{name}"
+        );
+        // Of another entity the same text describes.
+        let label = format!("AnnotationAssertion(rdfs:label :RelatedAgent \"{label}\"@en)");
+        assert_eq!(misused("Class", &label), 1, "{name}");
+    }
+}
+
 #[test]
 fn functional_labels_cover_untagged_values_and_ontology_headers() {
     for text in [

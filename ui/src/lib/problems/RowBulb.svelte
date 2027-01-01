@@ -9,7 +9,7 @@
     ids: () => string[];
     /** What the marks depend on: it is looked up again when this changes. */
     content: unknown;
-    onopen: (ids: string[]) => void;
+    onopen: (ids: string[], bulb: HTMLElement) => void;
   } = $props();
 
   let bulb: Bulb | null = $state.raw(null);
@@ -25,5 +25,5 @@
 
 {#if bulb}
   {@const { ids: shown, error } = bulb}
-  <FixBulb {error} onopen={() => onopen(shown)} />
+  <FixBulb {error} onopen={(element) => onopen(shown, element)} />
 {/if}

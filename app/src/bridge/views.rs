@@ -315,6 +315,20 @@ pub async fn entity_path(
     .await
 }
 
+/// The names of the entities `iris`, in that order.
+#[tauri::command]
+#[specta::specta]
+pub async fn entity_names(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    iris: Vec<String>,
+) -> Result<EntityNames, ErrorDto> {
+    blocking("entity_names", &windows, &window, move |core| {
+        core.entity_names(&iris)
+    })
+    .await
+}
+
 /// Stable keys of the axioms `ids` for the saved UI state; `None` for an id that names nothing.
 #[tauri::command]
 #[specta::specta]

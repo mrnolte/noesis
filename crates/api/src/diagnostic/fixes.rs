@@ -154,8 +154,6 @@ pub(crate) enum Action {
         /// The ontology of `property`, which gets both: another one need not know `property`.
         doc: DocId,
         property: Iri,
-        /// The name of the new one, in words.
-        name: String,
     },
     /// Jump to a target.
     Navigate(Target),
@@ -290,6 +288,8 @@ impl<'a> Fixer<'a> {
     /// The fixes of `d`, the most relevant first: changes to project files, then those of its origin; a problem
     /// of the resolver, the catalogs or the syntax without any jumps to its place.
     pub(crate) fn plan(&self, d: &Diagnostic) -> Vec<Planned> {
+        #[cfg(test)]
+        PLANNED.with(|planned| planned.set(planned.get() + 1));
         let mut out: Vec<Planned> = super::external::choices(self.state, self.cx.snapshot, d)
             .into_iter()
             .map(|choice| Planned {
@@ -474,7 +474,7 @@ pub(crate) fn lost_annotations(snapshot: &Snapshot, commands: &[Command]) -> Opt
             _ => None,
         })
         .collect();
-    let mut lost: Vec<String> = Vec::new();
+    let mut lost: Vec<Arg> = Vec::new();
     for command in commands {
         let Command::RemoveComponent { id } = command else {
             continue;
@@ -502,32 +502,22 @@ pub(crate) fn lost_annotations(snapshot: &Snapshot, commands: &[Command]) -> Opt
             .unwrap_or_else(|| missing_in(own, &model::Annotations::new()));
         lost.extend(missing.iter().map(|annotation| {
             let tokens = model::tokens::annotation(annotation, document.prefixes());
-            super::telling::title_of(&model::tokens::plain(&tokens))
+            Arg::beginning(&tokens, super::telling::LONGEST_TITLE)
         }));
     }
     let count = lost.len();
-    let mut named: Vec<String> = Vec::new();
+    let mut named: Vec<Arg> = Vec::new();
     for text in lost {
         if named.len() < NAMED && !named.contains(&text) {
             named.push(text);
         }
     }
     let more = count - named.len();
-    let list = Arg::list(named.into_iter().map(Arg::text));
-    let named = if more == 0 {
-        list
-    } else {
-        Arg::message(msg!(
-            "names-and-more",
-            names = same(list),
-            count = number(more)
-        ))
-    };
     (count > 0).then(|| {
         msg!(
             "fix-loses-annotations",
             count = number(count),
-            annotations = same(named)
+            annotations = same(Arg::list_and_more(named, more))
         )
     })
 }
@@ -732,14 +722,40 @@ impl FixContext<'_> {
     }
 }
 
-/// Local-name words with the first word and acronyms retained, subsequent words lowercased.
-pub(super) fn label_of(iri: &str) -> String {
-    let words = model::names::words(names::local_name(iri));
-    words
+#[cfg(test)]
+thread_local! {
+    /// For how many problems this thread planned the fixes.
+    pub(crate) static PLANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The words of `name` for a label: a capital right after a digit stays with it, unless a word begins there (`H2O`).
+fn label_words(name: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    let mut end = 0;
+    for word in model::names::words(name) {
+        let at = end + name[end..].find(word).unwrap_or_default();
+        let one_letter = word.chars().filter(|c| c.is_alphabetic()).count() == 1;
+        match out.last_mut() {
+            Some(before) if at == end && one_letter && before.ends_with(char::is_numeric) => {
+                *before = &name[at - before.len()..at + word.len()];
+            }
+            _ => out.push(word),
+        }
+        end = at + word.len();
+    }
+    out
+}
+
+/// The words of the name of `iri` as a label in `language`: the first word and acronyms as they are, the others in
+/// small letters, except in German, whose nouns have capitals.
+pub(super) fn label_of(iri: &str, language: Option<&str>) -> String {
+    let german = language.is_some_and(|tag| primary(tag) == "de");
+    let name = names::readable_name(iri);
+    label_words(&name)
         .iter()
         .enumerate()
         .map(|(i, w)| {
-            if i == 0 || model::names::is_acronym(w) {
+            if i == 0 || german || model::names::is_acronym(w) {
                 (*w).to_owned()
             } else {
                 w.to_lowercase()
@@ -747,6 +763,26 @@ pub(super) fn label_of(iri: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// [`label_of`] `iri`, unless its name keeps escapes, which are nothing for a reader.
+pub(super) fn label_without_escapes(iri: &str, language: Option<&str>) -> Option<String> {
+    (!names::has_escapes(&names::readable_name(iri))).then(|| label_of(iri, language))
+}
+
+/// [`label_without_escapes`] `iri` if its name says something; `None` for one of numbers or a code, or an IRI without a
+/// name of its own.
+pub(super) fn label_in_words(iri: &str, language: Option<&str>) -> Option<String> {
+    let name = names::readable_name(iri);
+    let named = !names::namespace(iri).is_empty()
+        && !names::is_code(&name)
+        && label_words(&name).into_iter().any(is_word);
+    named.then(|| label_without_escapes(iri, language))?
+}
+
+/// The language of the tag `tag` without its region and script, in small letters.
+fn primary(tag: &str) -> String {
+    tag.split('-').next().unwrap_or_default().to_lowercase()
 }
 
 /// A name for the inverse of the property `iri`: `hasPart` → `isPartOf`, `isPartOf` → `hasPart`, else `inverseOf…`.
@@ -868,7 +904,7 @@ fn inverse_label(label: &str) -> String {
 
 /// The label of `iri` that one in `language` is made from: one in that language, else in another variant of it, else
 /// without a language. One in another language only if the name of `iri` has no words the new label could be made from
-/// instead (`BFO_0000051`): the one its name comes from. Without a `language` none is another language: one without a
+/// instead (`BFO_0000051`): the one its name comes from, whatever the interface speaks. Without a `language` none is another language: one without a
 /// language, else in English, as the words added to it are, else the one its name comes from. `None` without any.
 fn label_for(
     state: &crate::project::ProjectState,
@@ -886,7 +922,6 @@ fn label_for(
         .filter(|label| !label.text.trim().is_empty())
         .map(|label| (label.text.trim().to_owned(), label.lang.map(str::to_owned)))
         .collect();
-    let primary = |tag: &str| tag.split('-').next().unwrap_or_default().to_lowercase();
     // Smaller is closer; `None` in another language.
     let distance = |lang: Option<&str>| match (lang, language) {
         (Some(lang), Some(language)) if lang.eq_ignore_ascii_case(language) => Some(0),
@@ -899,41 +934,52 @@ fn label_for(
         .iter()
         .filter_map(|(text, lang)| Some((distance(lang.as_deref())?, text.as_str())))
         .min()
-        .map(|(_, text)| text)
+        .map(|(_, text)| text.to_owned())
         .or_else(|| {
-            let any = language.is_none() || !has_words(names::local_name(iri));
-            any.then(|| state.names.pick(&labels)).flatten()
+            let any = language.is_none() || !has_words(&names::readable_name(iri));
+            any.then(|| {
+                crate::project::names_for_content(state)
+                    .pick(&labels)
+                    .map(str::to_owned)
+            })
+            .flatten()
         })
-        .map(str::to_owned)
 }
 
 /// Whether `name` says something, unlike the ones numbers make (`BFO_0000051`, `P31`).
 fn has_words(name: &str) -> bool {
-    let word = |word: &&str| word.chars().filter(|c| c.is_alphabetic()).count() > 1;
-    !names::is_identifier(name) && model::names::words(name).iter().any(word)
+    !names::is_identifier(name) && model::names::words(name).into_iter().any(is_word)
+}
+
+/// Whether `word` has more than one letter.
+fn is_word(word: &str) -> bool {
+    word.chars().filter(|c| c.is_alphabetic()).count() > 1
 }
 
 /// What [`Action::Inverse`] makes, the inverse axiom among the commands; made at `created`, or now. The label comes from
-/// the one of `property`, if it has one, else from `name`, as the IRI does. An error if the property cannot be made.
+/// the one of `property`, if it has one, else from its name as it reads; the IRI from that name as it is written, with
+/// its escapes. An error if the property cannot be made.
 pub(crate) fn plan_inverse(
     state: &crate::project::ProjectState,
     snapshot: &Snapshot,
     sources: &syntax::Sources,
-    (doc, property, name): (DocId, &Iri, String),
+    (doc, property): (DocId, &Iri),
     created: Option<String>,
 ) -> Result<crate::refactor::Made, ApiError> {
+    let inverse = inverse_name(property);
     let request = crate::refactor::NewEntityDto {
         kind: crate::view::EntityKindDto::ObjectProperty,
-        name,
+        name: model::names::words(names::local_name(&inverse)).join(" "),
         iri: None,
         parent: None,
         doc: Some(doc.into()),
         created,
     };
-    let mut made = crate::refactor::make(state, snapshot, sources, &request, |language| {
-        Some(inverse_label(&label_for(
-            state, snapshot, property, language,
-        )?))
+    let mut made = crate::refactor::make(state, snapshot, sources, &request, |language, case| {
+        label_for(state, snapshot, property, language).map_or_else(
+            || crate::refactor::label(&label_of(&inverse, None), case),
+            |label| inverse_label(&label),
+        )
     })?;
     let inverse = build::inverse(property, &made.iri);
     made.commands.push(add(doc, inverse));
@@ -1164,11 +1210,16 @@ mod tests {
 
     #[test]
     fn label_from_a_name_keeps_the_first_word_and_acronyms() {
-        assert_eq!(label_of("http://e/o#HTTP2Server"), "HTTP2 server");
-        assert_eq!(
-            label_of("http://e/o#cuttingToolHolder"),
-            "cutting tool holder"
-        );
-        assert_eq!(label_of("http://e/o#Dr.Smith"), "Dr smith");
+        for (name, label) in [
+            ("HTTP2Server", "HTTP2 server"),
+            ("cuttingToolHolder", "cutting tool holder"),
+            ("Dr.Smith", "Dr smith"),
+            ("H2OContent", "H2O content"),
+            ("Tool2AHolder", "Tool2A holder"),
+            ("a1_B", "a1 b"),
+            ("Tool2Holder", "Tool2 holder"),
+        ] {
+            assert_eq!(label_of(&format!("http://e/o#{name}"), None), label);
+        }
     }
 }

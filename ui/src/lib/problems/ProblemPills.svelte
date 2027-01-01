@@ -1,6 +1,6 @@
 <!--
   One pill with the number of problems of each severity, and a hover/focus list of up to 50 of their messages. A click
-  leads to them in the Problems window.
+  has the Problems window list exactly them.
   The skeleton covers the first load; the checking dot marks partial results.
 -->
 <script lang="ts">
@@ -12,6 +12,7 @@
   import { actionTip } from "../actions/menus";
   import { nextProblem, previousProblem } from "../actions/view";
   import { icons } from "../icons";
+  import { irisInProblems, withNames } from "../names.svelte";
   import Message from "./Message.svelte";
   import { SEVERITIES, SEVERITY_ICON } from "./severity";
   import { oneOf, t } from "../i18n/i18n.svelte";
@@ -27,7 +28,7 @@
     /** Jump to the problem with this diagnostic id. */
     onjump: (id: string) => void;
     onstep: (forward: boolean) => void;
-    /** Show the first of these the Problems window has. */
+    /** Have the Problems window list exactly these. */
     onopen: (ids: string[]) => void;
     /** Whether `onopen` leads to the Problems window: a window of editors has none. */
     leads?: boolean;
@@ -76,7 +77,7 @@
     if (have !== null && same(have.wanted, asked)) return;
     const ticket = lists.next();
     // A list that follows its ids, not an action: a failure is no message, the next opening asks again.
-    call(commands.diagnosticsById(asked.ids)).then(
+    withNames(call(commands.diagnosticsById(asked.ids)), irisInProblems).then(
       (items) => {
         if (ticket.current) listed = { wanted: asked, items };
       },
@@ -131,7 +132,8 @@
   .pp {
     display: inline-flex;
     align-items: center;
-    gap: 0;
+    /* The arrows are 22 px wide: with this each has the 24 px a target needs. */
+    gap: 2px;
   }
   .wrap {
     position: relative;

@@ -116,7 +116,7 @@ fn origin_is_current_closure_or_outside() {
             .unwrap_or_else(|| panic!("no {name} in {all:?}"))
     };
     assert_eq!(origin("M"), EntityOrigin::Current, "declared in main");
-    assert_eq!(origin("L"), EntityOrigin::Closure, "declared in lib");
+    assert_eq!(origin("lib:L"), EntityOrigin::Closure, "declared in lib");
     assert_eq!(origin("O"), EntityOrigin::Outside, "declared in other");
 }
 
@@ -130,11 +130,11 @@ fn scope_lists_only_the_documents_asked_for() {
             .collect()
     };
     assert_eq!(names(ScopeMode::Current, &[]), vec!["M"]);
-    assert_eq!(names(ScopeMode::Closure, &[]), vec!["L", "M"]);
+    assert_eq!(names(ScopeMode::Closure, &[]), vec!["M", "lib:L"]);
     assert_eq!(names(ScopeMode::Chosen, &[f.other]), vec!["O"]);
     assert_eq!(
         names(ScopeMode::All, &[]),
-        vec!["L", "M", "O"],
+        vec!["M", "O", "lib:L"],
         "no scope lists everything"
     );
 }

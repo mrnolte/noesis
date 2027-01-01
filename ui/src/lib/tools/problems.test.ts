@@ -2,7 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { quickFixes } from "../actions/edit";
-import type { Diagnostic, SeverityCounts } from "../api/bindings";
+import type { Diagnostic, ListedGroup, ProblemOrder, ProblemSource, Severity, SeverityCounts, TaskStatusDto } from "../api/bindings";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -18,6 +18,14 @@ afterEach(() => cleanUp({ afterUnmount: () => {
   ws?.stop();
   ws = null;
   noRules = false;
+  stand = 1;
+  pageWaits = lookupWaits = groupWaits = null;
+  machine = "Machine";
+  gone = false;
+  checked = false;
+  positioned = true;
+  extraGroups = [];
+  names = null;
 } }));
 
 const place = (file: string, line: number) => ({ file, line, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null });
@@ -27,6 +35,9 @@ function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Di
   const fixes = n === 1 ? [{ title: foreign("Fix It"), kind: { type: "Change" as const, components: 1 }, key: "k", name: "k" }] : [];
   return { id: `d${n}`, rule: n === 2 ? "unlisted.rule" : "r", severity, locations: [place("/p/a.ttl", n)], message: foreign(`Problem ${n}`), detail: null, related: [], fixes, suppressible: true };
 }
+
+/** The names the core gives entities, with their short forms; `null`: none. */
+let names: Record<string, [string, string]> | null = null;
 
 /** Groups beyond the one of a.ttl: file, document, warnings. */
 let extraGroups: [string, number | null, number][] = [];
@@ -38,6 +49,51 @@ let spots = 0;
 /** Whether the core fails to name the rules. */
 let noRules = false;
 
+/** The state of the lists of the core, and what its pages and its lookups by id wait for. */
+let stand = 1;
+let pageWaits: Promise<void> | null = null;
+let lookupWaits: Promise<void> | null = null;
+/** Whether the check of a window mounted while it ran is over. */
+let checked = false;
+/** Whether the problems have their places in the texts. */
+let positioned = true;
+/** Whether the core knows none of the problems looked up by id. */
+let gone = false;
+
+/** What the core's answer with groups waits for, the name it gives the entity Machine, and the ids looked up. */
+let groupWaits: Promise<void> | null = null;
+let machine = "Machine";
+const looked: string[][] = [];
+/** The groups the core made, whose places are their numbers, and whether each answer had groups. */
+const numbers: string[] = [];
+const sent: boolean[] = [];
+
+/** The groups the core makes of `sources`: every file has its three problems, `lookup` says of each what it is. */
+function groupsOf(sources: ProblemSource[], order: ProblemOrder, lookup: typeof diagnostic): ListedGroup[] {
+  const own = (path: string | undefined) => {
+    const base = path === undefined || path === "/p/a.ttl" ? 0 : 100 * (1 + extraGroups.findIndex(([f]) => path === `/p/${f}`));
+    return [1, 2, 3].map((n) => `d${base + n}`);
+  };
+  const ids = sources.flatMap((source) => {
+    if (source.type === "Ids") return gone ? [] : source.ids;
+    if (source.type === "Group") return own(source.key.type === "File" ? source.key.path : undefined);
+    return ["/p/a.ttl", ...extraGroups.map(([f]) => `/p/${f}`)].flatMap(own);
+  });
+  const found = [...new Set(ids)].map((id) => ({ id, d: lookup(Number(id.slice(1))) }));
+  const group = (key: ListedGroup["key"], own: typeof found, name?: string): ListedGroup[] => {
+    const count = (severity: Severity) => own.filter(({ d }) => d.severity === severity).length;
+    const counts = { error: count("Error"), warning: count("Warning"), weak_warning: count("WeakWarning"), info: count("Info") };
+    return own.length > 0 ? [{ key, entity: name ?? null, counts, ids: own.map(({ id }) => id) }] : [];
+  };
+  if (order === "Given") return group({ type: "All" }, found);
+  if (order === "Severity") {
+    return (["Error", "Warning", "WeakWarning", "Info"] as const).flatMap((severity) => group({ type: "Severity", severity }, found.filter(({ d }) => d.severity === severity)));
+  }
+  const iri = (d: Diagnostic) => (d.locations[0].view?.type === "Entity" ? d.locations[0].view.iri : null);
+  const iris = new Set(found.map(({ d }) => iri(d)).filter((of) => of !== null));
+  return [...iris, null].flatMap((of) => group({ type: "Entity", iri: of }, found.filter(({ d }) => iri(d) === of), of === null ? undefined : machine));
+}
+
 /** The filters the window asked the core with. */
 const asked: { text?: string | null }[] = [];
 /** The filters the groups of the foreground tabs were asked with. */
@@ -45,19 +101,37 @@ const tabAsked: { text?: string | null }[] = [];
 
 async function mountTool(partial: boolean, calls: string[] = [], counts: Partial<SeverityCounts> = {}, lookup = diagnostic, before: (space: Workspace) => void = () => {}) {
   spots = 0;
+  looked.length = 0;
   asked.length = 0;
   tabAsked.length = 0;
   mockIPC(
     (cmd, args) => {
       calls.push(cmd);
+      if (cmd === "entity_names" && names !== null) {
+        const known = names;
+        return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((iri) => ({ text: known[iri][0], short: known[iri][1], shared: null, own: true })) };
+      }
       if (cmd === "view_problems") {
         // The view of :Machine counts d5 (twice: two tokens) and d6; d7 stands in its Usages, uncounted.
         const p = (id: string, counted: boolean) => ({ id, rule: "r", severity: "Warning", anchor: { type: "Document", doc: 3 }, counted });
         return { revision: 4, partial: false, problems: [p("d6", true), p("d5", true), p("d6", true), p("d7", false)] };
       }
       if (cmd === "diagnostics_by_id") {
-        const ids = (args as { ids: string[] }).ids;
-        return ids.map((id) => lookup(Number(id.slice(1))));
+        const ids = gone ? [] : (args as { ids: string[] }).ids;
+        looked.push(ids);
+        const found = ids.map((id) => lookup(Number(id.slice(1))));
+        return lookupWaits ? lookupWaits.then(() => found) : found;
+      }
+      if (cmd === "problem_groups") {
+        const { sources, order, known } = args as { sources: ProblemSource[]; order: ProblemOrder; known: number | null };
+        const groups = groupsOf(sources, order, lookup);
+        // As the core: groups the window has are not sent again.
+        const text = JSON.stringify(groups);
+        if (!numbers.includes(text)) numbers.push(text);
+        const made = numbers.indexOf(text);
+        sent.push(made !== known);
+        const answer = { revision: 3 + stand, stand, partial: partial && !checked, made, groups: made === known ? null : groups };
+        return groupWaits ? groupWaits.then(() => answer) : answer;
       }
       if (cmd === "view_problem_group") {
         // As the core: what the view counts (d6, d5), once each, searched in the message.
@@ -74,13 +148,14 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
           title: file,
           counts: { error: 0, warning, weak_warning: 0, info: 0, ...counts },
         });
-        return { revision: 4, stand: 1, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
+        return { revision: 3 + stand, stand, partial: partial && !checked, positioned, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
+      if (cmd === "request_close") return true;
       if (cmd === "rule_catalog" && noRules) return Promise.reject({ code: "Internal", message: foreign("no rules") });
       if (cmd === "rule_catalog") return [{ id: "g", title: foreign("Group"), switchable: true, rules: [{ id: "r", title: foreign("Rule of the Test") }] }];
       if (cmd === "problem_spot") {
         spots++;
-        return Promise.resolve(spot).then((at) => ({ revision: 4, stand: 1, spot: at }));
+        return Promise.resolve(spot).then((at) => ({ revision: 3 + stand, stand, spot: at }));
       }
       if (cmd === "problem_group_of") {
         // The core knows the place: here a file system with case.
@@ -91,7 +166,8 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
         // Each group its own problems: a.ttl d1 to d3, the others from d100 on.
         const key = (args as { key: { type: string; path?: string } }).key;
         const base = key.path === undefined || key.path === "/p/a.ttl" ? 0 : 100 * (1 + extraGroups.findIndex(([f]) => key.path === `/p/${f}`));
-        return { revision: 4, stand: 1, total: 3, items: [1, 2, 3].map((n) => lookup(base + n)) };
+        const page = { revision: 3 + stand, stand, total: 3, items: [1, 2, 3].map((n) => lookup(base + n)) };
+        return pageWaits ? pageWaits.then(() => page) : page;
       }
       return null;
     },
@@ -341,6 +417,479 @@ describe("problems tool", () => {
 describe("a problem asked for from an editor", () => {
   const selected = () => document.querySelector(".pr.sel > .msg")?.textContent ?? null;
   const note = () => document.querySelector(".note")?.textContent?.trim() ?? null;
+
+  it("grouping_keeps_every_problem_including_those_without_an_entity", async () => {
+    await mountTool(false, [], {}, (n) => {
+      const d = diagnostic(n, n === 1 ? "Error" : "Warning");
+      d.locations[0].view = n === 3 ? null : { type: "Entity", iri: "http://e/Machine" };
+      return d;
+    });
+    const titles = () => [...document.querySelectorAll(".gt")].map((e) => e.textContent);
+    ws!.problemGrouping = "severity";
+    await until(() => titles().includes("Errors") && titles().includes("Warnings"));
+    ws!.problemGrouping = "entity";
+    await until(() => titles().includes("Machine") && titles().includes("No Entity"));
+    expect(document.querySelectorAll(".pr > .msg")).toHaveLength(3);
+    ws!.problemGrouping = "file";
+    await until(() => titles().includes("a.ttl"));
+  });
+
+  it("the_pill_limits_the_list_to_its_ids_until_cleared", async () => {
+    await mountTool(false);
+    ws!.showCountedProblems(["d3", "d1", "d3"], "Machine");
+    const rows = () => [...document.querySelectorAll(".pr > .msg")].map((e) => e.textContent);
+    await until(() => rows().length === 2);
+    expect(rows()).toEqual(["Problem 3", "Problem 1"]);
+    ws!.pillFilter = null;
+    await until(() => rows().length > 2);
+  });
+
+  const titles = () => [...document.querySelectorAll(".gt")].map((e) => e.textContent);
+  const chips = () => [...document.querySelectorAll(".fchip .fl")].map((e) => e.textContent);
+  const messages = () => [...document.querySelectorAll(".pr > .msg")].map((e) => e.textContent);
+  const changed = (revision: number) => emitCore("DiagnosticsChanged", { revision, added: [], removed: [], changed: [], all: true });
+
+  /** All that shows from now on, as the page tells its changes. */
+  function watched<T>(look: () => T): T[] {
+    const seen: T[] = [];
+    const observer = new MutationObserver(() => seen.push(look()));
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return seen;
+  }
+
+  it("a_new_state_keeps_the_groups_the_selection_and_a_jump", async () => {
+    await mountTool(false, [], {}, (n) => diagnostic(n, n === 1 || (n === 2 && stand > 1) ? "Error" : "Warning"));
+    ws!.problemGrouping = "severity";
+    await until(() => titles().includes("Errors"));
+    [...document.querySelectorAll<HTMLElement>(".pr")].find((row) => row.textContent?.includes("Problem 2"))!.click();
+    await until(() => selected() === "Problem 2");
+    // The groups of the new state take their time; Problem 2 is an error by then.
+    const seen = watched(titles);
+    let go!: () => void;
+    groupWaits = new Promise((resolve) => (go = resolve));
+    stand = 2;
+    await changed(5);
+    await sleep(250);
+    expect(selected()).toBe("Problem 2");
+    go();
+    await until(() => document.querySelector(".grp .cnts")?.textContent === "2");
+    await until(() => selected() === "Problem 2");
+    expect(seen.flat().filter((title) => title === "a.ttl")).toEqual([]);
+    // A jump asked for while they are on their way finds its row in the groups that come.
+    groupWaits = new Promise((resolve) => (go = resolve));
+    stand = 3;
+    spot = { type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 };
+    await changed(6);
+    await sleep(200);
+    ws!.showProblems(["d3"]);
+    await sleep(20);
+    go();
+    await until(() => selected() === "Problem 3");
+    expect(titles()).toEqual(["Errors", "Warnings"]);
+  });
+
+  it("another_order_keeps_the_selected_problem", async () => {
+    await mountTool(false);
+    await until(() => messages().length === 3);
+    document.querySelectorAll<HTMLElement>(".pr")[1].click();
+    for (const order of ["severity", "entity", "file"] as const) {
+      ws!.problemGrouping = order;
+      await until(() => titles()[0] === { severity: "Warnings", entity: "No Entity", file: "a.ttl" }[order]);
+      await until(() => selected() === "Problem 2");
+    }
+  });
+
+  it("groups_by_entity_have_the_names_of_the_core_and_follow_them", async () => {
+    await mountTool(false, [], {}, (n) => {
+      const d = diagnostic(n);
+      d.locations[0].view = n === 3 ? null : { type: "Entity", iri: "http://e/#X1" };
+      return d;
+    });
+    machine = "machine tool";
+    ws!.problemGrouping = "entity";
+    await until(() => titles().join() === "machine tool,No Entity");
+    const seen = watched(titles);
+    const before = looked.length;
+    // Told apart once the index is there, and named otherwise with other settings: the rows stay.
+    machine = "machine tool (e)";
+    await emitCore("EntityIndexReady", { revision: 4 });
+    await until(() => titles()[0] === "machine tool (e)");
+    machine = "e:X1";
+    await emitCore("NamesChanged", { revision: 4 });
+    await until(() => titles()[0] === "e:X1");
+    expect(seen.every((now) => now.length === 2)).toBe(true);
+    expect(messages()).toHaveLength(3);
+    expect(looked).toHaveLength(before);
+  });
+
+  it("the_same_groups_are_not_sent_again_and_their_rows_stay", async () => {
+    await mountTool(false);
+    ws!.problemGrouping = "entity";
+    await until(() => titles()[0] === "No Entity" && messages().length === 3);
+    await sleep(20);
+    const seen = watched(titles);
+    const [answers, looks] = [sent.length, looked.length];
+    // The index tells names apart, and they are as they were.
+    await emitCore("EntityIndexReady", { revision: 4 });
+    await until(() => sent.length === answers + 1);
+    await sleep(20);
+    expect(sent.at(-1)).toBe(false);
+    expect(seen).toEqual([]);
+    expect(messages()).toHaveLength(3);
+    expect(looked).toHaveLength(looks);
+  });
+
+  it("the_end_of_a_check_brings_the_rows_of_the_same_groups_anew", async () => {
+    await mountTool(true, [], {}, (n) => ({ ...diagnostic(n), message: foreign(`Problem ${n}${checked ? " checked" : ""}`) }));
+    for (const order of ["severity", "entity"] as const) {
+      checked = false;
+      await changed(4);
+      ws!.problemGrouping = order;
+      await until(() => titles()[0] === { severity: "Warnings", entity: "No Entity" }[order]);
+      await until(() => messages().join() === "Problem 1,Problem 2,Problem 3");
+      await sleep(200);
+      checked = true;
+      await changed(4);
+      await until(() => messages().join() === "Problem 1 checked,Problem 2 checked,Problem 3 checked");
+    }
+  });
+
+  const expanded = () => [...document.querySelectorAll(".grp")].map((group) => group.getAttribute("aria-expanded"));
+  const press = (title: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title.startsWith(title))!.click();
+
+  it("closing_all_groups_of_a_pill_leaves_other_lists_as_they_are", async () => {
+    await mountTool(false, [], {}, (n) => diagnostic(n, n === 1 ? "Error" : "Warning"));
+    ws!.problemGrouping = "severity";
+    await until(() => titles().join() === "Errors,Warnings");
+    document.querySelectorAll<HTMLElement>(".grp")[0].click();
+    await until(() => expanded().join() === "false,true");
+    const saved = JSON.stringify(ws!.problemsUi);
+    // The groups of a pill are open, whatever is closed elsewhere.
+    ws!.showCountedProblems(["d1", "d2"], "Machine");
+    await until(() => messages().join() === "Problem 1,Problem 2");
+    expect(expanded()).toEqual(["true", "true"]);
+    press("Collapse All");
+    await tick();
+    expect(expanded()).toEqual(["false", "false"]);
+    ws!.showCountedProblems(["d1", "d3"], "Asset");
+    await until(() => messages().join() === "Problem 1,Problem 3");
+    expect(expanded()).toEqual(["true", "true"]);
+    document.querySelectorAll<HTMLElement>(".grp")[1].click();
+    await tick();
+    expect(expanded()).toEqual(["true", "false"]);
+    expect(JSON.stringify(ws!.problemsUi)).toBe(saved);
+    ws!.pillFilter = null;
+    await until(() => titles().length === 2 && expanded().join() === "false,true");
+  });
+
+  it("closing_all_groups_of_the_foreground_tabs_leaves_other_lists_as_they_are", async () => {
+    extraGroups = [["b.ttl", 4, 3]];
+    await mountTool(false);
+    ws!.openTab({ type: "file", path: "a.ttl" }, "a.ttl", "File");
+    ws!.problemsUi.foreground = true;
+    await until(() => titles().join() === "a.ttl" && messages().length === 3);
+    press("Collapse All");
+    await tick();
+    expect(expanded()).toEqual(["false"]);
+    expect(ws!.problemsUi).toMatchObject({ collapsed: [], allCollapsed: {} });
+    ws!.problemsUi.foreground = false;
+    await until(() => titles().length === 2);
+    expect(expanded()).toEqual(["true", "true"]);
+    // Nor do all closed there close them here, and it ends with the filter.
+    press("Collapse All");
+    ws!.problemsUi.foreground = true;
+    await until(() => titles().join() === "a.ttl" && expanded().join() === "true");
+    expect(ws!.problemsUi.allCollapsed).toEqual({ file: [] });
+    extraGroups = [];
+  });
+
+  it("a_group_opened_or_closed_in_the_foreground_tabs_after_closing_all_stays_so_without_them", async () => {
+    extraGroups = [["b.ttl", 4, 3]];
+    await mountTool(false);
+    await until(() => titles().length === 2);
+    ws!.openTab({ type: "file", path: "a.ttl" }, "a.ttl", "File");
+    ws!.problemsUi.collapsed = ["/p/a.ttl"];
+    for (const open of [true, false]) {
+      ws!.problemsUi.foreground = true;
+      await until(() => titles().join() === "a.ttl");
+      press("Collapse All");
+      await tick();
+      document.querySelector<HTMLElement>(".grp")!.click();
+      await tick();
+      expect(expanded()).toEqual(["true"]);
+      if (!open) {
+        document.querySelector<HTMLElement>(".grp")!.click();
+        await tick();
+      }
+      ws!.problemsUi.foreground = false;
+      await until(() => titles().length === 2);
+      expect(expanded()).toEqual([String(open), "true"]);
+    }
+    extraGroups = [];
+  });
+
+  it("all_groups_closed_ends_once_each_is_open_again", async () => {
+    extraGroups = [["b.ttl", 4, 3]];
+    await mountTool(false);
+    await until(() => titles().length === 2);
+    ws!.problemsUi.collapsed = ["/p/a.ttl"];
+    press("Collapse All");
+    await tick();
+    for (const at of [0, 1]) document.querySelectorAll<HTMLElement>(".grp")[at].click();
+    await tick();
+    expect(expanded()).toEqual(["true", "true"]);
+    expect(ws!.problemsUi).toMatchObject({ collapsed: [], allCollapsed: {} });
+    // One that comes now is open.
+    extraGroups = [["b.ttl", 4, 3], ["c.ttl", 5, 3]];
+    stand = 2;
+    await changed(5);
+    await until(() => titles().length === 3);
+    expect(expanded()).toEqual(["true", "true", "true"]);
+    extraGroups = [];
+  });
+
+  it("all_groups_closed_goes_on_while_a_filter_hides_some", async () => {
+    const more: typeof extraGroups = [["b.ttl", 4, 3]];
+    const hidden: [string, () => void, () => void][] = [
+      ["severities", () => (ws!.problemsUi.severities = ["Warning"]), () => (ws!.problemsUi.severities = [])],
+      ["ontologies", () => ws!.setToolScope("problems", { mode: "Current", chosen: [] }), () => ws!.setToolScope("problems", { mode: "All", chosen: [] })],
+    ];
+    extraGroups = more;
+    await mountTool(false);
+    for (const [what, hide, show] of hidden) {
+      await until(() => titles().length === 2);
+      press("Collapse All");
+      extraGroups = [];
+      hide();
+      await until(() => titles().length === 1);
+      document.querySelector<HTMLElement>(".grp")!.click();
+      await tick();
+      expect(expanded(), what).toEqual(["true"]);
+      extraGroups = more;
+      show();
+      await until(() => titles().length === 2);
+      expect(expanded(), what).toEqual(["true", "false"]);
+      document.querySelectorAll<HTMLElement>(".grp")[1].click();
+      await tick();
+      expect(ws!.problemsUi.allCollapsed, `${what}: all are to be seen and open`).toEqual({});
+    }
+    extraGroups = [];
+  });
+
+  it("all_groups_closed_goes_on_until_the_check_found_every_group", async () => {
+    await mountTool(true);
+    press("Collapse All");
+    await tick();
+    document.querySelector<HTMLElement>(".grp")!.click();
+    await tick();
+    expect(expanded()).toEqual(["true"]);
+    checked = true;
+    extraGroups = [["b.ttl", 4, 3]];
+    stand = 2;
+    await changed(5);
+    await until(() => titles().length === 2);
+    expect(expanded()).toEqual(["true", "false"]);
+    extraGroups = [];
+  });
+
+  it("all_groups_closed_goes_on_while_the_places_or_the_language_targets_are_to_come", async () => {
+    const targets: TaskStatusDto = { id: 1, parent: null, title: msg("task-check-targets"), kind: "Index", priority: "Low", cancellable: false, state: "Running", progress: null, step: null, eta_ms: null, docs: [], fetches: null };
+    const late: [string, () => void, () => void][] = [
+      ["places", () => (positioned = false), () => (positioned = true)],
+      ["targets", () => (ws!.tasks = [targets]), () => (ws!.tasks = [])],
+    ];
+    await mountTool(false);
+    for (const [what, wait, come] of late) {
+      wait();
+      extraGroups = [];
+      await changed(3 + ++stand);
+      await until(() => titles().length === 1);
+      await sleep(200);
+      press("Collapse All");
+      await tick();
+      document.querySelector<HTMLElement>(".grp")!.click();
+      await tick();
+      expect(expanded(), what).toEqual(["true"]);
+      come();
+      extraGroups = [["b.ttl", 4, 3]];
+      await changed(3 + ++stand);
+      await until(() => titles().length === 2);
+      expect(expanded(), what).toEqual(["true", "false"]);
+    }
+  });
+
+  it("all_groups_closed_ends_only_when_the_user_opens_the_last_one", async () => {
+    await mountTool(true);
+    const openFirst = async () => {
+      press("Collapse All");
+      await tick();
+      document.querySelector<HTMLElement>(".grp")!.click();
+      await tick();
+    };
+    await openFirst();
+    checked = true;
+    await changed(3 + ++stand);
+    await sleep(200);
+    expect(ws!.problemsUi.allCollapsed, "the check ended").toEqual({ file: ["/p/a.ttl"] });
+
+    ws!.problemsUi.severities = ["Warning"];
+    await tick();
+    await openFirst();
+    ws!.problemsUi.severities = [];
+    await sleep(200);
+    expect(ws!.problemsUi.allCollapsed, "the filter ended").toEqual({ file: ["/p/a.ttl"] });
+
+    extraGroups = [["b.ttl", 4, 3]];
+    await changed(3 + ++stand);
+    await until(() => titles().length === 2);
+    await openFirst();
+    extraGroups = [];
+    await changed(3 + ++stand);
+    await until(() => titles().length === 1);
+    await sleep(200);
+    expect(ws!.problemsUi.allCollapsed, "the closed one is gone").toEqual({ file: ["/p/a.ttl"] });
+
+    await openFirst();
+    expect(ws!.problemsUi.allCollapsed).toEqual({});
+    expect(expanded()).toEqual(["true"]);
+  });
+
+  it("all_groups_closed_is_one_state_with_those_opened_again", async () => {
+    extraGroups = [["b.ttl", 4, 3]];
+    await mountTool(false);
+    await until(() => titles().length === 2);
+    const open = () => [...document.querySelectorAll(".grp")].map((group) => group.getAttribute("aria-expanded"));
+    const press = (title: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title.startsWith(title))!.click();
+    press("Collapse All");
+    await tick();
+    expect(open()).toEqual(["false", "false"]);
+    expect(ws!.problemsUi).toMatchObject({ collapsed: [], allCollapsed: { file: [] } });
+    // One that comes later is closed as well.
+    extraGroups = [["b.ttl", 4, 3], ["c.ttl", 5, 3]];
+    stand = 2;
+    await changed(5);
+    await until(() => titles().length === 3);
+    expect(open()).toEqual(["false", "false", "false"]);
+    document.querySelectorAll<HTMLElement>(".grp")[1].click();
+    await tick();
+    expect(open()).toEqual(["false", "true", "false"]);
+    expect(ws!.problemsUi.allCollapsed).toEqual({ file: ["/p/b.ttl"] });
+    document.querySelectorAll<HTMLElement>(".grp")[1].click();
+    await tick();
+    expect(open()).toEqual(["false", "false", "false"]);
+    // Another grouping has its own.
+    ws!.problemGrouping = "severity";
+    await until(() => titles()[0] === "Warnings");
+    expect(open()).toEqual(["true"]);
+    ws!.problemGrouping = "file";
+    await until(() => titles().length === 3);
+    expect(open()).toEqual(["false", "false", "false"]);
+    press("Expand All");
+    await tick();
+    expect(open()).toEqual(["true", "true", "true"]);
+    expect(ws!.problemsUi.allCollapsed).toEqual({});
+    extraGroups = [];
+  });
+
+  it("a_pill_loads_only_the_problems_in_sight", async () => {
+    await mountTool(false);
+    const ids = Array.from({ length: 1000 }, (_, i) => `d${i + 10}`);
+    ws!.showCountedProblems(ids, "Machine");
+    await until(() => messages().includes("Problem 10"));
+    expect(document.querySelector(".grp .cnts")?.textContent).toBe("1000");
+    expect(looked).toEqual([ids.slice(0, 200)]);
+    // A jump to one far below brings its page.
+    ws!.pillFilter = { ids, title: "Machine" };
+    ws!.problemGoal = { ids: ["d905"], root: "/p" };
+    await until(() => selected() === "Problem 905");
+    expect(new Set(looked.flat()).size).toBeLessThanOrEqual(600);
+  });
+
+  it("the_list_of_a_pill_stays_while_a_new_state_comes", async () => {
+    await mountTool(false);
+    ws!.showCountedProblems(["d3", "d1"], "Machine");
+    await until(() => messages().length === 2);
+    const seen = watched(() => messages().length);
+    let answer!: () => void;
+    lookupWaits = new Promise((resolve) => (answer = resolve));
+    stand = 2;
+    await changed(5);
+    await sleep(250);
+    expect(messages()).toEqual(["Problem 3", "Problem 1"]);
+    answer();
+    await sleep(20);
+    expect(seen.filter((rows) => rows !== 2)).toEqual([]);
+    // Another pill: nothing of the one before.
+    lookupWaits = new Promise((resolve) => (answer = resolve));
+    ws!.showCountedProblems(["d2"], "Asset");
+    await tick();
+    expect(messages()).toEqual([]);
+    expect(document.querySelector(".empty")?.textContent?.trim()).toBe("");
+    answer();
+    await until(() => messages().join() === "Problem 2");
+  });
+
+  it("while_a_pill_filters_nothing_shows_a_filter_that_does_not_hold", async () => {
+    await mountTool(false);
+    ws!.problemsUi.severities = ["Warning"];
+    ws!.problemsUi.foreground = true;
+    ws!.setToolScope("problems", { mode: "Current", chosen: [] });
+    pressAt(document.querySelector('[data-tool="problems"]'), { key: "f", ctrlKey: true });
+    const field = () => document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]');
+    await until(() => field() !== null);
+    field()!.value = "literal";
+    field()!.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => asked.some((f) => f.text === "literal"));
+
+    ws!.showCountedProblems(["d3", "d1"], "Machine");
+    await until(() => messages().length === 2);
+    expect(chips()).toEqual(["Machine"]);
+    expect(document.querySelector(".fchip .fmain")?.getAttribute("title")).toBe("Only the Problems Counted in “Machine”");
+    expect(field()?.value ?? "").toBe("");
+    await until(() => (asked.at(-1)?.text ?? null) === null);
+    const tabs = () => document.querySelector<HTMLButtonElement>('button[aria-label="Filter by the Foreground Tabs"]')!;
+    expect(tabs().getAttribute("aria-pressed")).toBe("false");
+    const eye = document.querySelector<HTMLButtonElement>('button[aria-label="Show in Problems"]')!;
+    expect(eye.classList.contains("on")).toBe(false);
+    eye.click();
+    await tick();
+    const severities = [...document.querySelectorAll<HTMLElement>(".menu-pop .mi")].filter((e) => ["Errors", "Warnings", "Weak Warnings", "Information"].includes(e.querySelector(".t")?.textContent ?? ""));
+    expect(severities.map((e) => [e.getAttribute("aria-disabled"), e.getAttribute("aria-checked"), e.title])).toEqual(Array(4).fill(["true", "true", "Does Not Apply with the Filter “Machine”"]));
+    eye.click();
+    await tick();
+    document.querySelector<HTMLButtonElement>('[aria-label="Problems Options"]')!.click();
+    await tick();
+    expect(document.querySelector(".menu-pop .mi")?.getAttribute("aria-disabled")).toBe("true");
+
+    // Without it the others hold again, but for the search, whose text nobody sees any more.
+    document.querySelector<HTMLButtonElement>('.fchip [aria-label="Show Everything"]')!.click();
+    await until(() => chips().length === 3);
+    expect(chips()).toEqual(["Severities", "Foreground Tabs", "Working Ontology"]);
+    // The button for the tabs, which was not pressed, takes the place of the pill.
+    ws!.showCountedProblems(["d3"], "Machine");
+    await until(() => chips().join() === "Machine");
+    tabs().click();
+    await tick();
+    expect(tabs().getAttribute("aria-pressed")).toBe("true");
+    expect(chips()).toContain("Foreground Tabs");
+  });
+
+  it("a_pill_whose_problems_are_gone_says_so", async () => {
+    await mountTool(false);
+    gone = true;
+    ws!.showCountedProblems(["d1"], "Machine");
+    await until(() => document.querySelector(".empty")?.textContent?.trim() === "These Problems Are Gone");
+  });
+
+  it("the_filter_of_a_pill_ends_with_its_project", async () => {
+    await mountTool(false);
+    const project = ws!.project!;
+    ws!.showCountedProblems(["d1"], "Machine");
+    expect(ws!.pillFilter).not.toBeNull();
+    expect(await ws!.close()).toBe(true);
+    ws!.project = project;
+    expect(ws!.pillFilter).toBeNull();
+  });
 
   it("its_row_is_selected_once_and_a_closed_group_opens", async () => {
     spot = { type: "Listed", id: "d3", group: { type: "File", path: "/p/a.ttl", doc: 3 }, index: 2 };
@@ -673,6 +1222,48 @@ describe("pages of the problems as the content changes", () => {
   const at = (file: string) => ({ ...place(file, 1), doc: null });
   const problem = (id: string, text: string, file = "/p/a.ttl"): Diagnostic => ({ ...diagnostic(1), id, message: foreign(text), locations: [at(file)] });
 
+  async function searchFor(text: string): Promise<void> {
+    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]'), { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
+    await until(() => document.querySelector('[data-tool="problems"] input') !== null);
+    const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
+    if (!input) throw new Error("no field");
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  it("other_names_ask_again_only_while_something_is_searched", async () => {
+    await mountTool(false);
+    await new Promise((r) => setTimeout(r, 300));
+    const before = asked.length;
+    await emitCore("NamesChanged", { revision: 4 });
+    await emitCore("EntityIndexReady", { revision: 4 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(asked).toHaveLength(before);
+    await searchFor("machine");
+    await until(() => asked.at(-1)?.text === "machine");
+    for (const event of ["NamesChanged", "EntityIndexReady"] as const) {
+      const now = asked.length;
+      await emitCore(event, { revision: 4 });
+      await until(() => asked.length > now);
+      expect(asked.at(-1)?.text).toBe("machine");
+    }
+  });
+
+  it("a_row_found_by_the_short_form_of_its_entity_shows_it_while_that_is_searched", async () => {
+    const iri = "https://e.org/mfg#controls";
+    names = { [iri]: ["steuert", "mfg:controls"] };
+    const named = { ...diagnostic(1), message: msg("foreign", { text: { type: "Entity", value: iri } }) };
+    await mountTool(false, [], {}, (n) => (n === 1 ? named : diagnostic(n)));
+    await until(() => shown().includes("steuert"));
+    await searchFor("control");
+    await until(() => shown().includes("steuert mfg:controls"));
+    expect(document.querySelector('[data-tool="problems"] .pr .by mark')?.textContent).toBe("control");
+    await searchFor("steuer");
+    await until(() => document.querySelector('[data-tool="problems"] .pr mark')?.textContent === "steuer");
+    expect(shown()).toContain("steuert");
+    expect(document.querySelector('[data-tool="problems"] .by')).toBeNull();
+  });
+
   it("another_language_asks_again_only_while_something_is_searched", async () => {
     uiSettings.current = uiSettingsOf({ language: "English" });
     const core = { revision: 4, text: null, summaries: 0, page: () => ({ revision: 4, total: 1, items: [problem("d1", "a problem")] }) };
@@ -683,12 +1274,7 @@ describe("pages of the problems as the content changes", () => {
     await tick();
     expect(core.summaries).toBe(before);
     expect(shown()).toEqual(["a problem"]);
-    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]'), { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
-    await until(() => document.querySelector('[data-tool="problems"] input') !== null);
-    const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
-    if (!input) throw new Error("no field");
-    input.value = "a";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await searchFor("a");
     await until(() => core.summaries === before + 1);
     uiSettings.current = uiSettingsOf({ language: "English" });
     await until(() => core.summaries === before + 2);

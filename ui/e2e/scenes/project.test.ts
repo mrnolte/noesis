@@ -30,16 +30,21 @@ async function closeAll(b: Browser) {
   await dismiss(b);
 }
 
-const MACHINE = { text: "Machine", label: "Maschine", iri: "https://w3id.org/acme/mfg#Machine" };
+const MACHINE = { text: "Machine", iri: "https://w3id.org/acme/mfg#Machine" };
+/** The names of the entities by the language of the look: the picture shows the labels in that language. */
+const NAMES = {
+  en: { machine: "machine", controls: "controls", plc: "programmable logic controller" },
+  de: { machine: "Maschine", controls: "steuert", plc: "speicherprogrammierbare Steuerung" },
+};
 /** The names of the tool windows. */
 const classes = () => say("kind-plural-title", { kind: "Class" });
 const project = () => say("tool-project");
 const problems = () => say("menu-problems");
 
-const VIEW = `[role="tree"][aria-label="${MACHINE.label}"]`;
-
 for (const look of LOOKS) {
   describe(look.name, () => {
+    const names = NAMES[look.language];
+    const VIEW = `[role="tree"][aria-label="${names.machine}"]`;
     let app: App;
     beforeAll(async () => {
       app = await startApp({ project: "acme-mfg", ...sceneStart(look) });
@@ -71,7 +76,7 @@ for (const look of LOOKS) {
 
     test(`scene_context_menu_${look.name}`, async () => {
       const b = app.browser;
-      await contextMenu(b, await treeRow(b, classes(), MACHINE.text, MACHINE.label));
+      await contextMenu(b, await treeRow(b, classes(), MACHINE.text, names.machine));
       await byText(b, '[role="menu"] [role="menuitem"]', say("kind-new-below-asking", { kind: "Class" }));
       await shoot(b, `context-menu-${look.name}`);
       await closeAll(b);
@@ -79,7 +84,7 @@ for (const look of LOOKS) {
 
     test(`scene_new_subclass_dialog_${look.name}`, async () => {
       const b = app.browser;
-      await contextMenu(b, await treeRow(b, classes(), MACHINE.text, MACHINE.label));
+      await contextMenu(b, await treeRow(b, classes(), MACHINE.text, names.machine));
       await choose(b, "entity.newBelow");
       await b.$(`[role="dialog"][aria-label^="${say("kind-new-below", { kind: "Class" })}"]`).waitForDisplayed({ timeout: 5_000 });
       await shoot(b, `dialog-${look.name}`);
@@ -116,7 +121,7 @@ for (const look of LOOKS) {
     // The entity view of Machine beside the ontology's tab: two tabs, so the tab bar shows.
     test(`scene_entity_view_${look.name}`, async () => {
       const b = app.browser;
-      await openEntity(b, classes(), MACHINE.text, MACHINE.label);
+      await openEntity(b, classes(), MACHINE.text, names.machine);
       await leaveFocusMode(b);
       await byText(b, `${VIEW} *`, MACHINE.iri);
       await shoot(b, `entity-view-${look.name}`);
@@ -127,7 +132,7 @@ for (const look of LOOKS) {
       const b = app.browser;
       await (await byText(b, `${VIEW} *`, MACHINE.iri)).click();
       await shortcut(b, [Key.F2]);
-      await byText(b, "button.fix", say("fix-replace-with", { entity: "PLC" }), 5_000);
+      await byText(b, "button.fix", say("fix-replace-with", { entity: names.plc }), 5_000);
       await shoot(b, `popup-${look.name}`);
       await closeAll(b);
     });
@@ -161,7 +166,7 @@ for (const look of LOOKS) {
     // The Problems tool window narrowed by its filter (all problems of the project).
     test(`scene_problems_${look.name}`, async () => {
       const b = app.browser;
-      await treeRow(b, problems(), "controls", "controls");
+      await treeRow(b, problems(), "controls", names.controls);
       await shoot(b, `problems-${look.name}`);
     });
 

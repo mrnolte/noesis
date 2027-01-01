@@ -116,6 +116,8 @@ pub enum Applies {
     Push,
     /// Filters the problems found: the problems shown are built again, nothing is checked anew.
     Recheck,
+    /// May give entities other names: they are named anew, and no file is read again for it.
+    Names,
     /// Lets the open project load what it could not: its unresolved imports are resolved again, what is loaded stays.
     LoadMissing,
     /// Changes what is loaded: the project is loaded again.

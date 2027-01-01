@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { openEntity, toolButton, treeRow, viewRow } from "../support/project";
+import { annotation, annotationRow, openEntity, toolButton, treeRow } from "../support/project";
 import { byLabel, byText, choose, contextMenu, dialogButton, dialogClosed, Key, mainMenu, shortcut, switchTo, textOf, type, until } from "../support/ui";
 
 let app: App;
@@ -30,22 +30,22 @@ test("flow_new_entity", async () => {
 test("flow_move_and_delete", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
 
   // The English label moves from `mfg` to `mfg-de`: its row then names that ontology.
-  const row = await viewRow(b, "rdfs:label machine");
+  const row = await annotationRow(b, "label", "machine");
   expect(await textOf(row)).toContain("mfg");
   await contextMenu(b, row);
   await choose(b, "axioms.move");
   await (await byText(b, '[role="listbox"][aria-label="Target Ontology"] [role="option"]', "mfg-de")).click();
   await (await dialogButton(b, "Move")).click();
-  await until(b, async () => (await textOf(await viewRow(b, "rdfs:label machine"))).includes("mfg-de"), "row moved to mfg-de");
+  await until(b, async () => (await textOf(await annotationRow(b, "label", "machine"))).includes("mfg-de"), "row moved to mfg-de");
 
   // The German alternative label is deleted (Del on the row).
-  const alt = await viewRow(b, "skos:altLabel Anlage");
+  const alt = await annotationRow(b, "altLabel", "Anlage");
   await alt.click();
   await shortcut(b, [Key.Delete]);
-  await until(b, async () => !(await b.$('[role="group"][aria-label="skos:altLabel Anlage"]').isExisting()), "row deleted");
+  await until(b, async () => !(await b.$(annotation("altLabel", "Anlage")).isExisting()), "row deleted");
 });
 
 test("flow_new_and_delete_file", async () => {

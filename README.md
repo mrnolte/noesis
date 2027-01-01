@@ -3,6 +3,11 @@
 Noesis is a native desktop IDE for OWL 2 ontologies: a Rust core with a Tauri 2 and Svelte 5 interface, reading and
 writing ontologies through Horned-OWL and parsing their source texts with tree-sitter.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/dark.png">
+  <img alt="Noesis with the example project ACME Manufacturing: the class tree and the class Machine" src=".github/readme/light.png">
+</picture>
+
 Noesis is in early development and has no release yet.
 
 ## Building
@@ -23,6 +28,7 @@ just fetch   # download the third-party test corpus (checked against pinned chec
 just app     # build and start the app; `just app <folder>` opens a project
 just check   # format, lints, tests, license checks, UI checks
 just quick   # the part of `check` the changes of the branch need
+just readme-picture  # take the picture above again (Windows, after just fetch)
 ```
 
 ## Website

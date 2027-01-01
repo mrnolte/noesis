@@ -6,6 +6,8 @@ import { afterEach, expect, it } from "vitest";
 import type { SettingChangeDto, SettingEntryDto, SettingLayer, SettingsStateDto, SettingValueDto, SuppressionDto } from "../api/bindings";
 import { app } from "../actions/platform.svelte";
 import { foreign, msg } from "../i18n/i18n.svelte";
+import { icons } from "../icons";
+import { SEVERITY_ICON } from "../problems/severity";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import * as core from "../../test/settings";
@@ -140,9 +142,10 @@ function row(name: string): HTMLElement | null {
   if (item(name)?.getAttribute("aria-selected") === "false") click(item(name)!.querySelector<HTMLElement>(".name")!);
   return document.querySelector<HTMLElement>(`[data-entry="${name}"]`);
 }
-const select = (rule: string) => row(rule)!.querySelector("select")!;
+/** The field of the severity of a rule. */
+const select = (rule: string) => row(rule)!.querySelector<HTMLButtonElement>("[role=combobox]")!;
 /** The words of what a rule is set to. */
-const shown = (rule: string) => words(select(rule).selectedOptions[0]);
+const shown = (rule: string) => words(select(rule));
 const box = (name: string) => item(name)!.querySelector<HTMLInputElement>("input")!;
 /** The rules in the tree. */
 const listed = () => [...document.querySelectorAll<HTMLElement>('[role="treeitem"][data-key^="rule:"]')].map((e) => e.dataset.key!.slice(5));
@@ -159,10 +162,11 @@ function filter(text: string) {
 }
 const said = (name: string) => words(row(name));
 
+/** The entry of the open list of severities for `value`. */
+const severityOption = (value: string) => document.querySelector<HTMLElement>(`[role="option"][data-value="${value}"]`)!;
 function choose(rule: string, value: string) {
-  select(rule).value = value;
-  select(rule).dispatchEvent(new Event("change", { bubbles: true }));
-  flushSync();
+  click(select(rule));
+  click(severityOption(value));
 }
 function button(name: string, within: ParentNode = document): HTMLButtonElement {
   const found = [...within.querySelectorAll("button")].find((b) => words(b) === name);
@@ -189,7 +193,7 @@ const changeOf = (layer: SettingLayer, key: string, entry: string, value: Settin
 
 it("a_rule_is_set_for_the_user_and_its_default_needs_no_entry", async () => {
   const { files } = await opened();
-  expect(select(UNUSED).selectedOptions[0].textContent).toBe("Warning (Default)");
+  expect(shown(UNUSED)).toBe("Warning (Default)");
   expect(document.querySelector('[data-entry="commands"]')).toBeNull();
   choose(UNUSED, "Off");
   click(box("modeling"));
@@ -759,13 +763,10 @@ it("a_severity_chosen_and_chosen_back_leaves_the_entry_as_the_file_has_it", asyn
   ];
   await opened(files);
   const there = (name: string) => {
-    const select = row(name)!.querySelector<HTMLSelectElement>("select")!;
-    const before = select.value;
+    const before = select(name).value;
     for (const [value, changed] of [["Info", true], [before, false]] as const) {
-      select.value = value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-      flushSync();
-      expect([name, select.value, button("Apply").disabled]).toEqual([name, value, !changed]);
+      choose(name, value);
+      expect([name, select(name).value, button("Apply").disabled]).toEqual([name, value, !changed]);
     }
   };
   press("For Me", document.querySelector(`[data-key="${RULES}"]`)!);
@@ -1051,4 +1052,194 @@ it("suppressions_that_cannot_be_read_can_be_read_again", async () => {
   files.suppressions = [suppressed(UNUSED, "a.ttl")];
   await emitCore("DiagnosticsChanged", ALL);
   await until(() => entries().length === 1);
+});
+
+const list = () => document.querySelector<HTMLElement>('[role="listbox"]');
+const severities = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
+/** The entry of the open list the keys are at. */
+const marked = () => words(document.getElementById(document.activeElement?.getAttribute("aria-activedescendant") ?? ""));
+/** Presses `key` where the focus is; whether it was taken. */
+function key(name: string, more: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more });
+  document.activeElement!.dispatchEvent(event);
+  flushSync();
+  return event.defaultPrevented;
+}
+const markup = (icon: string) => Object.assign(document.createElement("i"), { innerHTML: icon }).innerHTML;
+const signOf = (element: Element) => element.querySelector("svg")!.outerHTML;
+
+it("the_severity_and_its_choices_show_the_signs_of_the_problems", async () => {
+  const files = new Files();
+  files.entries = [at("User", RULES, UNUSED, text("WeakWarning"))];
+  await opened(files);
+  const SIGNS = [icons.prohibit, SEVERITY_ICON.Info, SEVERITY_ICON.WeakWarning, SEVERITY_ICON.Warning, SEVERITY_ICON.Error].map(markup);
+  expect(signOf(select(UNUSED))).toBe(SIGNS[2]);
+  click(select(UNUSED));
+  expect(severities().map(words)).toEqual(["Off", "Info", "Weak Warning", "Warning (Default)", "Error"]);
+  expect(severities().map(signOf)).toEqual(SIGNS);
+  expect(severities().map((entry) => entry.getAttribute("aria-selected"))).toEqual(["false", "false", "true", "false", "false"]);
+  click(severityOption("Off"));
+  expect(list()).toBeNull();
+  expect(signOf(select(UNUSED))).toBe(SIGNS[0]);
+  // Not set in the project: the sign of what counts then.
+  click(select(UNUSED));
+  click(severityOption("Error"));
+  inProject();
+  expect(shown(UNUSED)).toBe("Not Set (Error)");
+  expect(signOf(select(UNUSED))).toBe(SIGNS[4]);
+  click(select(UNUSED));
+  expect(severities().map(words)).toEqual(["Not Set (Error)", "Off", "Info", "Weak Warning", "Warning (Default)", "Error"]);
+  expect(severities().map(signOf)).toEqual([SIGNS[4], ...SIGNS]);
+});
+
+it("the_severity_is_set_by_keys", async () => {
+  await opened();
+  select(UNUSED).focus();
+  // Shut, the keys set it at once.
+  key("ArrowDown");
+  expect([shown(UNUSED), list()]).toEqual(["Error", null]);
+  key("ArrowDown");
+  expect(shown(UNUSED)).toBe("Error");
+  key("Home");
+  expect(shown(UNUSED)).toBe("Off");
+  key("w");
+  expect(shown(UNUSED)).toBe("Weak Warning");
+  key("w");
+  expect(shown(UNUSED)).toBe("Warning (Default)");
+  expect(key("w", { ctrlKey: true })).toBe(false);
+  expect(shown(UNUSED)).toBe("Warning (Default)");
+  // Open, they only move.
+  for (const [name, more] of [["Enter", {}], [" ", {}], ["F4", {}], ["ArrowDown", { altKey: true }]] as const) {
+    key(name, more);
+    expect([name, select(UNUSED).getAttribute("aria-expanded"), marked()]).toEqual([name, "true", "Warning (Default)"]);
+    key("ArrowUp");
+    expect([marked(), shown(UNUSED)]).toEqual(["Weak Warning", "Warning (Default)"]);
+    // Shuts the list alone, and leaves the severity.
+    key("Escape");
+    expect([list(), shown(UNUSED)]).toEqual([null, "Warning (Default)"]);
+    expect(document.activeElement).toBe(select(UNUSED));
+  }
+  key("Enter");
+  key("End");
+  key("Enter");
+  expect([list(), shown(UNUSED)]).toEqual([null, "Error"]);
+  key("Enter");
+  key("i");
+  // Goes on to the next control.
+  key("Tab");
+  expect([list(), shown(UNUSED)]).toEqual([null, "Info"]);
+  expect(closed).toBe(0);
+});
+
+it("the_severity_names_itself_and_its_list", async () => {
+  await opened();
+  expect(words(select(UNUSED).labels[0])).toBe("Severity");
+  expect(select(UNUSED).getAttribute("aria-expanded")).toBe("false");
+  click(select(UNUSED));
+  expect(select(UNUSED).getAttribute("aria-controls")).toBe(list()!.id);
+  expect(list()!.getAttribute("aria-label")).toBe("Severity");
+});
+
+it("the_list_of_severities_shuts_once_nothing_can_be_set", async () => {
+  const { files } = await opened();
+  inProject();
+  click(select(UNUSED));
+  expect(list()).not.toBeNull();
+  files.locked = ["Project"];
+  await emitCore("SettingsChanged", { keys: [RULES], layers: [RULES] });
+  await until(() => select(UNUSED).disabled);
+  expect(list()).toBeNull();
+});
+
+it("a_click_on_the_severity_gives_it_the_focus", async () => {
+  await opened();
+  select(UNUSED);
+  // WebKit gives a pressed button no focus.
+  button("Cancel").focus();
+  click(select(UNUSED));
+  expect(document.activeElement).toBe(select(UNUSED));
+  // Shuts the list alone, not the dialog.
+  key("Escape");
+  expect([list(), closed]).toEqual([null, 0]);
+});
+
+it("a_word_typed_finds_its_severity", async () => {
+  speak("German");
+  await opened();
+  select(UNUSED).focus();
+  /** When the next key is pressed, in milliseconds. */
+  let now = 0;
+  const type = (word: string) => {
+    for (const letter of word) {
+      const event = new KeyboardEvent("keydown", { key: letter, bubbles: true, cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: (now += 100) });
+      document.activeElement!.dispatchEvent(event);
+      flushSync();
+      // Else the browser would press the field with a space.
+      expect([word, letter, event.defaultPrevented]).toEqual([word, letter, true]);
+    }
+  };
+  for (const [word, found] of [
+    ["fehler", "Fehler"],
+    ["warnung", "Warnung (Standard)"],
+    ["Schwache Warnung", "Schwache Warnung"],
+    ["aus", "Aus"],
+  ]) {
+    now += 2000;
+    type(word);
+    expect([word, shown(UNUSED), list()]).toEqual([word, found, null]);
+  }
+  // The same in the open list, where a space types on as well.
+  now += 2000;
+  type(" ");
+  type("schwache w");
+  expect([marked(), shown(UNUSED)]).toEqual(["Schwache Warnung", "Aus"]);
+  key("Escape");
+  // Within a word a space never opens the list, whatever is found.
+  now += 2000;
+  type("f x");
+  expect([shown(UNUSED), list()]).toEqual(["Fehler", null]);
+});
+
+it("the_list_of_severities_shuts_once_another_one_is_set", async () => {
+  const { files } = await opened();
+  click(select(UNUSED));
+  expect(marked()).toBe("Warning (Default)");
+  files.entries = [at("User", RULES, UNUSED, text("Error"))];
+  await emitCore("SettingsChanged", { keys: [RULES], layers: [RULES] });
+  await until(() => shown(UNUSED) === "Error");
+  expect(list()).toBeNull();
+  key("Tab");
+  expect(shown(UNUSED)).toBe("Error");
+});
+
+it("only_tab_alone_or_with_shift_takes_the_marked_severity", async () => {
+  await opened();
+  select(UNUSED).focus();
+  for (const [more, found] of [
+    [{ ctrlKey: true }, "Warning (Default)"],
+    [{}, "Error"],
+    [{ shiftKey: true }, "Off"],
+  ] as const) {
+    key("F4");
+    key(found === "Off" ? "Home" : "End");
+    // The focus goes on.
+    expect(key("Tab", more)).toBe(false);
+    expect(shown(UNUSED)).toBe(found);
+    if ("ctrlKey" in more) key("Escape");
+    expect(list()).toBeNull();
+  }
+});
+
+it("a_severity_looked_at_or_chosen_again_changes_nothing", async () => {
+  await opened();
+  click(select(UNUSED));
+  key("ArrowUp");
+  key("Escape");
+  expect([list(), button("Apply").disabled]).toEqual([null, true]);
+  choose(UNUSED, select(UNUSED).value);
+  expect([list(), button("Apply").disabled]).toEqual([null, true]);
+  key("Enter");
+  key("Enter");
+  expect([list(), button("Apply").disabled]).toEqual([null, true]);
 });

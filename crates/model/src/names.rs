@@ -2,14 +2,14 @@
 
 /// The words of `name`: split at white space, `_`, `-` and `.` (but for a `.` between digits, `1.2`), and in
 /// each part at camelCase boundaries (`cuttingTool` → `cutting`, `Tool`; `HTTPServer` → `HTTP`, `Server`).
-/// Digits stay with the word before them (`HTTP2Server` → `HTTP2`, `Server`).
+/// Digits stay with the word before them (`HTTP2Server` → `HTTP2`, `Server`), and a percent escape is one character.
 pub fn words(name: &str) -> Vec<&str> {
     let mut out = Vec::new();
     for part in parts(name) {
         let chars: Vec<(usize, char)> = part.char_indices().collect();
         let mut start = 0;
         for (i, &(at, c)) in chars.iter().enumerate() {
-            if i == 0 || !c.is_uppercase() {
+            if i == 0 || !c.is_uppercase() || in_escape(&chars, i) {
                 continue;
             }
             let before = chars[i - 1].1;
@@ -26,6 +26,15 @@ pub fn words(name: &str) -> Vec<&str> {
     }
     out.retain(|w| !w.is_empty());
     out
+}
+
+/// Whether the character `i` of `chars` is one of the two digits of a percent escape.
+fn in_escape(chars: &[(usize, char)], i: usize) -> bool {
+    (1..=2).any(|back| {
+        i >= back
+            && matches!(chars[i - back..], [(_, '%'), (_, a), (_, b), ..]
+                if a.is_ascii_hexdigit() && b.is_ascii_hexdigit())
+    })
 }
 
 /// `name` split at the separators of [`words`].
@@ -47,6 +56,27 @@ fn parts(name: &str) -> Vec<&str> {
     }
     out.push(&name[start..]);
     out
+}
+
+/// `text` with its percent escapes decoded; `None` if a `%` lacks two hex digits or the bytes are no UTF-8.
+pub fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(text.get(i + 1..i + 3)?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Whether `word` is an acronym: at least two capitals and no small letter.
@@ -86,6 +116,9 @@ next	one"
             ["end", "next", "one"]
         );
         assert_eq!(words("𝔸lpha𝔹eta"), ["𝔸lpha", "𝔹eta"]);
+        // An escape stands for one character.
+        assert_eq!(words("ratio%2FInput"), ["ratio%2F", "Input"]);
+        assert_eq!(words("gr%C3%B6%C3%9FeA"), ["gr%C3%B6%C3%9Fe", "A"]);
         assert!(is_acronym("HTTP2") && !is_acronym("Http") && !is_acronym("A"));
     }
 }

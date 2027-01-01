@@ -15,7 +15,7 @@ use api::dto::{CommandDto, ErrorDto, TransactionDto};
 use api::edit::{FieldEditDto, FieldTarget, FieldValueDto, HeaderField, OntologyGroup};
 use api::fileops::{NewFileDto, NewFileFormat, NewFileKind};
 use api::logging::{self, Level};
-use api::refactor::NewEntityDto;
+use api::refactor::{NewEntityDto, ReparentDto};
 use api::source::{InputDto, TextEditDto};
 use api::view::{EntityKindDto, EntityScope};
 use api::{
@@ -233,6 +233,35 @@ fn a_refused_change_is_told_once() {
     assert_eq!(text.lines().count(), 1, "{text}");
     assert_eq!(faults(&log).len(), 1, "{text}");
     assert!(text.contains(": refused why="), "{text}");
+}
+
+/// The window says what is different now, the log the revisions, and nothing of what the files hold.
+#[test]
+fn a_conflict_is_told_with_its_revisions() {
+    let log = log_at(Level::INFO);
+    let folder = project(&[("a.ttl", A_TTL)]);
+    let core = core();
+    let a = doc(&open(&core, &folder), "a.ttl");
+    let old = latest(&core);
+    set_prefix(&core, a, "secret").unwrap_or_else(|e| panic!("{e}"));
+    log.clear();
+    let refused = core.execute(TransactionDto {
+        label: api::foreign("Hidden Label"),
+        expected: old,
+        commands: vec![CommandDto::RemovePrefix {
+            doc: a.into(),
+            prefix: "secret".to_owned(),
+        }],
+    });
+    assert!(answered(refused).is_none());
+    let text = log.text();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let now = core.snapshots().latest().revision();
+    assert!(text.contains(&format!("now at {now}")), "{text}");
+    assert!(text.contains("based on "), "{text}");
+    for hidden in ["secret", "Hidden Label"] {
+        assert!(!text.contains(hidden), "{text}");
+    }
 }
 
 #[test]
@@ -755,6 +784,51 @@ fn work_through(core: &Core, folder: &Folder, fixes: bool) {
     answered(core.close_project(&CloseOptions {
         discard_unsaved: true,
     }));
+}
+
+/// Labels are what the files say: neither the names a window asks for nor messages about their entities bring them into
+/// the log, which has IRIs.
+#[test]
+fn the_log_never_holds_a_label() {
+    let log = log_at(Level::TRACE);
+    let text = A_TTL.replace(
+        ":A a owl:Class .",
+        ":A a owl:Class ; <http://www.w3.org/2000/01/rdf-schema#label> \"zq7 label\"@en .
+:B a owl:Class ; <http://www.w3.org/2000/01/rdf-schema#subClassOf> :A .",
+    );
+    let folder = project(&[("a.ttl", &text)]);
+    let core = core();
+    open(&core, &folder);
+    let class = |name: &str| format!("http://example.org/a#{name}");
+    let named = || {
+        core.entity_names(&[class("A")])
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    assert_eq!(named().names[0].text, "zq7 label");
+    answered(core.problem_summary(&ProblemFilter {
+        text: Some("zq7 label".to_owned()),
+        ..ProblemFilter::default()
+    }));
+    let below = [ReparentDto {
+        kind: EntityKindDto::Class,
+        child: class("A"),
+        from: None,
+    }];
+    let refused = core
+        .reparent(&below, Some(&class("B")), false, latest(&core))
+        .map(|_| ())
+        .expect_err("below itself");
+    let message = ErrorDto::from(refused).message;
+    assert!(message.english().contains(&format!("<{}>", class("A"))));
+    core.delete_entities(&[class("A")], latest(&core))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    let text = log.text();
+    assert!(
+        text.contains("refused") && text.contains(": undone "),
+        "{text}"
+    );
+    assert!(!text.contains("zq7"), "{text}");
 }
 
 #[test]

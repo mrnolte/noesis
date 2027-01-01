@@ -2,6 +2,7 @@
 
 import type { Diagnostic, Location } from "../api/bindings";
 import { around, GAP, msg, segments, type Segment } from "../i18n/i18n.svelte";
+import { nameOf } from "../names.svelte";
 import { fileName } from "../paths";
 
 /** The place of `at` in the model as a text with references; `file:line` for a place without a model target. */
@@ -40,7 +41,7 @@ export function relatedPlaces(d: Diagnostic): Location[] {
 /** A file and line distinguish related statements even when both belong to the document as a whole. */
 export function relatedLabel(at: Location): string {
   if (at.line !== null) return fileName(at.file) + ":" + at.line;
-  return placeOf(at).map((part) => part.value).join("");
+  return placeOf(at).map((part) => (part.type === "Entity" ? nameOf(part.value) : part.value)).join("");
 }
 
 /** What tells each problem of `list` from another one that reads alike (same rule, message and place), to put after its

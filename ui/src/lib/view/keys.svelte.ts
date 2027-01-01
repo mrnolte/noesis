@@ -13,6 +13,7 @@ import { axiomKey, pending } from "./model";
 import { FILL, type ViewState } from "./state.svelte";
 import { partKey } from "./stops";
 import { msg } from "../i18n/i18n.svelte";
+import { lineOf, writtenText } from "../names.svelte";
 
 type Entry = Extract<Item, { type: "entry" }>;
 /** The commands of one step. */
@@ -29,7 +30,7 @@ export function prefixSelectable(item: Item | undefined): item is Entry & { entr
 }
 
 /** The text of `row` as it shows. */
-const textOf = (row: Row): string => row.tokens.map((t) => t.text).join("");
+const textOf = (row: Row): string => writtenText(row.tokens);
 
 /** Whether the row of `it` is an annotation; one still to come is what the first loaded row of its group is. */
 function isAnnotation(it: Entry & { entry: { type: "row" } }): boolean {
@@ -170,7 +171,7 @@ export class ViewKeys {
     const list = this.selectedRows().filter((row) => row.provenance.editable);
     if (list.length === 0) return;
     void this.act.run(
-      list.length === 1 && textOf(list[0]) ? msg("undo-delete", { name: textOf(list[0]) }) : msg("undo-delete-rows", { count: list.length }),
+      list.length === 1 && textOf(list[0]) ? msg("undo-delete", { name: lineOf(list[0].tokens) }) : msg("undo-delete-rows", { count: list.length }),
       list.map((row) => ({ type: "RemoveComponent" as const, id: row.id })),
     );
     selection.clear();

@@ -19,7 +19,7 @@ pub(crate) mod residual;
 pub(crate) mod rule_words;
 pub mod settings;
 pub(crate) mod suppress;
-mod telling;
+pub(crate) mod telling;
 pub mod view;
 pub(crate) mod web;
 

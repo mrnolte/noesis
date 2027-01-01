@@ -585,6 +585,8 @@ button {
    background: the color and the context popup say enough. No padding either: the text of a field must
    not move when it turns into its plain text for editing. */
 .ref {
+  /* A name with marks of the other writing direction turns itself around, not the rest of the sentence. */
+  unicode-bidi: isolate;
   display: inline;
   white-space: pre-wrap;
 }
@@ -927,7 +929,12 @@ button {
 .tip {
   position: fixed;
   z-index: var(--z-drag);
-  max-width: 440px;
+  /* As wide as its text, also while it is measured where the last one showed, near the right edge. */
+  width: max-content;
+  /* Never wider than a narrow tool window nor higher than the window, with the gap to its edges (`GAP` in tooltip.ts). */
+  max-width: min(440px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  overflow: hidden;
   padding: 5px 9px;
   border-radius: var(--radius-control);
   background: var(--bg-popup);

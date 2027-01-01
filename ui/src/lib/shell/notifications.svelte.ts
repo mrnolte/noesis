@@ -27,6 +27,8 @@ export interface Notification {
   count: number;
   /** Whether it shows as a popup. */
   shown: boolean;
+  /** Whether it waits for what it names: it shows nowhere yet. */
+  waiting: boolean;
   /** Whether it was seen in the Notifications tool window. */
   read: boolean;
 }
@@ -44,18 +46,24 @@ export class Notifications {
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
   private held = new Set<number>();
 
+  /** Those that show their names, newest first. */
+  get named(): Notification[] {
+    return this.list.filter((n) => !n.waiting);
+  }
+
   /** The popups, newest first. */
   get balloons(): Notification[] {
-    return this.list.filter((n) => n.shown);
+    return this.named.filter((n) => n.shown);
   }
 
-  /** How many were not seen in the tool window yet. */
+  /** How many that show were not seen in the tool window yet. */
   get unread(): number {
-    return this.list.filter((n) => !n.read).length;
+    return this.named.filter((n) => !n.read).length;
   }
 
-  /** Adds a notification; the same text and kind as the newest shown one counts up instead. */
-  add(kind: NotificationKind, text: Message, actions: NotificationAction[] = []): Notification {
+  /** Adds a notification, which shows once `ready` ends; the same text and kind as the newest shown one counts up
+   *  instead. */
+  add(kind: NotificationKind, text: Message, actions: NotificationAction[] = [], ready: Promise<unknown> | null = null): Notification {
     const newest = this.list[0];
     if (newest && newest.shown && newest.kind === kind && sameMessage(newest.text, text)) {
       newest.count++;
@@ -65,10 +73,17 @@ export class Notifications {
       this.expire(newest);
       return newest;
     }
-    const made: Notification = { id: this.next++, kind, text, time: Date.now(), actions, count: 1, shown: true, read: false };
+    const made: Notification = { id: this.next++, kind, text, time: Date.now(), actions, count: 1, shown: true, waiting: ready !== null, read: false };
     this.list = [made, ...this.list].slice(0, KEEP);
     // The proxied one, so that changes show.
     const added = this.list[0];
+    if (ready) {
+      void ready.finally(() => {
+        added.waiting = false;
+        this.expire(added);
+      });
+      return added;
+    }
     this.expire(added);
     return added;
   }
@@ -105,7 +120,7 @@ export class Notifications {
 
   /** The tool window showed them. */
   markRead() {
-    for (const n of this.list) if (!n.read) n.read = true;
+    for (const n of this.named) if (!n.read) n.read = true;
   }
 
   /** „Clear All“: forgets every notification. */
@@ -119,7 +134,7 @@ export class Notifications {
   private expire(n: Notification) {
     this.stopTimer(n.id);
     const shows = uiSettings.current?.infoMs;
-    if (n.kind !== "info" || !n.shown || this.held.has(n.id) || shows === undefined) return;
+    if (n.kind !== "info" || !n.shown || n.waiting || this.held.has(n.id) || shows === undefined) return;
     this.timers.set(
       n.id,
       setTimeout(() => this.dismiss(n.id), shows),

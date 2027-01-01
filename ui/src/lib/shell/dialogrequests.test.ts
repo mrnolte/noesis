@@ -53,7 +53,7 @@ function workspace(): Workspace {
   return w;
 }
 
-const filesPreview = (path: string) => ({ revision: 4, files: [{ path, kind: "Ontology", notes: [] }], checks: [], trash: true, undoable: true, key: "k" });
+const filesPreview = (path: string) => ({ revision: 4, files: [{ path, kind: "Ontology", notes: [], details: [] }], checks: [], trash: true, undoable: true, key: "k" });
 const entitiesPreview = { revision: 4, removed: [], read_only: [], checks: [] };
 const primary = () => document.querySelector<HTMLButtonElement>(".dlg-f .pri")!;
 const host = (w: Workspace) => mountTest(ViewHost, { target: document.body, props: { ws: w, children: createRawSnippet(() => ({ render: () => "<main></main>" })) } });

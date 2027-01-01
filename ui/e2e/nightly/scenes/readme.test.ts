@@ -17,13 +17,11 @@ import { say } from "../../support/words";
 const SIZE = { width: 1280, height: 800 };
 const SCALE = 150;
 
-/** English names whatever the system speaks, and no problems of ontologies of others. */
+/** English content, and no problems of ontologies of others. */
 const PROJECT = `
 [project]
 name = "ACME Manufacturing"
 languages = ["en"]
-[rendering]
-names = ["rdfs:label@project", "fragment"]
 [diagnostics]
 exclude = ["imports"]
 `;

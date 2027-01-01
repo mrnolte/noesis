@@ -182,6 +182,8 @@ action-new-of-kind = New Entity of a Kind…
 action-open-right = Open to the Right
 action-view-mode = View Mode
 action-move-to = Move To
+action-tool-maximize = Maximize
+action-tool-restore = Restore Size
 action-hide = Hide
 
 ## The view
@@ -307,6 +309,7 @@ open-something = Open { $name }
 copy-something = Copy { $what }
 hidden-count = { $count } Hidden
 found-count = { $count } found
+found-by = Found by this text, which the row does not show otherwise
 
 ## The status bar
 
@@ -435,8 +438,16 @@ problems-weak-warnings = Weak Warnings
 problems-information = Information
 problems-foreground-tabs = Foreground Tabs
 problems-foreground-tip = Only the Problems of the Tabs in the Foreground
+problems-group-by = Group By
+problems-by-file = File
+problems-by-severity = Severity
+problems-by-entity = Entity
+problems-no-entity = No Entity
 problems-choose-files = Show Problems of Files of
 problems-only-files = Only Problems of Files of { $what }
+problems-only-counted = Only the Problems Counted in “{ $name }”
+problems-not-with-pill = Does Not Apply with the Filter “{ $name }”
+problems-counted-gone = These Problems Are Gone
 problems-problem = Problem
 filter-follow-tabs = Filter by the Foreground Tabs
 fix-preview-changed = The Project Changed; This Is What the Fix Does Now.
@@ -960,10 +971,7 @@ dialog-undo-off-trash = { $count ->
     [one] Undo is turned off: Edit ▸ Undo cannot bring it back. It goes to the trash.
    *[other] Undo is turned off: Edit ▸ Undo cannot bring them back. They go to the trash.
     }
-dialog-to-trash = { $count ->
-    [one] Moves it to the trash; Edit ▸ Undo brings it back.
-   *[other] Moves them to the trash; Edit ▸ Undo brings them back.
-    }
+dialog-import-details = Show details
 dialog-kept = { $count ->
     [one] Kept in memory until Noesis closes; Edit ▸ Undo brings it back.
    *[other] Kept in memory until Noesis closes; Edit ▸ Undo brings them back.
@@ -1198,6 +1206,7 @@ names-prefixed = Prefixed Name
 names-iri = Whole IRI
 names-language = { $row }: Language
 names-project = Content Languages
+names-interface = Language of the Interface
 names-system = System Languages
 names-untagged = Without a Language
 names-any = Any Language

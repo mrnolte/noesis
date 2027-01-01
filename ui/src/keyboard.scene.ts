@@ -524,7 +524,22 @@ test("switches_in_the_menu_of_the_eye_keep_the_focus_and_escape_goes_back_to_it"
     await until(() => eye() !== null, "the eye");
     eye().focus();
     await press("{Enter}");
+    // First the order of the list: one of several, which a screen reader tells from switches.
+    expect(focused().textContent).toContain(t("problems-group-by"));
+    expect(focused().getAttribute("aria-haspopup")).toBe("menu");
+    await press("{ArrowRight}");
+    const orders = [...document.querySelectorAll(`.menu-pop[aria-label="${t("problems-group-by")}"] .mi`)];
+    expect(orders.map((entry) => [entry.getAttribute("role"), entry.getAttribute("aria-checked")])).toEqual([
+      ["menuitemradio", "true"],
+      ["menuitemradio", "false"],
+      ["menuitemradio", "false"],
+    ]);
+    expect(focused()).toBe(orders[0]);
+    await press("{ArrowLeft}");
+    expect(focused().textContent).toContain(t("problems-group-by"));
+    await press("{ArrowDown}");
     const first = focused();
+    expect(first.textContent).toContain(t("problems-errors"));
     expect(first.getAttribute("role")).toBe("menuitemcheckbox");
     await press("{Enter}");
     expect(focused()).toBe(first);

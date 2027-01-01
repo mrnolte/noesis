@@ -7,7 +7,7 @@ use model::{Comp, EntityKind, Iri};
 use super::{Telling, entities, go_to_entity, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{
-    Action, Fix, FixContext, Fixes, Then, add, inverse_name, label_of, remove, replace, rewrite,
+    Action, Fix, FixContext, Fixes, Then, add, inverse_name, remove, replace, rewrite,
 };
 use crate::message::{Message, kind_case, msg};
 
@@ -350,13 +350,11 @@ pub(super) const TELLINGS: &[Telling] = &[
             let Some((doc, iri, _)) = subject(finding) else {
                 return;
             };
-            let inverse = inverse_name(iri);
             out.push((
-                msg!("fix-create-inverse", entity = entity(inverse.clone())),
+                msg!("fix-create-inverse", entity = entity(inverse_name(iri))),
                 Action::Inverse {
                     doc,
                     property: iri.clone(),
-                    name: label_of(&inverse),
                 },
             ));
         },

@@ -5,6 +5,7 @@ import { commands, type Diagnostic, type Message, type QuickFixPreview } from ".
 import { call, previewChanged } from "../api/core";
 import { untilGoingOn } from "../async/goingon.svelte";
 import { msg } from "../i18n/i18n.svelte";
+import { irisInPreview, irisInProblems, withNames } from "../names.svelte";
 import type { Ticket } from "../async/requests";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
@@ -83,7 +84,7 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       ({ title, key } = same[0]);
       return current();
     };
-    const plan = () => call(commands.previewQuickFix(d.id, key, input));
+    const plan = () => withNames(call(commands.previewQuickFix(d.id, key, input)), irisInPreview);
     // The change, and whether it is another than the one offered; "gone" once the problem has no such fix any more.
     const first = async (): Promise<{ preview: QuickFixPreview; changed: boolean } | "gone"> => {
       try {
@@ -190,7 +191,7 @@ export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boole
 }
 
 /** How many quick fixes of a problem show at once, in its popup and its menu; the others wait behind „More“. */
-export const SHOWN_FIXES = 2;
+export const visibleFixCount = (total: number) => total < 3 ? total : 1;
 
 /** Why Show Quick Fixes does nothing where no problem is marked. */
 export const NO_PROBLEMS_HERE = msg("problems-none-here");
@@ -212,12 +213,12 @@ export function problemIds(marked: HTMLElement[]): string[] {
   return [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ").filter(Boolean) ?? []))];
 }
 
-/** The problems `ids` as they are now, with their fixes; `null` if the lookup failed, which is reported, or the
+/** The problems `ids` as they are now, with their fixes and the names they show; `null` if the lookup failed, which is reported, or the
  *  project left the window meanwhile. */
 export async function problemsNow(ws: Workspace, ids: string[]): Promise<Diagnostic[] | null> {
   const session = ws.session;
   try {
-    const found = await call(commands.diagnosticsById(ids));
+    const found = await withNames(call(commands.diagnosticsById(ids)), irisInProblems);
     return session.alive ? found : null;
   } catch (err) {
     if (session.alive) ws.report(err);

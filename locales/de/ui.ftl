@@ -182,6 +182,8 @@ action-new-of-kind = Neue Entität einer Art …
 action-open-right = Rechts öffnen
 action-view-mode = Anzeigemodus
 action-move-to = Verschieben nach
+action-tool-maximize = Maximieren
+action-tool-restore = Größe wiederherstellen
 action-hide = Ausblenden
 
 ## Die Ansicht
@@ -307,6 +309,7 @@ open-something = { $name } öffnen
 copy-something = { $what } kopieren
 hidden-count = { $count } ausgeblendet
 found-count = { $count } gefunden
+found-by = Über diesen Text gefunden, den die Zeile sonst nicht zeigt
 
 ## Die Statusleiste
 
@@ -435,8 +438,16 @@ problems-weak-warnings = Schwache Warnungen
 problems-information = Hinweise
 problems-foreground-tabs = Tabs im Vordergrund
 problems-foreground-tip = Nur die Probleme der Tabs im Vordergrund
+problems-group-by = Gruppieren nach
+problems-by-file = Datei
+problems-by-severity = Schweregrad
+problems-by-entity = Entität
+problems-no-entity = Ohne Entität
 problems-choose-files = Probleme in Dateien anzeigen von
 problems-only-files = Nur Probleme in Dateien von { $what }
+problems-only-counted = Nur die in „{ $name }“ gezählten Probleme
+problems-not-with-pill = Gilt nicht zusammen mit dem Filter „{ $name }“
+problems-counted-gone = Diese Probleme bestehen nicht mehr
 problems-problem = Problem
 filter-follow-tabs = Nach Tabs im Vordergrund filtern
 fix-preview-changed = Das Projekt hat sich geändert; das bewirkt der Quickfix jetzt.
@@ -992,10 +1003,7 @@ dialog-undo-off-trash = { $count ->
     [one] „Rückgängig“ ist abgeschaltet: Lässt sich mit Bearbeiten ▸ Rückgängig nicht zurückholen. Kommt in den Papierkorb.
    *[other] „Rückgängig“ ist abgeschaltet: Lassen sich mit Bearbeiten ▸ Rückgängig nicht zurückholen. Kommen in den Papierkorb.
     }
-dialog-to-trash = { $count ->
-    [one] Kommt in den Papierkorb; lässt sich mit Bearbeiten ▸ Rückgängig zurückholen.
-   *[other] Kommen in den Papierkorb; lassen sich mit Bearbeiten ▸ Rückgängig zurückholen.
-    }
+dialog-import-details = Details anzeigen
 dialog-kept = { $count ->
     [one] Bleibt im Speicher, bis Noesis beendet wird; lässt sich mit Bearbeiten ▸ Rückgängig zurückholen.
    *[other] Bleiben im Speicher, bis Noesis beendet wird; lassen sich mit Bearbeiten ▸ Rückgängig zurückholen.
@@ -1230,6 +1238,7 @@ names-prefixed = Name mit Präfix
 names-iri = Ganze IRI
 names-language = { $row }: Sprache
 names-project = Inhaltssprachen
+names-interface = Sprache der Oberfläche
 names-system = Sprachen des Systems
 names-untagged = Ohne Sprache
 names-any = Jede Sprache

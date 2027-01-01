@@ -8,13 +8,13 @@
   import { icons } from "../icons";
   import { holdFocus } from "../list/focus";
   import { placesOf, rowId, treeItem } from "../list/treeitem";
-  import { SEVERITIES, SEVERITY_ICON } from "../problems/severity";
+  import { SEVERITIES } from "../problems/severity";
   import { overlayScroll } from "../scroll/overlay";
   import { composing, plainEnter } from "../shell/keys";
   import Hit from "../tools/Hit.svelte";
   import { treeKey } from "../tools/treekeys";
   import { type EditedLayer, type SettingsDraft, valueText } from "./draft.svelte";
-  import { type Choice, entryText, groupOn, noneOn, ofGroup, ofRule, OPTIONS_OF, problemText, ruleOn, setGroup, switchRule } from "./rules";
+  import { type Choice, entryText, groupOn, iconOf, noneOn, ofGroup, ofRule, OPTIONS_OF, problemText, ruleOn, setGroup, switchRule } from "./rules";
   import type { RuleRow } from "./ruletree.svelte";
 
   let {
@@ -33,7 +33,6 @@
   } = $props();
 
   const CHOICES: Choice[] = [...SEVERITIES, "Off"];
-  const iconOf = (choice: Choice) => (choice === "Off" ? icons.prohibit : SEVERITY_ICON[choice]);
   const nameOf = (choice: Choice) => t("settings-rule-choice", { choice: oneOf(choice) });
 
   const uid = $props.id();
@@ -126,7 +125,7 @@
   </div>
   <div role="status">{#if rows.length === 0 && tree.filtering}<div class="none">{t("settings-rules-none")}</div>{/if}</div>
   <div
-    class="tree"
+    class="tree rows"
     role="tree"
     aria-label={t("settings-rules-tree")}
     aria-activedescendant={chosen ? rowId(uid, chosen.key) : undefined}
@@ -205,7 +204,6 @@
     overflow: auto;
     overscroll-behavior: none;
     padding: 4px 0;
-    outline: none;
   }
   .row {
     display: flex;
@@ -223,13 +221,6 @@
   }
   .row:hover {
     background: var(--hover-tint);
-  }
-  .row.sel {
-    background: var(--bg-select);
-  }
-  .tree:focus-within .row.sel {
-    box-shadow: inset 0 0 0 1px var(--focus);
-    border-radius: var(--radius-small);
   }
   .fold {
     display: inline-flex;

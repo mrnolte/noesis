@@ -67,9 +67,10 @@ pub use core::{
 };
 pub use diagnostic::settings::{RuleDto, RuleExampleDto, RuleGroupDto, rule_catalog};
 pub use diagnostic::view::{
-    ProblemFilter, ProblemFilterPart, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage,
-    ProblemPlace, ProblemSpot, ProblemSummary, SeverityCounts, SourcePlace, StripeMark,
-    TextProblem, TextProblems, ViewProblem, ViewProblemGroup, ViewProblems,
+    ListedGroup, ListedGroupKey, ProblemFilter, ProblemFilterPart, ProblemGroup, ProblemGroupKey,
+    ProblemGroups, ProblemMark, ProblemOrder, ProblemPage, ProblemPlace, ProblemSource,
+    ProblemSpot, ProblemSummary, SeverityCounts, SourcePlace, StripeMark, TextProblem,
+    TextProblems, ViewProblem, ViewProblemGroup, ViewProblems,
 };
 pub use diagnostic::{
     Anchor, ChangeRow, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview,
@@ -84,7 +85,7 @@ pub use event::{
 };
 pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]
-pub use mapping::MappingHold;
+pub use mapping::{MappingFailure, MappingHold};
 pub use message::{Arg, Language, Message, Segment, foreign};
 pub use model::{AxiomId, DocId, Format, MissingDeclarations, ReadBack};
 pub use names::{default_project_name, project_display_name};

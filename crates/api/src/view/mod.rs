@@ -12,7 +12,6 @@ pub(crate) use ontology::cached as cached_copy;
 mod patch;
 mod reference;
 
-use std::collections::{BTreeSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use model::annotation::{self as ann, ValueType};
@@ -41,8 +40,10 @@ pub(crate) use entity::{
 };
 pub(crate) use link::link_target;
 pub use link::{LinkTarget, is_web_link};
-pub use name::{Languages, NameDto, NameLang, NameSource, Rendering};
-pub(crate) use name::{Names, keep_spelling, name_of};
+#[cfg(test)]
+pub(crate) use name::LABELS_READ;
+pub use name::{EntityName, EntityNames, Languages, NameDto, NameLang, NameSource, Rendering};
+pub(crate) use name::{KnownNames, Names, Naming, NamingKey, ShortNames, keep_spelling, name_of};
 pub use ontology::{
     CachedCopy, FIRST, ImportInfo, ImportRow, ImportSource, IndirectImport, LONG, MAX_PATHS,
     Metric, OntologyHeader, OntologyView, PrefixRow, RowsView,
@@ -700,6 +701,7 @@ pub(crate) fn annotation_cell(
                     kind: kind.into(),
                     iri: parts.value.clone(),
                     text,
+                    own_text: false,
                 },
                 None => TextRun::Link {
                     text,
@@ -828,20 +830,9 @@ impl<'a> Imports<'a> {
 
     /// `doc` and every document it imports directly or indirectly, in breadth-first order.
     pub(crate) fn closure(&self, doc: DocId) -> Vec<DocId> {
-        let mut seen = BTreeSet::from([doc]);
-        let mut order = vec![doc];
-        let mut queue = VecDeque::from([doc]);
-        while let Some(current) = queue.pop_front() {
-            for edge in self.of(current) {
-                if let Some(target) = edge.target
-                    && seen.insert(target)
-                {
-                    order.push(target);
-                    queue.push_back(target);
-                }
-            }
-        }
-        order
+        crate::imports::closure(doc, |doc| {
+            self.of(doc).into_iter().filter_map(|e| e.target).collect()
+        })
     }
 
     /// `doc` and its import closure with their versions in the snapshot, `doc` first: what a language is computed

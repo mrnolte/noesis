@@ -19,7 +19,7 @@ import { setPart } from "./decorations";
 export function editorFixes(
   workspace: () => Workspace,
   editor: () => EditorView | null,
-  pin: (element: HTMLElement, ids: string[]) => void,
+  pin: (element: HTMLElement, ids: string[], bulb?: HTMLElement) => void,
   openMenu: (menu: OpenMenu) => void,
 ) {
   /** The marks that touch `from` to `to`. */
@@ -78,7 +78,7 @@ export function editorFixes(
       dom.addEventListener("mousedown", (event) => event.preventDefault());
       dom.addEventListener("click", () => {
         view.focus();
-        void showFixesOf(workspace(), this.bulb.ids, marked, (element) => pin(element, this.bulb.ids));
+        void showFixesOf(workspace(), this.bulb.ids, marked, (element) => pin(element, this.bulb.ids, dom));
       });
       return dom;
     }

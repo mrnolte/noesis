@@ -1,6 +1,8 @@
 //! Vocabulary and small text functions the rules share: built-in namespaces, well-known properties, local names,
 //! naming conventions, label normalization, edit distance.
 
+use std::borrow::Cow;
+
 use model::names::words;
 
 const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
@@ -113,6 +115,33 @@ pub fn local_name(iri: &str) -> &str {
     &iri[namespace(iri).len()..]
 }
 
+/// The local name of `iri` as it reads: with its escapes decoded (`Milling%20Machine`), unless they stand for no text.
+pub fn readable_name(iri: &str) -> Cow<'_, str> {
+    let name = local_name(iri);
+    if !name.contains('%') {
+        return Cow::Borrowed(name);
+    }
+    // No file can hold a label with the first in every format, and the others turn the direction of text around it.
+    let text = |c: char| {
+        c.is_whitespace()
+            || !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{FFFE}' | '\u{FFFF}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                )
+    };
+    match model::names::percent_decode(name) {
+        Some(decoded) if decoded.chars().all(text) => Cow::Owned(decoded),
+        _ => Cow::Borrowed(name),
+    }
+}
+
+/// Whether `name` has percent escapes (`%2F`).
+pub fn has_escapes(name: &str) -> bool {
+    (name.as_bytes().windows(3))
+        .any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+}
+
 /// A naming convention (P22).
 pub fn convention(name: &str) -> Option<&'static str> {
     if name.is_empty() || is_identifier(name) {
@@ -137,6 +166,83 @@ pub fn is_identifier(name: &str) -> bool {
     digits >= 4 && digits * 2 >= name.len()
 }
 
+/// Whether `name` is an identifier of a database or a random one, which tells a reader nothing, even with letters:
+/// `CHEBI_15377`, `NCIT_C12345`, `NCBITaxon_9606`, `R8HzOPdGbRtDWfFqEmFjNjP`. Stricter than [`is_identifier`].
+pub fn is_code(name: &str) -> bool {
+    is_identifier(name) || is_accession(name) || is_random(name)
+}
+
+/// Whether `name` is the short name of a database with a number: capitals with any number after `_` or `:`, else with
+/// one that is no part of a usual name (`COVID-19`, `CO2`).
+fn is_accession(name: &str) -> bool {
+    let before = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = name.len() - before.len();
+    // A letter may begin the number: `NCIT_C12345`.
+    let before = match before.strip_suffix(|c: char| c.is_ascii_uppercase()) {
+        Some(rest) if rest.ends_with(['_', ':', '-']) => rest,
+        _ => before,
+    };
+    let prefix = before.strip_suffix(['_', ':', '-']).unwrap_or(before);
+    let separator = before[prefix.len()..].chars().next();
+    let capitals = prefix
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair.iter().all(u8::is_ascii_uppercase));
+    if !capitals || !prefix.chars().all(char::is_alphanumeric) {
+        return false;
+    }
+    let all_capitals = !prefix.contains(char::is_lowercase);
+    match separator {
+        Some('_' | ':') if all_capitals => digits >= 1,
+        Some(_) if all_capitals => digits >= 3,
+        Some(_) => digits >= 4,
+        None => all_capitals && digits >= 4,
+    }
+}
+
+/// Whether `name` is made at random: a UUID or another long hexadecimal number at its end, or a name as WebProtégé
+/// makes them, `R` with some twenty letters and digits, of which few make words.
+fn is_random(name: &str) -> bool {
+    let hex: Vec<char> = (name.chars().rev())
+        .filter(|c| *c != '-')
+        .take_while(char::is_ascii_hexdigit)
+        .collect();
+    if hex.len() >= 16 && hex.iter().any(char::is_ascii_digit) {
+        return true;
+    }
+    if !name.starts_with('R')
+        || !(20..=24).contains(&name.len())
+        || !name.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return false;
+    }
+    // Words of a capital, two small letters or more, and digits.
+    let bytes = name.as_bytes();
+    let (mut in_words, mut at) = (0, 0);
+    while at < bytes.len() {
+        let run =
+            |from: usize, is: fn(&u8) -> bool| bytes[from..].iter().take_while(|b| is(b)).count();
+        let capital = usize::from(bytes[at].is_ascii_uppercase());
+        let small = run(at + capital, u8::is_ascii_lowercase);
+        let word = capital + small + run(at + capital + small, u8::is_ascii_digit);
+        // So many in a row are a word, hardly chance.
+        if small >= 7 {
+            return false;
+        }
+        if small >= 2 {
+            in_words += word;
+        }
+        at += word.max(1);
+    }
+    let digits = bytes.iter().any(u8::is_ascii_digit);
+    // Without a digit it may be a name of many acronyms.
+    if digits {
+        in_words * 4 < bytes.len() * 3
+    } else {
+        in_words * 2 < bytes.len()
+    }
+}
+
 /// A label made comparable: lowercase, words joined by single spaces; punctuation separates words (`1.2` → `1 2`).
 pub fn normalize_label(label: &str) -> String {
     words(label)
@@ -146,6 +252,100 @@ pub fn normalize_label(label: &str) -> String {
         .map(str::to_lowercase)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Labels up to this many characters are names. In a large ontology with many descriptions among its labels, the longest
+/// name has 39 characters and the shortest description 43.
+const LONGEST_NAME: usize = 40;
+
+/// `value` on one line.
+pub fn one_line(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Abbreviations at the end of names, of legal forms, titles and parts of an organization.
+const ABBREVIATIONS: &[&str] = &[
+    "abt", "assoc", "bhd", "bros", "co", "comm", "corp", "dept", "dr", "esq", "gen", "hr", "inc",
+    "inst", "intl", "jr", "ltd", "prof", "pty", "sr", "st", "univ",
+];
+
+/// Abbreviations that end titles, but sentences as well: of enumerations, ranks of living things and volumes.
+const TITLE_ABBREVIATIONS: &[&str] = &[
+    "al", "bzw", "ca", "etc", "nr", "sp", "spp", "subsp", "usw", "var", "vol",
+];
+
+/// Whether the period at the end of `line` belongs to an abbreviation (`Inc.`, `e.V.`, `e. V.`, `Ph.D.`), so that it
+/// need not end a sentence; with `titles`, also to one that ends titles.
+fn ends_with_abbreviation(line: &str, titles: bool) -> bool {
+    let word = line.rsplit(char::is_whitespace).next().unwrap_or_default();
+    let word = word
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .trim_end_matches('.');
+    let short = |part: &str| {
+        (1..=3).contains(&part.chars().count()) && part.chars().all(char::is_alphabetic)
+    };
+    let small = word.to_lowercase();
+    // In small letters `no` is the word.
+    let title = || word == "No" || TITLE_ABBREVIATIONS.contains(&small.as_str());
+    ABBREVIATIONS.contains(&small.as_str())
+        || titles && title()
+        || word.chars().count() == 1 && short(word)
+        || word.contains('.') && word.split('.').all(short)
+}
+
+/// How a label that may be a description reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reads {
+    /// Long, but it may be a long name.
+    Long,
+    /// It ends as a sentence or has paragraphs.
+    Described,
+}
+
+/// What a label that may be a description stands beside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beside {
+    /// No other label: it is the name there is, so what may be a title is none.
+    Nothing,
+    /// Other labels, of which the shortest name has `shortest` characters, if they can be compared: one of the labels
+    /// is to go, and a description taken for a name would be lost.
+    Labels {
+        /// See above.
+        shortest: Option<usize>,
+    },
+}
+
+/// How the label `text` reads if it may be a description, `beside` others or not; only beside others that can be
+/// compared may one be a description for its length alone.
+pub fn describes(text: &str, beside: Beside) -> Option<Reads> {
+    let (alone, shortest) = match beside {
+        Beside::Nothing => (true, None),
+        Beside::Labels { shortest } => (false, shortest),
+    };
+    let paragraphs = text
+        .lines()
+        .skip_while(|line| line.trim().is_empty())
+        .any(|line| line.trim().is_empty());
+    let length = one_line(text).chars().count();
+    if !paragraphs && length <= LONGEST_NAME || shortest.is_some_and(|name| length < 2 * name) {
+        return None;
+    }
+    let end = text.trim_end_matches(|c: char| c.is_whitespace() || "\"'”’“»«)]".contains(c));
+    // A question may be a title.
+    let sentence = end.ends_with(['!', '！', '…', '。', '।'])
+        || !alone && end.ends_with(['?', '？', '؟'])
+        || end.ends_with('.') && !ends_with_abbreviation(end, alone);
+    match shortest {
+        _ if paragraphs || sentence => Some(Reads::Described),
+        Some(_) => Some(Reads::Long),
+        None => None,
+    }
+}
+
+/// Whether a label and a comment, `label` and `comment`, can be exchanged: both say something, and not the same.
+pub fn exchangeable(label: &str, comment: &str) -> bool {
+    let (label, comment) = (label.trim(), comment.trim());
+    !label.is_empty() && !comment.is_empty() && !label.eq_ignore_ascii_case(comment)
 }
 
 /// The Levenshtein distance of `a` and `b`, in characters, case-insensitive.
@@ -309,6 +509,27 @@ mod tests {
         );
         assert_eq!(normalize_label("Section 3.1"), "section 3 1");
         assert_eq!(normalize_label("O'Brien, Inc."), "o brien inc");
+    }
+
+    #[test]
+    fn a_name_reads_without_its_escapes() {
+        for (iri, name) in [
+            ("http://e/a%2Fb%23c", "a/b#c"),
+            ("http://e/o#%C3%84ste", "Äste"),
+            ("http://e/50%", "50%"),
+            ("http://e/%C3", "%C3"),
+            ("http://e/a%00b", "a%00b"),
+            ("http://e/a%EF%BF%BFb", "a%EF%BF%BFb"),
+            // Characters that turn the direction of what follows them.
+            ("http://e/a%E2%80%AAb", "a%E2%80%AAb"),
+            ("http://e/a%E2%80%AEb", "a%E2%80%AEb"),
+            ("http://e/a%E2%81%A6b", "a%E2%81%A6b"),
+            ("http://e/a%E2%81%A9b", "a%E2%81%A9b"),
+            ("http://e/a%E2%80%93b", "a–b"),
+            ("http://e/Plain", "Plain"),
+        ] {
+            assert_eq!(readable_name(iri), name, "{iri}");
+        }
     }
 
     #[test]

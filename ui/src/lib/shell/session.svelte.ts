@@ -6,6 +6,7 @@
 import type { TreeSnapshot } from "../tools/tree.svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { AxiomIdDto, Diagnostic, DocRef, ProjectInfo, UndoStateDto } from "../api/bindings";
+import { endNames, EntityNames, showNames } from "../names.svelte";
 import { OnItsWay } from "../async/goingon.svelte";
 import { Requests } from "../async/requests";
 import { clearAnswers } from "../popup/answers";
@@ -31,6 +32,8 @@ export class ProjectSession {
   /** Whether the window still shows this session; an ended one takes no part any more. */
   alive = true;
   readonly dialogs = new DialogRequests();
+  /** The names its entities show. */
+  readonly names = new EntityNames();
   /** Resolves when the session ends: what waits for an answer about the project stops waiting. */
   readonly ended: Promise<void>;
   private finish: () => void = () => {};
@@ -81,6 +84,9 @@ export class ProjectSession {
   /** A line (from 1) to show in the text tab of `path` once its text is there; dropped as `pendingReveal`. */
   readonly pendingLine = new OnItsWay<Pending<{ path: string; line: number }>>();
   readonly filters = new ScopeFilters();
+  /** The problems counted by the pill the user clicked, which the Problems window lists alone until the user removes
+   *  this filter; `title` names what the editor shows. */
+  pillFilter: { ids: string[]; title: string } | null = $state.raw(null);
   /** The stable keys of the axioms of the kept UI state. */
   readonly axiomKeys = new AxiomKeys();
   /** The widths of table columns the user dragged, by table kind and column. */
@@ -107,6 +113,7 @@ export class ProjectSession {
 
   constructor(ws: Workspace) {
     this.ended = new Promise((resolve) => (this.finish = resolve));
+    showNames(this.names);
     this.saving = new Saving(ws, this);
     this.declarations = new MissingDeclarations((err) => {
       if (this.alive) ws.report(err);
@@ -144,6 +151,7 @@ export class ProjectSession {
   end() {
     this.alive = false;
     this.dialogs.end();
+    endNames(this.names);
     this.places.end();
     this.pendingReveal.value = null;
     this.pendingLine.value = null;

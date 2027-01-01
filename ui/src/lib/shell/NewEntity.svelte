@@ -13,6 +13,7 @@
   import { commands, type EntityKindDto, type NewEntityDto } from "../api/bindings";
   import { call, previewChanged } from "../api/core";
   import { icons } from "../icons";
+  import { irisInTokens, withNames } from "../names.svelte";
   import Tokens from "../row/Tokens.svelte";
   import { badgeLetter, KIND_ORDER, kindLabel } from "../kinds";
   import { newEntityTitle } from "../tools/menus";
@@ -52,7 +53,7 @@
   // The preview follows the fields, a little after the last key.
   const checked = checkedInput(
     () => request,
-    (asked) => call(commands.previewNewEntity(asked)),
+    (asked) => withNames(call(commands.previewNewEntity(asked)), ({ axioms }) => axioms.flatMap((tokens) => [...irisInTokens(tokens)])),
     (err) => ws.report(err),
     150,
   );

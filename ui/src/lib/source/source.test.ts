@@ -56,6 +56,142 @@ function mapped(): ModelChanged {
 }
 
 describe("source editor", () => {
+  it("the_source_pill_asks_once_for_its_file", async () => {
+    const asked: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "open_source") return { editor: 1, view: source(false) };
+      if (cmd === "problem_groups") {
+        asked.push(args);
+        return { revision: 5, stand: 1, partial: false, groups: [
+          { key: { type: "Severity", severity: "Error" }, ids: ["one"] }, { key: { type: "Severity", severity: "Info" }, ids: ["two"] },
+        ] };
+      }
+      return null;
+    }, { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.openTool = () => {};
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => !!document.querySelector(".src .pill"));
+    document.querySelector<HTMLButtonElement>(".src .pill")!.click();
+    expect(ws.pillFilter?.ids).toEqual(["one", "two"]);
+    expect(asked).toEqual([{ filter: { severities: [] }, sources: [{ type: "File", doc: 3 }], order: "Severity", known: null }]);
+  });
+
+  /** The source of ontology 3 with two problems; `input` answers what is typed, `found` says what the core counts. */
+  async function countedSource(input: () => unknown, found: () => { id: string; severity: string }[]) {
+    stubRangeLayout();
+    mockIPC((cmd) => {
+      if (cmd === "open_source") return { editor: 1, view: source(false) };
+      if (cmd === "input_text") return input();
+      if (cmd === "problem_groups") return { revision: 5, stand: 1, partial: false, groups: found().map(({ id, severity }) => ({ key: { type: "Severity", severity }, ids: [id] })) };
+      return null;
+    }, { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTool = () => {};
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => ws?.sources.size === 1);
+    return {
+      /** The pill's place, over the text: nothing stands above the text. */
+      over: () => {
+        expect([...document.querySelector(".src")!.children].map((part) => part.classList[0])).toEqual(["body"]);
+        return document.querySelector(".src > .body > .over");
+      },
+      pill: () => document.querySelector(".src .pill")?.textContent ?? null,
+      checking: () => document.querySelector(".src .busy") !== null,
+      type: () => ws!.sources.get(tab.id)!.dispatch({ changes: { from: 0, insert: "x" } }),
+    };
+  }
+
+  it("the_pill_keeps_its_place_and_its_numbers_while_the_user_types", async () => {
+    let answer!: (value: unknown) => void;
+    let found = [{ id: "one", severity: "Error" }, { id: "two", severity: "Error" }];
+    const shown = await countedSource(() => new Promise((resolve) => (answer = resolve)), () => found);
+    await until(() => shown.pill() === "2");
+    const over = shown.over();
+    expect(over).not.toBeNull();
+    expect(shown.checking()).toBe(false);
+    shown.type();
+    await tick();
+    expect([shown.over(), shown.pill(), shown.checking()]).toEqual([over, "2", true]);
+    await until(() => answer !== undefined);
+    expect([shown.over(), shown.pill(), shown.checking()]).toEqual([over, "2", true]);
+    found = found.slice(1);
+    answer({ applied: true, version: 6, joined: [], resync: null, message: null, diagnostics: [], drafts: null });
+    await until(() => shown.pill() === "1" && !shown.checking());
+    expect(shown.over()).toBe(over);
+  });
+
+  it("the_pill_stays_after_input_that_was_refused", async () => {
+    const refused = { applied: false, version: 5, joined: [], resync: null, message: foreign("Expected a dot"), diagnostics: [], drafts: null };
+    const shown = await countedSource(() => refused, () => [{ id: "one", severity: "Error" }]);
+    await until(() => shown.pill() === "1");
+    shown.type();
+    await until(() => document.querySelector(".cm-not-taken") !== null);
+    // The core has the text before: its numbers hold, nothing is being checked.
+    await until(() => !shown.checking());
+    expect(shown.pill()).toBe("1");
+  });
+
+  it("a_text_without_problems_shows_nothing_of_the_pill_and_keeps_no_room", async () => {
+    const shown = await countedSource(() => null, () => []);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(shown.over()).toBeNull();
+    expect(shown.pill()).toBeNull();
+  });
+
+  /** The source of the entity Machine, which has two problems with a place to go to and an information. */
+  async function entitySource(openTool: ((id: string) => void) | null) {
+    stubRangeLayout();
+    const problem = (id: string, severity: string) => ({ id, rule: "r", severity, anchor: { type: "Entity", doc: 3, iri: "http://e/Machine" }, counted: true });
+    mockIPC((cmd) => {
+      if (cmd === "view_entity_source") return { revision: 5, iri: "http://e/Machine", text: "Class: Machine", lines: [{ doc: null, editable: true }], highlights: [], folds: [], documents: [] };
+      if (cmd === "view_problems") return { revision: 5, partial: false, problems: [problem("one", "Error"), problem("info", "Info"), problem("two", "Warning"), problem("two", "Warning")] };
+      return null;
+    }, { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTool = openTool as typeof ws.openTool;
+    ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    const tab = ws.tab(ws.active)!;
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector(".src .pill") !== null);
+    const press = (name: string) => document.querySelector<HTMLButtonElement>(`.src [aria-label="${name}"]`)!.click();
+    return { tab, press };
+  }
+
+  it("the_arrows_of_the_pill_walk_through_the_problems_of_an_entity_in_its_source", async () => {
+    const opened: string[] = [];
+    const { press } = await entitySource((id) => opened.push(id));
+    const asked = () => ws!.problemGoal?.ids;
+    const walked = [];
+    for (const way of ["Next Problem", "Next Problem", "Next Problem", "Previous Problem"]) {
+      press(way);
+      walked.push(asked());
+    }
+    expect(walked).toEqual([["one"], ["two"], ["one"], ["two"]]);
+    expect(opened).toEqual(Array(4).fill("problems"));
+  });
+
+  it("in_an_editor_window_the_problems_of_an_entity_are_shown_in_its_view", async () => {
+    const { tab, press } = await entitySource(null);
+    press("Next Problem");
+    await tick();
+    expect(tab.mode).toBe("editor");
+    expect(ws!.pendingReveal).toMatchObject({ tab: tab.id, ids: ["one"], anchor: { type: "Entity", iri: "http://e/Machine" } });
+  });
+
   it("other_document_change_keeps_colors", async () => {
     let asked = 0;
     mockIPC(
@@ -168,7 +304,7 @@ describe("source editor", () => {
     expect(document.querySelector(".src-bar")?.textContent).toContain("being mapped");
     expect(document.querySelector(".cm-content")?.getAttribute("contenteditable")).toBe("false");
 
-    // Mapped: loaded anew, editable, no bar, without switching modes.
+    // Mapped: editable, no bar, without switching modes.
     answer.current = source(false);
     await emitCore("ModelChanged", mapped());
     await until(() => document.querySelector(".src-bar") === null);
@@ -176,7 +312,7 @@ describe("source editor", () => {
   });
 
   /** The editor below popups that `pin` takes. */
-  const withPopups = (pin: (element: HTMLElement, ids: string[] | null) => void) =>
+  const withPopups = (pin: Parameters<typeof setPopupContext>[0]["pin"]) =>
     ((anchor: never, props: never) => {
       setPopupContext({ revision: () => 0, tagClass: () => "", showAt: () => undefined, pin });
       return (SourceEditor as unknown as (anchor: never, props: never) => object)(anchor, props);
@@ -187,7 +323,7 @@ describe("source editor", () => {
   async function markedSource(
     lookUp: () => unknown,
     other: (cmd: string, args: unknown) => unknown = () => null,
-    { pinned = [], more = [] }: { pinned?: (string[] | null)[]; more?: { from: number; to: number; severity: string; ids: string[] }[] } = {},
+    { pinned = [], origins = [], more = [] }: { pinned?: (string[] | null)[]; origins?: (HTMLElement | undefined)[]; more?: { from: number; to: number; severity: string; ids: string[] }[] } = {},
   ) {
     const from = TEXT.indexOf(":A a");
     mockIPC(
@@ -209,7 +345,10 @@ describe("source editor", () => {
     const tab = ws.tab(ws.active);
     if (!tab) throw new Error("no tab");
     tab.mode = "source";
-    mountTest(withPopups((_, ids) => void pinned.push(ids)), { target: document.body, props: { ws, tab }, context: new Map() });
+    mountTest(withPopups((_, ids, _position, origin) => {
+      pinned.push(ids);
+      origins.push(origin);
+    }), { target: document.body, props: { ws, tab }, context: new Map() });
     await until(() => document.querySelector("[data-problems]") !== null);
     return document.querySelector<HTMLElement>("[data-problems]")!;
   }
@@ -253,7 +392,7 @@ describe("source editor", () => {
     await markedSource(
       () => [declare("Declare A")],
       (cmd, args) => {
-        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: foreign("Fix"), added: [], removed: [], other: [], confirm: false };
+        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: foreign("Fix"), added: [], removed: [], other: [], warnings: [], confirm: false };
         if (cmd === "apply_quick_fix") applied.push(args);
         return null;
       },
@@ -266,6 +405,30 @@ describe("source editor", () => {
     applyFirstFix.run?.(null);
     await until(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ id: "d1", fix: "k" });
+  });
+
+  it("the_source_popup_opens_at_the_pressed_stroke_or_bulb_but_at_the_text_for_keys", async () => {
+    stubRangeLayout();
+    const origins: (HTMLElement | undefined)[] = [];
+    await markedSource(
+      () => [declare("Declare A")],
+      (cmd) => cmd === "source_problem_marks" ? [{ line: 2, at: 0.5, severity: "Warning" }] : null,
+      { origins },
+    );
+    await until(() => document.querySelector(".ovs-mark") !== null);
+    const stroke = document.querySelector<HTMLElement>(".ovs-mark")!;
+    stroke.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await until(() => origins.length === 1);
+    expect(origins[0]).toBe(stroke);
+    await until(() => document.querySelector(".cm-lineNumbers .fix-bulb") !== null);
+    expect(document.querySelector(".ovs-mark")).toBe(stroke);
+    const bulb = document.querySelector<HTMLElement>(".cm-lineNumbers .fix-bulb")!;
+    bulb.click();
+    await until(() => origins.length === 2);
+    expect(origins[1]).toBe(bulb);
+    pressAt(document.querySelector<HTMLElement>(".cm-content")!, { key: "Enter", code: "Enter", altKey: true });
+    expect(origins).toHaveLength(3);
+    expect(origins[2]).toBeUndefined();
   });
 
   it("the_line_of_the_caret_shows_the_bulb_of_its_fix", async () => {
@@ -382,6 +545,7 @@ describe("source editor", () => {
       if (cmd === "source_next_problem") return (hold = true), mark;
       const part = { version: 5, highlights: [], folds: [], broken: [], problems: [mark] };
       if (cmd === "source_decorations") return hold ? new Promise((resolve) => (release = () => resolve(part))) : part;
+      if (cmd === "diagnostics_by_id") return [];
       return null;
     }, { shouldMockEvents: true });
     mockWindows("main");
@@ -404,7 +568,7 @@ describe("source editor", () => {
     // The first lookup answers after the second.
     let release: (value: unknown) => void = () => {};
     const answers = [new Promise((resolve) => (release = resolve)), Promise.resolve([declare("Newer Fix")])];
-    const mark = await markedSource(() => answers.shift());
+    const mark = await markedSource(() => answers.shift() ?? []);
     rightClick(mark);
     rightClick(mark);
     await until(() => (document.body.textContent ?? "").includes("Newer Fix"));
@@ -491,6 +655,7 @@ describe("source editor", () => {
         if (cmd === "open_source") return { editor: 1, view: source(false) };
         if (cmd === "source_next_problem") return (jumped = true), mark;
         if (cmd === "source_decorations") return jumped ? new Promise((resolve) => (marks = () => resolve(part([mark])))) : part([]);
+        if (cmd === "diagnostics_by_id") return [];
         return null;
       },
       { shouldMockEvents: true },

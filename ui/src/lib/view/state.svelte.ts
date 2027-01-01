@@ -8,6 +8,7 @@ import { type AxiomIdDto, commands, type Message, type ModelChanged, type Nested
 import type { coreActions } from "./context";
 import { call, messageOf } from "../api/core";
 import { Requests, type Ticket } from "../async/requests";
+import { irisInRows } from "../names.svelte";
 import type VirtualList from "../list/VirtualList.svelte";
 import { openFile } from "../popup/links";
 import { TabProblems } from "../problems/problems.svelte";
@@ -235,29 +236,37 @@ export class ViewState {
     return !this.closed && this.live && this.view?.rows === view.rows && view.rows.has(axiomKey(id));
   }
 
-  private fetchRows(view: Arranged, ref: ViewRef, wanted: AxiomIdDto[], mine?: Set<string>) {
+  private async fetchRows(view: Arranged, ref: ViewRef, wanted: AxiomIdDto[], mine?: Set<string>) {
     const of = view.rows;
     const key = this.current.key;
     const forget = () => {
       for (const id of wanted) mine?.delete(axiomKey(id));
     };
-    return call(commands.viewRows(ref, wanted))
-      .then((answer) => {
-        // Another view meanwhile asks for its own placeholders.
-        if (this.closed || !this.live || !this.view || this.current.key !== key || this.view.rows !== of) return;
-        this.known(answer.rows, answer.revision);
-        // Of another revision than the view: asked for again, after the patch if the view is the older one.
-        const at = Math.max(this.view.revision, this.through);
-        if (answer.revision !== at) {
-          forget();
-          if (answer.revision < at) this.fillSoon();
-          else this.catchUp(answer.revision);
-          return;
-        }
-        this.view = withRows(this.view, answer.rows);
-        if (wanted.length >= FILL) this.fillSoon();
-      })
-      .catch(forget);
+    try {
+      const answer = await call(commands.viewRows(ref, wanted));
+      await this.named(answer.rows);
+      // Another view meanwhile asks for its own placeholders.
+      if (this.closed || !this.live || !this.view || this.current.key !== key || this.view.rows !== of) return;
+      this.known(answer.rows, answer.revision);
+      // Of another revision than the view: asked for again, after the patch if the view is the older one.
+      const at = Math.max(this.view.revision, this.through);
+      if (answer.revision !== at) {
+        forget();
+        if (answer.revision < at) this.fillSoon();
+        else this.catchUp(answer.revision);
+        return;
+      }
+      this.view = withRows(this.view, answer.rows);
+      if (wanted.length >= FILL) this.fillSoon();
+    } catch {
+      forget();
+    }
+  }
+
+  /** The names of the entities in `rows` are there: rows that showed first and were named after would change their
+   *  height in sight. */
+  private named(rows: Iterable<Row>): Promise<void> {
+    return this.ws.session.names.load(irisInRows(rows));
   }
 
   /** Whether the view waits for the field being edited, whose row a change on disk took: no other view comes before
@@ -301,11 +310,12 @@ export class ViewState {
   }
 
   /** Before the rows `rows` of `revision` replace those shown: the answer to an own change of their annotations tells
-   *  which is which, and the view can be here first; and no row moves under a pressed button, whose click would be
-   *  lost or meet another row. */
+   *  which is which, and the view can be here first; the names of their entities come; and no row moves under a pressed
+   *  button, whose click would be lost or meet another row. */
   private async ready(rows: Iterable<Row>, revision: number) {
     const { fieldEdits } = this.ws.session;
     const list = [...rows];
+    const named = this.named(list);
     const changed = list.filter((row) => {
       const axiom = axiomKey(row.id);
       if (!fieldEdits.awaits(axiom)) return false;
@@ -316,6 +326,7 @@ export class ViewState {
       const late = new Promise((resolve) => setTimeout(resolve, ANSWER_MS));
       await Promise.race([fieldEdits.answered(changed.map((row) => axiomKey(row.id))), late]);
     }
+    await named;
     this.known(list, revision);
     if (this.pressing !== null) await this.pressing;
   }

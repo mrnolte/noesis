@@ -59,6 +59,24 @@ pub async fn problem_page(
     .await
 }
 
+/// The ids of the problems of `sources` under `filter` in groups by severity or entity, or as given; without the groups if
+/// they are those `known` names.
+#[tauri::command]
+#[specta::specta]
+pub async fn problem_groups(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    filter: api::ProblemFilter,
+    sources: Vec<api::ProblemSource>,
+    order: api::ProblemOrder,
+    known: Option<u64>,
+) -> Result<api::ProblemGroups, ErrorDto> {
+    blocking("problem_groups", &windows, &window, move |core| {
+        core.problem_groups(&filter, &sources, order, known)
+    })
+    .await
+}
+
 /// Where the Problems window lists the first of the problems `ids` the filter lets through, or what hides them.
 #[tauri::command]
 #[specta::specta]

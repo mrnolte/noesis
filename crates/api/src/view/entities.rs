@@ -16,14 +16,15 @@ use model::hierarchy::{
     sub_relations,
 };
 use model::label::labels;
-use model::{AxiomId, Comp, DocId, Document, EntityKind, Iri, Revision, Snapshot, tokens};
+use model::{AxiomId, Comp, DocId, Document, EntityKind, Iri, Revision, Snapshot};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::dto::{DocIdDto, RevisionDto};
+use crate::imports::ImportCounts;
 use crate::message::msg;
 use crate::view::EntityKindDto;
-use crate::view::name::{LabelValue, NameDto, Names};
+use crate::view::name::{LabelValue, NameDto, Names, ShortNames, Subject};
 
 /// The kinds in the order the tool window shows them.
 pub const KINDS: [EntityKind; 6] = [
@@ -169,7 +170,7 @@ pub struct EntityKindCount {
 pub struct EntityNode {
     /// Its IRI.
     pub iri: String,
-    /// Its short name with the prefixes of the first document that declares it.
+    /// Its short name.
     pub name: String,
     /// The name it shows.
     pub shown: NameDto,
@@ -231,6 +232,8 @@ pub(crate) struct EntityIndex {
     documents: Vec<Weak<Document>>,
     /// How it names entities.
     names: Arc<Names>,
+    /// How many others each document imports: its short names depend on it.
+    imports: Arc<ImportCounts>,
 }
 
 /// The entities of one kind; an entity's id is its place in the order of the names shown.
@@ -256,12 +259,12 @@ struct Read {
 
 /// What the declarations of one IRI say.
 struct Seen {
-    /// The first document that declares it.
-    first: usize,
     /// Whether an editable document declares it.
     editable: bool,
     /// Its kinds, one bit per place in [`KINDS`], by the documents the index reads.
     kinds: u8,
+    /// Whether any document declares it as an annotation property.
+    annotation_property: bool,
     /// Every document that declares it.
     docs: Vec<DocId>,
 }
@@ -289,11 +292,12 @@ impl Entry {
 }
 
 impl EntityIndex {
-    /// The index of `snapshot`, its entities named after `names`. The documents are read and the names made on
-    /// several threads: the GO closure declares about 90 000 entities.
+    /// The index of `snapshot`, whose documents import as many others as `imports` says, its entities named after
+    /// `names`. The documents are read and the names made on several threads: the GO closure declares about 90 000 entities.
     pub(crate) fn build(
         snapshot: &Snapshot,
         names: &Arc<Names>,
+        imports: &Arc<ImportCounts>,
         only: Option<&[DocId]>,
     ) -> EntityIndex {
         let only: Option<FxSet<DocId>> = only.map(|docs| docs.iter().copied().collect());
@@ -332,8 +336,7 @@ impl EntityIndex {
                 },
             }
         });
-        // Each IRI once: the first declaring document gives the prefixes of its name, any editable one makes it
-        // editable.
+        // Each IRI once: any editable document that declares it makes it editable.
         let mut seen: FxMap<Iri, Seen> = FxMap::default();
         let mut listed: FxSet<Iri> = FxSet::default();
         for (at, read) in read.iter().enumerate() {
@@ -341,24 +344,23 @@ impl EntityIndex {
             let id = documents[at].id();
             for (kind, iri) in &read.declared {
                 let entry = seen.entry(iri.clone()).or_insert(Seen {
-                    first: at,
                     editable: false,
                     kinds: 0,
+                    annotation_property: false,
                     docs: Vec::new(),
                 });
                 entry.editable |= editable;
+                entry.annotation_property |= *kind == EntityKind::AnnotationProperty;
                 if !entry.docs.contains(&id) {
                     entry.docs.push(id);
                 }
                 if read_doc(at) {
-                    if listed.insert(iri.clone()) {
-                        entry.first = at;
-                    }
+                    listed.insert(iri.clone());
                     entry.kinds |= 1 << slot(*kind);
                 }
             }
         }
-        // An entity no document of the scope declares is not listed; the first of those that do gives its prefixes.
+        // An entity no document of the scope declares is not listed.
         let seen: Vec<(Iri, Seen)> = seen
             .into_iter()
             .filter(|(iri, _)| listed.contains(iri))
@@ -369,43 +371,39 @@ impl EntityIndex {
                 .flatten()
                 .collect()
         };
-        let first: Vec<(usize, String)> = in_parallel_chunks(&seen, |(iri, info)| {
-            names.first(
-                iri.as_ref(),
-                &labels_of(iri),
-                documents[info.first].prefixes(),
-            )
-        });
+        let shorts = ShortNames::new(snapshot, imports);
+        // Each entity with its first name and the step that gives it.
+        let first: Vec<(Subject<'_>, (usize, String))> =
+            in_parallel_chunks(&seen, |(iri, info)| {
+                let subject = Subject {
+                    iri: iri.as_ref(),
+                    labels: labels_of(iri),
+                    short: shorts.of(iri),
+                    annotation_property: info.annotation_property,
+                };
+                let first = names.first(&subject);
+                (subject, first)
+            });
         // Names that several entities would share: each takes the next of its sources that no other of them
         // could have.
         let mut told: FxMap<usize, (usize, String, String)> = FxMap::default();
         if names.disambiguate() {
             let mut sharing: FxMap<&str, Vec<usize>> = FxMap::default();
-            for (at, (_, name)) in first.iter().enumerate() {
+            for (at, (_, (_, name))) in first.iter().enumerate() {
                 sharing.entry(name.as_str()).or_default().push(at);
             }
             for (shared, group) in sharing.into_iter().filter(|(_, group)| group.len() > 1) {
                 let all: Vec<Vec<(usize, String)>> = group
                     .iter()
-                    .map(|at| {
-                        let (iri, info) = &seen[*at];
-                        names.candidates(
-                            iri.as_ref(),
-                            &labels_of(iri),
-                            documents[info.first].prefixes(),
-                        )
-                    })
+                    .map(|at| names.candidates(&first[*at].0))
                     .collect();
                 for (k, at) in group.iter().enumerate() {
-                    let apart = all[k]
-                        .iter()
-                        .skip_while(|(step, _)| *step <= first[*at].0)
-                        .find(|(_, name)| {
-                            all.iter()
-                                .enumerate()
-                                .all(|(j, other)| j == k || other.iter().all(|(_, n)| n != name))
-                        });
-                    let (step, name) = apart.cloned().unwrap_or_else(|| first[*at].clone());
+                    let apart = all[k].iter().skip(1).find(|(_, name)| {
+                        all.iter()
+                            .enumerate()
+                            .all(|(j, other)| j == k || other.iter().all(|(_, n)| n != name))
+                    });
+                    let (step, name) = apart.cloned().unwrap_or_else(|| first[*at].1.clone());
                     told.insert(*at, (step, name, shared.to_owned()));
                 }
             }
@@ -414,19 +412,17 @@ impl EntityIndex {
             .iter()
             .zip(&first)
             .enumerate()
-            .map(|(at, ((iri, info), (step, name)))| {
-                let prefixes = documents[info.first].prefixes();
-                let short = tokens::short_name(iri, prefixes);
+            .map(|(at, ((iri, info), (subject, (step, name))))| {
                 let shown = match told.get(&at) {
-                    Some((step, name, shared)) => names.dto(*step, name, prefixes, Some(shared)),
-                    None => names.dto(*step, name, prefixes, None),
+                    Some((step, name, shared)) => names.dto(*step, name, &shorts, Some(shared)),
+                    None => names.dto(*step, name, &shorts, None),
                 };
                 let lower = shown.text.to_lowercase();
-                let short_lower = short.to_lowercase();
+                let short_lower = subject.short.to_lowercase();
                 Entry {
                     iri: iri.clone(),
                     short: (short_lower != lower).then_some(short_lower),
-                    name: short,
+                    name: subject.short.clone(),
                     shown,
                     docs: info.docs.clone().into_boxed_slice(),
                     lower,
@@ -563,6 +559,7 @@ impl EntityIndex {
             kinds: Arc::new(kinds),
             documents: documents.iter().map(|d| Arc::downgrade(d)).collect(),
             names: Arc::clone(names),
+            imports: Arc::clone(imports),
         }
     }
 
@@ -575,9 +572,10 @@ impl EntityIndex {
         })
     }
 
-    /// Whether the index names entities as `names` does.
-    pub(crate) fn names_as(&self, names: &Names) -> bool {
-        *self.names == *names
+    /// Whether the index names entities as `names` does where the documents of the revision `at` import as many others as
+    /// `imports` says; an index of a later revision has the counts of that.
+    pub(crate) fn names_as(&self, names: &Names, imports: &ImportCounts, at: Revision) -> bool {
+        *self.names == *names && (self.revision > at || *self.imports == *imports)
     }
 
     /// Whether `snapshot` has the same documents as the index: only source texts or the revision differ.
@@ -597,6 +595,7 @@ impl EntityIndex {
             kinds: Arc::clone(&self.kinds),
             documents: self.documents.clone(),
             names: Arc::clone(&self.names),
+            imports: Arc::clone(&self.imports),
         }
     }
 
@@ -607,6 +606,7 @@ impl EntityIndex {
             kinds: Arc::clone(&self.kinds),
             documents: after.documents().map(Arc::downgrade).collect(),
             names: Arc::clone(&self.names),
+            imports: Arc::clone(&self.imports),
         }
     }
 
@@ -853,11 +853,14 @@ fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec
 }
 
 /// `f` of each item, in chunks over the cores, results in order.
-fn in_parallel_chunks<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+fn in_parallel_chunks<'a, T: Sync, R: Send>(
+    items: &'a [T],
+    f: impl Fn(&'a T) -> R + Sync,
+) -> Vec<R> {
     let threads = thread::available_parallelism().map_or(1, |n| n.get());
     let size = items.len().div_ceil(threads).max(4096);
-    let chunks: Vec<&[T]> = items.chunks(size).collect();
-    in_parallel(&chunks, |chunk| chunk.iter().map(&f).collect::<Vec<_>>())
+    let chunks: Vec<&'a [T]> = items.chunks(size).collect();
+    in_parallel(&chunks, |chunk| (*chunk).iter().map(&f).collect::<Vec<_>>())
         .into_iter()
         .flatten()
         .collect()
