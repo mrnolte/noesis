@@ -31,3 +31,7 @@
 .cm-em {
   font-style: italic;
 }
+.cm-heading {
+  color: var(--source-keyword);
+  font-weight: 600;
+}

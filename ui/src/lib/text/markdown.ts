@@ -9,7 +9,7 @@ import "../source/highlight.css";
 const language = new Language(defineLanguageFacet(), parser.configure(Table), [], "markdown");
 
 const mark = (cls: string) => Decoration.mark({ class: cls });
-const heading = mark("cm-kw cm-strong");
+const heading = mark("cm-heading");
 const literal = mark("cm-str");
 const comment = mark("cm-com");
 const punctuation = mark("cm-punct");

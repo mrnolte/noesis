@@ -230,7 +230,7 @@ describe("text editor", () => {
       arrive(path, text);
       await until(() => target.querySelector(".cm-editor") !== null);
       const of = (cls: string) => [...target.querySelectorAll(`.cm-line .${cls}`)].map((it) => it.textContent);
-      return { head: of("cm-kw"), strong: of("cm-strong"), code: of("cm-str"), iri: of("cm-iri"), marks: of("cm-punct") };
+      return { head: of("cm-heading"), strong: of("cm-strong"), code: of("cm-str"), iri: of("cm-iri"), marks: of("cm-punct") };
     };
     for (const path of ["notes.md", "docs/README.MD", "a.Markdown"]) {
       const found = await colored(path);

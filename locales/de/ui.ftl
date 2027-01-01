@@ -151,6 +151,7 @@ action-open-preview = Vorschau-Tab öffnen
 action-keep-tab = Tab offen halten
 action-toggle-source = Quelltext / Editor anzeigen
 action-show-source = Quelltext anzeigen
+action-show-rendered = Gerendert anzeigen
 action-show-editor = Editor anzeigen
 action-toggle-maximized = Editor maximieren / Layout wiederherstellen
 action-maximize-editor = Editor maximieren
@@ -174,6 +175,7 @@ why-no-tab = Kein Tab
 why-no-closed-tab = Kein geschlossener Tab
 why-no-such-tab = Kein solcher Tab
 why-no-view = Kein Ontologie- oder Entitäts-Tab
+why-one-view = Diese Datei hat nur eine Ansicht
 
 ## Entitäten und Bäume
 
@@ -380,6 +382,8 @@ empty-filter = Werkzeugfenster filtern
 empty-drag = Entitäten oder Dateien zum Öffnen hierher ziehen
 view-toggle = Ansicht
 view-source = Quelltext
+view-both = Quelltext und gerendert
+view-rendered = Gerendert
 focus-back = Zurück
 focus-forward = Vorwärts
 focus-actions = Aktionen des Fokusmodus

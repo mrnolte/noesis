@@ -20,6 +20,7 @@ import minus from "@phosphor-icons/core/assets/regular/minus.svg?raw";
 import sortAscending from "@phosphor-icons/core/assets/regular/sort-ascending.svg?raw";
 import plus from "@phosphor-icons/core/assets/regular/plus.svg?raw";
 import restore from "@phosphor-icons/core/assets/regular/copy-simple.svg?raw";
+import columns from "@phosphor-icons/core/assets/regular/columns.svg?raw";
 import rows from "@phosphor-icons/core/assets/regular/rows.svg?raw";
 import funnel from "@phosphor-icons/core/assets/regular/funnel.svg?raw";
 import eye from "@phosphor-icons/core/assets/regular/eye.svg?raw";
@@ -92,6 +93,7 @@ export const icons = {
   caretRight,
   chatText,
   code,
+  columns,
   copy,
   fileArrowDown,
   folderOpen,

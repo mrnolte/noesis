@@ -255,6 +255,10 @@
     };
   });
 
+  export function focus() {
+    view?.focus();
+  }
+
   /** Goes to the problem `id` in the text; information has no mark there and shows in the Problems window. */
   function goTo(id: string) {
     const mark = marks.find((m) => m.ids.includes(id));

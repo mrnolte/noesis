@@ -151,6 +151,7 @@ action-open-preview = Open Preview Tab
 action-keep-tab = Keep Tab Open
 action-toggle-source = Show Source / Show Editor
 action-show-source = Show Source
+action-show-rendered = Show Rendered
 action-show-editor = Show Editor
 action-toggle-maximized = Maximize Editor / Restore Layout
 action-maximize-editor = Maximize Editor
@@ -174,6 +175,7 @@ why-no-tab = No Tab
 why-no-closed-tab = No Closed Tab
 why-no-such-tab = No Such Tab
 why-no-view = No Ontology or Entity Tab
+why-one-view = This File Has Only One View
 
 ## Entities and trees
 
@@ -380,6 +382,8 @@ empty-filter = Filter a Tool Window
 empty-drag = Drag Entities or Files Here to Open Them
 view-toggle = View
 view-source = Source Text
+view-both = Source Text and Rendered
+view-rendered = Rendered
 focus-back = Go Back
 focus-forward = Go Forward
 focus-actions = Focus Mode Actions

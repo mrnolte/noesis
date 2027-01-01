@@ -30,7 +30,7 @@
   import type { MenuEntry } from "./menu";
   import TabButton from "./TabButton.svelte";
   import ViewToggle from "./ViewToggle.svelte";
-  import type { Tab, Workspace } from "./workspace.svelte";
+  import { hasViews, type Tab, type Workspace } from "./workspace.svelte";
   import { t } from "../i18n/i18n.svelte";
 
   let {
@@ -383,7 +383,7 @@
       </Popup>
     {/if}
     {#if active}
-      {#if active.target.type !== "file"}
+      {#if hasViews(active.target)}
         <ViewToggle {ws} tab={active} />
       {/if}
       <Popup entries={actions} label={t("tabs-actions")} width={300}>

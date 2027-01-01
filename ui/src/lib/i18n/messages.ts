@@ -124,6 +124,7 @@ export interface Messages {
   "action-shortcuts": never;
   "action-show-editor": never;
   "action-show-log": "manager";
+  "action-show-rendered": never;
   "action-show-source": never;
   "action-split-down": never;
   "action-split-left": never;
@@ -2013,6 +2014,7 @@ export interface Messages {
   "value-type-without": never;
   "version-iri": never;
   "view-annotation-columns": never;
+  "view-both": never;
   "view-choose-held": never;
   "view-columns": "name";
   "view-declare": never;
@@ -2024,6 +2026,7 @@ export interface Messages {
   "view-mapping": never;
   "view-only-held": "name";
   "view-only-held-hidden": "count" | "name";
+  "view-rendered": never;
   "view-reorder-tip": never;
   "view-resize": "name";
   "view-resize-tip": never;
@@ -2095,6 +2098,7 @@ export interface Messages {
   "why-nothing-to-filter": never;
   "why-nothing-to-redo": never;
   "why-nothing-to-undo": never;
+  "why-one-view": never;
   "why-only-in-file": never;
   "why-read-only-or-built-in": never;
   "why-some-editable": never;

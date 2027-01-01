@@ -3,7 +3,7 @@
 import type { ScreenPoint, TabTransfer, TabView, ToolTarget, UnsavedText } from "../api/bindings";
 import { withIdentity } from "../view/flatten";
 import type { FieldEdits } from "../view/fieldedits.svelte";
-import type { Tab, TabKind, TabTarget } from "./workspace.svelte";
+import { shownMode, type Tab, type TabKind, type TabTarget } from "./workspace.svelte";
 
 /** What `tab` shows, for another window; a text tab takes its `unsaved` text along. `edits`: the own changes of this
  *  window, by which only it knows the rows of annotations. */
@@ -15,7 +15,7 @@ export function transferOf(tab: Tab, edits: FieldEdits, unsaved: UnsavedText | n
     scroll_top: tab.scrollTop,
     focus: tab.focus === null ? null : known(tab.focus),
   };
-  return { target: toolTargetOf(tab.target, tab.title, tab.kind), mode: tab.mode, unsaved, view };
+  return { target: toolTargetOf(tab.target, tab.title, tab.kind), mode: shownMode(tab), unsaved, view };
 }
 
 /** A tab's target as the app passes it between windows. */
@@ -37,12 +37,11 @@ export function tabOf(transfer: TabTransfer): {
   target: TabTarget;
   title?: string;
   kind?: TabKind;
-  mode: "editor" | "source";
+  mode: string;
   unsaved: UnsavedText | null;
   view: TabView | null;
 } {
-  const mode = transfer.mode === "source" ? "source" : "editor";
-  return { ...targetOf(transfer.target), mode, unsaved: transfer.unsaved, view: transfer.view ?? null };
+  return { ...targetOf(transfer.target), mode: transfer.mode, unsaved: transfer.unsaved, view: transfer.view ?? null };
 }
 
 /** A point on the screen in this window's coordinates (our windows have no frame of the system). */
