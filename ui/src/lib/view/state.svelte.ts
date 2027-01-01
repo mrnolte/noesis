@@ -371,11 +371,16 @@ export class ViewState {
   /** Whether the view waits for the end of an edit to show its rows in their new order. */
   reordered = $state(false);
 
+  /** How often the view came again for another order: a patch asked before that has its rows in the old one. */
+  private orders = 0;
+
   /** The settings order rows in another way: the view comes again, but not under a field being edited, whose row would
    *  jump away from the user. */
   readonly reorder = () => {
     this.reordered = this.editing.row !== null;
-    if (!this.reordered) void this.load();
+    if (this.reordered) return;
+    this.orders++;
+    void this.load();
   };
 
   readonly load = async () => {
@@ -509,6 +514,7 @@ export class ViewState {
   private readonly advance = async (key: string): Promise<{ data: number; arranged: number } | null> => {
     const target = this.target;
     if (target.type === "file" || this.held()) return null;
+    const { orders } = this;
     const asked = new Set(this.behind);
     const ids = [...new Map(this.behind.flatMap((change) => change.ids).map((id) => [axiomKey(id), id])).values()];
     const answer =
@@ -518,6 +524,8 @@ export class ViewState {
     const data = performance.now();
     const revision = answer.patch.revision;
     await this.ready(answer.patch.rows, revision);
+    // The load for the other order brings this change too.
+    if (orders !== this.orders) return null;
     if (this.closed || !this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision || this.held()) return null;
     if (revision > Math.max(this.heard, this.view.revision)) {
       this.catchUp(revision);

@@ -7,7 +7,7 @@ import { entity, expr, machineView, mfgView, patchOf, row, shownAt, withIds } fr
 import { Workspace } from "../shell/workspace.svelte";
 import { folding as freshFolding, type Item } from "./flatten";
 import ViewTab from "./ViewTab.svelte";
-import { arrangeEntity, arrangeOntology } from "./model";
+import { arrangeEntity, arrangeOntology, rowsOf } from "./model";
 import { ViewKeys } from "./keys.svelte";
 import { RowMoves } from "./rowmove.svelte";
 import { ViewState } from "./state.svelte";
@@ -2066,6 +2066,27 @@ describe("entity tab", () => {
     await until(() => rowsShown().indexOf("r:3:990") < rowsShown().indexOf("r:3:86"));
     await sleep(20);
     expect(document.activeElement?.getAttribute("data-focus")).toBe("r:3:86");
+  });
+
+  it.each(["after the view in the new order", "before it"])("a_patch_asked_before_another_order_does_not_bring_the_order_before: %s", async (when) => {
+    let patched: (patch: unknown) => void = () => {};
+    let loaded: (view: EntityView) => void = () => {};
+    mockIPC((cmd) =>
+      cmd === "view_entity_patch" ? new Promise((resolve) => (patched = resolve)) : cmd === "view_entity" ? new Promise((resolve) => (loaded = resolve)) : null,
+    );
+    const state = machineState(twoSupers(4, false));
+    const supers = () => state.view!.sections.flatMap((s) => s.groups).find((g) => g.id === "class.subClassOf")!.entries.flatMap((e) => rowsOf(e).map((r) => r.id.key));
+    const before = supers();
+    const patch = state.patch(changed(5, [{ doc: 3, key: 86 }]), 0);
+    state.reorder();
+    const answers = [() => loaded(twoSupers(5, true)), () => patched(patchOf(twoSupers(5, false), [{ doc: 3, key: 86 }]))];
+    for (const answer of when === "before it" ? answers.reverse() : answers) {
+      answer();
+      await sleep(20);
+    }
+    await patch;
+    expect(state.view?.revision).toBe(5);
+    expect(supers()).toEqual([990, ...before.filter((key) => key !== 990)]);
   });
 
   it("an_older_load_of_the_same_revision_does_not_bring_the_names_before", async () => {
