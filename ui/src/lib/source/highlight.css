@@ -1,4 +1,5 @@
-/* The colors of highlighted source text (`captureClass`): the source view and code blocks in literals. */
+/* The colors of highlighted source text (`captureClass`): the source view, code
+   blocks in literals and Markdown files. */
 .cm-kw {
   color: var(--source-keyword);
 }
@@ -23,4 +24,10 @@
 }
 .cm-name {
   color: var(--kind-class);
+}
+.cm-strong {
+  font-weight: 600;
+}
+.cm-em {
+  font-style: italic;
 }

@@ -128,7 +128,7 @@ svelte
   Copyright (c) 2016-2025 Svelte Contributors.
   Licensed under the MIT License.
 
-CodeMirror: @codemirror/state, @codemirror/view, @codemirror/commands, @codemirror/language
+CodeMirror: @codemirror/state, @codemirror/view, @codemirror/commands, @codemirror/language, @lezer/markdown
   (with @lezer/common, @lezer/highlight, @lezer/lr, style-mod, w3c-keyname, crelt)
   https://codemirror.net
   Copyright (C) 2018-2021 by Marijn Haverbeke and others.

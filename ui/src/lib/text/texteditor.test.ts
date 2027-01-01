@@ -218,6 +218,34 @@ describe("text editor", () => {
     expect(document.querySelector("[data-problems]")?.getAttribute("data-problems")).toBe("two.xml");
   });
 
+  it("markdown_files_are_highlighted_and_other_texts_stay_plain", async () => {
+    const text = "# Title\n\nSee **bold** and `code` at [home](https://example.org).\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<b>raw</b>\n";
+    const colored = async (path: string) => {
+      const { ws, arrive } = workspace();
+      const tab = reactive({ id: "t", target: { type: "file", path }, preview: false }) as unknown as Tab;
+      const target = document.createElement("div");
+      document.body.append(target);
+      mountTest(TextEditor, { target, props: { ws, tab } });
+      flushSync();
+      arrive(path, text);
+      await until(() => target.querySelector(".cm-editor") !== null);
+      const of = (cls: string) => [...target.querySelectorAll(`.cm-line .${cls}`)].map((it) => it.textContent);
+      return { head: of("cm-kw"), strong: of("cm-strong"), code: of("cm-str"), iri: of("cm-iri"), marks: of("cm-punct") };
+    };
+    for (const path of ["notes.md", "docs/README.MD", "a.Markdown"]) {
+      const found = await colored(path);
+      expect(found.head.join(""), path).toBe("# Title| a | b |");
+      expect(found.strong.join(""), path).toContain("bold");
+      expect(found.code.join(""), path).toBe("`code`");
+      expect(found.iri, path).toEqual(["https://example.org"]);
+      expect(found.marks.join(""), path).toContain("|---|---|");
+    }
+    for (const path of ["notes.txt", "md", "notes.md.bak"]) {
+      const found = await colored(path);
+      expect(Object.values(found).flat(), path).toEqual([]);
+    }
+  });
+
   it("crlf_text_file_keeps_its_line_breaks", async () => {
     const { ws, arrive } = workspace();
     const edited: string[] = [];

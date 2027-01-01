@@ -7,9 +7,10 @@
   import { Annotation, EditorState, Transaction } from "@codemirror/state";
   import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-  import { fileName } from "../paths";
+  import { fileName, isMarkdown } from "../paths";
   import { external } from "../source/input";
   import { applyEditorEdits, breaksFrom, editorText, fileText, lineBreaks, type EditorEdit } from "./lineBreaks";
+  import { markdownHighlighting } from "./markdown";
   import { editorTheme, setStripe } from "../source/theme";
   import OverText from "../source/OverText.svelte";
   import { overText } from "../source/overText";
@@ -151,6 +152,7 @@
             ...historyKeymap, ...defaultKeymap,
           ]),
           editorTheme,
+          isMarkdown(file) ? markdownHighlighting : [],
           over.extension,
           decorationField,
           fixes.problems,
