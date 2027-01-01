@@ -803,10 +803,13 @@ fn editing_a_nested_annotation_shown_in_another_order_changes_that_one() {
             "> rdfs:label same",
         ];
         assert_eq!(said(&row.annotations), nested, "{file}");
-        // The other order only shows them otherwise.
+        // The other order only shows them otherwise: each where it stands in the axiom.
         let both = now();
         show(&project, "document");
-        let mut said_so = said(&annotated_row(&project).0.annotations);
+        let (row, _) = annotated_row(&project);
+        let paths: Vec<_> = row.annotations.iter().map(|a| a.path.clone()).collect();
+        assert_eq!(paths, [[0], [1], [2]], "{file}");
+        let mut said_so = said(&row.annotations);
         said_so.sort();
         let mut same = nested.map(str::to_owned).to_vec();
         same.sort();
