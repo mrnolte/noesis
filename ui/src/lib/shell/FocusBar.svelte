@@ -8,14 +8,26 @@
   import type { Workspace } from "./workspace.svelte";
   import { t } from "../i18n/i18n.svelte";
 
-  let { ws }: { ws: Workspace } = $props();
+  /** `width` is the room the bar takes at the right edge of the content, in px; 0 without a bar. */
+  let { ws, width = $bindable(0) }: { ws: Workspace; width?: number } = $props();
+
+  const RIGHT = 16;
+  function measured(bar: HTMLElement) {
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => (width = RIGHT + bar.offsetWidth));
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      width = 0;
+    };
+  }
 
   const tab = $derived(ws.focusTab);
   const entries = $derived(menuEntries(FOCUS_MENU, barContext(ws, tab ?? undefined)));
 </script>
 
 {#if (tab && tab.target.type !== "file") || entries.length > 0 || ws.focusBack.length > 0 || ws.focusForward.length > 0}
-  <div class="fbar" role="toolbar" aria-label={t("action-focus-mode")}>
+  <div class="fbar" role="toolbar" aria-label={t("action-focus-mode")} style:right="{RIGHT}px" {@attach measured}>
     {#if ws.focusBack.length > 0}
       <button type="button" class="ib sm" title={t("focus-back")} aria-label={t("focus-back")} onclick={() => ws.focusGoBack()}>{@html icons.arrowLeft}</button>
     {/if}
@@ -46,7 +58,6 @@
   .fbar {
     position: absolute;
     top: 2px;
-    right: 16px;
     z-index: 5;
     display: flex;
     align-items: center;
