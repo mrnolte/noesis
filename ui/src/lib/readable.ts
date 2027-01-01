@@ -19,6 +19,8 @@ export interface Unjudged {
 const UNJUDGED: readonly Unjudged[] = [
   { scene: "settings-target-popup-", within: ".dlg", reason: "bgOverlap", why: "behind the layer that closes the popup; `settings-targets` shows it uncovered" },
   { scene: "settings-target-popup-", within: ".dlg input", reason: "emptyValue", why: "the search field behind the same layer" },
+  { scene: "settings-rules-severities-", within: ".dlg", reason: "bgOverlap", why: "behind the layer that closes the list; `settings-rules` shows it uncovered" },
+  { scene: "settings-rules-severities-", within: ".dlg input", reason: "emptyValue", why: "the fields behind the same layer" },
 ];
 
 /** What the names of the scenes without any text start with. */
