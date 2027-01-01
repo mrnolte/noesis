@@ -2607,7 +2607,7 @@ export type ModelChanged = {
 	headers: DocIdDto[],
 	/**  Prefixes that were set, changed or removed, also those no command names (RDF/XML namespaces). */
 	prefixes: PrefixRef[],
-	/**  Documents whose source text changed. */
+	/**  Documents whose source text changed, came or could not be prepared. */
 	texts: DocIdDto[],
 	/**  Documents written to their files. */
 	saved: DocIdDto[],
@@ -4171,7 +4171,8 @@ export type SourceView = {
 	version: RevisionDto,
 	/**
 	 *  Whether source mapping is pending. The original text can already be shown, but source order,
-	 *  stale marks and source lines are missing until a `ModelChanged` names its mapped text.
+	 *  stale marks and source lines are missing until a `ModelChanged` names its mapped text. If the mapping fails, a
+	 *  `ModelChanged` names it too; the original text stays, read-only.
 	 */
 	partial: boolean,
 	/**  The document. */

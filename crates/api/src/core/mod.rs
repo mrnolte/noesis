@@ -42,9 +42,9 @@ use syntax::{SourceText, Sources};
 use tasks::{Task, TaskCtx, TaskError, TaskId, TaskKind, TaskManager};
 
 use crate::keys::{self, KeyCache};
-#[cfg(any(test, feature = "test-hooks"))]
-use crate::mapping::MappingHold;
 use crate::mapping::{Deliver, MapSource, Mapping};
+#[cfg(any(test, feature = "test-hooks"))]
+use crate::mapping::{MappingFailure, MappingHold};
 use crate::message::{Message, msg};
 use crate::task_docs::TaskDocs;
 
@@ -459,6 +459,8 @@ enum Request {
         text: Box<SourceText>,
         reply: Sender<bool>,
     },
+    /// The mapping `generation` of `doc` failed: everyone who shows the document is told.
+    SourceFailed { doc: DocId, generation: u64 },
     Apply {
         tx: Transaction,
         /// What it takes of what RDF reads back.
@@ -724,6 +726,16 @@ impl Core {
                 Some(inner.tasks.submit_with(task, |id| {
                     inner.task_docs.set(id, vec![doc]);
                 }))
+            }));
+        let requests = Arc::clone(&core.inner.requests);
+        core.inner
+            .mapping
+            .set_tell_failed(Box::new(move |doc, generation| {
+                let requests = requests.lock().unwrap_or_else(PoisonError::into_inner);
+                // Without a writer the core shuts down: nobody is left to tell.
+                if let Some(sender) = requests.as_ref() {
+                    let _ = sender.send(Request::SourceFailed { doc, generation });
+                }
             }));
         thread::Builder::new()
             .name("auto-save".to_owned())

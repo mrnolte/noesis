@@ -1076,6 +1076,7 @@ source-collision = Der Text hat sich dort geändert, wo getippt wurde
 source-keeps-changing = Der Text ändert sich ständig
 source-read-only = Das Dokument ist schreibgeschützt
 source-mapping = Der Quelltext wird zugeordnet; danach lässt er sich bearbeiten
+source-not-prepared = Der Quelltext ließ sich nicht vorbereiten: { $why }; das Dokument lässt sich nicht ändern
 source-no-text = { $format }-Dateien haben in Noesis keinen Quelltext; beim Speichern werden sie neu geschrieben
 
 ## Die Quelltextansicht

@@ -1105,3 +1105,28 @@ fn closing_ends_the_wait_for_a_source_read_again() {
     let report = again.reloading.join().unwrap_or_else(|_| panic!("joins"));
     assert!(matches!(report, Err(ApiError::NoProject)), "{report:?}");
 }
+
+/// Asked for just before the mapping ends, a text is not answered as one that no file of the format has: an editor would
+/// take the empty text.
+#[test]
+fn a_source_mapped_while_its_view_is_made_is_in_it() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let mapping = core.hold_source_mapping();
+    let info = core
+        .open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let doc = info.documents[0].id;
+    let hold = tasks::pause::hold("source_view.read");
+    let view = {
+        let core = core.clone();
+        thread::spawn(move || core.view_source(doc))
+    };
+    assert!(hold.reached(GUARD));
+    drop(mapping);
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    hold.release();
+    let view = view.join().unwrap_or_else(|_| panic!("joins"));
+    let view = view.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((view.text.as_str(), view.editable), (A_TTL, true));
+}

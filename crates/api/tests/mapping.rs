@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 use api::dto::{
     CommandDto, DocIdDto, PriorityDto, TaskEventDto, TaskStateDto, TaskStatusDto, TransactionDto,
 };
+use api::source::{InputDto, TextEditDto};
 use api::{
-    ApiError, CloseOptions, Core, DocId, Event, MappingHold, ModelChanged, OpenOptions, ProjectInfo,
+    ApiError, CloseOptions, Core, DocId, Event, MappingHold, ModelChanged, OpenOptions,
+    ProjectInfo, ReloadOptions,
 };
 use camino::Utf8Path;
 use testkit::http::{Reply, Server};
@@ -1048,4 +1050,86 @@ fn closing_drops_a_mapping_put_off() {
         matches!(event, Event::TaskProgress(TaskEventDto::Queued { status }) if status.title.english() == "Map b.ttl")
     });
     assert!(!started);
+}
+
+/// The source text of `doc`, whose mapping failed, stays to be read: with its colors, its reason and no way to change it.
+fn assert_kept_as_read(core: &Core, doc: DocId, text: &str) {
+    let opened = core
+        .open_source(doc, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = opened.view;
+    assert_eq!(
+        (view.text.as_str(), view.partial, view.editable),
+        (text, false, false)
+    );
+    assert_eq!(view.language.as_deref(), Some("turtle"));
+    let reason = view.reason.unwrap_or_else(|| panic!("no reason"));
+    assert_eq!(
+        reason.english(),
+        "The source text could not be prepared: the source text does not parse; the document cannot be changed"
+    );
+    let colors = core
+        .source_decorations(doc, 0, text.len())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(colors.version, view.version);
+    assert!(!colors.highlights.is_empty());
+    let typed = core.input_text(
+        InputDto {
+            editor: opened.editor,
+            seq: 1,
+            base: view.version,
+            edits: vec![TextEditDto {
+                from: 0,
+                to: 0,
+                text: "x".to_owned(),
+            }],
+        },
+        "main",
+    );
+    assert!(!typed.is_ok_and(|typed| typed.applied));
+}
+
+#[test]
+fn a_source_that_cannot_be_mapped_is_told_and_stays_as_read() {
+    let (_folder, project) = project_with_read_only_import();
+    let core = core();
+    let windows = [core.subscribe(), core.subscribe()];
+    let failing = core.fail_source_mapping();
+    let info = open(&core, &project);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    for events in &windows {
+        until_mapped(events, &[a]);
+    }
+    assert_kept_as_read(&core, a, A_TTL);
+
+    // Read-only: mapped only once it shows, when nothing else goes on any more.
+    until_idle(&core);
+    for events in &windows {
+        assert!(!mapped_docs(events).contains(&b));
+    }
+    core.open_source(b, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    for events in &windows {
+        until_mapped(events, &[b]);
+    }
+    assert_kept_as_read(&core, b, B_TTL);
+
+    // Read again, it has another chance; the text before is gone.
+    drop(failing);
+    let file = project.join("a.ttl");
+    let text = format!("{A_TTL}\n:D a owl:Class .\n");
+    assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some(A_TTL));
+    fs::write(&file, &text).unwrap_or_else(|e| panic!("{e}"));
+    core.reload(&[file], &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let start = Instant::now();
+    loop {
+        let view = core.view_source(a).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(view.text, text);
+        if view.editable {
+            break;
+        }
+        assert!(view.partial && start.elapsed() < GUARD, "{view:?}");
+        thread::sleep(Duration::from_millis(5));
+    }
 }

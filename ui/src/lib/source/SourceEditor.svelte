@@ -64,10 +64,6 @@
   /** The core's editor of the document shown; its input has a base of its own. */
   let editor: number | null = null;
   let stale = false;
-  /** The text shows as it was read, its mapping still runs: read-only, loaded anew once it is mapped. */
-  let partial = false;
-  /** The core's last answer was partial: the next problems ask again, as a mapping that fails changes no text. */
-  let awaited = false;
   const fromCore = Annotation.define<boolean>();
   const editable = new Compartment();
   let decorationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -284,7 +280,10 @@
   function follow(source: { editable: boolean; reason: Message | null }) {
     reason = source.reason;
     if (view && view.state.readOnly === source.editable) {
+      const focused = document.activeElement === view.contentDOM;
       view.dispatch({ effects: editable.reconfigure(editability(!source.editable)) });
+      // The browser takes the focus from a text whose `contenteditable` changes.
+      if (focused && document.activeElement !== view.contentDOM) view.focus();
     }
   }
 
@@ -574,19 +573,15 @@
       const source = opened.view;
       if (shown === key && view && isOnItsWay(source)) {
         closeEditor(opened.editor);
-        // The text shown stays, locked; loaded anew once the next one is mapped.
-        partial = true;
-        awaited = true;
+        // The text shown stays, locked, until the next one is there.
         follow(source);
         return;
       }
-      awaited = source.partial;
       adopt(opened.editor);
       reason = source.reason;
       language = source.language;
       textVersion = source.version;
-      partial = source.partial;
-      // Loaded anew for the same target (its text was mapped): the editor stays where it was, its drafts with it.
+      // Loaded anew for the same target (the core's editor had ended): the editor stays where it was, its drafts with it.
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
       const before = untakenOf(doc, key);
       const carried = before ? carryDrafts(before, source.text) : [];
@@ -600,8 +595,7 @@
       requestDecorations();
       if (missed) {
         missed = false;
-        if (partial) void loadDocument(doc, ticket);
-        else void refresh(doc, true);
+        void refresh(doc, true);
       }
     } catch (err) {
       if (ticket.current && reload.current) error = messageOf(err);
@@ -641,21 +635,23 @@
       return;
     }
     const request = refreshes.next();
+    const asked = editor;
     try {
-      const opened = await call(commands.openSource(doc, editor));
+      const opened = await call(commands.openSource(doc, asked));
       if (!ticket.current) return;
-      if (opened.editor !== editor) {
-        // The core's editor ended (its document went, or it was closed): load anew.
+      if (opened.editor !== asked) {
+        // The core's editor ended (its document went, or it was closed): load anew, unless that is done already; then
+        // only what this answer may have brought is missing.
         closeEditor(opened.editor);
-        void loadDocument(doc, ticket);
+        if (editor === asked) void loadDocument(doc, ticket);
+        else if (request.current) void refresh(doc, relocked);
         return;
       }
       if (!request.current) return;
       const source = opened.view;
       follow(source);
-      awaited = source.partial;
-      // Mapped, or it cannot be: nothing to load anew.
-      if (!source.partial) partial = false;
+      // Unknown while there was no text to show.
+      if (!isOnItsWay(source)) language = source.language;
       if (queue?.busy()) stale = true;
       else if (isOnItsWay(source)) stale = false;
       else {
@@ -806,11 +802,6 @@
       return;
     }
     if (doc === null) return;
-    // Its text was mapped: editable now, with its colors.
-    if (partial && !queue?.busy()) {
-      void loadDocument(doc, shownTicket ?? loads.next());
-      return;
-    }
     if (event.input !== null && queue && event.input.editor === queue.editor && event.input.seq <= queue.last()) {
       // Our own input: its answer moves the base; the decorations follow.
       requestDecorations();
@@ -841,7 +832,6 @@
     const stopProblems = ws.onDiagnostics(() => {
       pillRevision++;
       requestDecorations();
-      if (awaited && target.type === "ontology" && shown === current.key) void refresh(target.doc);
     }, id);
     // The text being mapped can be colored now: the request that found it not yet asks again.
     const stopColors = ws.onProvisionalColors((doc) => {

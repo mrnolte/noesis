@@ -67,6 +67,19 @@ fn told_step(side: Side, applied: &Applied, before: &model::Snapshot, after: &mo
     }
 }
 
+/// Tells that the mapping of the texts in `set` ended, with a source text or without one.
+fn tell_mapped(
+    events: &Broadcast,
+    set: &ChangeSet,
+    before: (&model::Snapshot, &Sources),
+    after: (&model::Snapshot, &Sources),
+) {
+    let mut event = ModelChanged::new(msg!("undo-map-source"), set, before, after, None);
+    // Views that were partial show source order, stale marks and lines now, or that there are none.
+    event.rerender = true;
+    events.send(&Event::ModelChanged(event));
+}
+
 /// The writer thread: applies requests one after the other and reports every change with effect.
 pub(super) fn run_writer(
     mut writer: Writer,
@@ -175,21 +188,22 @@ pub(super) fn run_writer(
                             .derived
                             .follow(set, before, (&after.0, &after.1), Follow::Rebuild);
                     }
-                    let mut event = ModelChanged::new(
-                        msg!("undo-map-source"),
-                        set,
-                        before,
-                        (&after.0, &after.1),
-                        None,
-                    );
-                    // Views that were partial show source order, stale marks and lines now.
-                    event.rerender = true;
-                    events.send(&Event::ModelChanged(event));
+                    tell_mapped(events, set, before, (&after.0, &after.1));
                     // After the event: whoever waited for the text gets it with the event sent. Views find the text
                     // in the snapshot already.
                     mapping.done(doc, generation);
                 }
                 let _ = reply.send(set.is_some());
+            }
+            Request::SourceFailed { doc, generation } => {
+                // Read again or removed meanwhile: who shows it hears of that.
+                if mapping.has_failed(doc, generation) {
+                    let set = ChangeSet {
+                        texts: BTreeSet::from([doc]),
+                        ..ChangeSet::default()
+                    };
+                    tell_mapped(events, &set, before, before);
+                }
             }
             Request::Apply { tx, take, reply } => {
                 let result = writer.apply_reading_back(tx, &take);

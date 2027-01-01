@@ -85,7 +85,7 @@ pub use event::{
 };
 pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]
-pub use mapping::MappingHold;
+pub use mapping::{MappingFailure, MappingHold};
 pub use message::{Arg, Language, Message, Segment, foreign};
 pub use model::{AxiomId, DocId, Format, MissingDeclarations, ReadBack};
 pub use names::{default_project_name, project_display_name};

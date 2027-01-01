@@ -304,7 +304,7 @@ describe("source editor", () => {
     expect(document.querySelector(".src-bar")?.textContent).toContain("being mapped");
     expect(document.querySelector(".cm-content")?.getAttribute("contenteditable")).toBe("false");
 
-    // Mapped: loaded anew, editable, no bar, without switching modes.
+    // Mapped: editable, no bar, without switching modes.
     answer.current = source(false);
     await emitCore("ModelChanged", mapped());
     await until(() => document.querySelector(".src-bar") === null);

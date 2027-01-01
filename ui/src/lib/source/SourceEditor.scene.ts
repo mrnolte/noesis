@@ -4,10 +4,11 @@
 import { EditorView } from "@codemirror/view";
 import { beforeAll, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { HighlightDto, LineOrigin, Message, ProblemGroups, ProblemMark, StripeMark } from "../api/bindings";
+import type { HighlightDto, InputDto, LineOrigin, Message, ModelChanged, ProblemGroups, ProblemMark, SourceView, StripeMark } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
-import { msg } from "../i18n/i18n.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
+import { emitCore } from "../../test/helpers";
 import { setPopupContext } from "../popup/side.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
@@ -388,6 +389,60 @@ test("a_locked_text_is_read_with_the_keys_and_stays_as_it_is", async () => {
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
     expect(document.activeElement).toBe(last());
   }, msg("source-mapping"));
+});
+
+test("who_reads_a_locked_text_types_on_once_its_lock_falls", async () => {
+  const lines = Array.from({ length: 60 }, (_, i) => `# line ${i}`);
+  const read: SourceView = { version: 4, partial: true, doc: MFG_DOC, format: "Turtle", language: "turtle", text: lines.join("\n"), editable: false, reason: msg("source-mapping") };
+  let view = read;
+  const typed: InputDto[] = [];
+  mockApp(LOOKS[0], (cmd, args) => {
+    if (cmd === "open_source") return { editor: 1, view };
+    if (cmd === "input_text") {
+      const input = args.input as InputDto;
+      typed.push(input);
+      return { applied: true, seq: input.seq, version: input.base + 1, joined: [], resync: null, message: null, diagnostics: [], drafts: null };
+    }
+    if (cmd === "source_decorations") return { version: view.version, doc: 3, highlights: [], folds: [], broken: [], problems: [], provisional: false };
+    return coreMock(cmd, args);
+  });
+  const ws = new Workspace();
+  await ws.listen();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.openTab({ type: "ontology", doc: 3 });
+  const tab = ws.tab(ws.active)!;
+  tab.mode = "source";
+  await mounted(SourceEditor, { ws, tab }, async () => {
+    (document.getElementById("app") as HTMLElement).style.cssText = "width: 860px; height: 220px";
+    await until(() => document.querySelector(".src-bar") !== null && document.querySelector(".host:not(.uncolored) .cm-content") !== null, "the locked text");
+    await settled();
+    const content = document.querySelector<HTMLElement>(".cm-content")!;
+    content.focus();
+    expect(document.activeElement).toBe(content);
+    const shown = ws.sources.get(tab.id)!;
+    const end = shown.state.doc.line(30).to;
+    shown.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { y: "center" }) });
+    await settled();
+    const [caret, top] = [shown.state.selection.main.head, shown.scrollDOM.scrollTop];
+    expect(top, "read further down").toBeGreaterThan(0);
+    // Mapped: the same text, without its lock.
+    view = { ...read, version: 5, partial: false, editable: true, reason: null };
+    await emitCore("ModelChanged", {
+      revision: 5, label: foreign("Map"), changed_docs: [], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [], current_ontology: false, current: null,
+      documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [], axioms: { added: [], removed: [], replaced: [] }, rerender: true, input: null,
+    } satisfies ModelChanged);
+    await until(() => document.querySelector(".src-bar") === null, "the lock gone");
+    await settled();
+    expect([document.activeElement === content, shown.state.selection.main.head, Math.abs(shown.scrollDOM.scrollTop - top) <= 40]).toEqual([true, caret, true]);
+    await userEvent.keyboard("xy");
+    await until(() => typed.length > 0, "the input");
+    expect(typed[0]).toMatchObject({ base: 5, edits: [{ from: caret, to: caret, text: "xy" }] });
+    expect(ws.sources.get(tab.id)!.state.selection.main.head).toBe(caret + 2);
+    // While its events can still be ended.
+    ws.stop();
+    await settled();
+  });
 });
 
 test("a_mark_of_the_scroll_bar_leads_to_a_line_beside_the_pill", async () => {

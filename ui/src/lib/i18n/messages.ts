@@ -1762,6 +1762,7 @@ export interface Messages {
   "source-mapping": never;
   "source-no-text": "format";
   "source-none": never;
+  "source-not-prepared": "why";
   "source-not-taken": never;
   "source-not-taken-why": "why";
   "source-of-entity-read-only": never;

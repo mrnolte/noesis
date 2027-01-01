@@ -1075,6 +1075,7 @@ source-collision = The text changed where you typed
 source-keeps-changing = The text keeps changing
 source-read-only = The document is read-only
 source-mapping = The source text is being mapped; you can edit it once that is done
+source-not-prepared = The source text could not be prepared: { $why }; the document cannot be changed
 source-no-text = { $format } files have no source text in Noesis; they are written anew when saved
 
 ## The source view
