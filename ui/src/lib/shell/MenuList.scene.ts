@@ -52,19 +52,25 @@ test("a_submenu_at_the_window_edge_stays_inside_after_a_click", async () => {
   });
 });
 
-test("the_tooltip_of_a_cut_entry_chosen_with_a_key_covers_no_entry", async () => {
+/** Tooltips for the page mounted now, which begins empty; they show at once. Returns the element they show in. */
+function tooltips(): HTMLElement {
   installTooltips();
-  const tip = [...document.querySelectorAll<HTMLElement>(".tip")].at(-1)!;
+  uiSettings.current = uiSettingsOf({ tooltipMs: 0 });
+  return [...document.querySelectorAll<HTMLElement>(".tip")].at(-1)!;
+}
+
+test("the_tooltip_of_a_cut_entry_chosen_with_a_key_covers_no_entry", async () => {
   const cut: MenuEntry[] = ["one", "two"].map((name) => ({ kind: "item", label: `Delete ${name}…`, title: `Delete ${name} ${"and more of its name ".repeat(12)}`, cut: true, run: () => {} }));
   const entries: MenuEntry[] = [{ kind: "submenu", label: "More Fixes", items: cut }, { kind: "item", label: "Go to Source Text", run: () => {} }];
   for (const left of [16, window.innerWidth - 60]) {
-    uiSettings.current = uiSettingsOf({ tooltipMs: 0 });
     await mounted(MenuList, { entries, left, top: 16, label: "Fixes", focusFirst: true, onclose: () => {} }, async () => {
+      const tip = tooltips();
       await settled();
       await userEvent.keyboard("{ArrowRight}");
       for (const name of ["one", "two"]) {
         await expect.poll(() => (tip.hidden ? "" : tip.textContent)).toContain(`Delete ${name} and more`);
         const at = tip.getBoundingClientRect();
+        expect(at.width).toBeGreaterThan(0);
         const menus = [...document.querySelectorAll(".menu-pop")].map((menu) => menu.getBoundingClientRect());
         expect(menus).toHaveLength(2);
         for (const menu of menus) expect(at.left >= menu.right || at.right <= menu.left || at.top >= menu.bottom || at.bottom <= menu.top).toBe(true);
@@ -74,7 +80,27 @@ test("the_tooltip_of_a_cut_entry_chosen_with_a_key_covers_no_entry", async () =>
       }
     });
   }
-  tip.remove();
+});
+
+test("a_tooltip_after_one_at_the_right_edge_leaves_the_menu_free", async () => {
+  const cut: MenuEntry = { kind: "item", label: "Delete one…", title: `Delete one ${"and more of its name ".repeat(12)}`, cut: true, run: () => {} };
+  const entries: MenuEntry[] = [{ kind: "item", label: "Copy", run: () => {} }, cut];
+  await mounted(MenuList, { entries, left: window.innerWidth - 200, top: 16, label: "Fixes", focusFirst: true, onclose: () => {} }, async () => {
+    const tip = tooltips();
+    await settled();
+    // Its tooltip begins at the right end of the window, and the next one is measured there.
+    const edge = document.body.appendChild(document.createElement("button"));
+    edge.title = "x";
+    edge.style.cssText = "position: fixed; right: 0; bottom: 0; width: 20px; height: 20px";
+    edge.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientX: window.innerWidth - 10 }));
+    await expect.poll(() => (tip.hidden ? "" : tip.textContent)).toBe("x");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.poll(() => (tip.hidden ? "" : tip.textContent)).toContain("Delete one and more");
+    const at = tip.getBoundingClientRect();
+    expect(at.width).toBeGreaterThan(0);
+    const menu = document.querySelector(".menu-pop")!.getBoundingClientRect();
+    expect(at.right <= menu.left || at.top >= menu.bottom).toBe(true);
+  });
 });
 
 test("paths_of_recent_projects_line_up_with_and_without_remove", async () => {

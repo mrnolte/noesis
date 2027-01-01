@@ -929,6 +929,8 @@ button {
 .tip {
   position: fixed;
   z-index: var(--z-drag);
+  /* As wide as its text, also while it is measured where the last one showed, near the right edge. */
+  width: max-content;
   max-width: 440px;
   padding: 5px 9px;
   border-radius: var(--radius-control);
