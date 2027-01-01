@@ -20,8 +20,9 @@
   import type { Workspace } from "../shell/workspace.svelte";
   import { relatedLabel, relatedPlaces } from "./place";
   import { openLocation } from "./navigate";
+  import { irisInProblems, labelsOf, withNames } from "../names.svelte";
   import Message from "./Message.svelte";
-  import { NO_QUICK_FIXES, runFix, SHOWN_FIXES } from "./quickfix";
+  import { NO_QUICK_FIXES, runFix, visibleFixCount } from "./quickfix";
   import { oneOf, t, worded } from "../i18n/i18n.svelte";
 
   let {
@@ -98,7 +99,8 @@
   const rowsOf = (d: Diagnostic): Row[] => {
     if (!showFixes) return [];
     const rows = d.fixes.map((_, fi): Row => ({ d, fi, name: nameOf(d, fi), more: false }));
-    return unfolded.has(d.id) || rows.length <= SHOWN_FIXES ? rows : [...rows.slice(0, SHOWN_FIXES), { d, fi: SHOWN_FIXES, name: `${d.id} +`, more: true }];
+    const count = visibleFixCount(rows.length);
+    return unfolded.has(d.id) || rows.length === count ? rows : [...rows.slice(0, count), { d, fi: count, name: `${d.id} +`, more: true }];
   };
   const flat = $derived(shown.flatMap(rowsOf));
   const pick = $derived(flat.find((row) => row.name === chosen));
@@ -117,7 +119,7 @@
     void revision;
     const ticket = loads.next();
     // A list that follows its ids: a failure keeps what showed, and the next revision asks again.
-    void call(commands.diagnosticsById(wantedIds))
+    void withNames(call(commands.diagnosticsById(wantedIds)), irisInProblems)
       .then((found) => {
         if (!ticket.current) return;
         diagnostics = found;
@@ -271,13 +273,14 @@
   <div class="pa" class:pinned bind:this={box} tabindex={pinned ? 0 : -1} role="group" aria-label={t("menu-problems")} aria-activedescendant={pinned && pick ? idOf(pick) : undefined} {onkeydown}>
     {#each shown as d, i (d.id)}
       {@const context = { ws, d }}
+      {@const labels = labelsOf(d.fixes.map((fix) => fix.title))}
       {@const rule = ruleMenu(ws, d, () => onclose?.())}
       <div class="pd" role="group" aria-label={worded(d.message)}>
         <div class="ph">
           <span class="ip-sev sev-{d.severity}">{t("problems-severity", { severity: oneOf(d.severity) })}</span>
           <div class="hb">
             {#if learnMore.shown?.(context)}
-              <button type="button" role="link" class="ib sm help" title={t("tip-learn-more")} aria-label={t("learn-more-about", { topic: d.message })} onclick={() => learnMore.run?.(context)}>{@html icons.bookOpen}</button>
+              <button type="button" role="link" class="ib sm help" title={t("tip-learn-more")} aria-label={t("learn-more-about", { topic: d.message })} onclick={() => learnMore.run?.(context)}>{@html icons.question}</button>
             {/if}
             <!-- Suppressions and rules live in the project settings; a single file has none. -->
             {#if rule.length > 0}
@@ -326,6 +329,7 @@
                     id={idOf(row)}
                     class="fix"
                     class:sel={selected}
+                    title={labels[row.fi].title}
                     onclick={() => void apply(d, row.fi)}
                     onpointermove={(event) => moved(event) && point(row, event.currentTarget)}
                     onpointerleave={(event) => unpoint(event.currentTarget)}
@@ -334,7 +338,7 @@
                       preview(row, event.currentTarget);
                     }}
                   >
-                    <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={d.fixes[row.fi].title} plain /></span>
+                    <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={d.fixes[row.fi].title} plain cut={labels[row.fi].title !== undefined} /></span>
                     {#if flat[0]?.name === row.name}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
                   </button>
                 {/if}

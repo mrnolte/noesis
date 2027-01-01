@@ -294,6 +294,34 @@ describe("pages of the language window as the model changes", () => {
   });
 
 
+  it("a_search_finds_by_the_new_names_at_the_same_revision", async () => {
+    const core = { revision: 4, page: (): unknown => ({ revision: 4, pending: false, total: 1, items: [item("found by its label")] }) };
+    const ws = mountLanguage(core);
+    windowKeys(ws);
+    mockWindows("main");
+    ws.listen();
+    try {
+      await until(() => shown().includes("found by its label"));
+      core.page = () => ({ revision: 4, pending: false, total: 1, items: [item("found by its short name")] });
+      // Without a search nothing depends on the names.
+      await emitCore("NamesChanged", { revision: 4 });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(shown()).toEqual(["found by its label"]);
+      core.page = () => ({ revision: 4, pending: false, total: 1, items: [item("found by its label")] });
+      pressAt(document.querySelector<HTMLElement>('[data-tool="language"]'), { key: "f", ctrlKey: true, bubbles: true });
+      await until(() => q('input[aria-label="Filter Language"]') !== null);
+      const input = q('input[aria-label="Filter Language"]') as HTMLInputElement;
+      input.value = "a:X1";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 400));
+      core.page = () => ({ revision: 4, pending: false, total: 1, items: [item("found by its short name")] });
+      await emitCore("NamesChanged", { revision: 4 });
+      await until(() => shown().join() === "found by its short name");
+    } finally {
+      ws.stop();
+    }
+  });
+
   /** A violation of the axiom `key`, whose row reads `name`. */
   const violating = (name: string, key: number, mark = `m${key}`) => ({
     message: foreign("Uses an inverse property"),

@@ -233,6 +233,7 @@ describe("tool windows", () => {
           tool: createRawSnippet((id: () => string) => ({ render: () => `<section data-tool="${id()}"><div class="pane-h"><b>Title</b><input /></div></section>` })),
         },
       });
+      flushSync();
       const resize = (width: number, height: number) => {
         measured([{ contentRect: { width, height } }]);
         flushSync();
@@ -277,6 +278,115 @@ describe("tool windows", () => {
       expect(layout.floats.entities).toMatchObject({ x: 100, y: 50 });
       pull("b", 30, 30);
       expect(layout.floats.entities).toMatchObject({ x: 130, y: 80 });
+    });
+
+    it("a_hand_that_trembles_in_a_double_click_keeps_the_size_to_go_back_to", () => {
+      const { layout, resize } = float(100, 50);
+      resize(1000, 600);
+      const double = () => {
+        pull("b", 1, 1);
+        document.querySelector(".float b")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        flushSync();
+      };
+      double();
+      expect(layout.floats.entities).toEqual({ x: 0, y: 0, w: 1000, h: 600 });
+      double();
+      expect(layout.floats.entities).toEqual({ x: 100, y: 50, w: 340, h: 440 });
+    });
+  });
+
+  it("the_menu_of_a_tool_window_maximizes_it_and_restores_its_size", () => {
+    mockEntities();
+    const { layout } = mountEntities();
+    const before = { ...layout.sizes };
+    const entry = () => document.querySelector<HTMLElement>('.menu-pop [data-action="tool.toggleSize"]');
+    const open = () => {
+      document.querySelector<HTMLButtonElement>('[aria-label="Entities Options"]')!.click();
+      flushSync();
+    };
+    layout.room = { width: 1200, height: 900 };
+    open();
+    expect(entry()?.textContent?.trim()).toBe("Maximize");
+    entry()!.click();
+    flushSync();
+    expect(layout.sizes.left).toBeGreaterThan(before.left);
+    open();
+    expect(entry()?.textContent?.trim()).toBe("Restore Size");
+    entry()!.click();
+    flushSync();
+    expect(layout.sizes).toEqual(before);
+    // Its own window has the buttons of the system.
+    layout.setMode("entities", "window");
+    flushSync();
+    open();
+    expect(document.querySelector(".menu-pop")).not.toBeNull();
+    expect(entry()).toBeNull();
+  });
+
+  describe("an entity moved in the tree", () => {
+    /** Machine and Asset with CNC below Machine; after the move CNC is below Asset and, first, still below Machine. */
+    async function movable(moved: () => Promise<void> = async () => {}) {
+      let after = false;
+      mockIPC(async (cmd, args) => {
+        const a = args as Record<string, unknown>;
+        if (cmd === "reparent") {
+          await moved();
+          after = true;
+          return { revision: 2 };
+        }
+        if (cmd === "entity_kinds") return { revision: 1, kinds: [{ kind: "Class", count: 3 }] };
+        if (cmd === "entity_path") return a.iri === "http://e/CNC" ? { kind: "Class", path: ["http://e/Machine", "http://e/CNC"], places: [0, 0] } : null;
+        if (cmd !== "entity_children") return null;
+        const nodes = a.parent === null ? [entity("Machine", false, 1), entity("Asset", false, after ? 201 : 0)]
+          : a.parent === "http://e/Machine" ? [entity("CNC")]
+          // Behind the first page of its new siblings.
+          : [...Array.from({ length: 200 }, (_, i) => entity(`Part${i}`)), entity("CNC")];
+        const offset = a.offset as number;
+        return { revision: 1, total: nodes.length, offset, nodes: nodes.slice(offset, offset + (a.limit as number)) };
+      });
+      mockWindows("main");
+      mountEntities();
+      const row = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-tool="entities"] [role="treeitem"]')].find((r) => text(r).endsWith(name));
+      const expand = (name: string) => row(name)!.querySelector<HTMLElement>(".tchev")!.click();
+      await until(() => row("Classes3") !== undefined);
+      expand("Classes3");
+      await until(() => row("Machine") !== undefined);
+      expand("Machine");
+      await until(() => row("CNC") !== undefined);
+      document.elementFromPoint = () => row("Asset")!;
+      const at = (type: string, x: number, buttons = 1) => new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX: x, clientY: 10 });
+      return {
+        drop: () => {
+          row("CNC")!.querySelector(".tmain")!.dispatchEvent(at("pointerdown", 10));
+          window.dispatchEvent(at("pointermove", 40));
+          window.dispatchEvent(at("pointerup", 40, 0));
+        },
+        selected: () => document.querySelector<HTMLElement>('[data-tool="entities"] [role="treeitem"][aria-selected="true"]')?.dataset.key?.split("\u0000") ?? null,
+      };
+    }
+    afterEach(() => Reflect.deleteProperty(document, "elementFromPoint"));
+    const inTree = () => document.activeElement?.closest('[role="tree"]') != null;
+
+    it("is_selected_below_the_parent_it_went_to", async () => {
+      const { drop, selected } = await movable();
+      drop();
+      await until(() => selected()?.at(-1) === "http://e/CNC");
+      expect(selected()).toEqual(["kind:Class", "http://e/Asset", "http://e/CNC"]);
+      await until(inTree);
+    });
+
+    it("takes_no_focus_from_a_user_who_went_on", async () => {
+      let done!: () => void;
+      const { drop, selected } = await movable(() => new Promise((resolve) => (done = resolve)));
+      const field = document.body.appendChild(document.createElement("input"));
+      drop();
+      await until(() => done !== undefined);
+      field.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      field.focus();
+      done();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.activeElement).toBe(field);
+      expect(selected()).toBeNull();
     });
   });
 
@@ -353,6 +463,21 @@ describe("tool windows", () => {
     flushSync();
     expect(ws.previewTab).toBeUndefined();
     ws.exitFocus();
+  });
+
+  it("one_click_toggles_an_entity_category_only_once_even_on_double_click", async () => {
+    mockEntities();
+    mountEntities();
+    await until(() => rows().length === 2);
+    const category = () => document.querySelector<HTMLElement>('[data-tool="entities"] .grp')!;
+    category().click();
+    await until(() => rows().includes("Cowl:Thing"));
+    category().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    category().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    flushSync();
+    expect(rows()).toContain("Cowl:Thing");
+    category().click();
+    await until(() => rows().length === 2);
   });
 
   it("imported_italic_with_lock", async () => {

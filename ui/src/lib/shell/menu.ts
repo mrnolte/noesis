@@ -26,6 +26,8 @@ export type MenuEntry =
       badge?: { letter: string; kind: string };
       /** The tooltip. */
       title?: string;
+      /** The label is cut and `title` has all of it: a screen reader says that too, and it shows also to the keys. */
+      cut?: boolean;
       /** A second action on an × at the end of the entry, shown on hover or focus (or with Del), e.g. „Remove from
        *  Recent Projects“; the menu stays open. */
       remove?: { title: string; run: () => void };
@@ -44,7 +46,7 @@ export type MenuEntry =
       title?: string;
       items: MenuEntry[];
     }
-  | { kind: "heading"; label: string }
+  | { kind: "heading"; label: string; title?: string }
   | { kind: "separator" };
 
 /** A menu of the menu bar. */

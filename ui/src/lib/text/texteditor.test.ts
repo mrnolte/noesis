@@ -42,7 +42,7 @@ describe("text editor", () => {
       steppers: new Map(),
       onDiagnostics: () => () => {},
       openTool: () => {},
-      showProblems: (ids: string[]) => void asked.push(ids),
+      showCountedProblems: (ids: string[]) => void asked.push(ids),
     } as unknown as Workspace;
     const listed = { id: "catalog", rule: "r", severity: "Error", locations: [], message: foreign("Wrong Name"), detail: null, related: [], fixes: [], suppressible: true };
     mockIPC((cmd) => cmd === "diagnostics_by_id" ? [listed] : cmd === "text_problems" ? {
@@ -141,6 +141,28 @@ describe("text editor", () => {
     flushSync();
     expect(() => ws.steppers.get("t")?.(true)).not.toThrow();
     expect(document.querySelector(".pp")).toBeNull();
+  });
+
+  it("the_pill_comes_and_goes_over_the_text_and_keeps_no_room", async () => {
+    stubRangeLayout();
+    const file = reactive({ text: "Wrong", hash: "saved" });
+    const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" } }) as unknown as Tab;
+    const ws = { texts: { open: async () => true, get: () => file }, steppers: new Map() } as unknown as Workspace;
+    mockIPC((cmd) => cmd !== "text_problems" ? [] : file.hash !== "saved" ? new Promise(() => {}) : {
+      hash: "saved", revision: 1, partial: false,
+      problems: [{ id: "catalog", rule: "project.catalog-iri-mismatch", severity: "Error", line: 1, range: null }],
+    });
+    mountTest(TextEditor, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector(".pp .e") !== null);
+    const parts = () => [...document.querySelector(".text")!.children].map((part) => part.classList[0]);
+    expect(parts()).toEqual(["body"]);
+    expect(document.querySelector(".text > .body > .over .pp")).not.toBeNull();
+    file.text = "Wrong again";
+    file.hash = "typed";
+    flushSync();
+    expect(document.querySelector(".pp")).toBeNull();
+    expect(parts()).toEqual(["body"]);
+    expect(document.querySelector(".over")).toBeNull();
   });
 
   it("an_empty_catalog_pins_its_problem_to_the_empty_line", async () => {

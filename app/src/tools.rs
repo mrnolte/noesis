@@ -167,6 +167,13 @@ pub enum Goal {
         /// Their ids.
         ids: Vec<String>,
     },
+    /// Exactly these problems, as counted in an editor, until the user ends the filter.
+    Counted {
+        /// Their ids.
+        ids: Vec<String>,
+        /// The name of what the editor shows.
+        title: String,
+    },
     /// An entity.
     Entity {
         /// Its IRI.
@@ -188,7 +195,7 @@ impl Goal {
     /// The tool window whose list has it.
     pub(crate) fn tool(&self) -> &'static str {
         match self {
-            Goal::Problems { .. } => "problems",
+            Goal::Problems { .. } | Goal::Counted { .. } => "problems",
             Goal::Entity { .. } => "entities",
             Goal::Document { .. } | Goal::File { .. } => "project",
         }

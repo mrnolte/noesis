@@ -1,6 +1,7 @@
 // Placement of context popups and menus, and annotation grouping.
 
 import type { LiteralText, ReferenceAnnotation } from "../api/bindings";
+import { shownToken } from "../names.svelte";
 
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 560;
@@ -114,7 +115,7 @@ type AnnotationLine = { key: string; property: string; type: string; values: Lit
 export const MANY = 8;
 
 /** The annotations as lines, in the order of their first value. A line is one property (its IRI) and one value type,
- *  however they are written; it shows them as its first annotation writes them. */
+ *  however they are written; it shows the name of the property. */
 export function annotationLines(annotations: ReferenceAnnotation[]): AnnotationLine[] {
   const lines = new Map<string, AnnotationLine>();
   for (const annotation of annotations) {
@@ -123,7 +124,7 @@ export function annotationLines(annotations: ReferenceAnnotation[]): AnnotationL
     const key = JSON.stringify([identity, value.value_type]);
     const line = lines.get(key);
     if (line) line.values.push(value.display);
-    else lines.set(key, { key, property: property.text, type: value.type_label, values: [value.display] });
+    else lines.set(key, { key, property: shownToken(property), type: value.type_label, values: [value.display] });
   }
   return [...lines.values()];
 }

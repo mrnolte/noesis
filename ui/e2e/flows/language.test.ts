@@ -3,7 +3,7 @@
 
 import { afterAll, beforeAll, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { openFromProject, showTool, viewRow } from "../support/project";
+import { annotationRow, openFromProject, showTool } from "../support/project";
 import { Key, shortcut, switchTo, textOf, type, until } from "../support/ui";
 
 let app: App;
@@ -21,7 +21,7 @@ test("flow_language_window_follows_the_model", async () => {
   const b = app.browser;
   await switchTo(b, "main");
   await openFromProject(b, "mfg-de.ttl");
-  await viewRow(b, "owl:versionInfo 2.3.0");
+  await annotationRow(b, "versionInfo", "2.3.0");
 
   await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
   const source = b.$(".cm-content");

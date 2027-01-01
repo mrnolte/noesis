@@ -216,7 +216,7 @@ impl ApiError {
             }
             ApiError::UnknownEntity(iri) => msg!("error-unknown-entity", iri = text(iri.clone())),
             ApiError::UnknownTask(id) => msg!("error-unknown-task", id = text(id.to_string())),
-            ApiError::Rejected(refused) => crate::refusal::rejection(refused.rejection()),
+            ApiError::Rejected(refused) => refused.message.clone(),
             ApiError::NotLoaded(path) => msg!("error-not-loaded", file = file(path.clone())),
             ApiError::SyntaxError { path, line } => msg!(
                 "error-syntax",
@@ -277,21 +277,26 @@ impl ApiError {
 #[derive(Debug)]
 pub struct Refused {
     rejection: commands::Rejection,
+    /// Why, without naming the change: windows say it after words of their own about it.
+    message: Message,
     diagnostics: Vec<crate::diagnostic::Diagnostic>,
 }
 
 impl Refused {
-    /// Locates `rejection` in `snapshot` and `sources`; `targets` are the targets of each command of the
-    /// transaction, where a violation does not name its own place.
+    /// Locates and words `rejection` in `snapshot` and `sources`; `label` is that of the transaction, if one was sent,
+    /// and `targets` are the targets of each of its commands, where a violation does not name its own place.
     pub(crate) fn new(
         rejection: commands::Rejection,
+        label: Option<&commands::Label>,
         snapshot: &model::Snapshot,
         sources: &syntax::Sources,
         targets: &[Vec<analysis::Target>],
     ) -> Refused {
-        let diagnostics =
-            crate::diagnostic::rejection::diagnostics(&rejection, snapshot, sources, targets);
+        let diagnostics = crate::diagnostic::rejection::diagnostics(
+            &rejection, label, snapshot, sources, targets,
+        );
         Refused {
+            message: crate::refusal::rejection(&rejection, snapshot, targets),
             rejection,
             diagnostics,
         }
@@ -430,6 +435,15 @@ impl ApiError {
 impl logging::LogValue for ApiError {
     fn log(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.message().log(f)?;
+        // The message leaves the revisions out.
+        if let ApiError::Rejected(refused) = self
+            && let rejection @ (commands::Rejection::Conflict { .. }
+            | commands::Rejection::UnknownRevision { .. }) = refused.rejection()
+        {
+            f.write_str(" (")?;
+            rejection.log(f)?;
+            f.write_str(")")?;
+        }
         if let Some(system) = self.system() {
             f.write_str(" (")?;
             system.log(f)?;

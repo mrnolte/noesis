@@ -12,10 +12,12 @@
   import ChangeShown from "../problems/ChangeShown.svelte";
   import { overlayScroll } from "../scroll/overlay";
   import { answerFor, cachedAnswer, type Answer } from "./answers";
+  import { irisInPreview, withNames } from "../names.svelte";
   import { inside, placeBeside, placeSide, type Placed } from "./layout";
   import PopupBody from "./PopupBody.svelte";
   import { portal } from "./portal";
   import { type Beside, popupContext } from "./side.svelte";
+  import { popupOpenAt } from "./tooltip";
 
   const context = popupContext();
   const id = $props.id();
@@ -58,7 +60,7 @@
     answer = cached;
     if (!shown || cached) return;
     const asked: Promise<Shown> =
-      shown.type === "change" ? call(commands.previewQuickFix(shown.id, shown.key, null)).then((preview) => ({ type: "change", preview })) : answerFor(shown, now);
+      shown.type === "change" ? withNames(call(commands.previewQuickFix(shown.id, shown.key, null)), irisInPreview).then((preview) => ({ type: "change", preview })) : answerFor(shown, now);
     // Nobody asked for anything: a failure shows nothing and says nothing.
     void asked
       .then((next) => {
@@ -66,6 +68,8 @@
       })
       .catch(() => {});
   });
+
+  $effect(() => (popup && row ? popupOpenAt(row) : undefined));
 
   /** Whether it is to be seen: its answer may still come, or never. */
   export function shows(): boolean {

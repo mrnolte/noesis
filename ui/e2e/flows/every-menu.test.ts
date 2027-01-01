@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { leaveFocusMode, openEntity, openFromProject, showTool, treeRow } from "../support/project";
+import { annotation, leaveFocusMode, openEntity, openFromProject, showTool, treeRow } from "../support/project";
 import { byText, checked, choose, contextMenu, dismiss, idle, Key, mainMenu, shortcut, switchTo, until } from "../support/ui";
 
 type Browser = WebdriverIO.Browser;
@@ -160,7 +160,7 @@ test("every_menu_opens_and_names_its_entries", async () => {
   await byKey(b, "New File", 'section[aria-label="Project"] [aria-haspopup="menu"]');
   await contextMenu(b, await treeRow(b, "Project", "mfg.ttl"));
   await look(b, "File");
-  await contextMenu(b, await treeRow(b, "Classes", "Machine", "Maschine"));
+  await contextMenu(b, await treeRow(b, "Classes", "Machine", "machine"));
   await look(b, "Entity");
   await showTool(b, "Entities");
   await contextMenu(b, await byText(b, '[role="tree"][aria-label="Entities"] [role="treeitem"]', "Object Properties"));
@@ -190,19 +190,19 @@ test("every_menu_opens_and_names_its_entries", async () => {
   await openFromProject(b, "mfg-de.ttl");
   await checked(b);
   await onPart(b, "Indirect Import", '[aria-label^="Indirect Import "] [aria-label="Loaded"]');
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   await onPart(b, "Reference", '[role="group"] [data-ref]');
   await onPart(b, "Ontology of a Row", "button.ont");
-  await onPart(b, "Row", '[role="group"][aria-label="rdfs:label Maschine"]');
+  await onPart(b, "Row", annotation("label", "Maschine"));
 
-  await onSelected(b, "Selected Rows", '[role="group"][aria-label="rdfs:label Maschine"]');
+  await onSelected(b, "Selected Rows", annotation("label", "Maschine"));
   await onPart(b, "View", ".editor .ann-head");
 
   // The tab of an entity, alone, beside another group and as a preview.
-  await contextMenu(b, await byText(b, '[role="tab"]', "Maschine"));
+  await contextMenu(b, await byText(b, '[role="tab"]', "machine"));
   await choose(b, "tab.splitRight");
   await until(b, async () => (await b.$$('[role="tablist"]').length) > 1, "a second group", 10_000);
-  await contextMenu(b, await byText(b, '[role="tab"]', "Maschine"));
+  await contextMenu(b, await byText(b, '[role="tab"]', "machine"));
   await look(b, "Tab of an Entity");
   await mainMenu(b, "Window", "tab.openPreview");
   await mainMenu(b, "Window");

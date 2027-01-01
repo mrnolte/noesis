@@ -225,10 +225,12 @@ options! {
     pub const RENDERING_NAMES: Vec<String> = texts(&[
         "rdfs:label@project",
         "rdfs:label",
+        "rdfs:label@interface",
         "rdfs:label@system",
         "rdfs:label@en",
         "skos:prefLabel@project",
         "skos:prefLabel",
+        "skos:prefLabel@interface",
         "skos:prefLabel@system",
         "skos:prefLabel@en",
         "fragment",
@@ -501,7 +503,7 @@ options! {
         key: "appearance.language",
         kind: Kind::Choice(<Language as crate::value::Choice>::NAMES),
         levels: USER,
-        applies: Applies::OnRead,
+        applies: Applies::Names,
     };
 
     /// Whether tabs, sections and progress bars move; the system's wish for reduced motion counts either way.

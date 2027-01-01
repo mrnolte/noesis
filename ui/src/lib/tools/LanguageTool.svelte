@@ -17,6 +17,7 @@
   import { openLocation } from "../problems/navigate";
   import TagPill from "../row/TagPill.svelte";
   import TargetPopup from "../row/TargetPopup.svelte";
+  import { irisInMessage, irisInTokens, shownText, withNames } from "../names.svelte";
   import Tokens from "../row/Tokens.svelte";
   import DlName from "../row/DlName.svelte";
   import { PROFILE_TITLES, targetsText, writeTargets } from "../row/targets";
@@ -28,6 +29,9 @@
   import { TREE_ROW } from "../view/skeleton";
   import { treeKey } from "./treekeys";
   import type { ToolLayout } from "./layout.svelte";
+  import { itemFoundBy } from "./foundby";
+  import FoundBy from "./FoundBy.svelte";
+  import { cutTip } from "../popup/cutTip";
   import Hit from "./Hit.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
@@ -54,9 +58,14 @@
     revision: number;
     items: LanguageItem[];
     names: string[];
+    /** What `renamed` was when the page was asked for. */
+    renamed: number;
     outdated: ReadonlySet<number>;
   }
   let pages = $state.raw(new Map<string, Page>());
+  /** How often entities got other names during a search: the pages of before are asked for again, at the same revision
+   *  too, and show until the new ones come. */
+  let renamed = $state(0);
   /** The question the details shown answer. */
   let shownQuery = $state("");
   /** The document, side and filter of the details shown: their pages are asked with these, also while a new
@@ -186,11 +195,24 @@
     void load();
   });
 
-  onMount(() =>
-    ws.onLanguage((changed) => {
-      if (changed === doc) void load();
-    }),
-  );
+  onMount(() => {
+    // The search finds entities by their names: other names can find other items.
+    const otherNames = () => {
+      if (filter.text === null) return;
+      renamed++;
+      void load();
+    };
+    const stops = [
+      ws.onLanguage((changed) => {
+        if (changed === doc) void load();
+      }),
+      ws.onNames(otherNames),
+      ws.onIndexReady(otherNames),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  });
 
   /** The tabs: the name, then each profile with whether it is met and how many violations it has. */
   const tabs = $derived.by(() => {
@@ -225,7 +247,7 @@
         const answers = loaded?.query === shownQuery ? loaded : undefined;
         const item = answers?.items[index % PAGE];
         const name = answers?.names[index % PAGE] ?? "";
-        const stale = answers !== undefined && details !== null && answers.revision < details.revision;
+        const stale = answers !== undefined && details !== null && (answers.revision < details.revision || answers.renamed !== renamed);
         if (!item) {
           out.push({ type: "pending", key: pendingKey(id, index), group, index });
           continue;
@@ -316,6 +338,14 @@
     }
   }
 
+  /** The entities the items of a page name. */
+  function* irisInItems({ items }: { items: LanguageItem[] }): Generator<string> {
+    for (const { message, row } of items) {
+      if (message) yield* irisInMessage(message);
+      if (row) yield* irisInTokens(row.tokens);
+    }
+  }
+
   /** Asks for page `page` of `group`, once per question and revision; with `again` also when it was asked. Resolves
    *  the items, or `null` when a newer question for the page came meanwhile or the core computes them again. */
   async function loadPage(group: LanguageGroup, page: number, again = false): Promise<LanguageItem[] | null> {
@@ -323,13 +353,14 @@
     if (args === null || details === null) return null;
     const pageId = `${keyOf(group.key)}:${page}`;
     const query = shownQuery;
-    const at = `${query}#${details.revision}`;
+    const names = renamed;
+    const at = `${query}#${details.revision}#${names}`;
     if (asked.get(pageId) === at && !again) return null;
     // Each ask is its own: a second one for the same page and revision makes the first one stale too.
     const ticket = pageAsks.next(pageId);
     asked.set(pageId, at);
     try {
-      const answer = await call(commands.languagePage(args.doc, args.side, group.key, args.filter, page * PAGE, PAGE));
+      const answer = await withNames(call(commands.languagePage(args.doc, args.side, group.key, args.filter, page * PAGE, PAGE)), irisInItems);
       if (!ticket.current) return null;
       if (answer.pending) {
         // The model changed since the details came: they come again, and the page with them.
@@ -338,7 +369,7 @@
         return null;
       }
       const next = new Map(pages);
-      next.set(pageId, { query, revision: answer.revision, items: answer.items, names: namesOf(answer.items), outdated: new Set() });
+      next.set(pageId, { query, revision: answer.revision, items: answer.items, names: namesOf(answer.items), renamed: names, outdated: new Set() });
       pages = next;
       return answer.items;
     } catch (err) {
@@ -670,10 +701,12 @@
                 >
                   <!-- As in the Problems window: what it is, where, and its kind small and grey at the end. -->
                   {#if r.item.message}
-                    <span class="msg"><Message text={r.item.message} query={search} /></span>
-                    {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>{/if}
+                    <span class="msg"><Message text={r.item.message} query={search} /><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span>
+                    {#if r.item.row}<span class="where ax" use:cutTip={shownText(r.item.row.tokens)}><Tokens tokens={r.item.row.tokens} query={search} /></span>{/if}
                   {:else if r.item.row}
-                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>
+                    <span class="found"
+                      ><span class="msg ax" use:cutTip={shownText(r.item.row.tokens)}><Tokens tokens={r.item.row.tokens} query={search} /></span><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span
+                    >
                   {/if}
                   {#if r.outdated}<span class="rule" title={t("language-item-outdated-tip")}>{t("language-item-outdated")}</span>{/if}
                   {#if r.item.category}<span class="rule"><Hit text={worded(r.item.category)} query={search} /></span>{/if}
@@ -806,7 +839,8 @@
     gap: 6px;
     width: 100%;
     height: var(--tree-row);
-    padding: 0 8px;
+    /* It ends where the rows below end. */
+    padding: 0 12px 0 8px;
     border: 0;
     background: none;
     color: var(--text);
@@ -861,7 +895,7 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
-    padding: 2px 8px 2px 34px;
+    padding: 4px 12px 4px 34px;
     font-size: var(--size-mono);
     min-height: var(--tree-row);
     cursor: pointer;
@@ -882,6 +916,22 @@
   .msg.ax {
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The axiom gives way to what the search found it by, which takes at most 60 % of the width, also beside a short axiom,
+     and breaks there. */
+  .found {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .found .msg {
+    flex: 0 1 auto;
+  }
+  .found > :global(.by) {
+    flex: none;
+    max-width: 60%;
   }
   .msg:not(.ax) :global(:is(.ref, code)) {
     display: inline-block;

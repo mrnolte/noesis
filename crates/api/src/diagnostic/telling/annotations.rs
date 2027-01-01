@@ -1,5 +1,6 @@
 //! Annotations: labels, comments, languages, versions and licenses.
 
+use analysis::names::{Beside, Reads, describes, one_line};
 use analysis::{FindingKind, ids, names};
 use commands::Command;
 use model::facts::{Shape, Value, build, shape};
@@ -8,27 +9,19 @@ use model::{AxiomId, Comp, Component, DocId, Iri, annotation};
 use super::{Telling, components, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{
-    Action, Fix, FixContext, Then, add, label_of, remove, replace, same_statements,
+    Action, Fix, FixContext, Then, add, label_in_words, label_without_escapes, remove, replace,
+    same_statements,
 };
 use crate::message::{Arg, kind_case, msg};
 
-/// Labels up to this many characters are names. In a large ontology with many descriptions among its labels, the longest
-/// name has 39 characters and the shortest description 43.
-const LONGEST_NAME: usize = 40;
-
 /// How much of a value the title of a fix shows, in characters.
-const LONGEST_TITLE: usize = 60;
+pub(crate) const LONGEST_TITLE: usize = 60;
 
 /// How much of the beginning of a value, and of the text where it differs from another, a title shows with both.
 const LONGEST_PART: usize = 30;
 
-/// `value` on one line.
-fn one_line(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// The first `most` characters of `line` up to the end of a word, with an ellipsis where that leaves something out.
-fn beginning(line: &str, most: usize) -> String {
+pub(crate) fn beginning(line: &str, most: usize) -> String {
     let Some((end, _)) = line.char_indices().nth(most) else {
         return line.to_owned();
     };
@@ -39,11 +32,6 @@ fn beginning(line: &str, most: usize) -> String {
         None => end,
     };
     format!("{}…", &line[..cut])
-}
-
-/// What a title shows of `text`: its beginning on one line.
-pub(crate) fn title_of(text: &str) -> String {
-    beginning(&one_line(text), LONGEST_TITLE)
 }
 
 /// `value` on one line with its space shown, except for single spaces.
@@ -144,55 +132,39 @@ fn value_text(comp: &Comp) -> Option<(String, Option<Iri>)> {
     }
 }
 
-/// Abbreviations at the end of names, of legal forms, titles and parts of an organization.
-const ABBREVIATIONS: &[&str] = &[
-    "abt", "assoc", "bhd", "bros", "co", "comm", "corp", "dept", "dr", "esq", "gen", "hr", "inc",
-    "inst", "intl", "jr", "ltd", "pty", "prof", "sr", "st", "univ",
-];
-
-/// Whether the period at the end of `line` belongs to an abbreviation (`Inc.`, `e.V.`, `e. V.`, `Ph.D.`), so that it
-/// need not end a sentence.
-fn ends_with_abbreviation(line: &str) -> bool {
-    let word = line.rsplit(char::is_whitespace).next().unwrap_or_default();
-    let word = word
-        .trim_start_matches(|c: char| !c.is_alphanumeric())
-        .trim_end_matches('.');
-    let short = |part: &str| {
-        (1..=3).contains(&part.chars().count()) && part.chars().all(char::is_alphabetic)
-    };
-    ABBREVIATIONS.contains(&word.to_lowercase().as_str())
-        || word.chars().count() == 1 && short(word)
-        || word.contains('.') && word.split('.').all(short)
+/// The language of the annotation `comp`, as its tag is written.
+fn value_language(comp: &Comp) -> Option<String> {
+    match shape(&comp.component) {
+        Shape::AnnotationAssertion { value, .. } => value.lang().map(str::to_owned),
+        _ => None,
+    }
 }
 
-/// How a label that may be a description reads.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reads {
-    /// Long, but it may be a long name.
-    Long,
-    /// It ends as a sentence or has paragraphs.
-    Described,
-}
-
-/// How the label `text` reads if it may be a description, beside other labels of which the shortest name has
-/// `shortest` characters; without that, only what reads as a description may be one.
-fn describes(text: &str, shortest: Option<usize>) -> Option<Reads> {
-    let paragraphs = text
-        .lines()
-        .skip_while(|line| line.trim().is_empty())
-        .any(|line| line.trim().is_empty());
-    let length = one_line(text).chars().count();
-    if !paragraphs && length <= LONGEST_NAME || shortest.is_some_and(|name| length < 2 * name) {
+/// What makes the label `label`, which describes `iri`, a comment and the name of `iri` its label: the text with its
+/// annotations goes to the comment, the new label has its property and its language or datatype. Of the comments `empty`
+/// of its document go those without annotations. With the words of that label; `None` if the name has none, or if
+/// comments count as labels.
+fn name_instead(
+    cx: &FixContext<'_>,
+    iri: &Iri,
+    label: AxiomId,
+    language: Option<&str>,
+    empty: &[AxiomId],
+) -> Option<(String, Vec<Command>)> {
+    if (cx.state.names.properties()).contains(&model::rdfs!("comment")) {
         return None;
     }
-    let end = text.trim_end_matches(|c: char| c.is_whitespace() || "\"'”’“»«)]".contains(c));
-    let sentence =
-        end.ends_with(['!', '?', '…', '。']) || end.ends_with('.') && !ends_with_abbreviation(end);
-    match shortest {
-        _ if paragraphs || sentence => Some(Reads::Described),
-        Some(_) => Some(Reads::Long),
-        None => None,
-    }
+    let words = label_in_words(iri, language)?;
+    let named = build::with_text(cx.comp(label)?, &words)?;
+    let mut commands = as_comments(cx, &[label])?;
+    commands.push(add(
+        label.doc,
+        annotation::without_row_annotations(&named.component),
+    ));
+    let bare =
+        |id: &&AxiomId| (cx.comp(**id)).is_some_and(|c| annotation::row_annotations(c).is_empty());
+    commands.extend(empty.iter().filter(bare).map(|id| remove(*id)));
+    Some((words, commands))
 }
 
 /// A comment as a fix leaves it.
@@ -404,7 +376,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                     msg!("fix-add-label-in", language = text(lang.clone())),
                     Action::Input {
                         input: InputKind::Text,
-                        initial: label_of(iri),
+                        initial: label_without_escapes(iri, Some(lang)).unwrap_or_default(),
                         prompt: msg!("prompt-label", language = text(lang.clone())),
                         then: Then::Annotation {
                             doc,
@@ -440,7 +412,9 @@ pub(super) const TELLINGS: &[Telling] = &[
                 return;
             };
             let lang = cx.languages().into_iter().next().unwrap_or_default();
-            let label = label_of(iri);
+            let Some(label) = label_without_escapes(iri, Some(&lang)) else {
+                return;
+            };
             out.push((
                 msg!(
                     "fix-add-label",
@@ -501,20 +475,48 @@ pub(super) const TELLINGS: &[Telling] = &[
     },
     Telling {
         rule: ids::MODELING_MISUSED_ANNOTATION,
-        words: |finding, _| {
-            let FindingKind::MisusedAnnotation { iri, .. } = &finding.kind else {
-                return None;
+        words: |finding, cx| {
+            let message = match &finding.kind {
+                FindingKind::MisusedAnnotation { iri, .. } => {
+                    msg!("problem-misused-annotation", entity = entity(iri))
+                }
+                // The entity may be shown by this very label.
+                FindingKind::DescribingLabel { label, .. } => {
+                    let (value, _) = value_text(cx.comp(*label)?)?;
+                    msg!(
+                        "problem-describing-label",
+                        label = text(beginning(&one_line(&value), LONGEST_TITLE))
+                    )
+                }
+                _ => return None,
             };
-            Some((
-                msg!("problem-misused-annotation", entity = entity(iri)),
-                reason(finding),
-            ))
+            Some((message, reason(finding)))
         },
         fixes: |finding, cx, out| {
+            if let FindingKind::DescribingLabel { iri, label, empty } = &finding.kind
+                && let Some(comp) = cx.comp(*label)
+                && let Some((value, _)) = value_text(comp)
+                && let language = value_language(comp)
+                && let Some((name, commands)) =
+                    name_instead(cx, iri, *label, language.as_deref(), empty)
+            {
+                let value = beginning(&one_line(&value), LONGEST_PART);
+                out.push((
+                    msg!(
+                        "fix-make-comment-and-label",
+                        value = same(Arg::message(msg!("value-quoted", value = text(value)))),
+                        label = text(name),
+                        language = case(language.unwrap_or_else(|| "untagged".to_owned()))
+                    ),
+                    Action::Commands(commands),
+                ));
+            }
             let FindingKind::MisusedAnnotation { label, comment, .. } = &finding.kind else {
                 return;
             };
             if let (Some(l), Some(c)) = (cx.comp(*label), cx.comp(*comment))
+                && let (Some((said, _)), Some((explained, _))) = (value_text(l), value_text(c))
+                && names::exchangeable(&said, &explained)
                 && let Some((new_label, new_comment)) = build::swapped_values(l, c)
             {
                 out.push((
@@ -577,7 +579,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                 })
                 .unzip();
             // The one label that spells the name of the subject is most likely the one to keep.
-            let name = names::normalize_label(names::local_name(subject));
+            let name = names::normalize_label(&names::readable_name(subject));
             let mut spelled = texts
                 .iter()
                 .filter(|(_, text)| !name.is_empty() && names::normalize_label(text) == name)
@@ -590,13 +592,13 @@ pub(super) const TELLINGS: &[Telling] = &[
                     .collect::<Vec<_>>(),
             );
             // The value in a title, with its datatype where only that tells it from another.
-            let titled = |line: &String, datatype: &Option<Iri>, id: AxiomId| {
+            let titled = |line: &String, datatype: &Option<Iri>| {
                 let alike = lines.iter().filter(|other| *other == line).count() > 1;
-                match (datatype, cx.snapshot.document(id.doc)) {
-                    (Some(datatype), Some(document)) if alike => Arg::message(msg!(
+                match datatype {
+                    Some(datatype) if alike => Arg::message(msg!(
                         "value-of-type",
                         value = text(line.clone()),
-                        type = text(model::tokens::short_name(datatype, document.prefixes()))
+                        type = entity(datatype.to_string())
                     )),
                     _ => Arg::message(msg!("value-quoted", value = text(line.clone()))),
                 }
@@ -606,7 +608,7 @@ pub(super) const TELLINGS: &[Telling] = &[
                 .zip(&types)
                 .zip(&lines)
                 .map(|(((at, text), datatype), line)| {
-                    let title = titled(line, datatype, values[*at][0]);
+                    let title = titled(line, datatype);
                     (*at, text.as_str(), title)
                 })
                 .collect();
@@ -623,7 +625,12 @@ pub(super) const TELLINGS: &[Telling] = &[
             let mut comments = Vec::new();
             for (at, value, title) in &shown {
                 if named != Some(*at)
-                    && let Some(reads) = describes(value, shortest(*at))
+                    && let Some(reads) = describes(
+                        value,
+                        Beside::Labels {
+                            shortest: shortest(*at),
+                        },
+                    )
                     && let Some(commands) = as_comments(cx, &values[*at])
                 {
                     let fix = Fix::about(
@@ -648,7 +655,15 @@ pub(super) const TELLINGS: &[Telling] = &[
             for (at, _, title) in keeps {
                 out.push(Fix::about(
                     &values[*at][0],
-                    msg!("fix-keep-value", value = same(title.clone())),
+                    msg!(
+                        "fix-keep-value",
+                        language = case(if lang.is_empty() {
+                            "untagged".to_owned()
+                        } else {
+                            lang.clone()
+                        }),
+                        value = same(title.clone())
+                    ),
                     Action::Commands(
                         values
                             .iter()

@@ -350,7 +350,7 @@ impl Core {
                 component = text(component),
                 why = message(crate::refusal::malformed(&reason))
             )),
-            MergeRejection::Rejected(rejection) => self.rejected(rejection, &[]),
+            MergeRejection::Rejected(rejection) => self.rejected(rejection, None, &[]),
         }
     }
 

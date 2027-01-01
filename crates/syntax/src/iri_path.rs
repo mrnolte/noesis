@@ -98,7 +98,7 @@ pub fn file_path(iri: &str) -> Option<String> {
     if !rest.starts_with('/') {
         return None;
     }
-    let decoded = percent_decode(rest)?;
+    let decoded = model::names::percent_decode(rest)?;
     // `/C:…` is a Windows drive.
     let bytes = decoded.as_bytes();
     let path = if bytes.len() >= 3 && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
@@ -129,27 +129,6 @@ fn scheme(text: &str) -> Option<&str> {
     (chars.next().is_some_and(|c| c.is_ascii_alphabetic())
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
     .then_some(scheme)
-}
-
-/// `text` with its escapes decoded; `None` if a `%` lacks two hex digits or the bytes are no UTF-8.
-fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = bytes.get(i + 1..i + 3)?;
-            if !hex.iter().all(u8::is_ascii_hexdigit) {
-                return None;
-            }
-            out.push(u8::from_str_radix(text.get(i + 1..i + 3)?, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 #[cfg(test)]

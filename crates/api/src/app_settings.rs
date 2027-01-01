@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use settings::{Settings, UnsavedOnClose, options};
 use specta::Type;
 
+use crate::message::Language;
 use crate::save::AutoSave;
 
 /// `windows.unsaved_on_close` in the user settings `settings`.
@@ -66,6 +67,24 @@ impl LanguageChoice {
             options::Language::System => LanguageChoice::System,
             options::Language::English => LanguageChoice::English,
             options::Language::German => LanguageChoice::German,
+        }
+    }
+
+    /// The language it means on a system that prefers the languages `system` (tags, the first most): the first of them
+    /// Noesis speaks, else English. The windows choose theirs by the same rule (`languageOf`).
+    pub fn shown(self, system: &[String]) -> Language {
+        match self {
+            LanguageChoice::English => Language::English,
+            LanguageChoice::German => Language::German,
+            LanguageChoice::System => system
+                .iter()
+                .find_map(|tag| {
+                    let primary = tag.split('-').next().unwrap_or_default();
+                    Language::ALL
+                        .into_iter()
+                        .find(|language| language.tag().eq_ignore_ascii_case(primary))
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -237,6 +256,20 @@ impl UiSettingsDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_language_of_the_system_noesis_speaks_counts_else_english() {
+        let shown = |choice: LanguageChoice, system: &[&str]| {
+            let system: Vec<String> = system.iter().map(|tag| (*tag).to_owned()).collect();
+            choice.shown(&system).tag()
+        };
+        assert_eq!(shown(LanguageChoice::System, &["de-DE", "en"]), "de");
+        assert_eq!(shown(LanguageChoice::System, &["fr", "en-US", "de"]), "en");
+        assert_eq!(shown(LanguageChoice::System, &["fr"]), "en");
+        assert_eq!(shown(LanguageChoice::System, &[]), "en");
+        assert_eq!(shown(LanguageChoice::English, &["de"]), "en");
+        assert_eq!(shown(LanguageChoice::German, &["en"]), "de");
+    }
 
     #[test]
     fn window_values_round_trip_through_their_settings() {

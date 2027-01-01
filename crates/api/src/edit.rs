@@ -672,13 +672,7 @@ fn edit_row(
     }
     let new = if let Some(annotation) = ann::of_component(&comp.component) {
         let annotation = annotation_of(document, value, Some(annotation))?;
-        let label = msg!(
-            "undo-edit",
-            name = text(tokens::short_name(
-                &ann::parts(&annotation).property,
-                document.prefixes()
-            ))
-        );
+        let label = msg!("undo-edit", name = entity(ann::parts(&annotation).property));
         ann::with_annotation(&comp.component, annotation).map(|new| (label, new))
     } else if ann::imported(&comp.component).is_some() {
         let iri = import_iri(text_of(value)?)?;
@@ -931,17 +925,13 @@ fn add_to_entity(
         return Err(ApiError::UnknownEntity(iri.to_owned()));
     }
     let doc = target.id();
-    let name = tokens::short_name(iri, target.prefixes());
     match (slot, value) {
         (Slot::Annotation, value) => {
             let annotation = annotation_of(target, value, None)?;
             let label = msg!(
                 "undo-add-to",
-                name = text(tokens::short_name(
-                    &ann::parts(&annotation).property,
-                    target.prefixes()
-                )),
-                entity = text(name)
+                name = entity(ann::parts(&annotation).property),
+                entity = entity(iri.to_owned())
             );
             let component = ann::assertion(iri, annotation);
             Ok(Some((label, vec![add(doc, component)])))
@@ -978,7 +968,7 @@ fn add_to_entity(
                 Ok(Some((
                     msg!(
                         "undo-make-characteristic",
-                        entity = text(name),
+                        entity = entity(iri.to_owned()),
                         characteristic = message(title)
                     ),
                     vec![add(doc, component)],
@@ -989,7 +979,7 @@ fn add_to_entity(
                 Ok(Some((
                     msg!(
                         "undo-unmake-characteristic",
-                        entity = text(name),
+                        entity = entity(iri.to_owned()),
                         characteristic = message(title)
                     ),
                     present
@@ -1037,13 +1027,7 @@ fn add_to_ontology(
     match group {
         OntologyGroup::Annotations => {
             let annotation = annotation_of(document, value, None)?;
-            let label = msg!(
-                "undo-add",
-                name = text(tokens::short_name(
-                    &ann::parts(&annotation).property,
-                    document.prefixes()
-                ))
-            );
+            let label = msg!("undo-add", name = entity(ann::parts(&annotation).property));
             Ok(Some((
                 label,
                 vec![add(doc, ann::ontology_annotation(annotation))],

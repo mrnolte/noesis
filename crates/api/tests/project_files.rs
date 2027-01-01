@@ -473,6 +473,190 @@ fn a_new_file_whose_place_was_taken_since_its_preview_is_previewed_again() {
     );
 }
 
+/// A catalog that sends each `http://example.org/<name>` to `<name>.ttl`.
+fn catalog_of(names: &[&str]) -> String {
+    let entries: String = names
+        .iter()
+        .map(|name| format!("    <uri name=\"http://example.org/{name}\" uri=\"{name}.ttl\"/>\n"))
+        .collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n\
+        <catalog prefer=\"public\" xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n{entries}</catalog>\n"
+    )
+}
+
+/// An ontology `http://example.org/<name>` that imports others of these names.
+fn importing(name: &str, imports: &[&str]) -> String {
+    let imports: String = imports
+        .iter()
+        .map(|import| {
+            format!("<http://example.org/{name}> owl:imports <http://example.org/{import}> .\n")
+        })
+        .collect();
+    format!(
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<http://example.org/{name}> a owl:Ontology .\n{imports}"
+    )
+}
+
+/// `notes` in English and German.
+fn worded(notes: &[api::Message]) -> [Vec<String>; 2] {
+    api::Language::ALL.map(|language| {
+        notes
+            .iter()
+            .map(|note| note.plain(language, |path| path.to_string()))
+            .collect()
+    })
+}
+
+#[test]
+fn the_imports_a_deletion_affects_are_counted_in_whole_sentences() {
+    let catalog = catalog_of(&["o", "p"]);
+    let (o, p) = (importing("o", &[]), importing("p", &[]));
+    for (importers, english, german) in [
+        (
+            &[("a", &["o"][..])][..],
+            "1 import in 1 ontology depends on it. Noesis will try to resolve it again after deletion.",
+            "1 Import in 1 Ontologie hängt davon ab. Nach dem Löschen versucht Noesis, ihn erneut aufzulösen.",
+        ),
+        (
+            &[("a", &["o", "p"])],
+            "2 imports in 1 ontology depend on it. Noesis will try to resolve them again after deletion.",
+            "2 Importe in 1 Ontologie hängen davon ab. Nach dem Löschen versucht Noesis, sie erneut aufzulösen.",
+        ),
+        (
+            &[("a", &["o", "p"]), ("b", &["o"])],
+            "3 imports in 2 ontologies depend on it. Noesis will try to resolve them again after deletion.",
+            "3 Importe in 2 Ontologien hängen davon ab. Nach dem Löschen versucht Noesis, sie erneut aufzulösen.",
+        ),
+    ] {
+        let importers: Vec<_> = importers
+            .iter()
+            .map(|(name, imports)| (format!("{name}.ttl"), importing(name, imports)))
+            .collect();
+        let mut files = vec![
+            ("catalog-v001.xml", catalog.as_str()),
+            ("o.ttl", &o),
+            ("p.ttl", &p),
+        ];
+        files.extend(
+            importers
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_str())),
+        );
+        let open = open(&files);
+        let preview = open
+            .core
+            .preview_delete_files(&["catalog-v001.xml".to_owned()])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let [en, de] = worded(&preview.files[0].notes);
+        assert!(en.iter().any(|note| note == english), "{en:?}");
+        assert!(de.iter().any(|note| note == german), "{de:?}");
+    }
+}
+
+/// Of a folder, the imports into it are counted once, also those that a catalog in it sends to a file in it; each stands
+/// in the details, and nowhere twice.
+#[test]
+fn a_deleted_folder_counts_each_import_once() {
+    let (o, p) = (importing("o", &[]), importing("p", &["o"]));
+    let (a, b) = (importing("a", &["o", "p"]), importing("b", &["o"]));
+    let first = catalog_of(&[]).replace(
+        "</catalog>",
+        "    <nextCatalog catalog=\"sub/catalog-v001.xml\"/>\n</catalog>",
+    );
+    let open = open(&[
+        ("catalog-v001.xml", &first),
+        ("sub/catalog-v001.xml", &catalog_of(&["o"])),
+        ("sub/o.ttl", &o),
+        ("sub/p.ttl", &p),
+        ("a.ttl", &a),
+        ("b.ttl", &b),
+    ]);
+    let catalog = open
+        .core
+        .preview_delete_files(&["sub/catalog-v001.xml".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let [details, _] = worded(&catalog.files[0].details);
+    assert!(
+        details[0].contains("a.ttl, b.ttl") && details[0].contains("resolves through it"),
+        "{details:?}"
+    );
+    let preview = open
+        .core
+        .preview_delete_files(&["sub".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let folder = &preview.files[0];
+    let [notes, _] = worded(&folder.notes);
+    assert_eq!(
+        notes,
+        [
+            "It holds 3 files.",
+            "3 imports in 2 ontologies depend on it. Noesis will try to resolve them again after deletion.",
+        ]
+    );
+    let [details, _] = worded(&folder.details);
+    assert_eq!(
+        details,
+        [
+            "o.ttl: a.ttl, b.ttl import it (http://example.org/o); the import will be resolved anew, from the web or not at all.",
+            "p.ttl: a.ttl imports it (http://example.org/p); the import will be resolved anew, from the web or not at all.",
+        ]
+    );
+}
+
+#[test]
+fn an_imported_ontology_has_a_summary_and_details() {
+    let open = open(&[("o.ttl", O_TTL), ("user.ttl", USER_TTL)]);
+    let preview = open
+        .core
+        .preview_delete_files(&["o.ttl".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let [notes, _] = worded(&preview.files[0].notes);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("1 import in 1 ontology depends on it.")),
+        "{notes:?}"
+    );
+    assert!(notes.iter().all(|n| !n.contains("user.ttl")), "{notes:?}");
+    let [details, _] = worded(&preview.files[0].details);
+    assert_eq!(details.len(), 1, "{details:?}");
+    assert!(details[0].starts_with("user.ttl imports it"), "{details:?}");
+}
+
+/// The numbers may stay while another ontology is affected: the preview the user saw is out of date all the same.
+#[test]
+fn a_changed_detail_asks_again() {
+    let importer = |imports| importing("a", imports);
+    let open = open(&[
+        ("o.ttl", O_TTL),
+        ("a.ttl", &importer(&["o"])),
+        ("b.ttl", &importing("b", &[])),
+    ]);
+    let paths = ["o.ttl".to_owned()];
+    let preview = || {
+        open.core
+            .preview_delete_files(&paths)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let shown = preview();
+    let (a, b) = (open.root.join("a.ttl"), open.root.join("b.ttl"));
+    fs::write(&a, importer(&[])).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&b, importing("b", &["o"])).unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .reload(&[a, b], &api::ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let now = preview();
+    assert_eq!(now.files[0].notes, shown.files[0].notes);
+    assert_ne!(now.files[0].details, shown.files[0].details);
+    let refused = open.core.delete_files(&paths, &shown.key);
+    assert!(
+        matches!(refused, Err(api::ApiError::PreviewChanged)),
+        "{refused:?}"
+    );
+    assert!(open.root.join("o.ttl").exists());
+}
+
 #[test]
 fn delete_files_consequences() {
     let open = open(&[
@@ -495,7 +679,7 @@ fn delete_files_consequences() {
     // From its role: the entity user.ttl uses, the import that resolves to it.
     assert!(all.contains("declares 2 entities"), "{all}");
     assert!(all.contains("undeclared") && all.contains("A"), "{all}");
-    assert!(all.contains("user.ttl imports it"), "{all}");
+    assert!(all.contains("1 import in 1 ontology"), "{all}");
     let alone: Vec<_> = preview.files[1].notes.iter().map(|n| n.english()).collect();
     assert_eq!(alone, ["No other file depends on it."]);
     // Deleting user.ttl too: o's entities are no longer used elsewhere.
@@ -614,11 +798,13 @@ fn delete_catalog_undo_redo() {
     let notes = preview.files[0]
         .notes
         .iter()
+        .chain(&preview.files[0].details)
         .map(|n| n.english())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        notes.contains("http://example.org/o in user.ttl resolves through it"),
+        notes.contains("1 import in 1 ontology")
+            && notes.contains("http://example.org/o in user.ttl resolves through it"),
         "{notes}"
     );
     delete_shown(&open.core, &["catalog-v001.xml".to_owned()]).unwrap_or_else(|e| panic!("{e}"));

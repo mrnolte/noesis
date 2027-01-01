@@ -1,13 +1,14 @@
-<!-- Highlights the first case-insensitive match of the trimmed filter text, or what of one lies in this part of a text (`hitRanges`). -->
+<!-- Highlights the first case-insensitive match of the trimmed filter text, or what of one or several lies in this part of a text (`hitRanges`,
+     `splitRanges`). -->
 <script lang="ts">
   import { hitRange, type Range } from "./hit";
 
-  let { text, query = "", part }: { text: string; query?: string; part?: Range | null } = $props();
+  let { text, query = "", part }: { text: string; query?: string; part?: Range | Range[] | null } = $props();
 
-  const hit = $derived(part === undefined ? hitRange(text, query) : part);
+  const hits = $derived([part === undefined ? hitRange(text, query) : part].flat().filter((hit) => hit !== null));
 </script>
 
-{#if hit === null}{text}{:else}{text.slice(0, hit.from)}<mark class="hit">{text.slice(hit.from, hit.to)}</mark>{text.slice(hit.to)}{/if}
+{#each hits as hit, i (i)}{text.slice(hits[i - 1]?.to ?? 0, hit.from)}<mark class="hit">{text.slice(hit.from, hit.to)}</mark>{/each}{text.slice(hits.at(-1)?.to ?? 0)}
 
 <style>
   .hit {

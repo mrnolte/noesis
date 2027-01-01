@@ -11,7 +11,7 @@ import { say, speaks } from "../support/words";
 
 type Browser = WebdriverIO.Browser;
 
-const MACHINE = '[role="tree"][aria-label="Maschine"]';
+const MACHINE = '[role="tree"][aria-label="machine"]';
 
 let app: App;
 /** The settings file of the project at the start; `null`: there is none. */
@@ -66,7 +66,7 @@ const look = (b: Browser) => b.execute(() => [document.documentElement.dataset.t
 test("flow_settings_apply_in_every_window", async () => {
   const b = app.browser;
   const main = await switchTo(b, "main");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   await leaveFocusMode(b);
   await (await byLabel(b, "Tab Actions")).click();
   await choose(b, "tab.moveToNewWindow");
@@ -127,16 +127,17 @@ test("flow_lists_change_names_in_the_tree_and_undo", async () => {
     await (await shows(shown)).click();
     await shortcut(b, [Key.Ctrl, "z"]);
   };
-  await shows("CNC-Maschine");
+  // The language of the interface, before that of the system.
+  await shows("CNC machine");
 
   // A list that begins empty: the first language of the project's content.
   await openSettings(b, "languages");
   await (await byText(b, `${option("project.languages")} button`, "Add")).click();
   await b.$(`${option("project.languages")} input`).waitForDisplayed();
-  await type(b, "en");
+  await type(b, "de");
   await press(b, "OK");
   await dialogClosed(b);
-  await shows("CNC machine");
+  await shows("CNC-Maschine");
 
   // The sources of the names, taken over from the defaults into the project: the first one changes.
   await openSettings(b, "rendering");
@@ -148,9 +149,9 @@ test("flow_lists_change_names_in_the_tree_and_undo", async () => {
   await fileHolds(b, projectFile(), (text) => /names\s*=\s*\[\s*"fragment"/.test(text), "the fragment comes first");
   await undo("CNCMachine");
   await until(b, () => !/names\s*=/.test(textOfFile(projectFile()) ?? ""), "the sources are gone from the project");
-  await undo("CNC machine");
+  await undo("CNC-Maschine");
   await until(b, () => textOfFile(projectFile()) === before, "the file is as it was");
-  await shows("CNC-Maschine");
+  await shows("CNC machine");
 });
 
 test("a_rule_and_a_suppression_change_with_one_undo", async () => {
@@ -171,7 +172,7 @@ test("a_rule_and_a_suppression_change_with_one_undo", async () => {
   await dialogClosed(b);
   await fileHolds(b, projectFile(), (text) => /"?prefix\.unused"?\s*=\s*"Error"/.test(text), "the severity of the rule");
   expect(textOfFile(suppressions) ?? "").not.toContain("gone.ttl");
-  await (await treeRow(b, "Classes", "CNC", "CNC-Maschine")).click();
+  await (await treeRow(b, "Classes", "CNC", "CNC machine")).click();
   await shortcut(b, [Key.Ctrl, "z"]);
   await until(b, () => JSON.stringify(read()) === JSON.stringify(before), "both files are as they were");
   if (had === null) rmSync(suppressions);

@@ -98,6 +98,7 @@ problem-several-ranges = { $property } has several ranges
 problem-several-domains-and-ranges = { $property } has several domains and ranges
 problem-class-cycle = Cycle in the class hierarchy: { $classes }
 problem-misused-annotation = Label and comment of { $entity } look swapped or empty
+problem-describing-label = The only label “{ $label }” reads like a description
 problem-naming-convention = { $entities } { $count ->
     [one] is
    *[other] are
@@ -138,7 +139,8 @@ problem-axioms-beyond-target-closure = { $count ->
    *[other] { $count } axioms are
     } beyond the target { $target } of the imports closure of { $name }
 problem-command-read-only = The command changes read-only documents
-problem-command-conflict = The command conflicts with newer changes
+problem-command-conflict = “{ $command }” was not applied: { $why }
+problem-change-conflict = The change was not applied: { $why }
 problem-command-invalid = The command was rejected
 problem-syntax-expected = Syntax error: { $expected } expected
 problem-syntax = Syntax error: the text cannot be parsed here
@@ -255,8 +257,17 @@ fix-remove-subclass = Remove { $class } SubClassOf { $parent }
 fix-make-classes-equivalent = Make the Classes Equivalent
 fix-swap-label-and-comment = Swap Label and Comment
 fix-remove-duplicate-in = Remove Duplicate in { $file }
-fix-keep-value = Keep { $value }
+fix-keep-value = { $language ->
+    [en] Delete all English labels except { $value }
+    [de] Delete all German labels except { $value }
+    [untagged] Delete all labels without a language tag except { $value }
+   *[other] Delete all labels tagged “{ $language }” except { $value }
+    }
 fix-make-comment = Make { $value } a Comment
+fix-make-comment-and-label = { $language ->
+    [untagged] Make { $value } a Comment and Set Label “{ $label }”
+   *[other] Make { $value } a Comment and Set Label “{ $label }”@{ $language }
+    }
 value-quoted = “{ $value }”
 value-of-type = “{ $value }” ({ $type })
 fix-loses-annotations = { $count ->
@@ -586,8 +597,8 @@ rule-modeling-multiple-domains-description = A property with more than one domai
 rule-modeling-multiple-domains-why = Several domain or range axioms mean their intersection, not their union: subject or object must belong to all the classes, which usually was not intended.
 
 rule-modeling-misused-annotation = Misused annotation
-rule-modeling-misused-annotation-description = A label longer than the comment, equal to it, or empty.
-rule-modeling-misused-annotation-why = Label and comment have different jobs, a short name and an explanation; swapped, equal or empty texts leave readers without an explanation.
+rule-modeling-misused-annotation-description = A label longer than the comment, equal to it, or empty, or a sole label that reads like a description.
+rule-modeling-misused-annotation-why = Label and comment have different jobs, a short name and an explanation; swapped, equal or empty texts leave readers without an explanation, and a description as the only label leaves them without a name.
 
 rule-modeling-miscellaneous-class = Miscellaneous class
 rule-modeling-miscellaneous-class-description = A class for everything its siblings do not cover (“Other…”, “Misc…”).
@@ -776,7 +787,7 @@ undo-new-file = New { $what ->
 check-gone = { $file } is gone
 check-outside = { $file } is not in the project
 check-nothing-to-delete = Nothing to delete
-names-and-more = { $names }, and { $count } more
+names-more = { $count } more
 
 ## What deleting files means
 
@@ -795,6 +806,16 @@ note-imported = { $files } { $count ->
    *[other] import
     } it ({ $iri }); the import will be resolved anew, from the web or not at all.
 note-catalog-unused = No import of the project resolves through it now.
+note-imports-affected = { $count ->
+    [one] { $count } import
+   *[other] { $count } imports
+    } in { $files ->
+    [one] { $files } ontology
+   *[other] { $files } ontologies
+    } { $count ->
+    [one] depends on it. Noesis will try to resolve it again after deletion.
+   *[other] depend on it. Noesis will try to resolve them again after deletion.
+    }
 note-catalog-used = The import of { $iri } in { $files } resolves through it; it will be resolved anew, from another catalog, the web or not at all.
 note-project-settings = These are the project settings: name, content languages, rendering and the rules for new entities go back to their defaults.
 note-holds = It holds { $count ->
@@ -897,14 +918,27 @@ read-only-reason = { $reason ->
     [WriteProtected] write-protected
    *[LockedBySetting] locked by a setting
     }
-refused-conflict = conflict: based on { $expected }, now at { $current }: { $why }
-refused-overlap = changed meanwhile: { $parts }
-refused-history = history no longer available
-refused-revision = expected revision { $expected } does not exist yet (now at { $current })
+refused-conflict = newer changes conflict with it ({ $changes })
+refused-history = there are too many newer changes to rule out a conflict
+refused-history-in = there are too many newer changes to rule out a conflict in { $files }
+refused-revision = it is based on a state of the project that does not exist
 refused-source-pending = the source text of { $doc } is still being mapped
-touch-header = header of { $doc }
-touch-prefix = prefix { $prefix } of { $doc }
-touch-text = text of { $doc }
+conflict-entry = the entry in { $file } now reads “{ $entry }”
+conflict-entries-removed = { $count ->
+    [one] the entry was
+   *[other] { $count } entries were
+    } removed from { $file }
+conflict-header = the header of { $file } now has the ontology IRI <{ $iri }>
+conflict-header-version = the header of { $file } now has the ontology IRI <{ $iri }> and the version IRI <{ $version }>
+conflict-header-none = the header of { $file } now has no ontology IRI
+conflict-prefix = the prefix { $prefix } in { $file } now stands for <{ $namespace }>
+conflict-prefix-removed = the prefix { $prefix } was removed from { $file }
+conflict-text = the text of { $file } has changed
+conflict-file-closed = its file is no longer open
+conflict-more = { $count } more { $count ->
+    [one] change
+   *[other] changes
+    }
 invalid-no-document = no document { $doc }
 invalid-no-component = no component { $id }
 invalid-key-in-use = { $id } holds a component already
@@ -1041,6 +1075,7 @@ source-collision = The text changed where you typed
 source-keeps-changing = The text keeps changing
 source-read-only = The document is read-only
 source-mapping = The source text is being mapped; you can edit it once that is done
+source-not-prepared = The source text could not be prepared: { $why }; the document cannot be changed
 source-no-text = { $format } files have no source text in Noesis; they are written anew when saved
 
 ## The source view
@@ -1148,7 +1183,7 @@ setting-entry = { $name } in { $key } must be { $form }.
 setting-no-file = An entry of { $key } needs a `file`.
 setting-second-file = A second entry of { $key } for { $file } does not count.
 setting-relative-cache-folder = { $key } must be an absolute path; until it is, the cache folder of the user counts.
-setting-no-name-source = { $entry } in { $key } names no source: `fragment`, `prefixed`, `iri`, or a property with an optional `@` and a language tag, `project`, `system` or `*`.
+setting-no-name-source = { $entry } in { $key } names no source: `fragment`, `prefixed`, `iri`, or a property with an optional `@` and a language tag, `project`, `interface`, `system` or `*`.
 setting-no-language = { $tag } in { $key } is no language tag, like `en` or `de-CH`.
 setting-no-namespace = { $namespace } in { $key } is no namespace: `ontology`, an absolute IRI, or a prefix like `ex:`.
 setting-no-iri = { $iri } in { $key } is no absolute IRI, like `https://orcid.org/0000-0002-1825-0097`.
@@ -1189,7 +1224,7 @@ option-project-exclude = Files in the project folder that do not belong to the p
 option-project-locked-title = Locked Files
 option-project-locked = Documents that stay read-only: a file or folder relative to the project folder, or a folder name without `/`, which matches a folder of that name anywhere.
 option-rendering-names-title = Sources of Names
-option-rendering-names = Where the name of an entity comes from: the first source that gives one counts. Without entries, the default sources count.
+option-rendering-names = Where the name of an entity comes from: the first source that gives one counts. Without entries, the default sources count; with them, an annotation property without a label shows its prefix too, e.g. `skos:definition`.
 option-rendering-disambiguate-title = Tell Entities with the Same Name Apart
 option-rendering-disambiguate = Entities with the same name show the name from the next source that tells them apart.
 option-rendering-show-ambiguous-title = Show the Shared Name in Parentheses
@@ -1277,7 +1312,7 @@ option-appearance-theme-value-light = Islands Light
 option-appearance-animations-title = Show Animations
 option-appearance-animations = Tabs, sections and progress bars move. Off, everything changes at once. If the system asks for reduced motion, nothing moves either way.
 option-appearance-language-title = Language of the Interface
-option-appearance-language = The content of ontologies is not translated. Where Noesis does not speak the language of the system, it speaks English.
+option-appearance-language = The content of ontologies is not translated; of several labels of an entity, one in this language shows before one in another language of the system. Where Noesis does not speak the language of the system, it speaks English.
 option-appearance-language-value-system = Sync with System
 option-appearance-language-value-en = English
 option-appearance-language-value-de = Deutsch
@@ -1408,7 +1443,6 @@ unresolved-not-http = Neither a file nor an HTTP(S) IRI
 unresolved-offline = Offline and not in the cache
 unresolved-http = The server answered { $status }
 error-check-panicked = The check stopped unexpectedly: { $why }
-touch-component = an axiom ({ $axiom })
 
 ## Why a text does not take a change, load or parse
 

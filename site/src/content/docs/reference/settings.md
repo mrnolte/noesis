@@ -51,7 +51,7 @@ Tabs, sections and progress bars move. Off, everything changes at once. If the s
 
 <h3 id="appearance-language">Language of the Interface</h3>
 
-The content of ontologies is not translated. Where Noesis does not speak the language of the system, it speaks English.
+The content of ontologies is not translated; of several labels of an entity, one in this language shows before one in another language of the system. Where Noesis does not speak the language of the system, it speaks English.
 
 - Key: `appearance.language`
 - Value: one of these
@@ -362,11 +362,11 @@ How long checks and indexes wait after input before they go on.
 
 <h3 id="rendering-names">Sources of Names</h3>
 
-Where the name of an entity comes from: the first source that gives one counts. Without entries, the default sources count.
+Where the name of an entity comes from: the first source that gives one counts. Without entries, the default sources count; with them, an annotation property without a label shows its prefix too, e.g. `skos:definition`.
 
 - Key: `rendering.names`
-- Value: a list of `rdfs:label`, `skos:prefLabel` or the IRI of another annotation property, each for texts without a language, or with `@` for some: `@en` for a language, `@project` for the content languages, `@system` for the languages of the system, `@*` for all; or `fragment` for the end of the IRI, `prefixed` for the prefixed name, `iri` for the whole IRI
-- Default: `"rdfs:label@project"`, `"rdfs:label"`, `"rdfs:label@system"`, `"rdfs:label@en"`, `"skos:prefLabel@project"`, `"skos:prefLabel"`, `"skos:prefLabel@system"`, `"skos:prefLabel@en"`, `"fragment"`, `"prefixed"`
+- Value: a list of `rdfs:label`, `skos:prefLabel` or the IRI of another annotation property, each for texts without a language, or with `@` for some: `@en` for a language, `@project` for the content languages, `@interface` for the language of the interface, `@system` for the languages of the system, `@*` for all; or `fragment` for the end of the IRI, `prefixed` for the prefixed name, `iri` for the whole IRI
+- Default: `"rdfs:label@project"`, `"rdfs:label"`, `"rdfs:label@interface"`, `"rdfs:label@system"`, `"rdfs:label@en"`, `"skos:prefLabel@project"`, `"skos:prefLabel"`, `"skos:prefLabel@interface"`, `"skos:prefLabel@system"`, `"skos:prefLabel@en"`, `"fragment"`, `"prefixed"`
 - Can be set: for you, for the project
 
 ```toml

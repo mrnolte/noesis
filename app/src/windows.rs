@@ -1297,6 +1297,14 @@ mod tests {
         assert_eq!(windows.take_goal("project-9", "problems"), None);
         assert_eq!(windows.take_goal(MAIN, "problems"), Some(problems("b")));
         assert_eq!(windows.take_goal(MAIN, "problems"), None);
+        // The problems a pill counted go to the same list.
+        let counted = of(Goal::Counted {
+            ids: vec!["a".to_owned(), "b".to_owned()],
+            title: "Machine".to_owned(),
+        });
+        windows.set_goal(MAIN, problems("a"));
+        windows.set_goal(MAIN, counted.clone());
+        assert_eq!(windows.take_goal(MAIN, "problems"), Some(counted));
         assert_eq!(windows.take_goal(MAIN, "entities"), Some(entity));
         assert_eq!(windows.take_goal(MAIN, "project"), Some(file));
     }

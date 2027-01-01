@@ -732,6 +732,29 @@ fn check_follows_the_rules_of_the_user_as_far_as_the_project_does() {
     assert!(!shown(Some("[diagnostics]\nuser_rules = true\n")));
 }
 
+/// Whatever names the windows show, the check names entities by IRI: that is the same for everybody and can be searched
+/// for in the files.
+#[test]
+fn check_prints_iris_whatever_the_rendering() {
+    let project = folder();
+    let ontology = "@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix : <http://e/o#> .
+<http://e/o> a owl:Ontology .
+:A a owl:Class ; rdfs:label \"apple\"@en ; rdfs:subClassOf :Gone .
+:Gone rdfs:label \"pear\"@en .
+";
+    fs::write(project.path.join("o.ttl"), ontology).unwrap_or_else(|e| panic!("{e}"));
+    let printed = |names: &str| {
+        let profile = profile(&format!("[rendering]\nnames = [{names}]\n"));
+        noesis_in(&profile.path, &["check", project.path.as_str()]).stdout
+    };
+    let by_label = printed("\"rdfs:label@en\"");
+    assert!(by_label.contains("<http://e/o#Gone>"), "{by_label}");
+    assert!(!by_label.contains("pear"), "{by_label}");
+    assert_eq!(by_label, printed("\"fragment\""));
+}
+
 /// Every command reads the user settings of its profile: offline there, none fetches, the diff on both sides.
 #[test]
 fn offline_user_setting_keeps_every_command_off_the_network() {

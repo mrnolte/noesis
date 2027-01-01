@@ -448,7 +448,10 @@ fn undo_label_follows_the_language() {
         [api::Language::English, api::Language::German]
             .map(|language| message.plain(language, ToString::to_string))
     };
-    let words = ["Delete Class B".to_owned(), "Klasse B löschen".to_owned()];
+    let words = [
+        "Delete Class <http://example.org/main#B>".to_owned(),
+        "Klasse <http://example.org/main#B> löschen".to_owned(),
+    ];
     let done = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told(done.undo), words);
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));

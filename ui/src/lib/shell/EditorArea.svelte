@@ -333,6 +333,9 @@
     }
   }
 
+  /** The room the bar of the focus mode takes at the right edge. */
+  let barWidth = $state(0);
+
   /** Takes hold of the divider `splitter` of the split at `path`: its way in px changes the share of the first part. */
   function divide(splitter: HTMLElement, path: ("a" | "b")[], dir: "row" | "column", share: number): (px: number) => void {
     const parent = splitter.parentElement as HTMLElement;
@@ -424,8 +427,9 @@
 <div class="area" bind:this={area}>
   {#if ws.focusMode}
     {@const tab = ws.focusTab}
-    <main class="island" data-focus-surface>
-      <FocusBar {ws} />
+    <!-- What floats over the top right of the content stands beside the bar. -->
+    <main class="island" data-focus-surface style:--float-right={barWidth > 0 ? `${barWidth + 18}px` : undefined}>
+      <FocusBar {ws} bind:width={barWidth} />
       {#if tab}
         <div class="content" data-popup-bounds>{@render body(tab)}</div>
       {:else}
@@ -466,11 +470,6 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-  }
-  /* In the focus mode its bar lies over the top right of the content: what floats above the content keeps clear of
-     it. */
-  [data-focus-surface] {
-    --float-right: 110px;
   }
   .content {
     flex: 1;

@@ -55,7 +55,7 @@ import arrowSquareOut from "@phosphor-icons/core/assets/regular/arrow-square-out
 import refresh from "@phosphor-icons/core/assets/regular/arrows-clockwise.svg?raw";
 import lightbulb from "@phosphor-icons/core/assets/regular/lightbulb.svg?raw";
 import lightbulbFill from "@phosphor-icons/core/assets/fill/lightbulb-fill.svg?raw";
-import bookOpen from "@phosphor-icons/core/assets/regular/book-open.svg?raw";
+import question from "@phosphor-icons/core/assets/regular/question.svg?raw";
 import eyeSlash from "@phosphor-icons/core/assets/regular/eye-slash.svg?raw";
 import fileX from "@phosphor-icons/core/assets/regular/file-x.svg?raw";
 import pencil from "@phosphor-icons/core/assets/regular/pencil-simple.svg?raw";
@@ -79,7 +79,7 @@ export const icons = {
   functionIcon,
   lightbulb,
   lightbulbFill,
-  bookOpen,
+  question,
   eyeSlash,
   fileX,
   pencil,

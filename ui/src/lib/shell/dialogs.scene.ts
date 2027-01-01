@@ -60,7 +60,7 @@ const DIALOGS: readonly Case[] = [
   saving("merge-loses", { type: "mergeLoses", losses: [{ doc: 3, texts: ["# Checked with the plant in Graz", "# TODO: units of the torque"] }, { doc: ANEW, texts: ["<!-- checked -->"] }] }),
   saving("merged", {
     type: "merged",
-    merged: [{ doc: 3, conflicts: 1, both: [{ subject: "Machine", property: "rdfs:label", mine: ['"machinery"@en'], theirs: ['"apparatus"@en'] }] }],
+    merged: [{ doc: 3, conflicts: 1, both: [{ subject: "Machine", subject_iri: "https://w3id.org/acme/mfg#Machine", property: "rdfs:label", property_iri: "http://www.w3.org/2000/01/rdf-schema#label", mine: ['"machinery"@en'], theirs: ['"apparatus"@en'] }] }],
   }),
   saving("unsaved", { type: "unsaved", attempt: 1, docs: [3], lost: [], files: [], subject: "mfg" }),
   saving("text changed on disk", { type: "textConflict", path: "a.txt", disk: version as never }),

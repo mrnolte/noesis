@@ -6,7 +6,7 @@ import { type App, startApp } from "../support/app";
 import { leaveFocusMode, openEntity } from "../support/project";
 import { actionItem, byLabel, choose, chooseIn, dismiss, fileHolds, menuItem, switchTo, switchToShowing, until } from "../support/ui";
 
-const MACHINE = '[role="tree"][aria-label="Maschine"]';
+const MACHINE = '[role="tree"][aria-label="machine"]';
 
 let app: App;
 beforeAll(async () => {
@@ -44,7 +44,7 @@ async function viewMenu(b: WebdriverIO.Browser) {
 test("menu_toggles_follow_settings_in_all_windows", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   await leaveFocusMode(b);
   await (await byLabel(b, "Tab Actions")).click();
   await choose(b, "tab.moveToNewWindow");

@@ -577,7 +577,10 @@ fn a_merge_says_which_values_both_replaced() {
         .unwrap_or_else(|e| panic!("{e}"));
     let both = |subject: Option<&str>, property: &str, mine: &str, theirs: &str| BothValues {
         subject: subject.map(str::to_owned),
+        subject_iri: subject.map(|name| format!("http://example.org/a#{name}")),
         property: property.to_owned(),
+        property_iri: model::tokens::expand(property, &model::Prefixes::default())
+            .unwrap_or_default(),
         mine: vec![mine.to_owned()],
         theirs: vec![theirs.to_owned()],
     };

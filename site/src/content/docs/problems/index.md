@@ -103,7 +103,7 @@ Noesis checks your ontologies while you work and lists what it finds in the Prob
 | [Equivalent properties not declared](./modeling-equivalent-properties-missing/) | Weak warning | Properties with the same name or label in different namespaces, not declared equivalent. |
 | [Missing inverse](./modeling-missing-inverse/) | Info | An object property without inverse that is not symmetric. |
 | [Several domains or ranges](./modeling-multiple-domains/) | Warning | A property with more than one domain or range axiom: they mean the intersection. |
-| [Misused annotation](./modeling-misused-annotation/) | Info | A label longer than the comment, equal to it, or empty. |
+| [Misused annotation](./modeling-misused-annotation/) | Info | A label longer than the comment, equal to it, or empty, or a sole label that reads like a description. |
 | [Miscellaneous class](./modeling-miscellaneous-class/) | Info | A class for everything its siblings do not cover (“Other…”, “Misc…”). |
 | [Mixed naming conventions](./modeling-naming-convention/) | Info | Entities of one ontology named after different conventions. |
 | [Recursive definition](./modeling-recursive-definition/) | Weak warning | A class used in its own definition. |

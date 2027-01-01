@@ -949,7 +949,7 @@ fn keeping_a_value_keeps_it_also_in_a_read_only_import() {
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
     assert!(d.message.english().contains("2 values"));
-    let keep = fix_titled(&d, "Keep “A”");
+    let keep = fix_titled(&d, "Delete all English labels except “A”");
     let labels = |value: &str| {
         let snapshot = core.snapshots().latest();
         d.locations
@@ -1578,6 +1578,248 @@ fn problem_page_is_paged_and_sorted() {
     assert_eq!(
         second.items.iter().map(|d| &d.id).collect::<Vec<_>>(),
         all.items[2..4].iter().map(|d| &d.id).collect::<Vec<_>>()
+    );
+}
+
+/// The groups of `sources` in `order`, once the whole check stands and names are told apart.
+fn problem_groups(
+    core: &Core,
+    sources: &[api::ProblemSource],
+    order: api::ProblemOrder,
+) -> Vec<api::ListedGroup> {
+    summary_of(core, &api::ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    core.entity_kinds_in(&api::view::EntityScope::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let groups = core
+        .problem_groups(&api::ProblemFilter::default(), sources, order, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!groups.partial);
+    let known = core
+        .problem_groups(
+            &api::ProblemFilter::default(),
+            sources,
+            order,
+            Some(groups.made),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((known.made, known.groups), (groups.made, None));
+    groups.groups.unwrap_or_else(|| panic!("no groups"))
+}
+
+/// By severity, each problem stands once, in the order of the files; a file and a list of ids are asked for alike, and
+/// ids that are gone are left out.
+#[test]
+fn problem_groups_list_every_id_once() {
+    use api::{ListedGroupKey, ProblemFilter, ProblemGroupKey, ProblemOrder, ProblemSource};
+    let f = fixture();
+    catalog_project(&f);
+    let (core, _) = open(&f.project);
+    let groups = problem_groups(
+        &core,
+        &[api::ProblemSource::All, api::ProblemSource::All],
+        ProblemOrder::Severity,
+    );
+    let mut ids: Vec<String> = groups.iter().flat_map(|g| g.ids.clone()).collect();
+    let all = check(&core);
+    let severity = |id: &str| {
+        all.iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{id}"))
+            .severity
+    };
+    let mut last = None;
+    for group in &groups {
+        let ListedGroupKey::Severity { severity: of } = &group.key else {
+            panic!("{:?}", group.key);
+        };
+        assert!(last < Some(*of), "the most severe first");
+        last = Some(*of);
+        assert!(group.ids.iter().all(|id| severity(id) == *of));
+        let c = group.counts;
+        assert_eq!(
+            c.error + c.warning + c.weak_warning + c.info,
+            group.ids.len()
+        );
+    }
+    ids.sort();
+    let mut expected: Vec<String> = all.iter().map(|d| d.id.clone()).collect();
+    expected.sort();
+    assert_eq!(ids, expected);
+
+    // A file, as its group of the window has it.
+    let filter = ProblemFilter::default();
+    let key = summary_of(&core, &filter)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .groups
+        .into_iter()
+        .map(|group| group.key)
+        .find(|key| matches!(key, ProblemGroupKey::File { path, .. } if path.ends_with("main.ttl")))
+        .unwrap_or_else(|| panic!("no main.ttl"));
+    let page: Vec<String> = core
+        .problem_page(&key, &filter, 0, 1000)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .items
+        .into_iter()
+        .map(|d| d.id)
+        .collect();
+    let ProblemGroupKey::File { doc: Some(doc), .. } = key else {
+        panic!("{key:?}");
+    };
+    let given = |source| problem_groups(&core, &[source], ProblemOrder::Given);
+    for source in [
+        ProblemSource::File { doc },
+        ProblemSource::Group { key: key.clone() },
+    ] {
+        let groups = given(source);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].key, ListedGroupKey::All);
+        assert_eq!(groups[0].ids, page);
+    }
+    let two = vec![page[1].clone(), page[0].clone()];
+    let asked = vec![
+        two[0].clone(),
+        "gone".to_owned(),
+        two[1].clone(),
+        two[0].clone(),
+    ];
+    assert_eq!(given(ProblemSource::Ids { ids: asked })[0].ids, two);
+    let gone = vec!["gone".to_owned()];
+    assert_eq!(given(ProblemSource::Ids { ids: gone }), Vec::new());
+}
+
+const NAMED: &str = "@prefix a: <http://e/a#> .
+@prefix b: <http://e/b#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<http://e/main> a owl:Ontology .
+a:X1 a owl:Class ; rdfs:label \"State\" .
+b:X1 a owl:Class ; rdfs:label \"State\" .
+a:X2 a owl:Class ; rdfs:label \"apple\" .
+a:X3 a owl:Class ; rdfs:subClassOf a:Gone .
+";
+
+/// By entity, the groups have the names the rest of the app shows, told apart, and stand in their order.
+#[test]
+fn groups_by_entity_are_named_and_sorted_as_the_settings_say() {
+    use api::{ListedGroupKey, ProblemOrder};
+    let f = fixture();
+    fs::write(f.project.join("main.ttl"), NAMED).unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let named = || -> Vec<(String, String)> {
+        problem_groups(&core, &[api::ProblemSource::All], ProblemOrder::Entity)
+            .into_iter()
+            .filter_map(|group| match group.key {
+                ListedGroupKey::Entity { iri: Some(iri) } => {
+                    Some((iri.to_string(), group.entity.unwrap_or_default()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let pair = |iri: &str, text: &str| (iri.to_owned(), text.to_owned());
+    assert_eq!(
+        named(),
+        vec![
+            pair("http://e/a#X1", "a:X1 (State)"),
+            pair("http://e/a#X2", "apple"),
+            pair("http://e/b#X1", "b:X1 (State)"),
+            pair("http://e/a#X3", "X3"),
+        ]
+    );
+    let known = |known| {
+        core.problem_groups(
+            &api::ProblemFilter::default(),
+            &[api::ProblemSource::All],
+            ProblemOrder::Entity,
+            known,
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let before = known(None).made;
+    core.set_setting(
+        api::Layer::Project,
+        "rendering.names",
+        Some(SettingValueDto::List(vec!["prefixed".to_owned()])),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(known(Some(before)).groups.is_some(), "other names");
+    let names: Vec<String> = named().into_iter().map(|(_, name)| name).collect();
+    assert_eq!(names, ["a:X1", "a:X2", "a:X3", "b:X1"]);
+}
+
+/// The search finds an entity by the name it shows, by its short form and by its IRI. Another name is found from then on,
+/// and the lists say that they are others.
+#[test]
+fn problems_are_found_by_the_name_shown_and_by_the_short_name() {
+    use api::{Layer, ProblemFilter};
+    let f = fixture();
+    fs::write(f.project.join("main.ttl"), NAMED).unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let found = |text: &str| {
+        let filter = ProblemFilter {
+            text: Some(text.to_owned()),
+            ..ProblemFilter::default()
+        };
+        let summary = summary_of(&core, &filter).unwrap_or_else(|e| panic!("{e}"));
+        let mut ids = Vec::new();
+        for group in summary.groups {
+            let page = core
+                .problem_page(&group.key, &filter, 0, 100)
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(page.stand, summary.stand);
+            ids.extend(page.items.into_iter().map(|d| d.id));
+        }
+        (summary.stand, ids)
+    };
+    let (stand, by_name) = found("APPLE");
+    assert!(!by_name.is_empty());
+    for text in ["a:X2", "http://e/a#X2"] {
+        assert_eq!(found(text).1, by_name, "{text}");
+    }
+    core.set_setting(
+        Layer::Project,
+        "rendering.names",
+        Some(SettingValueDto::List(vec!["prefixed".to_owned()])),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (other, none) = found("apple");
+    assert_eq!(none, Vec::<String>::new());
+    assert_ne!(other, stand);
+    assert_eq!(found("a:x2").1, by_name);
+    // The groups are of the same lists.
+    let filter = ProblemFilter {
+        text: Some("a:x2".to_owned()),
+        ..ProblemFilter::default()
+    };
+    for source in [
+        api::ProblemSource::All,
+        api::ProblemSource::Ids {
+            ids: by_name.clone(),
+        },
+    ] {
+        let groups = core
+            .problem_groups(&filter, &[source], api::ProblemOrder::Given, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(groups.stand, found("a:x2").0);
+        assert_eq!(groups.groups.unwrap_or_default()[0].ids, by_name);
+    }
+}
+
+#[test]
+fn problems_without_an_entity_come_last() {
+    use api::{ListedGroupKey, ProblemOrder};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let groups = problem_groups(&core, &[api::ProblemSource::All], ProblemOrder::Entity);
+    let last = groups.last().unwrap_or_else(|| panic!("no groups"));
+    assert_eq!(last.key, ListedGroupKey::Entity { iri: None });
+    assert_eq!(last.entity, None);
+    let others = &groups[..groups.len() - 1];
+    assert!(!others.is_empty());
+    assert!(
+        others
+            .iter()
+            .all(|g| matches!(g.key, ListedGroupKey::Entity { iri: Some(_) }) && g.entity.is_some())
     );
 }
 
@@ -2823,7 +3065,7 @@ fn suppressions_name_their_place() {
         "<http://e/o#Pump>",
         "Ontology",
         "`later:kind`",
-        "<http://e/o#𝔐achine> in `Pump SubClassOf 𝔐achine`",
+        "<http://e/o#𝔐achine> in <http://e/o#Pump> SubClassOf <http://e/o#𝔐achine>",
     ];
     assert_eq!(
         places(&core),
@@ -3751,7 +3993,7 @@ fn keeping_a_label_preserves_matching_imported_assertions() {
     let keep = d
         .fixes
         .iter()
-        .position(|fix| fix.title.english() == "Keep “A”")
+        .position(|fix| fix.title.english() == "Delete all English labels except “A”")
         .expect("keep A");
     let ids: Vec<_> = d
         .locations
@@ -3824,7 +4066,7 @@ fn label_axiom(core: &Core, d: &Diagnostic, value: &str) -> model::AxiomId {
 fn keep_does_not_change_value_after_an_intervening_removal() {
     use api::dto::{CommandDto, TransactionDto};
     let (_f, core, d) = three_labels();
-    let keep = fix_titled(&d, "Keep “B”");
+    let keep = fix_titled(&d, "Delete all English labels except “B”");
     let preview = core
         .preview_quick_fix(&d.id, &keep.key, None)
         .expect("preview");
@@ -3857,7 +4099,7 @@ fn keep_does_not_change_value_after_an_intervening_removal() {
     // Keep B as it is now: C goes, B stays, undo gives back the bytes.
     let now = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("remaining conflict");
     assert_eq!(now.id, d.id);
-    let keep = fix_titled(&now, "Keep “B”");
+    let keep = fix_titled(&now, "Delete all English labels except “B”");
     let preview = core
         .preview_quick_fix(&now.id, &keep.key, None)
         .expect("preview");
@@ -3875,7 +4117,7 @@ fn a_fix_does_not_remove_a_component_that_changed_after_its_preview() {
     use api::edit::{FieldEditDto, FieldTarget, FieldValueDto};
     use api::view::ValueTypeDto;
     let (_f, core, d) = three_labels();
-    let keep = fix_titled(&d, "Keep “B”");
+    let keep = fix_titled(&d, "Delete all English labels except “B”");
     let preview = core
         .preview_quick_fix(&d.id, &keep.key, None)
         .expect("preview");
@@ -3909,7 +4151,7 @@ fn a_fix_does_not_remove_a_component_that_changed_after_its_preview() {
 fn a_change_elsewhere_between_planning_and_the_writer_lets_the_fix_apply() {
     use api::dto::{CommandDto, TransactionDto};
     let (_f, core, d) = three_labels();
-    let keep = fix_titled(&d, "Keep “B”").clone();
+    let keep = fix_titled(&d, "Delete all English labels except “B”").clone();
     let preview = core
         .preview_quick_fix(&d.id, &keep.key, None)
         .expect("preview");
@@ -4003,7 +4245,7 @@ fn the_same_fixes_planned_again_have_the_same_keys() {
 fn a_change_between_planning_and_the_writer_is_not_taken_as_previewed() {
     use api::dto::{CommandDto, TransactionDto};
     let (_f, core, d) = three_labels();
-    let keep = fix_titled(&d, "Keep “B”").clone();
+    let keep = fix_titled(&d, "Delete all English labels except “B”").clone();
     let preview = core
         .preview_quick_fix(&d.id, &keep.key, None)
         .expect("preview");
@@ -4126,6 +4368,22 @@ fn a_header_conflict_of_both_iris_points_at_the_ontology() {
     core.execute(set("x")).expect("change");
     let err = core.execute(set("y")).expect_err("conflict");
     let d = &ErrorDto::from(&err).diagnostics[0];
+    let file = f.project.join("main.ttl");
+    assert_eq!(
+        d.message.english(),
+        format!(
+            "“Header” was not applied: newer changes conflict with it (the header of {file} now has the ontology IRI \
+             <http://e/x> and the version IRI <http://e/x/1>)"
+        )
+    );
+    assert_eq!(
+        d.message.plain(api::Language::German, |path| path
+            .file_name()
+            .unwrap_or_default()
+            .to_owned()),
+        "„Header“ wurde nicht ausgeführt: Neuere Änderungen stehen im Konflikt damit (der Kopf von main.ttl hat jetzt \
+         die Ontologie-IRI <http://e/x> und die Versions-IRI <http://e/x/1>)"
+    );
     assert_eq!(d.locations.len(), 1, "{:?}", d.locations);
     assert!(
         matches!(d.locations[0].anchor, Some(api::Anchor::Document { .. })),
@@ -4187,6 +4445,165 @@ fn version_conflict_points_at_the_version_iri() {
             })
         ),
         "version conflict points at the wrong header field: {anchor:?}"
+    );
+}
+
+/// A conflict names what the user wanted, what it is about and how that is now: no revision and no id of the core.
+#[test]
+fn a_conflict_names_the_command_its_target_and_how_it_is_now() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    let text = format!(
+        "{ONTOLOGY}\n:A a owl:Class .\n:B a owl:Class .\n:C a owl:Class .\n:B rdfs:subClassOf :A .\n"
+    );
+    fs::write(f.project.join("main.ttl"), text).expect("write");
+    let (core, _) = open(&f.project);
+    let doc = doc_of(&core);
+    let run = |label: &str, expected, commands| {
+        core.execute(TransactionDto {
+            label: api::foreign(label.to_owned()),
+            expected,
+            commands,
+        })
+    };
+    let axiom = |wanted: &str| {
+        let snapshot = core.snapshots().latest();
+        let document = snapshot.document(doc).expect("document");
+        document
+            .store()
+            .iter()
+            .find(|(_, c)| {
+                let tokens = model::tokens::component(c, document.prefixes());
+                model::tokens::plain(&tokens) == wanted
+            })
+            .map(|(key, _)| model::AxiomId { doc, key })
+            .unwrap_or_else(|| panic!("no {wanted}"))
+    };
+    let said = |label: &str, expected, commands| {
+        let error = ErrorDto::from(&run(label, expected, commands).expect_err("conflict"));
+        let message = &error.diagnostics[0].message;
+        // What a window says after words of its own does not name the command again.
+        assert!(
+            !error.message.english().contains(label),
+            "{}",
+            error.message
+        );
+        api::Language::ALL.map(|language| {
+            message.plain(language, |path| {
+                path.file_name().unwrap_or_default().to_owned()
+            })
+        })
+    };
+    let prefix = |namespace: &str| CommandDto::SetPrefix {
+        doc: doc.into(),
+        prefix: "ex".to_owned(),
+        namespace: namespace.to_owned(),
+    };
+
+    let old = revision(&core);
+    run("Prefix", old, vec![prefix("http://e/one#")]).expect("prefix");
+    assert_eq!(
+        said("Add Prefix", old, vec![prefix("http://e/two#")]),
+        [
+            "“Add Prefix” was not applied: newer changes conflict with it (the prefix `ex:` in main.ttl now stands for \
+             <http://e/one#>)",
+            "„Add Prefix“ wurde nicht ausgeführt: Neuere Änderungen stehen im Konflikt damit (das Präfix `ex:` in \
+             main.ttl steht jetzt für <http://e/one#>)",
+        ]
+    );
+    let old = revision(&core);
+    let remove = CommandDto::RemovePrefix {
+        doc: doc.into(),
+        prefix: "ex".to_owned(),
+    };
+    run("Remove", old, vec![remove]).expect("remove");
+    let gone = said("Edit Prefix", old, vec![prefix("http://e/two#")]);
+    assert!(
+        gone[0].contains("the prefix `ex:` was removed from main.ttl"),
+        "{gone:?}"
+    );
+    assert!(
+        gone[1].contains("das Präfix `ex:` wurde aus main.ttl entfernt"),
+        "{gone:?}"
+    );
+
+    // An axiom somebody else changed, then one that is gone.
+    let id = axiom("B SubClassOf A");
+    let old = revision(&core);
+    core.edit_field(api::edit::FieldEditDto {
+        target: api::edit::FieldTarget::Row {
+            id: id.into(),
+            annotation: None,
+            subject: Some("http://e/o#B".to_owned()),
+        },
+        value: api::edit::FieldValueDto::Text {
+            text: "C".to_owned(),
+        },
+        expected: old,
+    })
+    .expect("edit");
+    let delete = || vec![CommandDto::RemoveComponent { id: id.into() }];
+    let changed = said("Delete Axiom", old, delete());
+    assert!(
+        changed[0]
+            .contains("the entry in main.ttl now reads “<http://e/o#B> SubClassOf <http://e/o#C>”"),
+        "{changed:?}"
+    );
+    assert!(
+        changed[1].contains(
+            "der Eintrag in main.ttl lautet jetzt „<http://e/o#B> SubClassOf <http://e/o#C>“"
+        ),
+        "{changed:?}"
+    );
+    let old = revision(&core);
+    run("Delete", old, delete()).expect("delete");
+    let gone = said("Delete Axiom", old, delete());
+    assert!(
+        gone[0].contains("the entry was removed from main.ttl"),
+        "{gone:?}"
+    );
+    assert!(
+        gone[1].contains("der Eintrag wurde aus main.ttl entfernt"),
+        "{gone:?}"
+    );
+}
+
+/// So far back that nobody can tell what collides: the message names the command and where it goes.
+#[test]
+fn a_conflict_beyond_the_history_names_the_command_and_its_file() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let doc = doc_of(&core);
+    let prefix = |label: &str, expected, namespace: String| {
+        core.execute(TransactionDto {
+            label: api::foreign(label.to_owned()),
+            expected,
+            commands: vec![CommandDto::SetPrefix {
+                doc: doc.into(),
+                prefix: "far".to_owned(),
+                namespace,
+            }],
+        })
+    };
+    let old = revision(&core);
+    for at in 0..=commands::HISTORY {
+        let now = core.snapshots().latest().revision().into();
+        prefix("Prefix", now, format!("http://e/{at}#")).expect("prefix");
+    }
+    let refused = prefix("Add Prefix", old, "http://e/late#".to_owned()).expect_err("conflict");
+    let message = &ErrorDto::from(&refused).diagnostics[0].message;
+    assert_eq!(
+        api::Language::ALL.map(|language| {
+            message.plain(language, |path| {
+                path.file_name().unwrap_or_default().to_owned()
+            })
+        }),
+        [
+            "“Add Prefix” was not applied: there are too many newer changes to rule out a conflict in main.ttl",
+            "„Add Prefix“ wurde nicht ausgeführt: Es gibt zu viele neuere Änderungen, um einen Konflikt in main.ttl \
+             auszuschließen",
+        ]
     );
 }
 

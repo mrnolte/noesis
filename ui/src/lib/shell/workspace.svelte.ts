@@ -19,6 +19,7 @@ import {
   type ScreenPoint,
   type PriorityDto,
   type TaskStatusDto,
+  type ToolGoal,
   type UndoStateDto,
 } from "../api/bindings";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -33,7 +34,8 @@ import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { type Given, msg, noticeId, sameMessage, t, worded } from "../i18n/i18n.svelte";
+import { heldName, irisInMessage } from "../names.svelte";
+import { type Given, msg, noticeId, sameMessage, t, withIris, worded } from "../i18n/i18n.svelte";
 import { runFix } from "../problems/quickfix";
 import type { Pending, Reveal } from "../problems/navigate";
 import type { ToolId } from "../tools/layout.svelte";
@@ -238,6 +240,10 @@ export interface ViewHandle {
 /** The order of task priorities, as in the core. */
 const RANK: Record<PriorityDto, number> = { Low: 0, Medium: 1, High: 2 };
 
+/** What the Problems tool window can group by. */
+export const PROBLEM_GROUPINGS = ["file", "severity", "entity"] as const;
+export type ProblemGrouping = (typeof PROBLEM_GROUPINGS)[number];
+
 export class Workspace {
   /** Everything of the project the window shows; a new one when the project closes or another one opens. */
   session: ProjectSession = $state(new ProjectSession(this));
@@ -392,10 +398,13 @@ export class Workspace {
   get compactEmptySections(): boolean {
     return uiSettings.current?.compactEmptySections ?? true;
   }
-  /** The Problems tool window: the groups the user closed, the severities shown, empty: all, and whether problems name
-   *  their rules. */
-  problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean; rules: boolean }>({
+  /** What the Problems tool window groups by. */
+  problemGrouping = $state<ProblemGrouping>("file");
+  /** The Problems tool window: the groups the user closed, one by one and all of a grouping at once, with those opened
+   *  again; the severities shown, empty: all, and whether problems name their rules. */
+  problemsUi = $state<{ collapsed: string[]; allCollapsed: { [grouping in ProblemGrouping]?: string[] }; severities: import("../api/bindings").Severity[]; foreground: boolean; rules: boolean }>({
     collapsed: [],
+    allCollapsed: {},
     severities: [],
     foreground: false,
     rules: false,
@@ -638,9 +647,11 @@ export class Workspace {
         this.settingsListeners.tell();
         return;
       case "EntityIndexReady":
+        this.session.names.renew();
         this.indexListeners.tell(event.payload.revision);
         return;
       case "NamesChanged":
+        this.session.names.renew();
         this.nameListeners.tell();
         return;
       case "ImportsAsked":
@@ -695,6 +706,7 @@ export class Workspace {
       if (session.alive) void this.loadCurrent();
     });
     void this.loadUndo();
+    session.names.renew();
     for (const target of this.shownTargets()) if (target.type === "ontology") void this.loadDocument(target.doc);
     // Which files changed is lost: the texts of the whole project are read again.
     void session.texts.filesChanged([""]);
@@ -792,6 +804,7 @@ export class Workspace {
     if (event.label.id === EXTERNAL_CHANGE) this.external(event);
     // Written to their files: the dirty marks go.
     for (const doc of event.saved) void this.loadDocument(doc);
+    this.session.names.changed(event.changed_iris);
     this.listeners.tell(event);
     // Set here or in another window of the project: every window shows the new one.
     if (event.current_ontology) {
@@ -875,10 +888,20 @@ export class Workspace {
     }
   }
 
+  /** What a popup with `messages` waits for, so that it shows its entities by their names from the start; `null`: they
+   *  are there. */
+  private namesIn(messages: Message[]): Promise<unknown> | null {
+    const iris = messages.flatMap((message) => [...irisInMessage(message)]);
+    const { names } = this.session;
+    if (names.has(iris)) return null;
+    return names.loadShortly(iris);
+  }
+
   /** Shows `notice` as a popup. */
   notify(notice: Notice) {
     if (notice.kind === "warning" && !notice.reported) sendLog({ type: "Warning", id: noticeId(notice.text) });
-    this.notifications.add(notice.kind, notice.text, notice.action ? [{ label: notice.label ?? msg("notify-details"), run: notice.action }] : []);
+    const actions = notice.action ? [{ label: notice.label ?? msg("notify-details"), run: notice.action }] : [];
+    this.notifications.add(notice.kind, notice.text, actions, this.namesIn([notice.text, ...actions.map((action) => action.label)]));
   }
 
   /** The newest info or warning shown as a popup. */
@@ -935,8 +958,9 @@ export class Workspace {
         ? [{ label: msg("button-show"), run: () => openLocation(this, first.locations[0], first) }]
         : [];
     // A failed copy of an error message adds no second error.
-    const copy: NotificationAction = { label: msg("action-copy"), secondary: true, run: () => void copyText(worded(message), () => {}) };
-    return this.notifications.add("error", message, show ? [...place, ...navigate, copy] : [...navigate, ...place, copy]);
+    const copy: NotificationAction = { label: msg("action-copy"), secondary: true, run: () => void copyText(withIris(message), () => {}) };
+    const actions = show ? [...place, ...navigate, copy] : [...navigate, ...place, copy];
+    return this.notifications.add("error", message, actions, this.namesIn([message, ...actions.map((action) => action.label)]));
   }
 
   /** The quick fixes of an error about the file `path`, once the core said what it is: open its document, show it in
@@ -987,9 +1011,49 @@ export class Workspace {
   /** Problems the Problems window goes to once, the first it lists; it takes them. */
   problemGoal = $state.raw<{ ids: string[]; root: string | null } | null>(null);
 
+  /** The filter of the Problems window by the pill the user clicked. */
+  get pillFilter() {
+    return this.session.pillFilter;
+  }
+  set pillFilter(filter) {
+    this.session.pillFilter = filter;
+  }
+
+  /** Has the Problems window list exactly the problems `ids`, which the editor of `title` counts. */
+  showCountedProblems(ids: string[], title: string) {
+    if (!this.openTool || !ids.length) return;
+    this.problemGoal = null;
+    this.pillFilter = { ids: [...new Set(ids)], title };
+    this.openTool("problems");
+  }
+
+  /** What the Problems window is to show, for one in a window of its own; it is no longer this window's to show. */
+  takeProblems(): ToolGoal | null {
+    const pill = this.pillFilter;
+    const wanted = this.problemGoal;
+    this.pillFilter = null;
+    this.problemGoal = null;
+    const root = this.project?.root;
+    if (pill && root !== undefined) return { project: root, goal: { type: "Counted", ...pill } };
+    return wanted && wanted.root !== null ? { project: wanted.root, goal: { type: "Problems", ids: wanted.ids } } : null;
+  }
+
+  /** The Problems window of this window shows what another one took (`takeProblems`); nothing of another project. */
+  leadProblems({ project, goal }: ToolGoal) {
+    if (project !== this.project?.root) return;
+    if (goal.type === "Counted") {
+      this.problemGoal = null;
+      this.pillFilter = { ids: goal.ids, title: goal.title };
+    } else if (goal.type === "Problems") {
+      this.pillFilter = null;
+      this.problemGoal = { ids: goal.ids, root: project };
+    }
+  }
+
   /** Leads to the Problems tool window, there to the first of the problems `ids` it lists. */
   showProblems(ids: string[] = []) {
     if (!this.openTool) return;
+    this.pillFilter = null;
     this.problemGoal = ids.length > 0 ? { ids, root: this.project?.root ?? null } : null;
     this.openTool?.("problems");
   }
@@ -1447,7 +1511,7 @@ export class Workspace {
           ? (info === undefined ? t("kind-ontology") : stemOf(info.path.path))
           : target.type === "file"
             ? fileName(target.path)
-            : target.iri.split(/[#/]/).pop() || target.iri),
+            : (heldName(target.iri) ?? (target.iri.split(/[#/]/).pop() || target.iri))),
       kind: target.type === "file" ? "File" : (kind ?? (target.type === "ontology" ? "Ontology" : "Class")),
       readOnly: doc ? !doc.editable : false,
       dirty: doc?.dirty ?? false,

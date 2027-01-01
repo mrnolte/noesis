@@ -3,15 +3,15 @@
 
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { leaveFocusMode, openEntity } from "../support/project";
+import { annotation, leaveFocusMode, openEntity } from "../support/project";
 import { byLabel, byText, choose, contextMenu, dialogClosed, dismiss, Key, shortcut, switchTo, switchToShowing, textOf, until } from "../support/ui";
 
 // Three views, each in an editor window of its own: Machine has a label to move and two counted problems for F2
-// („Replace with PLC“), QualityStandard has no comment (a fix with an input, Info), controls has no inverse (a fix
-// with a preview of two axioms, Info).
-const MACHINE = { tool: "Classes", text: "Machine", label: "Maschine", iri: "https://w3id.org/acme/mfg#Machine" };
+// („Replace with programmable logic controller“), QualityStandard has no comment (a fix with an input, Info),
+// controls has no inverse (a fix with a preview of two axioms, Info).
+const MACHINE = { tool: "Classes", text: "Machine", label: "machine", iri: "https://w3id.org/acme/mfg#Machine" };
 const QUALITY = { tool: "Classes", text: "QualityStandard", label: "QualityStandard", iri: "https://w3id.org/acme/qa#QualityStandard" };
-const CONTROLS = { tool: "Object Properties", text: "controls", label: "steuert", iri: "https://w3id.org/acme/mfg#controls" };
+const CONTROLS = { tool: "Object Properties", text: "controls", label: "controls", iri: "https://w3id.org/acme/mfg#controls" };
 type Entity = typeof MACHINE;
 
 const view = (e: Entity) => `[role="tree"][aria-label="${e.label}"]`;
@@ -84,7 +84,7 @@ test("editor_window_new_subclass_dialog", async () => {
 test("editor_window_move_dialog", async () => {
   const b = app.browser;
   await editorOf(b, MACHINE);
-  await contextMenu(b, await b.$(`${view(MACHINE)} [role="group"][aria-label^="rdfs:label"]`));
+  await contextMenu(b, await b.$(`${view(MACHINE)} ${annotation("label")}`));
   await choose(b, "axioms.move");
   await dialog(b, "Move");
 });
@@ -116,7 +116,7 @@ test("editor_window_f2_next_problem", async () => {
   await editorOf(b, MACHINE);
   await (await byText(b, `${view(MACHINE)} *`, MACHINE.iri)).click();
   await shortcut(b, [Key.F2]);
-  await byText(b, "button.fix", "Replace with PLC", 5_000);
+  await byText(b, "button.fix", "Replace with programmable logic controller", 5_000);
 });
 
 test("a_tab_of_an_editor_window_selects_its_entity_in_the_project_window", async () => {

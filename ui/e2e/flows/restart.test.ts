@@ -30,7 +30,7 @@ test("a_restart_brings_back_windows_groups_and_tabs", { timeout: 180_000 }, asyn
     await until(b, async () => (await windowsOf(b, "editor")).length === 1, "the window of the tab", 15_000);
     await switchTo(b, "main");
     await openFromProject(b, "mfg.ttl");
-    await openEntity(b, "Classes", "Machine", "Maschine");
+    await openEntity(b, "Classes", "Machine", "machine");
     await (await byLabel(b, "Tab Actions")).click();
     await choose(b, "tab.splitRight");
     await until(b, async () => (await groups(b)).length === 2, "two groups", 15_000);

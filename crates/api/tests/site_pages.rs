@@ -211,7 +211,7 @@ fn form(spec: &SettingSpecDto) -> String {
         "languages" => "a list of language tags".to_owned(),
         "names" => "a list of `rdfs:label`, `skos:prefLabel` or the IRI of another annotation property, each for \
                     texts without a language, or with `@` for some: `@en` for a language, `@project` for the \
-                    content languages, `@system` for the languages of the system, `@*` for all; or `fragment` for \
+                    content languages, `@interface` for the language of the interface, `@system` for the languages of the system, `@*` for all; or `fragment` for \
                     the end of the IRI, `prefixed` for the prefixed name, `iri` for the whole IRI"
             .to_owned(),
         "namespaces" => "a table with a namespace for each ontology".to_owned(),

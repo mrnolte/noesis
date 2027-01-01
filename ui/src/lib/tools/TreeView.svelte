@@ -27,6 +27,7 @@
     label,
     content,
     onactivate,
+    toggleOnClick = () => false,
     onselect,
     ondragrow,
     onmenu,
@@ -39,6 +40,7 @@
     content: Snippet<[N, TreeRow<N>]>;
     /** A double click on the row or Enter: open its tab, or open the row if it has no tab. */
     onactivate: (row: TreeRow<N>) => void;
+    toggleOnClick?: (row: TreeRow<N>) => boolean;
     /** A row was selected (click, keys): the preview tab may show it. */
     onselect?: (row: TreeRow<N>) => void;
     /** A press on a row, which may become a drag into the editor. */
@@ -160,7 +162,10 @@
     const ctrl = event.ctrlKey || event.metaKey;
     model.press(row.key, { ctrl, shift: event.shiftKey });
     // Only a plain click shows the row in the preview tab.
-    if (!ctrl && !event.shiftKey) onselect?.(row);
+    if (!ctrl && !event.shiftKey) {
+      onselect?.(row);
+      if (event.detail <= 1 && toggleOnClick(row)) void model.toggle(row);
+    }
   }
 
   /** A menu acts on what is selected: a row outside the selection is selected alone, one inside keeps it. */
@@ -235,7 +240,7 @@
             class="tmain"
             tabindex="-1"
             onclick={(e) => click(row, e)}
-            ondblclick={() => onactivate(row)}
+            ondblclick={() => { if (!toggleOnClick(row)) onactivate(row); }}
             onpointerdown={(e) => ondragrow?.(e, row)}>{@render content(row.node, row)}</button
           >
         {/if}

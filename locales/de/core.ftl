@@ -99,6 +99,7 @@ problem-several-ranges = { $property } hat mehrere Ranges
 problem-several-domains-and-ranges = { $property } hat mehrere Domains und Ranges
 problem-class-cycle = Zyklus in der Klassenhierarchie: { $classes }
 problem-misused-annotation = Label und Kommentar von { $entity } wirken vertauscht oder leer
+problem-describing-label = Das einzige Label „{ $label }“ liest sich wie eine Beschreibung
 problem-naming-convention = { $entities } { $count ->
     [one] ist
    *[other] sind
@@ -139,7 +140,8 @@ problem-axioms-beyond-target-closure = { $count ->
    *[other] { $count } Axiome gehen
     } über das Ziel { $target } der Importhülle von { $name } hinaus
 problem-command-read-only = Der Befehl ändert schreibgeschützte Dokumente
-problem-command-conflict = Der Befehl steht im Konflikt mit neueren Änderungen
+problem-command-conflict = „{ $command }“ wurde nicht ausgeführt: { $why }
+problem-change-conflict = Die Änderung wurde nicht ausgeführt: { $why }
 problem-command-invalid = Der Befehl wurde abgelehnt
 problem-syntax-expected = Syntaxfehler: { $expected } erwartet
 problem-syntax = Syntaxfehler: Der Text lässt sich hier nicht lesen
@@ -256,8 +258,17 @@ fix-remove-subclass = { $class } SubClassOf { $parent } entfernen
 fix-make-classes-equivalent = Klassen äquivalent machen
 fix-swap-label-and-comment = Label und Kommentar tauschen
 fix-remove-duplicate-in = Dublette in { $file } entfernen
-fix-keep-value = { $value } behalten
+fix-keep-value = { $language ->
+    [en] Alle englischen Labels außer { $value } löschen
+    [de] Alle deutschen Labels außer { $value } löschen
+    [untagged] Alle Labels ohne Sprachangabe außer { $value } löschen
+   *[other] Alle Labels mit Sprachcode „{ $language }“ außer { $value } löschen
+    }
 fix-make-comment = { $value } zum Kommentar machen
+fix-make-comment-and-label = { $language ->
+    [untagged] { $value } zum Kommentar machen und „{ $label }“ als Label setzen
+   *[other] { $value } zum Kommentar machen und „{ $label }“@{ $language } als Label setzen
+    }
 value-quoted = „{ $value }“
 value-of-type = „{ $value }“ ({ $type })
 fix-loses-annotations = { $count ->
@@ -587,8 +598,8 @@ rule-modeling-multiple-domains-description = Eine Eigenschaft mit mehr als einem
 rule-modeling-multiple-domains-why = Mehrere Domain- oder Range-Axiome bedeuten ihren Durchschnitt, nicht ihre Vereinigung: Subjekt oder Objekt muss zu allen Klassen gehören, was meist nicht gemeint war.
 
 rule-modeling-misused-annotation = Falsch verwendete Annotation
-rule-modeling-misused-annotation-description = Ein Label, das länger als der Kommentar, ihm gleich oder leer ist.
-rule-modeling-misused-annotation-why = Label und Kommentar haben verschiedene Aufgaben, einen kurzen Namen und eine Erklärung; bei vertauschten, gleichen oder leeren Texten fehlt die Erklärung.
+rule-modeling-misused-annotation-description = Ein Label, das länger als der Kommentar, ihm gleich oder leer ist, oder ein einziges Label, das sich wie eine Beschreibung liest.
+rule-modeling-misused-annotation-why = Label und Kommentar haben verschiedene Aufgaben, einen kurzen Namen und eine Erklärung; bei vertauschten, gleichen oder leeren Texten fehlt die Erklärung, bei einer Beschreibung als einzigem Label der Name.
 
 rule-modeling-miscellaneous-class = Sammelklasse
 rule-modeling-miscellaneous-class-description = Eine Klasse für alles, was ihre Geschwister nicht abdecken („Other…“, „Misc…“).
@@ -777,7 +788,7 @@ undo-new-file = { $what ->
 check-gone = { $file } ist nicht mehr da
 check-outside = { $file } liegt nicht im Projekt
 check-nothing-to-delete = Nichts zu löschen
-names-and-more = { $names } und { $count } weitere
+names-more = { $count } weitere
 
 ## Was das Löschen von Dateien bedeutet
 
@@ -796,6 +807,16 @@ note-imported = { $files } { $count ->
    *[other] importieren
     } sie ({ $iri }); der Import wird neu aufgelöst, aus dem Web oder gar nicht.
 note-catalog-unused = Derzeit löst kein Import des Projekts darüber auf.
+note-imports-affected = { $count ->
+    [one] { $count } Import
+   *[other] { $count } Importe
+    } in { $files ->
+    [one] { $files } Ontologie
+   *[other] { $files } Ontologien
+    } { $count ->
+    [one] hängt davon ab. Nach dem Löschen versucht Noesis, ihn erneut aufzulösen.
+   *[other] hängen davon ab. Nach dem Löschen versucht Noesis, sie erneut aufzulösen.
+    }
 note-catalog-used = Der Import von { $iri } in { $files } löst darüber auf; er wird neu aufgelöst, aus einem anderen Katalog, dem Web oder gar nicht.
 note-project-settings = Das sind die Projekteinstellungen: Name, Inhaltssprachen, Darstellung und die Regeln für neue Entitäten gehen auf ihre Standardwerte zurück.
 note-holds = Er enthält { $count ->
@@ -898,14 +919,27 @@ read-only-reason = { $reason ->
     [WriteProtected] Schreibschutz der Datei
    *[LockedBySetting] durch eine Einstellung gesperrt
     }
-refused-conflict = Konflikt: geplant auf { $expected }, jetzt { $current }: { $why }
-refused-overlap = inzwischen geändert: { $parts }
-refused-history = der Verlauf reicht nicht so weit zurück
-refused-revision = Die erwartete Revision { $expected } gibt es noch nicht (jetzt { $current })
+refused-conflict = Neuere Änderungen stehen im Konflikt damit ({ $changes })
+refused-history = Es gibt zu viele neuere Änderungen, um einen Konflikt auszuschließen
+refused-history-in = Es gibt zu viele neuere Änderungen, um einen Konflikt in { $files } auszuschließen
+refused-revision = Sie beruht auf einem Stand des Projekts, den es nicht gibt
 refused-source-pending = Der Quelltext von { $doc } wird noch zugeordnet
-touch-header = Kopf von { $doc }
-touch-prefix = Präfix { $prefix } von { $doc }
-touch-text = Text von { $doc }
+conflict-entry = der Eintrag in { $file } lautet jetzt „{ $entry }“
+conflict-entries-removed = { $count ->
+    [one] der Eintrag wurde
+   *[other] { $count } Einträge wurden
+    } aus { $file } entfernt
+conflict-header = der Kopf von { $file } hat jetzt die Ontologie-IRI <{ $iri }>
+conflict-header-version = der Kopf von { $file } hat jetzt die Ontologie-IRI <{ $iri }> und die Versions-IRI <{ $version }>
+conflict-header-none = der Kopf von { $file } hat jetzt keine Ontologie-IRI
+conflict-prefix = das Präfix { $prefix } in { $file } steht jetzt für <{ $namespace }>
+conflict-prefix-removed = das Präfix { $prefix } wurde aus { $file } entfernt
+conflict-text = der Text von { $file } wurde geändert
+conflict-file-closed = die Datei ist nicht mehr geöffnet
+conflict-more = { $count } weitere { $count ->
+    [one] Änderung
+   *[other] Änderungen
+    }
 invalid-no-document = Es gibt kein Dokument { $doc }
 invalid-no-component = Es gibt keine Komponente { $id }
 invalid-key-in-use = { $id } hat schon eine Komponente
@@ -1042,6 +1076,7 @@ source-collision = Der Text hat sich dort geändert, wo getippt wurde
 source-keeps-changing = Der Text ändert sich ständig
 source-read-only = Das Dokument ist schreibgeschützt
 source-mapping = Der Quelltext wird zugeordnet; danach lässt er sich bearbeiten
+source-not-prepared = Der Quelltext ließ sich nicht vorbereiten: { $why }; das Dokument lässt sich nicht ändern
 source-no-text = { $format }-Dateien haben in Noesis keinen Quelltext; beim Speichern werden sie neu geschrieben
 
 ## Die Quelltextansicht
@@ -1149,7 +1184,7 @@ setting-entry = { $name } in { $key } muss { $form } sein.
 setting-no-file = Ein Eintrag von { $key } braucht `file`.
 setting-second-file = Ein zweiter Eintrag von { $key } für { $file } zählt nicht.
 setting-relative-cache-folder = { $key } muss ein absoluter Pfad sein; bis dahin gilt der Cache-Ordner des Benutzerkontos.
-setting-no-name-source = { $entry } in { $key } nennt keine Quelle: `fragment`, `prefixed`, `iri` oder eine Eigenschaft, auf Wunsch mit `@` und einem Sprachkürzel, `project`, `system` oder `*`.
+setting-no-name-source = { $entry } in { $key } nennt keine Quelle: `fragment`, `prefixed`, `iri` oder eine Eigenschaft, auf Wunsch mit `@` und einem Sprachkürzel, `project`, `interface`, `system` oder `*`.
 setting-no-language = { $tag } in { $key } ist kein Sprachkürzel wie `en` oder `de-CH`.
 setting-no-namespace = { $namespace } in { $key } ist kein Namensraum: `ontology`, eine absolute IRI oder ein Präfix wie `ex:`.
 setting-no-iri = { $iri } in { $key } ist keine absolute IRI wie `https://orcid.org/0000-0002-1825-0097`.
@@ -1190,7 +1225,7 @@ option-project-exclude = Dateien im Projektordner, die nicht zum Projekt gehöre
 option-project-locked-title = Gesperrte Dateien
 option-project-locked = Dokumente, die schreibgeschützt bleiben: eine Datei oder ein Ordner relativ zum Projektordner, oder ein Ordnername ohne `/`, der überall einen Ordner dieses Namens trifft.
 option-rendering-names-title = Quellen der Namen
-option-rendering-names = Woher der Name einer Entität kommt: Es zählt die erste Quelle, die einen liefert. Ohne Einträge zählen die Quellen der Voreinstellung.
+option-rendering-names = Woher der Name einer Entität kommt: Es zählt die erste Quelle, die einen liefert. Ohne Einträge zählen die Quellen der Voreinstellung; mit ihnen zeigt eine Annotationseigenschaft ohne Label auch ihr Präfix, z. B. `skos:definition`.
 option-rendering-disambiguate-title = Entitäten mit gleichem Namen unterscheiden
 option-rendering-disambiguate = Entitäten mit gleichem Namen zeigen den Namen aus der nächsten Quelle, die sie unterscheidet.
 option-rendering-show-ambiguous-title = Gemeinsamen Namen in Klammern zeigen
@@ -1278,7 +1313,7 @@ option-appearance-theme-value-light = Islands Hell
 option-appearance-animations-title = Animationen zeigen
 option-appearance-animations = Tabs, Abschnitte und Fortschrittsbalken bewegen sich. Ist das aus, wechselt alles sofort. Verlangt das System reduzierte Bewegung, bewegt sich in keinem Fall etwas.
 option-appearance-language-title = Sprache der Oberfläche
-option-appearance-language = Der Inhalt von Ontologien wird nicht übersetzt. Spricht Noesis die Sprache des Systems nicht, ist die Oberfläche englisch.
+option-appearance-language = Der Inhalt von Ontologien wird nicht übersetzt; von mehreren Labels einer Entität zeigt sich eines in dieser Sprache vor einem in einer anderen Sprache des Systems. Spricht Noesis die Sprache des Systems nicht, ist die Oberfläche englisch.
 option-appearance-language-value-system = Wie das System
 option-appearance-language-value-en = English
 option-appearance-language-value-de = Deutsch
@@ -1409,7 +1444,6 @@ unresolved-not-http = Weder eine Datei noch eine HTTP(S)-IRI
 unresolved-offline = Offline und nicht im Cache
 unresolved-http = Der Server antwortete mit { $status }
 error-check-panicked = Die Prüfung ist abgestürzt: { $why }
-touch-component = ein Axiom ({ $axiom })
 
 ## Warum ein Text eine Änderung nicht aufnimmt, nicht lädt oder nicht gelesen wird
 

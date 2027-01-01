@@ -135,7 +135,7 @@
     {#if entry.kind === "separator"}
       <div class="msep"></div>
     {:else if entry.kind === "heading"}
-      <div class="mlab">{entry.label}</div>
+      <div class="mlab" title={entry.title}>{entry.label}</div>
     {:else if entry.kind === "submenu"}
       <button
         type="button"
@@ -190,6 +190,7 @@
         aria-checked={entry.checked !== undefined ? entry.checked !== "" : undefined}
         aria-disabled={entry.disabled ? "true" : undefined}
         title={entry.title}
+        aria-description={entry.cut ? entry.title : undefined}
         data-index={index}
         data-action={entry.action}
         onmouseenter={() => (open = null)}
@@ -230,6 +231,13 @@
   .menu-pop {
     position: fixed;
     z-index: var(--z-menu);
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    box-sizing: border-box;
+  }
+  .mi {
+    height: auto;
+    min-height: 28px;
   }
   .mi.act {
     background: var(--bg-select);
@@ -260,9 +268,10 @@
     justify-content: flex-end;
     margin-left: auto;
   }
+  /* An entry too long for the window goes on in the next line. */
   .mi .t {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   /* Reserve a separate column for removal, leaving the path visible. */
   .mrow {

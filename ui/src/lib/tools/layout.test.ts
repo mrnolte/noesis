@@ -9,6 +9,88 @@ function buttons(entries: StripeEntry[]): string[] {
 }
 
 describe("tool window layout", () => {
+  /** A layout in a work area as large as a window. */
+  function measured() {
+    const layout = new ToolLayout();
+    layout.room = { width: 1200, height: 900 };
+    return layout;
+  }
+
+  it("a_header_restores_the_size_until_the_user_resizes_the_tool", () => {
+    const layout = measured();
+    const before = { ...layout.sizes };
+    layout.toggleSize("entities");
+    expect(layout.sizes.left).toBeGreaterThan(before.left);
+    expect(layout.sizes.leftSplit).toBeGreaterThan(before.leftSplit);
+    layout.toggleSize("entities");
+    expect(layout.sizes).toEqual(before);
+    layout.toggleSize("entities");
+    layout.resize("left", 350);
+    layout.toggleSize("entities");
+    expect(layout.sizes.left).toBeGreaterThan(350);
+    layout.toggleSize("entities");
+    expect(layout.sizes.left).toBe(350);
+  });
+
+  it("tools_at_the_side_and_at_the_bottom_grow_and_shrink_each_for_itself", () => {
+    const layout = measured();
+    const before = { ...layout.sizes };
+    layout.toggleSize("entities");
+    const { left } = layout.sizes;
+    layout.toggleSize("problems");
+    expect(layout.sizes.left).toBe(left);
+    expect(layout.sizes.bottom).toBeGreaterThan(before.bottom);
+    // Another size changed by hand is none of theirs.
+    layout.resize("rightSplit", 0.3);
+    layout.toggleSize("entities");
+    expect(layout.sizes.left).toBe(before.left);
+    expect(layout.sizes.bottom).toBeGreaterThan(before.bottom);
+    layout.toggleSize("problems");
+    expect(layout.sizes).toEqual({ ...before, rightSplit: 0.3 });
+  });
+
+  it("a_tool_takes_the_room_of_a_grown_one_beside_it_and_gives_back_the_first_sizes", () => {
+    const layout = measured();
+    layout.show("notifications");
+    const before = { ...layout.sizes };
+    for (const other of ["project", "notifications"] as const) {
+      layout.toggleSize("entities");
+      layout.toggleSize(other);
+      expect([layout.grown("entities"), layout.grown(other)]).toEqual([false, true]);
+      layout.toggleSize(other);
+      expect(layout.sizes).toEqual(before);
+    }
+  });
+
+  it("a_side_held_at_its_size_grows_too", () => {
+    const layout = measured();
+    layout.show("notifications");
+    const at = { room: layout.room, beside: { left: true, right: true } };
+    layout.resize("right", 400, at);
+    const { held } = layout;
+    expect(held?.side).toBe("left");
+    layout.toggleSize("entities");
+    const shown = () => fitted(layout.sizes, at.room, at.beside, layout.held).sizes;
+    expect(shown().left).toBeGreaterThan(500);
+    layout.toggleSize("entities");
+    expect(layout.held).toEqual(held);
+    expect(shown().left).toBe(DEFAULT_SIZES.left);
+  });
+
+  it("floating_tools_grow_each_for_itself", () => {
+    const layout = measured();
+    const boxes = { entities: { x: 10, y: 10, w: 300, h: 300 }, project: { x: 50, y: 50, w: 400, h: 200 } };
+    for (const id of ["entities", "project"] as const) {
+      layout.setMode(id, "float");
+      layout.setFloat(id, boxes[id]);
+      layout.toggleSize(id);
+      expect(layout.floats[id]).toEqual({ x: 0, y: 0, w: 1200, h: 900 });
+    }
+    layout.toggleSize("entities");
+    layout.toggleSize("project");
+    expect(layout.floats).toEqual(boxes);
+  });
+
   it("restore_default_layout_keeps_tabs", () => {
     const layout = new ToolLayout();
     layout.moveTo("project", "br");

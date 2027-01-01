@@ -145,6 +145,7 @@
     max-width: 640px;
     font-size: var(--size-small);
     color: var(--error-text);
+    overflow-wrap: anywhere;
   }
   .qi .in {
     flex: 1;

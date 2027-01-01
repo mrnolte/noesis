@@ -114,14 +114,13 @@ fn place(at: Option<&str>, document: Option<&Document>, axiom: Option<&Comp>) ->
                 return msg!("suppression-place-axiom");
             };
             let tokens = model::tokens::component(axiom, document.prefixes());
-            let axiom = model::tokens::plain(&tokens);
             match axiom_of(at) {
                 Some((_, Some(iri))) => msg!(
                     "suppression-place-in-axiom",
                     entity = entity(iri.to_owned()),
-                    axiom = code(axiom)
+                    axiom = line(&tokens)
                 ),
-                _ => msg!("suppression-place-this-axiom", axiom = code(axiom)),
+                _ => msg!("suppression-place-this-axiom", axiom = line(&tokens)),
             }
         }
         Some(("prefix", "")) => msg!("suppression-place-default-prefix"),

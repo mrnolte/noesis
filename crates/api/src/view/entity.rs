@@ -16,7 +16,7 @@ use syntax::Sources;
 use super::ontology::{FIRST, LONG};
 use super::{
     DocRef, EntityKindDto, Field, FieldKind, Group, ImportedFrom, Imports, NameDto, Row, Section,
-    annotation_cell, annotation_field, name_of, owner_dtos, row, with_annotations,
+    ShortNames, annotation_cell, annotation_field, name_of, owner_dtos, row, with_annotations,
 };
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
@@ -536,17 +536,8 @@ pub(crate) fn view_entity_rows(
     placed.sort_unstable_by(|a, b| (&a.text, a.row.id).cmp(&(&b.text, b.row.id)));
 
     let kinds: BTreeSet<EntityKind> = placed.iter().filter_map(|p| p.kind).collect();
-    // The name as the closure declares it, if it does.
-    let declaring = placed
-        .iter()
-        .filter(|p| p.slot == Slot::Declaration)
-        .min_by_key(|p| p.row.provenance.outside)
-        .or(placed.first())
-        .and_then(|p| snapshot.document(p.row.id.doc.into()));
-    let name = declaring.map_or_else(
-        || format!("<{iri_text}>"),
-        |document| tokens::short_name(iri_text, document.prefixes()),
-    );
+    let shorts = ShortNames::new(snapshot, state.imports.graph(snapshot).counts());
+    let name = shorts.of(&iri);
     let editable = placed
         .iter()
         .any(|p| p.slot == Slot::Declaration && p.row.provenance.editable);
@@ -672,12 +663,7 @@ pub(crate) fn view_entity_rows(
         revision: snapshot.revision().into(),
         iri: iri_text.to_owned(),
         name,
-        shown: name_of(
-            snapshot,
-            iri_text,
-            &state.names,
-            &declaring.map(|d| d.prefixes().clone()).unwrap_or_default(),
-        ),
+        shown: name_of(snapshot, iri_text, &state.names, &shorts),
         kinds: kinds.into_iter().map(EntityKindDto::from).collect(),
         editable,
         imported_from,

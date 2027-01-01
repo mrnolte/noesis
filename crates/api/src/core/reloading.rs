@@ -466,6 +466,7 @@ impl Core {
         let kept_back =
             std::mem::take(&mut *kept_back.lock().unwrap_or_else(PoisonError::into_inner));
         plan.hold(&kept_back);
+        tasks::pause::point("reload.applied");
         let mut again = self.reloaded(&state, &mut plan, &applied, &after, &asked, &skipped)?;
         again.extend(self.report_external(&state, &skipped, seen));
         // Resolved without them: once more, now that they stay.
@@ -633,14 +634,7 @@ impl Core {
             }
             *project = Some(Arc::clone(&next));
         }
-        let (pending, without) =
-            plan.take_sources(snapshot, &changed.texts, &applied.kept, &applied.added);
-        self.inner.mapping.forget(&changed.documents_removed);
-        for doc in &without {
-            self.inner
-                .mapping
-                .supersede(*doc, snapshot.revision().raw());
-        }
+        let pending = plan.take_sources(snapshot, &changed.texts, &applied.added);
         let touched: BTreeSet<DocId> = changed
             .documents()
             .into_iter()

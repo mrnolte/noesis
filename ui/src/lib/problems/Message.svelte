@@ -1,16 +1,19 @@
 <!--
   Render a message of the core, or its pieces, as text and delegated reference attributes, without interpreting HTML.
-  `plain`: in a button, whose words they are, the names only look like references; the button takes the pointer and the keys.
+  `plain`: in a button, whose words they are, names only look like references; the button takes the pointer and the keys.
+  It names entities as a menu with the same entry does.
+  `cut`: there, long names are cut; the caller has all of them in a tip ({@link labelsOf}).
   `query`: the text of a filter, highlighted where it is in the words that show, also across the pieces.
 -->
 <script lang="ts">
   import type { Message } from "../api/bindings";
   import { segments, type Segment } from "../i18n/i18n.svelte";
+  import { labelNameOf, nameOf } from "../names.svelte";
   import { toldApart } from "../paths";
   import Hit from "../tools/Hit.svelte";
   import { hitRanges } from "../tools/hit";
 
-  let { text, plain = false, query = "" }: { text: Message | Segment[]; plain?: boolean; query?: string } = $props();
+  let { text, plain = false, cut = false, query = "" }: { text: Message | Segment[]; plain?: boolean; cut?: boolean; query?: string } = $props();
   const pieces = $derived(Array.isArray(text) ? text : segments(text));
 
   /** The names of its files, those of one name told apart. */
@@ -23,14 +26,8 @@
   /** What makes `value` a reference to follow, under the attribute `kind`. */
   const reference = (kind: "data-ref" | "data-href" | "data-file", value: string) => (plain ? {} : { [kind]: value, title: value });
 
-  /** The short form of an IRI: its last segment. */
-  function short(iri: string): string {
-    const trimmed = iri.replace(/[#/]+$/, "");
-    return trimmed.split(/[#/]/).pop() || iri;
-  }
-
   /** What shows of each piece. */
-  const words = $derived(pieces.map(({ type, value }) => (type === "Entity" ? short(value) : type === "File" ? (files.get(value) ?? value) : value)));
+  const words = $derived(pieces.map(({ type, value }) => (type === "Entity" ? (plain ? labelNameOf(value, cut) : nameOf(value)) : type === "File" ? (files.get(value) ?? value) : value)));
   const hits = $derived(hitRanges(words, query));
 </script>
 

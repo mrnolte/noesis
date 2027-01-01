@@ -447,10 +447,15 @@ other:hasPart a owl:ObjectProperty .",
         ids::MODELING_MISUSED_ANNOTATION => wrong(
             r#":Machine a owl:Class ;
     rdfs:label "A device that works on parts."@en ;
-    rdfs:comment "machine"@en ."#,
+    rdfs:comment "machine"@en .
+:Mill a owl:Class ;
+    rdfs:label "A machine that cuts metal with a tool that turns."@en ."#,
             r#":Machine a owl:Class ;
     rdfs:label "machine"@en ;
-    rdfs:comment "A device that works on parts."@en ."#,
+    rdfs:comment "A device that works on parts."@en .
+:Mill a owl:Class ;
+    rdfs:label "Mill"@en ;
+    rdfs:comment "A machine that cuts metal with a tool that turns."@en ."#,
         ),
         ids::MODELING_MISCELLANEOUS_CLASS => advice(
             ":Machine a owl:Class .

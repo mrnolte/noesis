@@ -843,6 +843,42 @@ fn details_paged_and_filtered() {
     assert!(filtered.groups.iter().all(|g| g.count == 0));
 }
 
+/// The search of the Language window finds an axiom by the names its entities show and by how they are written.
+#[test]
+fn axioms_are_found_by_the_name_shown_and_by_the_short_name() {
+    use api::language::TargetSide;
+    use api::language_details::LanguageFilter;
+    let text = INVERSE
+        .replace(
+            "Ontology(<",
+            "Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<",
+        )
+        .replace(
+            "SubClassOf(:A ObjectAllValuesFrom(:p :A))",
+            "AnnotationAssertion(rdfs:label :A \"Apple\")",
+        );
+    let open = project(&[("inv.ofn", &text)]);
+    let inv = doc(&open, "inv.ofn");
+    computed_details(&open, inv);
+    let count = |text: &str| -> usize {
+        let filter = LanguageFilter {
+            text: Some(text.to_owned()),
+            ..LanguageFilter::default()
+        };
+        open.core
+            .language_details(inv, TargetSide::Ontology, &filter)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .groups
+            .iter()
+            .map(|group| group.count)
+            .sum()
+    };
+    let by_name = count("apple subclassof");
+    assert!(by_name > 0);
+    assert_eq!(count("A SubClassOf"), by_name);
+    assert_eq!(count("pear"), 0);
+}
+
 /// Every problem shows in the view it leads to: for each place of each problem, the view of the place lists
 /// the problem, once the views are told the findings are there.
 /// `rule` `None` takes every problem; places without a view open their file as text and are left out.

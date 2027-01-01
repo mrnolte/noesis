@@ -16,7 +16,7 @@ use model::{AxiomId, DocId, Iri};
 use crate::diagnostic::fixes::{Action, Fix, FixContext, Fixes, Then, once_each};
 use crate::message::{Arg, Message, msg};
 
-pub(super) use annotations::title_of;
+pub(crate) use annotations::{LONGEST_TITLE, beginning};
 
 /// The message of a finding and more about it.
 type Words = (Message, Option<Message>);

@@ -200,11 +200,14 @@ describe("App", () => {
     // In a window of its own, hidden: that window opens and is told, none docked later.
     const change = (change: unknown) => emit("tool-change-event", { id: "problems", change });
     await change({ type: "Mode", mode: "window" });
+    await tick();
+    // The filter of the pill goes with it.
+    expect(goals.splice(0)).toMatchObject([{ project: "/p", goal: { type: "Counted", title: "mfg" } }]);
     await change({ type: "Hide" });
     await tick();
     document.querySelector<HTMLButtonElement>(".pp .pill")?.click();
     await until(() => goals.length === 1);
-    expect(goals[0]).toMatchObject({ project: "/p", goal: { type: "Problems", ids: expect.arrayContaining(["d0", "d50"]) } });
+    expect(goals[0]).toMatchObject({ project: "/p", goal: { type: "Counted", title: "mfg", ids: expect.arrayContaining(["d0", "d50"]) } });
   });
 
   /** A project window whose active tab shows the ontology 3 and whose trees list one class, once `listed`. */

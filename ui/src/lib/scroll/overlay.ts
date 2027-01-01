@@ -29,7 +29,7 @@ export interface OverlayOptions {
   /** Strokes along the vertical rail in each problem's severity color. */
   marks?: RailMark[];
   /** A click on a mark. */
-  onmark?: (key: string) => void;
+  onmark?: (key: string, stroke: HTMLElement) => void;
   /** The edge of the sideways bar; `top` makes it thin. */
   x?: "bottom" | "top";
   /** `hover`: the bars fade in while the pointer is over the element or a bar, and out after it left. */
@@ -132,21 +132,33 @@ export function overlayScroll(node: HTMLElement, options: OverlayOptions = {}) {
     else at.thumb.style.width = `${thumb.size}px`;
   }
 
+  // Scrolling to a problem redraws the rail. Keep the stroke the user pressed as the popup's anchor.
+  const strokes = new Map<string, HTMLDivElement>();
   function drawMarks() {
     const rail = rails.y.rail;
-    rail.querySelectorAll(".ovs-mark").forEach((m) => m.remove());
+    const remaining = new Set(strokes.keys());
     const height = node.clientHeight;
     for (const mark of marks) {
-      const stroke = document.createElement("div");
+      remaining.delete(mark.key);
+      let stroke = strokes.get(mark.key);
+      if (!stroke) {
+        const node = document.createElement("div");
+        node.dataset.key = mark.key;
+        node.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onmark?.(mark.key, node);
+        });
+        rail.append(node);
+        strokes.set(mark.key, node);
+        stroke = node;
+      }
       stroke.className = `ovs-mark ovs-mark-${mark.severity}`;
       stroke.style.top = `${Math.max(0, Math.min(height - 3, mark.at * height - 1))}px`;
-      stroke.dataset.key = mark.key;
-      stroke.addEventListener("pointerdown", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onmark?.(mark.key);
-      });
-      rail.append(stroke);
+    }
+    for (const key of remaining) {
+      strokes.get(key)?.remove();
+      strokes.delete(key);
     }
   }
 

@@ -18,7 +18,7 @@ import type { ToolLayout } from "../tools/layout.svelte";
 import { folding, withIdentity, type Folding } from "../view/flatten";
 import type { EditorNode } from "./groups.svelte";
 import { everything, scopeFrom, scopeTo } from "./scope";
-import { FOCUS, type ClosedTab, type SavedState, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
+import { FOCUS, PROBLEM_GROUPINGS, type ClosedTab, type SavedState, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
 
 /** What `target` shows, by names that hold across sessions; `null` for a document the project does not know. */
 function savedTarget(ws: Workspace, target: TabTarget): SavedTarget | null {
@@ -191,7 +191,7 @@ export async function windowPart(ws: Workspace, layout: ToolLayout | null): Prom
     focus_mode: ws.focusMode,
     focus,
     pin_iri: ws.pinIri,
-    problems: { collapsed: [...ws.problemsUi.collapsed], severities: [...ws.problemsUi.severities], foreground: ws.problemsUi.foreground, rules: ws.problemsUi.rules },
+    problems: { collapsed: [...ws.problemsUi.collapsed], all_collapsed: allCollapsed(ws.problemsUi.allCollapsed), severities: [...ws.problemsUi.severities], foreground: ws.problemsUi.foreground, rules: ws.problemsUi.rules, grouping: ws.problemGrouping },
     taxonomy_scope: scopeTo(ws.taxonomyScope, ws.infos()),
     axiom_scope: scopeTo(ws.axiomScope, ws.infos()),
     tool_scopes: Object.fromEntries(Object.entries(ws.toolScopes).map(([id, setting]) => [id, scopeTo(setting, ws.infos())])),
@@ -202,6 +202,11 @@ export async function windowPart(ws: Workspace, layout: ToolLayout | null): Prom
     tab_scroll: { ...ws.tabScroll },
     columns: { ...ws.columns },
   };
+}
+
+/** The groupings of `record` that there are, each with a list of its own. */
+function allCollapsed(record: { [grouping in string]?: string[] }): Workspace["problemsUi"]["allCollapsed"] {
+  return Object.fromEntries(PROBLEM_GROUPINGS.flatMap((grouping) => (record[grouping] ? [[grouping, [...record[grouping]]]] : [])));
 }
 
 /** The numbers of `record` that are numbers. */
@@ -241,10 +246,12 @@ export function restoreLook(ws: Workspace, layout: ToolLayout | null, part: Wind
     const known = ["Error", "Warning", "WeakWarning", "Info"];
     ws.problemsUi = {
       collapsed: part.problems.collapsed ?? [],
+      allCollapsed: allCollapsed(part.problems.all_collapsed ?? {}),
       severities: (part.problems.severities ?? []).filter((s): s is "Error" | "Warning" | "WeakWarning" | "Info" => known.includes(s)),
       foreground: part.problems.foreground ?? false,
       rules: part.problems.rules ?? false,
     };
+    ws.problemGrouping = PROBLEM_GROUPINGS.find((order) => order === part.problems?.grouping) ?? "file";
   }
   ws.trees = {};
   for (const [id, tree] of Object.entries(part.trees ?? {})) ws.trees[id] = { open: tree.open ?? [], selected: tree.selected ?? null, selection: tree.selection ?? [] };

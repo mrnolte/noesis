@@ -21,7 +21,7 @@ test("flow_tabs", async () => {
   const b = app.browser;
   await switchTo(b, "main");
   await openFromProject(b, "mfg-de.ttl");
-  await openEntity(b, "Classes", "Machine", "Maschine");
+  await openEntity(b, "Classes", "Machine", "machine");
   await leaveFocusMode(b);
   await until(b, async () => (await tabTitles(b)).length === 2, "two tabs");
 

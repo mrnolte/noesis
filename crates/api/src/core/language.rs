@@ -1,6 +1,7 @@
 //! Expressivity, profiles and the Language window.
 
 use super::*;
+use crate::view::KnownNames;
 
 /// Whether an item of the Language window passes its filter: its place, and for a violation
 /// what it says.
@@ -377,27 +378,35 @@ impl Core {
             .map(|t| t.trim().to_lowercase())
             .filter(|t| !t.is_empty());
         let language = filter.language;
-        // The text of an item as the window shows it: the axiom in its row's words, the IRI, the sentence.
+        let state = self.project()?;
+        let names = RefCell::new(KnownNames::new(self.naming(&state, &snapshot)));
+        // The text of an item as the window shows it: the axiom in its row's words, the IRI, the sentence. Entities are
+        // found by the name they show and as they are written.
         let says = move |place: &Place, described: Option<&crate::violation::Told>| {
             let Some(text) = &text else {
                 return true;
             };
             let found = |s: &str| s.to_lowercase().contains(text.as_str());
-            let shown = match place {
-                Place::Axiom(id) => snapshot.document(id.doc).and_then(|document| {
-                    let comp = document.store().get(id.key)?;
-                    Some(model::tokens::plain(&model::tokens::component(
-                        comp,
-                        document.prefixes(),
-                    )))
+            let mut names = names.borrow_mut();
+            let in_place = match place {
+                Place::Axiom(id) => snapshot.document(id.doc).is_some_and(|document| {
+                    document.store().get(id.key).is_some_and(|comp| {
+                        let tokens = model::tokens::component(comp, document.prefixes());
+                        found(&model::tokens::plain(&tokens)) || found(&names.words(&tokens))
+                    })
                 }),
-                Place::Iri(_, iri) => Some(iri.to_string()),
+                Place::Iri(_, iri) => found(iri),
             };
-            shown.is_some_and(|s| found(&s))
+            in_place
                 || described.is_some_and(|told| {
-                    [&told.message, &told.category]
-                        .into_iter()
-                        .any(|message| found(&message.plain(language, |path| path.to_string())))
+                    [&told.message, &told.category].into_iter().any(|message| {
+                        let file = |path: &camino::Utf8Path| path.to_string();
+                        let segments = message.segments(language);
+                        found(&crate::message::plain(&segments, file))
+                            || found(&crate::message::shown(&segments, file, |iri| {
+                                names.of(iri).shown().to_owned()
+                            }))
+                    })
                 })
         };
         Ok(Box::new(move |place: &Place, described| {
@@ -405,8 +414,7 @@ impl Core {
                 Place::Axiom(id) => id.doc,
                 Place::Iri(doc, _) => *doc,
             };
-            says(place, described)
-                && docs.as_ref().is_none_or(|docs| docs.contains(&doc))
+            docs.as_ref().is_none_or(|docs| docs.contains(&doc))
                 && views.as_ref().is_none_or(|(comps, shown_docs, iris)| {
                     shown_docs.contains(&doc)
                         || match place {
@@ -414,6 +422,7 @@ impl Core {
                             Place::Iri(_, iri) => iris.contains(iri),
                         }
                 })
+                && says(place, described)
         }))
     }
 

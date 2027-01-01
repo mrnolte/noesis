@@ -45,7 +45,7 @@ export function filesContext(ws: Workspace, entries: FileEntry[], root: boolean)
   const some = entries.length > 0;
   return {
     ws,
-    file: one ? { path: ws.absolute(one.path), doc: one.doc, relative: one.path } : null,
+    file: one ? { path: ws.absolute(one.path), doc: one.doc, relative: one.path } : root && ws.project ? { path: ws.project.root, doc: null, relative: null } : null,
     paths: entries.length > 1 ? entries.map((e) => ws.absolute(e.path)) : undefined,
     entity: null,
     openRight: null,

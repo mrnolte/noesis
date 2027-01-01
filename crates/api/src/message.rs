@@ -9,9 +9,11 @@ use camino::{Utf8Path, Utf8PathBuf};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use logging::{HIDDEN, LogValue};
+use model::tokens::Token;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use specta::Type;
 
+use crate::diagnostic::telling::beginning;
 use crate::dto::SharedStr;
 
 /// A language the app speaks.
@@ -148,6 +150,8 @@ pub enum Arg {
     Code(SharedStr),
     /// Several, worded as an enumeration.
     List(Vec<Arg>),
+    /// Pieces that read as one, with nothing between them: an axiom with its entities.
+    Line(Vec<Arg>),
     /// A message within the message.
     Message(Box<Message>),
 }
@@ -191,8 +195,66 @@ impl Arg {
         Arg::List(items.into_iter().collect())
     }
 
+    /// The first of several and how many `more` there are: „a, b and 3 more“.
+    pub(crate) fn list_and_more(items: impl IntoIterator<Item = Arg>, more: usize) -> Arg {
+        let more = (more > 0).then(|| Arg::message(msg!("names-more", count = number(more))));
+        Arg::list(items.into_iter().chain(more))
+    }
+
     pub fn message(message: Message) -> Arg {
         Arg::Message(Box::new(message))
+    }
+
+    /// The axiom or annotation of `tokens`, its entities by IRI.
+    pub(crate) fn line(tokens: &[Token]) -> Arg {
+        let mut out: Vec<Arg> = Vec::new();
+        for token in tokens {
+            match token {
+                Token::Entity { iri, .. } | Token::Iri { iri, .. } => {
+                    out.push(Arg::entity(iri.clone()));
+                }
+                token => push_words(&mut out, &token.text()),
+            }
+        }
+        Arg::Line(out)
+    }
+
+    /// The beginning of the axiom or annotation of `tokens` on one line, as a title has room for it: up to `most`
+    /// characters as it is written, entities whole.
+    pub(crate) fn beginning(tokens: &[Token], most: usize) -> Arg {
+        let one_line = |text: String| text.split(['\n', '\r', '\t']).collect::<Vec<_>>().join(" ");
+        let mut out: Vec<Arg> = Vec::new();
+        let mut room = most;
+        for token in tokens {
+            let text = one_line(token.text());
+            let length = text.chars().count();
+            let entity = match token {
+                Token::Entity { iri, .. } | Token::Iri { iri, .. } => Some(iri),
+                _ => None,
+            };
+            match entity {
+                Some(iri) if length <= room => out.push(Arg::entity(iri.clone())),
+                None if length <= room => push_words(&mut out, &text),
+                Some(_) => {
+                    push_words(&mut out, "…");
+                    break;
+                }
+                None => {
+                    push_words(&mut out, &beginning(&text, room));
+                    break;
+                }
+            }
+            room -= length;
+        }
+        Arg::Line(out)
+    }
+}
+
+/// Appends `text` to `pieces`, to the text before it if there is one.
+fn push_words(pieces: &mut Vec<Arg>, text: &str) {
+    match pieces.last_mut() {
+        Some(Arg::Text(last)) => *last = format!("{last}{text}").into(),
+        _ => pieces.push(Arg::text(text.to_owned())),
     }
 }
 
@@ -435,6 +497,24 @@ pub fn plain(segments: &[Segment], file: impl Fn(&Utf8Path) -> String) -> String
     out
 }
 
+/// `segments` as the window shows them: files as `file` writes them, entities as `entity` names them.
+pub(crate) fn shown(
+    segments: &[Segment],
+    file: impl Fn(&Utf8Path) -> String,
+    mut entity: impl FnMut(&str) -> String,
+) -> String {
+    let mut out = String::new();
+    for segment in segments {
+        match segment {
+            Segment::Text(text) => out.push_str(text),
+            Segment::Code(text) | Segment::Ontology(text) => out.push_str(text),
+            Segment::Entity(iri) => out.push_str(&entity(iri)),
+            Segment::File(path) => out.push_str(&file(path)),
+        }
+    }
+    out
+}
+
 /// Appends `text`, to the text before it if there is one.
 fn push_text(out: &mut Vec<Segment>, text: &str) {
     if text.is_empty() {
@@ -456,6 +536,11 @@ impl Arg {
             Arg::File(path) => out.push(Segment::File(path.clone())),
             Arg::Code(code) => out.push(Segment::Code(code.clone())),
             Arg::Message(message) => message.write(language, digits, out),
+            Arg::Line(pieces) => {
+                for piece in pieces {
+                    piece.write(language, digits, out);
+                }
+            }
             Arg::List(items) => {
                 // `a, b and c`: the last two are joined by the word, those before by the comma.
                 for (at, item) in items.iter().enumerate() {
@@ -503,6 +588,7 @@ impl Arg {
             Arg::Ontology(ontology) => Arg::Ontology(iri(ontology)),
             Arg::File(path) => Arg::file(logging::Shown(path).to_string()),
             Arg::List(items) => Arg::List(items.iter().map(Arg::for_the_log).collect()),
+            Arg::Line(pieces) => Arg::Line(pieces.iter().map(Arg::for_the_log).collect()),
             Arg::Message(message) => Arg::message(message.for_the_log()),
         }
     }
@@ -553,6 +639,53 @@ mod tests {
         assert_eq!(of(&["a"]), "<a>");
         assert_eq!(of(&["a", "b"]), "<a> und <b>");
         assert_eq!(of(&["a", "b", "c"]), "<a>, <b> und <c>");
+    }
+
+    #[test]
+    fn an_enumeration_with_more_has_one_and() {
+        let of = |more| {
+            let named = ["a", "b"].map(Arg::entity);
+            both(&msg!(
+                "foreign",
+                text = same(Arg::list_and_more(named, more))
+            ))
+        };
+        assert_eq!(of(0), ["<a> and <b>", "<a> und <b>"]);
+        assert_eq!(of(3), ["<a>, <b> and 3 more", "<a>, <b> und 3 weitere"]);
+    }
+
+    #[test]
+    fn a_line_keeps_its_entities_whole_and_ends_where_the_room_does() {
+        let entity = |text: &str| Token::Entity {
+            kind: model::EntityKind::Class,
+            iri: format!("http://e/o#{text}"),
+            text: text.to_owned(),
+        };
+        let tokens = [
+            entity("A"),
+            Token::Space,
+            Token::Keyword("SubClassOf"),
+            Token::Space,
+            entity("Longer"),
+        ];
+        let words = |arg: Arg| {
+            let mut out = Vec::new();
+            arg.write(Language::English, Digits::Grouped, &mut out);
+            plain(&out, |p| p.to_string())
+        };
+        let whole = "<http://e/o#A> SubClassOf <http://e/o#Longer>";
+        assert_eq!(words(Arg::line(&tokens)), whole);
+        assert_eq!(words(Arg::beginning(&tokens, 19)), whole);
+        // An entity without room is left out, never cut; other words are cut.
+        assert_eq!(
+            words(Arg::beginning(&tokens, 18)),
+            "<http://e/o#A> SubClassOf …"
+        );
+        assert_eq!(words(Arg::beginning(&tokens, 5)), "<http://e/o#A> Sub…");
+        // The log takes the entities and hides the words around them, which may be content.
+        let logged = words(Arg::line(&tokens).for_the_log());
+        assert!(logged.contains("http://e/o#Longer"), "{logged}");
+        assert!(!logged.contains("SubClassOf"), "{logged}");
     }
 
     #[test]

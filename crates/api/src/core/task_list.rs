@@ -15,6 +15,12 @@ impl Core {
         self.inner.mapping.hold()
     }
 
+    /// Lets every source text mapped while the guard lives fail as if it did not parse: for tests of what follows.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn fail_source_mapping(&self) -> MappingFailure {
+        self.inner.mapping.fail()
+    }
+
     /// The queued, running and paused tasks.
     pub fn tasks(&self) -> TaskList {
         TaskList {

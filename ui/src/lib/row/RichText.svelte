@@ -2,6 +2,7 @@
   gaps preserve raw-text spacing; references carry popup/navigation attributes. -->
 <script lang="ts">
   import type { LiteralText, TextBlock, TextRun } from "../api/bindings";
+  import { nameOr } from "../names.svelte";
   import { codeRuns, formula } from "./literal";
 
   let { text }: { text: LiteralText } = $props();
@@ -33,7 +34,7 @@
           class="md-a ref"
           data-href={run.href}
           title={run.href}>{run.text}</span
-      >{:else}<span class="ref k-{run.kind} ent" data-ref={run.iri} data-kind={run.kind}>{run.text}</span
+      >{:else}<span class="ref k-{run.kind} ent" data-ref={run.iri} data-kind={run.kind}>{run.own_text ? run.text : nameOr(run.iri, run.text)}</span
       >{/if}{/each}{/snippet}
 
 <!-- `carried`: the container around carries the gap of the first block. -->

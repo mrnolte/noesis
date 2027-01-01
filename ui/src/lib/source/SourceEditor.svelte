@@ -21,7 +21,7 @@
   } from "@codemirror/view";
   import { defaultKeymap } from "@codemirror/commands";
   import { codeFolding, foldGutter, foldKeymap } from "@codemirror/language";
-  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type Message, type ModelChanged } from "../api/bindings";
+  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type Message, type ModelChanged, type SourceView } from "../api/bindings";
   import { logError, sendLog } from "../shell/errors";
   import { call, CoreError, messageOf } from "../api/core";
   import { OnItsWay, untilGoingOn } from "../async/goingon.svelte";
@@ -34,6 +34,8 @@
   import { DRAFT_MENU } from "../actions/draft";
   import { entries } from "../actions/menus";
   import { editorTheme, setStripe } from "./theme";
+  import OverText from "./OverText.svelte";
+  import { BENEATH, overText } from "./overText";
   import { setUntaken, untaken, untakenRanges } from "./untaken";
   import "./highlight.css";
   import { popupContext } from "../popup/side.svelte";
@@ -42,6 +44,9 @@
   import { PROBLEM_GONE } from "../problems/quickfix";
   import { leaveNumbers } from "../shell/keys";
   import ContextMenu, { type OpenMenu } from "../shell/ContextMenu.svelte";
+  import ProblemPills from "../problems/ProblemPills.svelte";
+  import { nextProblem } from "../problems/navigate";
+  import type { Severity, ViewProblem } from "../api/bindings";
   import Skeleton from "../view/Skeleton.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
@@ -59,8 +64,6 @@
   /** The core's editor of the document shown; its input has a base of its own. */
   let editor: number | null = null;
   let stale = false;
-  /** The text shows as it was read, its mapping still runs: read-only, loaded anew once it is mapped. */
-  let partial = false;
   const fromCore = Annotation.define<boolean>();
   const editable = new Compartment();
   let decorationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -70,7 +73,7 @@
   const UNCOLORED_MS = 300;
   let uncolored: ReturnType<typeof setTimeout> | null = null;
   /** The target key the editor shows, and the one being loaded. */
-  let shown: string | null = null;
+  let shown = $state<string | null>(null);
   let loading: string | null = null;
   /** One ticket per load of a target: what is asked about the text shown (its colors, marks, a new text, the next
    *  problem) counts only while no other load came and the editor is there. */
@@ -88,6 +91,83 @@
 
   const target = $derived(current.target);
   const popups = popupContext();
+  const over = overText();
+
+  type Counted = { id: string; severity: Severity };
+  /** What the core counts last for the target `key`; `viewed` are the problems of an entity in the order of its view. */
+  let counts = $state.raw<{ key: string; counted: Counted[]; viewed: ViewProblem[]; revision: number; checking: boolean } | null>(null);
+  let pillRevision = $state(0);
+  /** Input is on its way to the core: what it counts is of the text before. */
+  let unanswered = $state(false);
+  /** The pill of the text shown. Its numbers stay until the core has new ones, so that nothing moves while the user
+   *  types. */
+  const pills = $derived(
+    counts !== null && counts.key === current.key && shown === current.key && counts.counted.length > 0
+      ? { ...counts, checking: counts.checking || unanswered, pending: false }
+      : null,
+  );
+
+  // The stripe combines ranges and omits information. Count the file, including off-screen rows. Input that was refused
+  // leaves the core with the text before, whose problems count on.
+  $effect(() => {
+    void pillRevision;
+    const of = target;
+    const key = current.key;
+    if (unanswered || shown !== key || of.type === "file") return;
+    let live = true;
+    async function read() {
+      if (of.type === "entity") {
+        const answer = await call(commands.viewProblems({ type: "Entity", iri: of.iri }));
+        const viewed = answer.problems;
+        if (live) counts = { key, counted: viewed.filter((p) => p.counted), viewed, revision: answer.revision, checking: answer.partial };
+        return;
+      }
+      if (of.type !== "ontology") return;
+      const { revision, partial, groups } = await call(commands.problemGroups({ severities: [] }, [{ type: "File", doc: of.doc }], "Severity", null));
+      if (!live) return;
+      const counted = (groups ?? []).flatMap(({ key, ids }) => (key.type === "Severity" ? ids.map((id) => ({ id, severity: key.severity })) : []));
+      counts = { key, counted, viewed: [], revision, checking: partial };
+    }
+    const timer = setTimeout(() => void read().catch(() => { if (live) counts = null; }), 120);
+    return () => { live = false; clearTimeout(timer); };
+  });
+
+  async function jumpFromPill(id: string) {
+    const ticket = shownTicket;
+    if (target.type === "ontology" && ticket && !queue?.busy()) {
+      try {
+        const place = await call(commands.sourcePlace(target.doc, id, null));
+        if (!ticket.current || queue?.busy()) return;
+        if (place.type === "At" && place.version === textBase()) return goTo(place.from, place.to, id);
+      } catch {
+        if (!ticket.current) return;
+      }
+    }
+    leadTo(id);
+  }
+
+  /** Leads to the problem `id`, which has no place in the text: in the Problems window, or where there is none, to its
+   *  item in the view of the entity. */
+  function leadTo(id: string) {
+    if (ws.openTool) return ws.showProblems([id]);
+    const problem = counts?.viewed.find((p) => p.id === id);
+    if (problem && target.type === "entity") {
+      ws.revealProblem({ view: { type: "Entity", iri: target.iri }, anchor: problem.anchor, ids: [id], file: null, text: null });
+    }
+  }
+
+  /** The problem of the entity the arrows led to last. */
+  let walked: string | null = null;
+  /** The next or previous problem of the entity: its source is written by the core and knows no places of problems. */
+  function stepEntity(forward: boolean) {
+    // Once each, where it stands first: one can have several places in the view.
+    const problems = (pills?.viewed ?? []).filter((p, i, all) => p.counted && all.findIndex((q) => q.counted && q.id === p.id) === i);
+    const at = problems.findIndex((p) => p.id === walked);
+    const next = nextProblem(problems, at < 0 ? null : at, forward);
+    if (!next) return;
+    walked = next.id;
+    leadTo(next.id);
+  }
 
   /** The marks of problems along the scroll bar, one per part of the file. */
   async function stripe() {
@@ -99,11 +179,13 @@
       view?.dispatch({
         effects: setStripe.of({
           marks: marks.map((m) => ({ at: m.at ?? 0, severity: m.severity, key: String(m.line) })),
-          onmark: (key) => {
+          onmark: (key, stroke) => {
             if (!view) return;
             const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, Number(key))));
-            view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start" }) });
+            view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: BENEATH }) });
             view.focus();
+            due.value = { from: line.from, stroke };
+            requestDecorations();
           },
         }),
       });
@@ -114,10 +196,10 @@
 
   /** The context menu on a marked range. */
   let menu: OpenMenu | null = $state(null);
-  const { place, keys: fixKeys, problems } = editorFixes(() => ws, () => view, (element, ids) => popups.pin(element, ids, null), (open) => (menu = open));
+  const { place, keys: fixKeys, problems } = editorFixes(() => ws, () => view, (element, ids, bulb) => popups.pin(element, ids, null, bulb), (open) => (menu = open));
 
-  /** The problem whose popup is pinned once its mark is drawn, from where the editor just went to it: at `from`. */
-  const due = new OnItsWay<{ id: string; from: number }>();
+  /** A jump names a problem, a scroll bar mark names a line. Wait until the editor draws its marks. */
+  const due = new OnItsWay<{ id: string; from: number } | { stroke: HTMLElement; from: number }>();
   onDestroy(() => {
     leavePlace(place);
     due.value = null;
@@ -136,11 +218,17 @@
   function pinDue(from: number, to: number) {
     // Not scrolled there yet: the marks of the new part follow.
     if (!view || !due.value || due.value.from < from || due.value.from > to) return;
-    const { id } = due.value;
+    const wanted = due.value;
     due.value = null;
     const marked = [...view.dom.querySelectorAll<HTMLElement>("[data-problems]")];
-    const at = marked.find((m) => m.dataset.problems?.split(" ").includes(id));
-    if (at) popups.pin(at, null, null);
+    if ("stroke" in wanted) {
+      const editor = view;
+      const at = marked.find((m) => editor.state.doc.lineAt(editor.posAtDOM(m, 0)).from === wanted.from);
+      if (at) popups.pin(at, null, null, wanted.stroke);
+    } else {
+      const at = marked.find((m) => m.dataset.problems?.split(" ").includes(wanted.id));
+      if (at) popups.pin(at, null, null);
+    }
   }
 
   /** Goes to a place asked for from elsewhere, once the core knows it in the text the editor has. */
@@ -165,6 +253,7 @@
 
   /** F2 / Shift+F2 in the source: the next or previous range with a problem, with its popup pinned. */
   async function step(forward: boolean) {
+    if (target.type === "entity") return stepEntity(forward);
     const ticket = shownTicket;
     if (!view || !ticket || target.type !== "ontology") return;
     const { doc } = target;
@@ -183,14 +272,18 @@
   }
 
   function editability(readOnly: boolean): Extension {
-    return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
+    // Tab leads into a locked text too: what floats over it makes way for the caret.
+    return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly), readOnly ? EditorView.contentAttributes.of({ tabindex: "0" }) : []];
   }
 
   /** Follows whether the core takes input for the shown document now, and why not; the text and its drafts stay. */
   function follow(source: { editable: boolean; reason: Message | null }) {
     reason = source.reason;
     if (view && view.state.readOnly === source.editable) {
+      const focused = document.activeElement === view.contentDOM;
       view.dispatch({ effects: editable.reconfigure(editability(!source.editable)) });
+      // The browser takes the focus from a text whose `contenteditable` changes.
+      if (focused && document.activeElement !== view.contentDOM) view.focus();
     }
   }
 
@@ -223,6 +316,7 @@
       ]),
       editable.of(editability(readOnly)),
       editorTheme,
+      over.extension,
       EditorView.lineWrapping,
       EditorView.contentAttributes.of(() => ({ "aria-label": current.title })),
       EditorView.updateListener.of((update) => {
@@ -316,6 +410,7 @@
       if (tab) tab.sourceBusy = false;
     }
     queue = next;
+    unanswered = next?.hasPending() ?? false;
     // Under the tab it was registered for; another editor of that tab may have mounted meanwhile: only this entry goes.
     if (old && queueTab !== null && ws.sourceInputs.get(queueTab) === old) ws.sourceInputs.delete(queueTab);
     queueTab = next ? current.id : null;
@@ -346,6 +441,7 @@
         busyChanged: (busy) => {
           if (!session.alive || queue !== made) return;
           tab.sourceBusy = busy;
+          unanswered = made.hasPending();
           // A place asked for meanwhile waited for it too.
           if (ws.pendingReveal) void reveal();
           // A text that came meanwhile waited for this answer.
@@ -461,6 +557,9 @@
     if (old !== null && old !== next && queue?.editor !== old) closeEditor(old);
   }
 
+  /** The core read the file of `source` again and has no text of it to show yet. */
+  const isOnItsWay = (source: SourceView) => source.partial && source.text === "";
+
   async function loadDocument(doc: number, ticket: Ticket) {
     const key = loading;
     const reload = reloads.next();
@@ -471,13 +570,18 @@
         closeEditor(opened.editor);
         return;
       }
-      adopt(opened.editor);
       const source = opened.view;
+      if (shown === key && view && isOnItsWay(source)) {
+        closeEditor(opened.editor);
+        // The text shown stays, locked, until the next one is there.
+        follow(source);
+        return;
+      }
+      adopt(opened.editor);
       reason = source.reason;
       language = source.language;
       textVersion = source.version;
-      partial = source.partial;
-      // Loaded anew for the same target (its text was mapped): the editor stays where it was, its drafts with it.
+      // Loaded anew for the same target (the core's editor had ended): the editor stays where it was, its drafts with it.
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
       const before = untakenOf(doc, key);
       const carried = before ? carryDrafts(before, source.text) : [];
@@ -491,8 +595,7 @@
       requestDecorations();
       if (missed) {
         missed = false;
-        if (partial) void loadDocument(doc, ticket);
-        else void refresh(doc, true);
+        void refresh(doc, true);
       }
     } catch (err) {
       if (ticket.current && reload.current) error = messageOf(err);
@@ -532,19 +635,25 @@
       return;
     }
     const request = refreshes.next();
+    const asked = editor;
     try {
-      const opened = await call(commands.openSource(doc, editor));
+      const opened = await call(commands.openSource(doc, asked));
       if (!ticket.current) return;
-      if (opened.editor !== editor) {
-        // The core's editor ended (its document went, or it was closed): load anew.
+      if (opened.editor !== asked) {
+        // The core's editor ended (its document went, or it was closed): load anew, unless that is done already; then
+        // only what this answer may have brought is missing.
         closeEditor(opened.editor);
-        void loadDocument(doc, ticket);
+        if (editor === asked) void loadDocument(doc, ticket);
+        else if (request.current) void refresh(doc, relocked);
         return;
       }
       if (!request.current) return;
       const source = opened.view;
       follow(source);
+      // Unknown while there was no text to show.
+      if (!isOnItsWay(source)) language = source.language;
       if (queue?.busy()) stale = true;
+      else if (isOnItsWay(source)) stale = false;
       else {
         stale = false;
         if (source.version >= textBase()) take(source.text, source.version);
@@ -693,11 +802,6 @@
       return;
     }
     if (doc === null) return;
-    // Its text was mapped: editable now, with its colors.
-    if (partial && !queue?.busy()) {
-      void loadDocument(doc, shownTicket ?? loads.next());
-      return;
-    }
     if (event.input !== null && queue && event.input.editor === queue.editor && event.input.seq <= queue.last()) {
       // Our own input: its answer moves the base; the decorations follow.
       requestDecorations();
@@ -725,7 +829,10 @@
     const stop = ws.subscribe(changed, id);
     const stopRebuild = ws.onRebuild(hold, id);
     // The problems changed: their marks follow.
-    const stopProblems = ws.onDiagnostics(() => requestDecorations(), id);
+    const stopProblems = ws.onDiagnostics(() => {
+      pillRevision++;
+      requestDecorations();
+    }, id);
     // The text being mapped can be colored now: the request that found it not yet asks again.
     const stopColors = ws.onProvisionalColors((doc) => {
       if (target.type === "ontology" && target.doc === doc) requestDecorations();
@@ -759,6 +866,12 @@
     <p class="error" role="alert">{worded(error)}</p>
   {/if}
   <div class="body">
+    {#if pills}
+      <OverText place={over}>
+        <ProblemPills problems={pills} leads={ws.openTool !== null} onjump={jumpFromPill} onstep={step}
+          onopen={(ids) => ws.openTool ? ws.showCountedProblems(ids, current.title) : void jumpFromPill(ids[0])} />
+      </OverText>
+    {/if}
     <div class="host lang-{language ?? 'none'}" class:uncolored={!colored} role="presentation" bind:this={host} onkeydowncapture={leaveNumbers}></div>
     {#if !error && (!mounted || !colored)}<div class="wait"><Skeleton shape="text" /></div>{/if}
   </div>

@@ -1,5 +1,5 @@
 <!--
-  Shows per-file consequences and undo storage from the core preview.
+  Shows per-file consequences and undo storage from the core preview, the affected imports one by one on demand.
   Apply refreshes the undo state; the tabs of the files follow the event of the deletion, in every window.
 -->
 <script lang="ts">
@@ -15,6 +15,7 @@
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
   import { t, worded } from "../i18n/i18n.svelte";
+  import { irisInMessage, withNames } from "../names.svelte";
 
   let { ws, paths, onclose }: { ws: Workspace; paths: string[]; onclose: () => void } = $props();
 
@@ -26,7 +27,9 @@
 
   function load() {
     const session = ws.session;
-    void call(commands.previewDeleteFiles(paths))
+    void withNames(call(commands.previewDeleteFiles(paths)), ({ files, checks }) =>
+      [...files.flatMap((file) => [...file.notes, ...file.details]), ...checks.map((check) => check.message)].flatMap((message) => [...irisInMessage(message)]),
+    )
       .then((p) => (preview = p))
       .catch((err) => {
         if (!shown() || !session.alive) return;
@@ -84,6 +87,14 @@
           <ul class="notes">
             {#each file.notes as note, i (i)}<li>{worded(note)}</li>{/each}
           </ul>
+          {#if file.details.length > 0}
+            <details>
+              <summary>{t("dialog-import-details")}</summary>
+              <ul>
+                {#each file.details as detail, i (i)}<li>{worded(detail)}</li>{/each}
+              </ul>
+            </details>
+          {/if}
         </div>
       {/each}
       <Notes>
@@ -94,9 +105,7 @@
         <div class="muted">
           {forGood ? t("dialog-undo-off-gone", { count: paths.length }) : t("dialog-undo-off-trash", { count: paths.length })}
         </div>
-      {:else if preview.trash}
-        <div class="muted">{t("dialog-to-trash", { count: paths.length })}</div>
-      {:else}
+      {:else if !preview.trash}
         <div class="muted">{t("dialog-kept", { count: paths.length })}</div>
       {/if}
     {/if}
@@ -141,6 +150,15 @@
     flex-direction: column;
     gap: 2px;
     color: var(--text-muted);
+  }
+  details {
+    margin: 4px 0 0 20px;
+    color: var(--text-muted);
+  }
+  details ul {
+    margin: 2px 0 0;
+    padding-left: 20px;
+    overflow-wrap: anywhere;
   }
   .muted {
     color: var(--text-faint);

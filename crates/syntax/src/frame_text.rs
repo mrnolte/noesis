@@ -77,13 +77,12 @@ pub struct FrameText {
     pub origins: Vec<Option<DocId>>,
 }
 
-/// The frame text of the entity `iri` (its name `name` in `prefixes`) from `parts`, with the entries of each of its
-/// `frames` below the head line of that kind. Annotations are about the IRI, whatever it is: they stand once, in the
+/// The frame text of the entity `iri` from `parts`, all in names of `prefixes` that read back, with the entries of each
+/// of its `frames` below the head line of that kind. Annotations are about the IRI, whatever it is: they stand once, in the
 /// first frame. A frame that no document declares and no part fills is left out, unless it is the only one.
 pub fn frame_text(
     frames: &[EntityFrame],
     iri: &Iri,
-    name: &str,
     parts: &[FramePart<'_>],
     prefixes: &[(String, String)],
 ) -> FrameText {
@@ -175,6 +174,7 @@ pub fn frame_text(
         }
     }
 
+    let name = model::tokens::field_name(iri, &prefix_table(prefixes));
     let mut out = Lines::default();
     let mut shown: Vec<(&EntityFrame, Sections)> = frames.iter().zip(sections).collect();
     if shown.iter().any(|(frame, sections)| says(frame, sections)) {
@@ -309,7 +309,7 @@ ObjectProperty: hasPart
             kind: EntityKind::Class,
             head: Some(doc),
         }];
-        let frame = frame_text(&frames, &c, "C", &parts, &prefixes);
+        let frame = frame_text(&frames, &c, &parts, &prefixes);
         let lines: Vec<&str> = frame.text.lines().collect();
         assert_eq!(lines[0], "Class: C", "{}", frame.text);
         assert!(frame.text.contains("    SubClassOf:\n"), "{}", frame.text);
@@ -366,7 +366,7 @@ ObjectProperty: hasPart
             kind: EntityKind::Class,
             head: Some(doc),
         }];
-        let frame = frame_text(&frames, &a, "A", &parts, &prefixes);
+        let frame = frame_text(&frames, &a, &parts, &prefixes);
         let (own, other) = frame
             .text
             .split_once(OTHER_FRAMES)
