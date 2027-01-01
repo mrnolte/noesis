@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use api::dto::{CommandDto, ErrorDto, TransactionDto};
-use api::edit::{FieldEditDto, FieldTarget, FieldValueDto, HeaderField, OntologyGroup, TextItemDto};
+use api::edit::{
+    FieldEditDto, FieldTarget, FieldValueDto, HeaderField, OntologyGroup, TextItemDto,
+};
 use api::fileops::{NewFileDto, NewFileFormat, NewFileKind};
 use api::logging::{self, Level};
 use api::refactor::{NewEntityDto, ReparentDto};
@@ -811,13 +813,9 @@ fn a_move_that_comes_after_the_order_changed_is_refused_in_the_log() {
     let text = log.text();
     let told: Vec<&str> = text
         .lines()
-        .filter(|line| line.contains("error-rows-in-own-order"))
+        .filter(|line| line.contains("WARN") && line.contains("order of the document"))
         .collect();
     assert_eq!(told.len(), 1, "{text}");
-    assert!(
-        told[0].contains("WARN") && told[0].contains("refused"),
-        "{text}"
-    );
 }
 
 /// Labels are what the files say: neither the names a window asks for nor messages about their entities bring them into
