@@ -678,3 +678,74 @@ skos:prefLabel a owl:AnnotationProperty .
         "the empty label is a row: {rows}"
     );
 }
+
+/// The text of `iri` in a list, in the popup and at the head of its view: one name everywhere.
+fn everywhere(core: &Core, iri: &str) -> String {
+    let named = names(core, &[iri]).names[0].text.clone();
+    let popup = core
+        .view_reference(iri, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(popup.shown.text, named, "{iri}: popup");
+    let view = core.view_entity(iri).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(view.shown.text, named, "{iri}: view");
+    named
+}
+
+const SHARED_TTL: &str = r#"@prefix PREFIX: <http://e/dul#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://e/NAME> a owl:Ontology .
+PREFIX:State a owl:Class ; rdfs:label "State" .
+"#;
+
+/// A file that can be changed gives the prefix of a name, whichever file was read first and whoever declares the
+/// entity; among files alike, one that declares it, then the alphabetically first prefix.
+#[test]
+fn a_prefix_comes_from_a_file_that_can_be_changed() {
+    let shared =
+        |name: &str, prefix: &str| SHARED_TTL.replace("PREFIX", prefix).replace("NAME", name);
+    let uses = |name: &str, prefix: &str| {
+        format!(
+            "@prefix {prefix}: <http://e/dul#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<http://e/{name}> a owl:Ontology .\n"
+        )
+    };
+    let own = "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+               <http://e/main#State> a <http://www.w3.org/2002/07/owl#Class> ; rdfs:label \"State\" .\n";
+    let state = "http://e/dul#State";
+    let named = |files: &[(&str, String)]| {
+        let f = folder_with(
+            own,
+            Some("[project]\nlocked = [\"a-locked.ttl\", \"z-locked.ttl\"]\n"),
+        );
+        for (file, text) in files {
+            fs::write(f.path.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let core = open(&f.path, &[]);
+        settled_names(&core, &[state]);
+        everywhere(&core, state)
+    };
+    // The import alone names it.
+    let import = |file| (file, shared("import", "a"));
+    assert_eq!(named(&[import("a-locked.ttl")]), "a:State (State)");
+    for file in ["a-locked.ttl", "z-locked.ttl"] {
+        let only_used = ("m.ttl", uses("m", "used"));
+        assert_eq!(
+            named(&[import(file), only_used.clone()]),
+            "used:State (State)",
+            "{file}"
+        );
+        // One that declares it goes before one that only could write it.
+        assert_eq!(
+            named(&[import(file), only_used, ("n.ttl", shared("n", "x"))]),
+            "x:State (State)",
+            "{file}"
+        );
+        let two = [("b.ttl", shared("b", "y")), ("c.ttl", shared("c", "x"))];
+        assert_eq!(
+            named(&[import(file), two[0].clone(), two[1].clone()]),
+            "x:State (State)",
+            "{file}"
+        );
+    }
+}

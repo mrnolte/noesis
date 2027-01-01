@@ -43,7 +43,7 @@ pub use link::{LinkTarget, is_web_link};
 #[cfg(test)]
 pub(crate) use name::LABELS_READ;
 pub use name::{EntityName, EntityNames, Languages, NameDto, NameLang, NameSource, Rendering};
-pub(crate) use name::{KnownNames, Names, Naming, NamingKey, keep_spelling, name_of};
+pub(crate) use name::{KnownNames, Names, Naming, NamingKey, ShortNames, keep_spelling, name_of};
 pub use ontology::{
     CachedCopy, FIRST, ImportInfo, ImportRow, ImportSource, IndirectImport, LONG, MAX_PATHS,
     Metric, OntologyHeader, OntologyView, PrefixRow, Reorder, RowsView,

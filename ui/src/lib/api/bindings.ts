@@ -1414,7 +1414,7 @@ export type EntityNames = {
 export type EntityNode = {
 	/**  Its IRI. */
 	iri: string,
-	/**  Its short name with the prefixes of the first document that declares it. */
+	/**  Its short name. */
 	name: string,
 	/**  The name it shows. */
 	shown: NameDto,
@@ -3505,7 +3505,7 @@ export type ReferenceView = {
 	partial: boolean,
 	/**  The IRI. */
 	iri: string,
-	/**  Its short name in the declaring document. */
+	/**  Its short name. */
 	name: string,
 	/**  The name it shows in the popup's head. */
 	shown: NameDto,

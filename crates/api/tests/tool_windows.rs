@@ -153,7 +153,7 @@ fn classes_without_superclass_under_thing() {
     assert_eq!(top[0].iri, OWL_THING);
     // D's superclass is a restriction; X and Y are a cycle without other parents: both are roots, as in Protege.
     let roots = children(&core, EntityKindDto::Class, Some(OWL_THING));
-    assert_eq!(names(&roots), vec!["A", "D", "L", "pun", "X", "Y"]);
+    assert_eq!(names(&roots), vec!["A", "D", "lib:L", "pun", "X", "Y"]);
     assert_eq!(top[0].children, 6);
     assert_eq!(roots[0].children, 2, "A has B and C");
     assert_eq!(roots[1].children, 0, "D is a leaf");
@@ -230,7 +230,7 @@ fn imported_entity_marked() {
         vec![
             ("A", false),
             ("D", false),
-            ("L", true),
+            ("lib:L", true),
             ("pun", false),
             ("X", false),
             ("Y", false)
@@ -253,7 +253,7 @@ fn children_paged() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(page.total, 6);
     assert_eq!(page.offset, 1);
-    assert_eq!(names(&page.nodes), vec!["D", "L"]);
+    assert_eq!(names(&page.nodes), vec!["D", "lib:L"]);
     let past = core
         .entity_children_in(
             &api::view::EntityScope::default(),
@@ -349,10 +349,10 @@ fn index_follows_command() {
     })
     .unwrap_or_else(|e| panic!("{e}"));
     let roots = children(&core, EntityKindDto::Class, Some(OWL_THING));
-    assert_eq!(names(&roots), vec!["A", "B", "D", "L", "pun", "X", "Y"]);
+    assert_eq!(names(&roots), vec!["A", "B", "D", "lib:L", "pun", "X", "Y"]);
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     let roots = children(&core, EntityKindDto::Class, Some(OWL_THING));
-    assert_eq!(names(&roots), vec!["A", "D", "L", "pun", "X", "Y"]);
+    assert_eq!(names(&roots), vec!["A", "D", "lib:L", "pun", "X", "Y"]);
 }
 
 const NAMED_TTL: &str = "@prefix : <http://e/named#> .

@@ -936,12 +936,12 @@ impl DiagnosticIndex {
         out
     }
 
-    /// The problems `items` in groups by `order`; `name` names an entity, given a document that has a problem of it.
+    /// The problems `items` in groups by `order`; `name` names entities.
     pub(crate) fn grouped(
         &self,
         items: &[usize],
         order: ProblemOrder,
-        name: impl Fn(&[(SharedStr, Option<DocId>)]) -> Vec<String>,
+        name: impl Fn(&[SharedStr]) -> Vec<String>,
     ) -> Vec<ListedGroup> {
         let group = |key, entity, items: &[usize]| {
             let mut counts = SeverityCounts::default();
@@ -976,27 +976,25 @@ impl DiagnosticIndex {
             }
             ProblemOrder::Entity => {
                 let mut none = Vec::new();
-                let mut by: HashMap<&SharedStr, (Option<DocId>, Vec<usize>)> = HashMap::new();
+                let mut by: HashMap<&SharedStr, Vec<usize>> = HashMap::new();
                 for i in items {
                     let place = self.diagnostics[*i].location();
                     match place.and_then(|place| place.view.as_ref()) {
-                        Some(crate::view::ViewRef::Entity { iri }) => by
-                            .entry(iri)
-                            .or_insert_with(|| (place.and_then(|place| place.doc), Vec::new()))
-                            .1
-                            .push(*i),
+                        Some(crate::view::ViewRef::Entity { iri }) => {
+                            by.entry(iri).or_default().push(*i);
+                        }
                         _ => none.push(*i),
                     }
                 }
                 let (entities, lists): (Vec<_>, Vec<_>) = by
                     .into_iter()
-                    .map(|(iri, (doc, items))| ((iri.clone(), doc), items))
+                    .map(|(iri, items)| (iri.clone(), items))
                     .unzip();
                 let mut groups: Vec<(String, ListedGroup)> = name(&entities)
                     .into_iter()
                     .zip(entities)
                     .zip(&lists)
-                    .map(|((shown, (iri, _)), items)| {
+                    .map(|((shown, iri), items)| {
                         let sorted = shown.to_lowercase();
                         let key = ListedGroupKey::Entity { iri: Some(iri) };
                         (sorted, group(key, Some(shown), items))

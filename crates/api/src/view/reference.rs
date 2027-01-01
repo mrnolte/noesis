@@ -17,8 +17,8 @@ use super::ontology::{
 };
 use super::{
     AnnotationCell, DocRef, EntityKindDto, ImportInfo, ImportSource, ImportedFrom, Imports,
-    NameDto, TokenDto, annotation_cell, document_name, entity_scope_of, name_of, slot_title,
-    token_dtos,
+    NameDto, ShortNames, TokenDto, annotation_cell, document_name, entity_scope_of, name_of,
+    slot_title, token_dtos,
 };
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
@@ -39,7 +39,7 @@ pub struct ReferenceView {
     pub partial: bool,
     /// The IRI.
     pub iri: String,
-    /// Its short name in the declaring document.
+    /// Its short name.
     pub name: String,
     /// The name it shows in the popup's head.
     pub shown: NameDto,
@@ -276,8 +276,8 @@ pub(crate) fn view_reference(
         partial: false,
         revision: snapshot.revision().into(),
         iri: iri_text.to_owned(),
-        name: tokens::short_name(iri_text, &name_prefixes),
-        shown: name_of(snapshot, iri_text, &state.names, &name_prefixes),
+        name: ShortNames::new(snapshot).of(&iri),
+        shown: name_of(snapshot, iri_text, &state.names),
         kinds: kinds.into_iter().map(EntityKindDto::from).collect(),
         declared_in: declared_in.map(|d| DocRef::of(state, d)),
         editable,
