@@ -425,7 +425,9 @@ export interface Messages {
   "error-in-trash": "file";
   "error-io": "file" | "why";
   "error-link-not-kept": "file";
+  "error-link-to-folder": "link";
   "error-mapping-panicked": never;
+  "error-markdown-too-large": never;
   "error-merge-malformed": "component" | "file" | "why";
   "error-merge-no-base": "file";
   "error-merge-other-format": "file";
@@ -797,6 +799,7 @@ export interface Messages {
   "malformed-version": never;
   "markdown-cancelled": never;
   "markdown-image-damaged": never;
+  "markdown-images-limit": never;
   "markdown-no-heading": "anchor" | "file";
   "markdown-nothing": never;
   "menu-appearance": never;

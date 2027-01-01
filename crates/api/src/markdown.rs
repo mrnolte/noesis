@@ -29,16 +29,20 @@ pub(crate) trait Reading {
     }
 }
 
-/// The blocks of the Markdown text `value`. `checkpoint` is asked between the pieces of the text; its error ends the
-/// reading.
+// Serialization and drop recurse into nested blocks. Leave room for the surrounding response.
+const MAX_OPEN_BLOCKS: usize = 32;
+
+/// Read Markdown, falling back to the full source as plain text for excessive nesting.
+/// Between events and at the end, `checkpoint` receives the number of parts of the view. Its error ends the reading.
 pub(crate) fn read<R: Reading, E>(
     value: &str,
     reading: &R,
-    mut checkpoint: impl FnMut() -> Result<(), E>,
+    mut checkpoint: impl FnMut(usize) -> Result<(), E>,
 ) -> Result<Vec<TextBlock>, E> {
     let mut options = Options::ENABLE_MATH;
     options.set(Options::ENABLE_TABLES, R::DOCUMENT);
     let mut tree = Tree {
+        parts: 0,
         value,
         root: Vec::new(),
         open: Vec::new(),
@@ -57,7 +61,13 @@ pub(crate) fn read<R: Reading, E>(
     // The image open, with the address and text it has so far, and how many images are open in its text.
     let mut image: Option<(String, String, u32)> = None;
     for (event, range) in Parser::new_ext(value, options).into_offset_iter() {
-        checkpoint()?;
+        checkpoint(tree.parts + tree.runs.len())?;
+        if tree.open.len() > MAX_OPEN_BLOCKS {
+            let mut runs = Vec::new();
+            push_text(&mut runs, value, false, false);
+            return Ok(vec![TextBlock::Paragraph { gap: 0, runs }]);
+        }
+        // A literal shows only the image text. Its lines set the gap, even if the address takes another line.
         if matches!(
             event,
             Event::Text(_)
@@ -66,8 +76,9 @@ pub(crate) fn read<R: Reading, E>(
                 | Event::DisplayMath(_)
                 | Event::Html(_)
                 | Event::InlineHtml(_)
-                | Event::Start(Tag::Link { .. } | Tag::Image { .. })
-        ) {
+                | Event::Start(Tag::Link { .. })
+        ) || R::DOCUMENT && matches!(event, Event::Start(Tag::Image { .. }))
+        {
             if tree.start.is_none() {
                 tree.start = Some(range.start);
             }
@@ -134,7 +145,7 @@ pub(crate) fn read<R: Reading, E>(
                 };
                 tree.code = Some((lang, String::new()));
             }
-            Event::End(TagEnd::CodeBlock) => tree.close_code(),
+            Event::End(TagEnd::CodeBlock) => tree.close_code(R::DOCUMENT),
             Event::Rule => {
                 tree.flush();
                 // The rule's line, without its line end: the next block counts its lines from there.
@@ -247,6 +258,7 @@ pub(crate) fn read<R: Reading, E>(
             }
             Event::End(TagEnd::TableCell) => {
                 let cell = std::mem::take(&mut tree.runs);
+                tree.parts += 1 + cell.len();
                 if let Some(row) = tree.table.as_mut().and_then(|table| table.rows.last_mut()) {
                     row.push(cell);
                 }
@@ -268,6 +280,7 @@ pub(crate) fn read<R: Reading, E>(
     while !tree.open.is_empty() {
         tree.close();
     }
+    checkpoint(tree.parts)?;
     Ok(tree.root)
 }
 
@@ -326,6 +339,8 @@ struct Table {
 /// The blocks of a text as they are built from the parser's events: the containers open around the text that comes,
 /// and the text of the leaf block being read with where it lies in the whole text.
 struct Tree<'v> {
+    /// Finished blocks, table cells and runs. The open runs still belong to `runs`.
+    parts: usize,
     value: &'v str,
     root: Vec<TextBlock>,
     open: Vec<Open>,
@@ -350,6 +365,7 @@ struct Tree<'v> {
 impl Tree<'_> {
     /// Where a finished leaf goes: the innermost open container, else the top.
     fn target(&mut self) -> &mut Vec<TextBlock> {
+        self.parts += 1;
         match self.open.last_mut() {
             Some(Open::Quote(blocks) | Open::Item(blocks)) => blocks,
             // Text directly in a list (none in CommonMark) goes into an item of its own.
@@ -407,6 +423,7 @@ impl Tree<'_> {
         }
         let gap = self.gap();
         let runs = std::mem::take(&mut self.runs);
+        self.parts += runs.len();
         let block = match self.heading {
             Some(level) => TextBlock::Heading {
                 gap,
@@ -420,7 +437,7 @@ impl Tree<'_> {
     }
 
     /// Ends the open code block.
-    fn close_code(&mut self) {
+    fn close_code(&mut self, count_parts: bool) {
         let Some((lang, mut text)) = self.code.take() else {
             return;
         };
@@ -432,6 +449,9 @@ impl Tree<'_> {
         }
         let gap = self.gap();
         let highlights = code_highlights(&text, lang.as_deref());
+        if count_parts {
+            self.parts += code_parts(&text, &highlights);
+        }
         self.target().push(TextBlock::Code {
             gap,
             lang,
@@ -450,6 +470,8 @@ impl Tree<'_> {
             Open::Quote(blocks) => self.target().push(TextBlock::Quote { blocks }),
             Open::List { start, items } => self.target().push(TextBlock::List { start, items }),
             Open::Item(blocks) => {
+                // Even an empty list item needs an element of its own.
+                self.parts += 1;
                 if let Some(Open::List { items, .. }) = self.open.last_mut() {
                     items.push(blocks);
                 } else {
@@ -459,6 +481,23 @@ impl Tree<'_> {
             }
         }
     }
+}
+
+/// Each distinct highlight boundary can change the colour. Count the pieces before the view merges equal colours.
+fn code_parts(text: &str, highlights: &[HighlightDto]) -> usize {
+    if text.is_empty() || highlights.is_empty() {
+        return usize::from(!text.is_empty());
+    }
+    let mut boundaries = vec![false; text.encode_utf16().count() + 1];
+    for highlight in highlights {
+        boundaries[highlight.from] = true;
+        boundaries[highlight.to] = true;
+    }
+    // Both ends of the text are boundaries already. Each interior one adds one piece.
+    1 + boundaries[1..boundaries.len() - 1]
+        .iter()
+        .filter(|&&b| b)
+        .count()
 }
 
 /// The highlighting of code block `text` with fence language `lang`, in UTF-16 units of `text`.
@@ -609,7 +648,7 @@ mod tests {
     use super::*;
 
     fn blocks(value: &str) -> Vec<TextBlock> {
-        let Ok(blocks) = read(value, &FileReading, || Ok::<_, Infallible>(()));
+        let Ok(blocks) = read(value, &FileReading, |_| Ok::<_, Infallible>(()));
         blocks
     }
 
@@ -634,6 +673,21 @@ mod tests {
                 TextRun::Entity { .. } => panic!("a file names no entities"),
             })
             .collect()
+    }
+
+    #[test]
+    fn deep_markdown_keeps_the_whole_file_as_text() {
+        for marker in [">", "- "] {
+            for depth in [64, 100_000] {
+                let value = format!("before\n\n{}middle\n\nafter", marker.repeat(depth));
+                let result = blocks(&value);
+                let [TextBlock::Paragraph { runs, .. }] = result.as_slice() else {
+                    panic!("expected plain text");
+                };
+                assert_eq!(plain(runs), value);
+                serde_json::to_string(&result).unwrap();
+            }
+        }
     }
 
     #[test]
@@ -790,7 +844,7 @@ mod tests {
     #[test]
     fn an_error_of_the_caller_ends_the_reading() {
         let mut left = 3;
-        let ended = read("# One\n\n# Two\n\n# Three\n", &FileReading, || {
+        let ended = read("# One\n\n# Two\n\n# Three\n", &FileReading, |_| {
             left -= 1;
             if left == 0 { Err("enough") } else { Ok(()) }
         });

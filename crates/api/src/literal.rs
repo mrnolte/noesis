@@ -245,7 +245,7 @@ impl<'a> Literals<'a> {
             literals: self,
             prefixes,
         };
-        let Ok(blocks) = markdown::read(value, &reading, || Ok::<_, Infallible>(()));
+        let Ok(blocks) = markdown::read(value, &reading, |_| Ok::<_, Infallible>(()));
         blocks
     }
 
@@ -483,7 +483,7 @@ mod tests {
                 if matches!(runs.as_slice(), [TextRun::Text { text, .. }] if text == "| a | b |\n|---|---|\n| 1 | 2 |")),
             "{literal:?}"
         );
-        let Ok(file) = markdown::read(value, &markdown::FileReading, || Ok::<_, Infallible>(()));
+        let Ok(file) = markdown::read(value, &markdown::FileReading, |_| Ok::<_, Infallible>(()));
         assert!(
             matches!(file.as_slice(), [TextBlock::Table { .. }, TextBlock::Heading { anchor: Some(anchor), .. }] if anchor == "title"),
             "{file:?}"
@@ -506,9 +506,33 @@ mod tests {
     }
 
     #[test]
+    fn deep_markdown_keeps_the_literal_as_text() {
+        let value = format!("{}text", ">".repeat(64));
+        let result = blocks(&value);
+        assert!(matches!(result.as_slice(), [TextBlock::Paragraph { .. }]));
+        assert!(serde_json::to_string(&result).unwrap().contains(&value));
+    }
+
+    #[test]
     fn markdown_blocks_nest() {
         let value = "# Title\n\nSome **bold** and *it*.\n\n1. one\n   - a\n   - b\n\n   more of one\n2. two\n\n> quoted\n> - in a quote\n\n```ttl\n:A a owl:Class .\n```\n\n---\n\n## Sub";
         insta::assert_snapshot!(outline(&blocks(value)));
+    }
+
+    #[test]
+    fn a_mail_address_in_a_literal_links_to_the_mail_program() {
+        let value = blocks("<a@b.de>");
+        assert!(
+            matches!(value.as_slice(), [TextBlock::Paragraph { runs, .. }]
+            if matches!(runs.as_slice(), [TextRun::Link { text, href }]
+                if text == "a@b.de" && href == "mailto:a@b.de"))
+        );
+    }
+
+    #[test]
+    fn a_literal_counts_lines_from_the_image_text() {
+        assert_eq!(gaps("![alt](\nimg.png)\n\nEnd"), [0, 2]);
+        assert_eq!(gaps("![two\nlines](img.png)\n\nEnd"), [0, 1]);
     }
 
     #[test]

@@ -1,7 +1,5 @@
 //! The files of the project and the undoable steps on files.
 
-use std::convert::Infallible;
-
 use super::*;
 use crate::literal::TextBlock;
 use crate::markdown::{self, FileReading};
@@ -133,11 +131,13 @@ impl Core {
         let state = self.project()?;
         let file = files::resolve(&state.root, path)?;
         self.cancel_markdown(view);
+        if text.len() > 512 * 1024 {
+            return Err(ApiError::TaskFailed(msg!("error-markdown-too-large")));
+        }
         let reading = MarkdownReading { file, text };
         if reading.text.len() < MARKDOWN_TASK {
-            let Ok(blocks) =
-                markdown::read(&reading.text, &FileReading, || Ok::<_, Infallible>(()));
-            return Ok(blocks);
+            return markdown::read(&reading.text, &FileReading, preview_size)
+                .map_err(ApiError::TaskFailed);
         }
         // Together: whoever cancels finds the task as soon as it runs.
         let mut tasks = self.markdown_tasks();
@@ -690,6 +690,14 @@ impl Task for Refreshing {
 /// From how many bytes on a Markdown text is read on a task: shorter ones take a few milliseconds.
 const MARKDOWN_TASK: usize = 256 * 1024;
 
+/// A short source can still build a large view, for example a table with many empty cells.
+fn preview_size(parts: usize) -> Result<(), Message> {
+    if parts > 4000 {
+        return Err(msg!("error-markdown-too-large"));
+    }
+    Ok(())
+}
+
 /// Reading the long Markdown text of a file.
 struct MarkdownReading {
     file: Utf8PathBuf,
@@ -715,7 +723,10 @@ impl Task for MarkdownReading {
     fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
         ctx.indeterminate();
         tasks::pause::point("markdown.reading");
-        markdown::read(&self.text, &FileReading, || ctx.checkpoint())
+        markdown::read(&self.text, &FileReading, |parts| {
+            ctx.checkpoint()?;
+            preview_size(parts).map_err(|message| TaskError::Failed(message.into()))
+        })
     }
 }
 

@@ -126,13 +126,18 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// A reference that is no path of a file in the project.
-fn no_path(given: &str) -> ApiError {
+/// The part of a reference that fits in a message.
+fn named(given: &str) -> String {
     let mut link: String = given.chars().take(NAMED).collect();
     if link.len() < given.len() {
         link.push('…');
     }
-    ApiError::Invalid(msg!("error-no-project-path", link = text(link)))
+    link
+}
+
+/// A reference that is no path of a file in the project.
+fn no_path(given: &str) -> ApiError {
+    ApiError::Invalid(msg!("error-no-project-path", link = text(named(given))))
 }
 
 /// The file `given` of the project names, seen from the folder of the file `from`: its path relative to the project
@@ -198,7 +203,14 @@ fn locate(
         .canonicalize_utf8()
         .map_err(io_error)?;
     let relative = real.strip_prefix(&real_root).map_err(|_| outside())?;
-    if !fs::metadata(&real).map_err(io_error)?.is_file() {
+    let metadata = fs::metadata(&real).map_err(io_error)?;
+    if metadata.is_dir() {
+        return Err(ApiError::Invalid(msg!(
+            "error-link-to-folder",
+            link = text(named(given))
+        )));
+    }
+    if !metadata.is_file() {
         return Err(no_path(given));
     }
     let relative = relative.as_str().replace(std::path::MAIN_SEPARATOR, "/");
@@ -278,7 +290,7 @@ fn is_name(name: &str) -> bool {
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
     );
-    !(port || device || name.ends_with(['.', ' ']))
+    !(port || device || name.contains('\\') || name.ends_with(['.', ' ']))
 }
 
 #[cfg(test)]

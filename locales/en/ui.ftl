@@ -388,6 +388,7 @@ markdown-nothing = No Text to Show
 markdown-cancelled = Rendering Cancelled
 markdown-no-heading = No Heading “{ $anchor }” in { $file }
 markdown-image-damaged = The Image Is Damaged
+markdown-images-limit = The Images in This View Exceed the Size Limit
 focus-back = Go Back
 focus-forward = Go Forward
 focus-actions = Focus Mode Actions

@@ -1110,6 +1110,9 @@ export class Workspace {
     this.openTool?.("problems");
   }
 
+  /** File tabs keep their own history even while their editor is hidden. */
+  fileHistories = new SvelteMap<string, { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean }>();
+
   /** Walks to the next (or previous) problem of the active editor tab, a view or a source text. */
   steppers = new Map<string, (forward: boolean) => void>();
   // Both editors can stay mounted when a source has input the core has not taken.

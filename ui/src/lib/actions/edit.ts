@@ -7,6 +7,18 @@ import { type MoveContext, NOTHING_IN_FOCUS } from "./context";
 import { lastPlace } from "./place.svelte";
 import { msg, oneOf } from "../i18n/i18n.svelte";
 
+// While a file loads, neither action may fall back to the ontology.
+function fileHistory(ws: Workspace) {
+  const tab = ws.tab(ws.active);
+  return tab?.target.type === "file" ? ws.fileHistories.get(tab.id) ?? null : undefined;
+}
+
+function step(ws: Workspace, which: "undo" | "redo") {
+  const file = fileHistory(ws);
+  if (file === undefined) void ws.step(which);
+  else file?.[which]();
+}
+
 export const undo = defineAction<{ ws: Workspace }>({
   id: "edit.undo",
   name: msg("action-undo"),
@@ -14,8 +26,11 @@ export const undo = defineAction<{ ws: Workspace }>({
   keys: ["Mod+Z"],
   scope: "app",
   inText: "skip",
-  enabled: (c) => (c.ws.undoState?.undo ? true : msg("why-nothing-to-undo")),
-  run: (c) => void c.ws.step("undo"),
+  enabled: ({ ws }) => {
+    const file = fileHistory(ws);
+    return (file === undefined ? ws.undoState?.undo : file?.canUndo) ? true : msg("why-nothing-to-undo");
+  },
+  run: ({ ws }) => step(ws, "undo"),
 });
 
 export const redo = defineAction<{ ws: Workspace }>({
@@ -25,8 +40,11 @@ export const redo = defineAction<{ ws: Workspace }>({
   keys: ["Mod+Y", "Mod+Shift+Z"],
   scope: "app",
   inText: "skip",
-  enabled: (c) => (c.ws.undoState?.redo ? true : msg("why-nothing-to-redo")),
-  run: (c) => void c.ws.step("redo"),
+  enabled: ({ ws }) => {
+    const file = fileHistory(ws);
+    return (file === undefined ? ws.undoState?.redo : file?.canRedo) ? true : msg("why-nothing-to-redo");
+  },
+  run: ({ ws }) => step(ws, "redo"),
 });
 
 /** Whether the place in focus has problems where its focus is; else why not. */

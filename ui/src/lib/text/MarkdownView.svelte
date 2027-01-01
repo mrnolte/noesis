@@ -10,6 +10,7 @@
   import { overlayScroll } from "../scroll/overlay";
   import { plainEnter } from "../shell/keys";
   import MarkdownImage from "./MarkdownImage.svelte";
+  import { MarkdownImages } from "./markdownimages";
 
   let { blocks, onlink, image }: {
     blocks: TextBlock[];
@@ -20,6 +21,7 @@
   } = $props();
 
   let doc: HTMLElement | undefined = $state();
+  const images = new MarkdownImages((src) => image(src));
 
   /** Goes to the heading with the anchor `anchor`; `false` if there is none. */
   export function reveal(anchor: string): boolean {
@@ -57,7 +59,7 @@
 
 {#snippet words(text: string)}{text}{/snippet}
 
-{#snippet picture({ alt, src }: { alt: string; src: string })}<MarkdownImage {alt} {src} load={image} />{/snippet}
+{#snippet picture({ alt, src }: { alt: string; src: string })}<MarkdownImage {alt} {src} {images} />{/snippet}
 
 {#snippet link<T>(href: string, content: Snippet<[T]>, of: T)}<span
     class="link"

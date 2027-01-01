@@ -1,12 +1,27 @@
 // Markdown in the text editor: parsed while typing, colored with the classes of the source view.
 
-import { Language, defineLanguageFacet, syntaxTree } from "@codemirror/language";
+import { Language, ParseContext, defineLanguageFacet, language, syntaxTree } from "@codemirror/language";
 import { RangeSetBuilder, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { Table, parser } from "@lezer/markdown";
 import "../source/highlight.css";
 
-const language = new Language(defineLanguageFacet(), parser.configure(Table), [], "markdown");
+const markdown = new Language(defineLanguageFacet(), parser.configure(Table), [], "markdown");
+const plain = new Language(defineLanguageFacet(), ParseContext.getSkippingParser());
+const MAX_BYTES = 512 * 1024;
+
+// Inline markup may nest across line breaks. Count possible openers up to a blank line before the parser
+// sees the text: deeply nested spans exhaust its stack and a long chain of list markers can take seconds.
+function safeToParse(text: string): boolean {
+  if (text.length > MAX_BYTES / 3 && new TextEncoder().encode(text).length > MAX_BYTES) return false;
+  const markers = /\n\n|[>*_+\[~-]|\d[.)](?=\s)/g;
+  let count = 0;
+  for (let match; (match = markers.exec(text));) {
+    if (match[0] === "\n\n") count = 0;
+    else if (++count > 1024) return false;
+  }
+  return true;
+}
 
 const mark = (cls: string) => Decoration.mark({ class: cls });
 const heading = mark("cm-heading");
@@ -74,4 +89,8 @@ const coloring = ViewPlugin.define<{ colors: DecorationSet; update: (update: Vie
   { decorations: (plugin) => plugin.colors },
 );
 
-export const markdownHighlighting: Extension = [language.extension, coloring];
+// Choose the parser for the new document itself, including on paste, undo and changes from another editor.
+export const markdownHighlighting: Extension = [
+  language.compute(["doc"], ({ doc }) => doc.length <= MAX_BYTES && safeToParse(doc.toString()) ? markdown : plain),
+  coloring,
+];

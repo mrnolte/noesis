@@ -36,8 +36,9 @@
   const view = $derived(text !== undefined && showsMarkdown(tab.target) ? tab.fileView : "source");
 
   /** What was rendered last, and of which file. */
-  let rendered = $state.raw<{ path: string; blocks: TextBlock[] } | null>(null);
-  let failed = $state<Message | null>(null);
+  let rendered = $state.raw<{ path: string; text: string; blocks: TextBlock[] } | null>(null);
+  let failure = $state.raw<{ path: string; text: string; message: Message } | null>(null);
+  const failed = $derived(failure?.path === path && failure.text === text ? failure.message : null);
   const requests = new Requests();
   /** The file being rendered and kept up with its text; `null` while nothing waits for it. */
   let followed: string | null = null;
@@ -48,12 +49,14 @@
       (blocks) => {
         if (!ticket.current) return;
         if (rendered?.path !== file) page?.scrollTo?.(0, 0);
-        rendered = { path: file, blocks };
-        failed = null;
+        rendered = { path: file, text, blocks };
+        failure = null;
       },
       (err) => {
         if (!ticket.current) return;
-        failed = err instanceof CoreError && err.error.code === "Cancelled" ? msg("markdown-cancelled") : messageOf(err);
+        const message = err instanceof CoreError && err.error.code === "Cancelled" ? msg("markdown-cancelled") : messageOf(err);
+        if (message.id === "error-markdown-too-large") rendered = null;
+        failure = { path: file, text, message };
       },
     );
   }
@@ -69,6 +72,8 @@
     const file = path;
     const now = text;
     if (view === "source" || now === undefined) return untrack(rest);
+    // Supersede an earlier reading immediately, even during the pause before the next request.
+    requests.drop();
     const timer = setTimeout(() => render(file, now), followed === file ? REST : 0);
     followed = file;
     return () => clearTimeout(timer);
@@ -90,7 +95,7 @@
     try {
       const link = await call(commands.markdownLink(path, href));
       if (!ticket.current) return;
-      if (link.type === "Section") reveal(link.anchor);
+      if (link.type === "Section") ws.pendingAnchor = { tab: tab.id, path, anchor: link.anchor };
       else if (link.type === "File") await openFile(ws, link.path, null, link.anchor);
       else await call(commands.openLink(link.href));
     } catch (err) {
@@ -103,10 +108,15 @@
     else if (!doc?.reveal(anchor)) ws.notify({ kind: "warning", text: msg("markdown-no-heading", { anchor, file: fileName(path) }) });
   }
 
-  // A heading asked for from another file, once the text with it is rendered.
+  // The target may be in the draft that is still waiting to render.
   $effect(() => {
     const wanted = ws.pendingAnchor;
-    if (!wanted || wanted.tab !== tab.id || wanted.path !== path || rendered?.path !== path || !doc) return;
+    if (!wanted || wanted.tab !== tab.id || wanted.path !== path) return;
+    if (failed) {
+      ws.pendingAnchor = null;
+      return;
+    }
+    if (rendered?.path !== path || rendered.text !== text || !page || (rendered.blocks.length && !doc)) return;
     untrack(() => {
       ws.pendingAnchor = null;
       reveal(wanted.anchor);
@@ -149,7 +159,11 @@
   {/if}
   {#if view !== "source"}
     <div class="part side" style:flex="{view === "both" ? 1 - share : 1} 1 0" bind:this={side}>
-      {#if failed}<ListNote text={worded(failed)} button={t("button-retry")} onclick={retry} />{/if}
+      {#if failed?.id === "error-markdown-too-large"}
+        <ListNote text={worded(failed)} button={t("view-source")} onclick={() => ws.setFileView(tab, "source")} />
+      {:else if failed}
+        <ListNote text={worded(failed)} button={t("button-retry")} onclick={retry} />
+      {/if}
       <div class="room">
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (the keys scroll it) -->
         <div class="page" role="region" aria-label={t("view-rendered")} tabindex="0" use:overlayScroll bind:this={page}>

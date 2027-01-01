@@ -2,6 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
+import * as edit from "../actions/edit";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TextBlock } from "../api/bindings";
 import { foreign, worded } from "../i18n/i18n.svelte";
@@ -124,6 +125,27 @@ describe("the file of a tab", () => {
     expect(view.state.selection.main).toMatchObject({ anchor: 2, head: 5 });
     expect(undo(view)).toBe(true);
     expect(ws.texts.get("notes.md")?.text).toBe(FILES["notes.md"]);
+  });
+
+  it("undo_and_redo_in_the_rendered_view_only_change_the_file", async () => {
+    stubRangeLayout();
+    const ws = project();
+    windowKeys(ws);
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    const tab = await openedFile(ws, "notes.md");
+    editor().dispatch({ changes: { from: 0, insert: "typed " }, userEvent: "input.type" });
+    ws.setFileView(tab, "rendered");
+    flushSync();
+    const at = choice("Rendered")!;
+    at.focus();
+    expect(edit.undo.enabled?.({ ws })).toBe(true);
+    pressAt(at, { key: "z", code: "KeyZ", ctrlKey: true });
+    expect(ws.texts.get("notes.md")?.text).toBe(FILES["notes.md"]);
+    ws.undoState = { revision: 1, undo: foreign("Edit"), redo: null, undo_len: 1, redo_len: 0 };
+    expect(edit.undo.enabled?.({ ws })).not.toBe(true);
+    expect(edit.redo.enabled?.({ ws })).toBe(true);
+    edit.redo.run?.({ ws });
+    expect(ws.texts.get("notes.md")?.text).toBe("typed " + FILES["notes.md"]);
   });
 
   it("the_focus_goes_with_the_view", async () => {
@@ -249,6 +271,62 @@ describe("the file of a tab", () => {
     await until(() => document.querySelector(".page")?.textContent === "No Text to Show");
   });
 
+  it("a_document_too_large_to_render_offers_its_source_in_place_of_the_old_view", async () => {
+    stubRangeLayout();
+    const ws = project((text) => {
+      if (text === "large") throw { code: "Internal", message: { id: "error-markdown-too-large", args: {} }, rejection: null, field: null, unsaved: null };
+      return says(text);
+    });
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    const tab = await openedFile(ws, "notes.md");
+    ws.setFileView(tab, "rendered");
+    await until(() => shown(".page .doc"));
+    ws.texts.edit("notes.md", "large");
+    ws.pendingAnchor = { tab: tab.id, path: "notes.md", anchor: "missing" };
+    await until(() => shown(".file .note"));
+    expect(ws.pendingAnchor).toBeNull();
+    expect(shown(".page .doc")).toBe(false);
+    const source = document.querySelector<HTMLButtonElement>(".file .note button")!;
+    expect(source.textContent).toBe("Source Text");
+    source.focus();
+    source.click();
+    await until(() => document.activeElement === editor().contentDOM);
+    expect(tab.fileView).toBe("source");
+    expect(editor().state.doc.toString()).toBe("large");
+  });
+
+  it("stepping_to_a_problem_reveals_its_source_from_the_rendered_view", async () => {
+    stubRangeLayout();
+    const ws = project();
+    answers.text_problems = () => ({
+      hash: "h:notes.md", revision: 1, partial: false,
+      problems: [8, 12].map((from) => ({ id: String(from), rule: "rule", severity: "Error", line: 2, range: { from, to: from + 3 } })),
+    });
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    const tab = await openedFile(ws, "notes.md");
+    await until(() => !!document.querySelector("[data-problems]"));
+    for (const forward of [true, false]) {
+      ws.setFileView(tab, "rendered");
+      await tick();
+      ws.stepProblem(forward);
+      await tick();
+      expect(tab.fileView).toBe("source");
+      const { from, to } = editor().state.selection.main;
+      expect(editor().state.sliceDoc(from, to)).toBe(forward ? "one" : "two");
+      expect(document.activeElement).toBe(editor().contentDOM);
+    }
+    ws.setFileView(tab, "both");
+    await tick();
+    ws.stepProblem(true);
+    expect(tab.fileView).toBe("both");
+    ws.texts.edit("notes.md", "changed");
+    await until(() => !document.querySelector("[data-problems]"));
+    ws.setFileView(tab, "rendered");
+    await tick();
+    ws.stepProblem(true);
+    expect(tab.fileView).toBe("rendered");
+  });
+
   it("a_cancelled_rendering_leaves_the_source_usable", async () => {
     stubRangeLayout();
     let cancelled = true;
@@ -364,6 +442,46 @@ describe("the file of a tab", () => {
     document.querySelector<HTMLElement>('.page [role="link"]')!.click();
     return { ws, tab, opened, seen };
   }
+
+  it("a_section_link_waits_for_the_latest_text_and_forgets_superseded_destinations", async () => {
+    stubRangeLayout();
+    const link = { type: "Paragraph", gap: 0, runs: [{ type: "Link", text: "go", href: "#new" }] };
+    const waiting: ((value: unknown[]) => void)[] = [];
+    const ws = project((text) => text === FILES["notes.md"] ? [link] : new Promise((resolve) => waiting.push(resolve)));
+    answers.markdown_link = () => ({ type: "Section", anchor: "new" });
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    const tab = await openedFile(ws, "notes.md");
+    ws.setFileView(tab, "both");
+    const click = () => document.querySelector<HTMLElement>('.page [role="link"]')!.click();
+    await until(() => shown('.page [role="link"]'));
+    ws.texts.edit("notes.md", "first");
+    click();
+    await until(() => waiting.length === 1);
+    expect(ws.notice).toBeNull();
+    ws.texts.edit("notes.md", "second");
+    waiting[0]([]);
+    await until(() => waiting.length === 2);
+    expect(ws.pendingAnchor?.anchor).toBe("new");
+    const heading = { type: "Heading", gap: 0, level: 1, anchor: "new", runs: [] };
+    Element.prototype.scrollIntoView = () => {};
+    waiting[1]([heading, link]);
+    await until(() => document.activeElement?.getAttribute("data-anchor") === "new");
+    expect(ws.pendingAnchor).toBeNull();
+    ws.texts.edit("notes.md", "third");
+    click();
+    await until(() => waiting.length === 3);
+    ws.setFileView(tab, "source");
+    expect(ws.pendingAnchor).toBeNull();
+    waiting[2]([]);
+    ws.setFileView(tab, "rendered");
+    await until(() => waiting.length === 4);
+    waiting[3]([]);
+    await until(() => document.querySelector(".page .none") !== null);
+    expect(ws.notice).toBeNull();
+    ws.pendingAnchor = { tab: tab.id, path: "notes.md", anchor: "missing" };
+    await until(() => ws.pendingAnchor === null);
+    expect(noticeText(ws)).toContain("No Heading");
+  });
 
   it("a_link_opens_a_file_a_heading_or_the_browser", async () => {
     const file = await linked("other.MD", { type: "File", path: "other.MD", anchor: null });

@@ -3,10 +3,10 @@
   undo history; buffer updates map selection without adding history. Retargeting keeps the old text while loading.
 -->
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { Annotation, EditorState, Transaction } from "@codemirror/state";
   import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
-  import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+  import { defaultKeymap, history, historyKeymap, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
   import { fileName, isMarkdown } from "../paths";
   import { external } from "../source/input";
   import { applyEditorEdits, breaksFrom, editorText, fileText, lineBreaks, type EditorEdit } from "./lineBreaks";
@@ -35,6 +35,8 @@
   let view: EditorView | null = null;
   /** The file the editor shows, once its text is there. */
   let shown: string | null = $state(null);
+  let canUndo = $state(false);
+  let canRedo = $state(false);
   let error = $state<Message | null>(null);
   /** The buffer text the editor shows, with the file's own line breaks; the editor holds each as a line feed. Always
    *  the buffer's text after the editor's last change or the buffer's last update. */
@@ -117,9 +119,15 @@
   }
 
   function step(forward: boolean) {
-    if (!view) return;
+    if (!view || !marks.length) return;
     const { from } = view.state.selection.main;
-    jump(forward ? marks.find((m) => m.from > from) ?? marks[0] : marks.findLast((m) => m.from < from) ?? marks.at(-1));
+    const mark = forward ? marks.find((m) => m.from > from) ?? marks[0] : marks.findLast((m) => m.from < from) ?? marks[marks.length - 1];
+    if (tab.fileView !== "rendered") return jump(mark);
+    const editor = view;
+    ws.setFileView(tab, "source");
+    void tick().then(() => {
+      if (view === editor && ws.active === tab.id && tab.fileView === "source" && marks.includes(mark)) jump(mark);
+    });
   }
 
   /** `to` takes `text`, the buffer's, as the smallest change, outside its undo history. */
@@ -135,6 +143,7 @@
     view?.destroy();
     if (!host) return;
     mirrored = text;
+    canUndo = canRedo = false;
     view = new EditorView({
       parent: host,
       state: EditorState.create({
@@ -162,6 +171,10 @@
           // here could be saved.
           EditorState.changeFilter.of(() => ws.texts.get(file) !== undefined),
           EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              canUndo = undoDepth(update.state) > 0;
+              canRedo = redoDepth(update.state) > 0;
+            }
             if (!update.docChanged || update.transactions.every((tr) => tr.annotation(fromBuffer))) return;
             const edits: EditorEdit[] = [];
             update.changes.iterChanges((from, to, fromB, toB) => {
@@ -245,7 +258,14 @@
     const id = tab.id;
     const stop = ws.onDiagnostics?.(() => void refresh(), id);
     ws.steppers?.set(id, step);
+    ws.fileHistories?.set(id, {
+      get canUndo() { return shown === path && canUndo; },
+      get canRedo() { return shown === path && canRedo; },
+      undo: () => { if (view && shown === path) undo(view); },
+      redo: () => { if (view && shown === path) redo(view); },
+    });
     return () => {
+      ws.fileHistories?.delete(id);
       stop?.();
       leavePlace(fixes.place);
       ws.steppers?.delete(id);

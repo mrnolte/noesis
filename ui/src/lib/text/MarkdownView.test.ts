@@ -1,9 +1,10 @@
 import { flushSync } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TextBlock, TextRun } from "../api/bindings";
 import { CoreError } from "../api/core";
 import { foreign } from "../i18n/i18n.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
 import MarkdownView from "./MarkdownView.svelte";
 
 afterEach(() => cleanUp());
@@ -27,9 +28,18 @@ beforeEach(() => {
 
 function shown(blocks: TextBlock[], image: (src: string) => Promise<string> = () => Promise.reject(new Error("none"))) {
   const opened: string[] = [];
-  const view = mountTest(MarkdownView, { target: document.body, props: { blocks, image, onlink: (href: string) => opened.push(href) } });
+  const content = new SvelteMap([["blocks", blocks]]);
+  const view = mountTest(MarkdownView, {
+    target: document.body,
+    props: {
+      get blocks() { return content.get("blocks")!; },
+      image,
+      onlink: (href: string) => opened.push(href),
+    },
+  });
   flushSync();
-  return { view, opened, root: document.querySelector<HTMLElement>(".doc")! };
+  const update = (next: TextBlock[]) => flushSync(() => content.set("blocks", next));
+  return { view, opened, root: document.querySelector<HTMLElement>(".doc")!, update };
 }
 
 describe("rendered Markdown", () => {
@@ -87,6 +97,59 @@ describe("rendered Markdown", () => {
   });
 
   const picture = (alt: string, src: string, href: string | null = null): TextRun => ({ type: "Image", alt, src, href });
+
+  it("a_picture_stays_when_text_is_inserted_above_it", async () => {
+    const asked: string[] = [];
+    const { root, update } = shown([p(picture("one", "a"))], async (src) => (asked.push(src), src));
+    sight[0](true);
+    await until(() => !!root.querySelector("img"));
+    update([p(picture("two", "a"))]);
+    expect(root.querySelector("img")?.alt).toBe("two");
+    update([p(text("new")), p(picture("three", "a"))]);
+    expect(root.querySelector("img")?.alt).toBe("three");
+    expect(asked).toEqual(["a"]);
+    update([p(picture("now", "b"))]);
+    sight.at(-1)!(true);
+    update([p(picture("now", "c"))]);
+    await Promise.resolve();
+    flushSync();
+    expect(root.querySelector("img")).toBeNull();
+    sight.at(-1)!(true);
+    await until(() => root.querySelector("img")?.getAttribute("src") === "c");
+    expect(asked).toEqual(["a", "b", "c"]);
+  });
+
+  it("a_view_shares_image_reads_and_stops_its_queue_when_closed", async () => {
+    const asked: string[] = [];
+    const reads: ((address: string) => void)[] = [];
+    const { view, root } = shown(["a", "a", "b", "c", "d"].map((src) => p(picture(src, src))), (src) => {
+      asked.push(src);
+      return new Promise((resolve) => reads.push(resolve));
+    });
+    for (const see of sight) see(true);
+    expect(asked).toEqual(["a", "b"]);
+    reads[0]("a");
+    await until(() => root.querySelectorAll("img").length === 2);
+    expect(asked).toEqual(["a", "b", "c"]);
+    await unmountTest(view);
+    for (const finish of reads) finish("old");
+    const next = shown([p(picture("a", "a"))], async () => "new");
+    sight.at(-1)!(true);
+    await until(() => next.root.querySelector("img")?.getAttribute("src") === "new");
+    expect(asked).toEqual(["a", "b", "c"]);
+  });
+
+  it("the_total_size_of_image_addresses_is_limited_per_view", async () => {
+    const large = "x".repeat(12 * 1024 * 1024);
+    const { root, update } = shown(["a", "b", "c"].map((src) => p(picture(src, src))), async () => large);
+    for (const see of sight) see(true);
+    await until(() => !!root.querySelector(".why") || root.querySelectorAll("img").length === 3);
+    expect(root.querySelectorAll("img")).toHaveLength(2);
+    expect(root.querySelector(".why")).not.toBeNull();
+    update([p(picture("b", "b")), p(picture("c", "c"))]);
+    await until(() => root.querySelectorAll("img").length === 2);
+    expect(root.querySelector(".why")).toBeNull();
+  });
 
   it("an_image_is_loaded_once_it_comes_into_view", async () => {
     const asked: string[] = [];

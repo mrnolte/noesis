@@ -1039,13 +1039,58 @@ fn a_markdown_file_gives_the_blocks_of_the_text_given() {
 }
 
 #[test]
+fn markdown_previews_limit_bytes_without_changing_the_file() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("notes.md", "# Saved\n")]);
+    let mut text = "é".repeat(256 * 1024);
+    assert!(core.markdown_file("v", "notes.md", text.clone()).is_ok());
+    text.push('x');
+    assert!(matches!(
+        core.markdown_file("v", "notes.md", text),
+        Err(ApiError::TaskFailed(m)) if m.id.as_ref() == "error-markdown-too-large"
+    ));
+    assert_eq!(core.read_file("notes.md").unwrap().text, "# Saved\n");
+}
+
+#[test]
+fn markdown_previews_count_blocks_runs_and_empty_cells() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL)]);
+    let show = |text| core.markdown_file("v", "notes.md", text);
+    assert!(show("one\n\n".repeat(2000)).is_ok());
+    for text in [
+        "one\n\n".repeat(2001),
+        "a *b* ".repeat(2100),
+        format!("| a | b |\n|---|---|\n{}", "| | |\n".repeat(2000)),
+        format!("{}\n\n{}", "x".repeat(256 * 1024), "one\n\n".repeat(2000)),
+    ] {
+        assert!(matches!(
+            show(text),
+            Err(ApiError::TaskFailed(m)) if m.id.as_ref() == "error-markdown-too-large"
+        ));
+    }
+}
+
+#[test]
+fn markdown_previews_count_the_pieces_of_highlighted_code() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL)]);
+    let preview = |lang: &str| {
+        let code = ":Pizza a owl:Class .\n".repeat(200);
+        core.markdown_file("v", "notes.md", format!("```{lang}\n{code}```\n").repeat(6))
+    };
+    assert!(preview("").is_ok());
+    assert!(matches!(
+        preview("ttl"),
+        Err(ApiError::TaskFailed(m)) if m.id.as_ref() == "error-markdown-too-large"
+    ));
+}
+
+#[test]
 fn reading_a_long_markdown_file_can_be_cancelled() {
     let (core, _folder) = open(&[("a.ttl", A_TTL)]);
-    let long = "Some *words*.\n\n".repeat(40_000);
+    let long = format!("{}\n\n", "Some words. ".repeat(25)).repeat(1000);
     let whole = core
         .markdown_file("v", "long.md", long.clone())
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(whole.len(), 40_000);
+    assert_eq!(whole.len(), 1000);
     let hold = tasks::pause::hold("markdown.reading");
     let result = thread::scope(|scope| {
         let reading = scope.spawn(|| core.markdown_file("v", "long.md", long));
@@ -1065,7 +1110,7 @@ fn reading_a_long_markdown_file_can_be_cancelled() {
 #[test]
 fn a_view_waits_only_for_the_markdown_it_asked_for_last() {
     let (core, _folder) = open(&[("a.ttl", A_TTL)]);
-    let long = "Some *words*.\n\n".repeat(40_000);
+    let long = format!("{}\n\n", "Some words. ".repeat(25)).repeat(1000);
     let ask = |next: &dyn Fn()| {
         let hold = tasks::pause::hold("markdown.reading");
         thread::scope(|scope| {
@@ -1086,7 +1131,20 @@ fn a_view_waits_only_for_the_markdown_it_asked_for_last() {
     let given_up = ask(&|| core.cancel_markdown("one"));
     assert!(matches!(given_up, Err(ApiError::Cancelled)), "given up");
     let other = ask(&|| core.cancel_markdown("two"));
-    assert_eq!(other.map(|blocks| blocks.len()).ok(), Some(40_000));
+    assert_eq!(other.map(|blocks| blocks.len()).ok(), Some(1000));
+}
+
+#[test]
+fn a_markdown_link_to_a_folder_says_where_it_leads() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", "")]);
+    let leads = |href: &str| core.markdown_link("docs/notes.md", href);
+    for folder in [".", "../docs/", ".."] {
+        assert!(matches!(
+            leads(folder),
+            Err(ApiError::Invalid(m)) if m.id.as_ref() == "error-link-to-folder"
+        ));
+    }
+    assert!(matches!(leads("../../"), Err(ApiError::OutsideProject(_))));
 }
 
 #[test]
