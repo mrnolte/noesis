@@ -4,9 +4,10 @@
 import { EditorView } from "@codemirror/view";
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { HighlightDto, LineOrigin, ProblemGroups, ProblemMark, StripeMark } from "../api/bindings";
+import type { HighlightDto, LineOrigin, Message, ProblemGroups, ProblemMark, StripeMark } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
+import { msg } from "../i18n/i18n.svelte";
 import { setPopupContext } from "../popup/side.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
@@ -199,10 +200,10 @@ test("the_text_stays_where_it_is_while_the_problems_are_counted_anew", async () 
 });
 
 /** The source of ontology 3 with `lines`, one error and the pill over it, in an editor of 860 by 220 px. */
-async function underPill(lines: string[], look: (typeof LOOKS)[number], scene: (at: { ws: Workspace; text: string; pill: () => DOMRect; caret: () => DOMRect }) => Promise<void>) {
+async function underPill(lines: string[], look: (typeof LOOKS)[number], scene: (at: { ws: Workspace; text: string; pill: () => DOMRect; caret: () => DOMRect }) => Promise<void>, lock: Message | null = null) {
   const text = lines.join("\n");
   mockApp(look, (cmd, args) => {
-    if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text, editable: true, reason: null } };
+    if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text, editable: lock === null, reason: lock } };
     if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: [], folds: [], broken: [], problems: [], provisional: false };
     if (cmd === "source_problem_marks") return [{ at: 0.5, severity: "Error", line: 2 }];
     if (cmd === "problem_groups") return { revision: 4, stand: 1, partial: false, groups: [{ key: { type: "Severity", severity: "Error" }, ids: ["d1"] }] };
@@ -343,6 +344,32 @@ test("the_pill_is_back_at_its_place_once_the_caret_is_scrolled_out_of_sight", as
     await until(() => pill().top > home.top, "the way made again");
     expect(apart(pill(), caret())).toBe(true);
   });
+});
+
+test("a_locked_text_is_read_with_the_keys_and_stays_as_it_is", async () => {
+  await underPill(Array.from({ length: 60 }, () => WIDE), LOOKS[0], async ({ ws, text, pill, caret }) => {
+    const before = document.createElement("button");
+    const after = document.createElement("button");
+    document.body.prepend(before);
+    document.body.append(after);
+    const content = document.querySelector(".cm-content")!;
+    const last = () => [...document.querySelectorAll<HTMLElement>(".src .over button")].at(-1)!;
+    last().focus();
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement, "Tab leads into the text").toBe(content);
+    await userEvent.keyboard("{End}");
+    await settled();
+    expect(apart(pill(), caret()), "the end of the line").toBe(true);
+    await userEvent.keyboard("x{Enter}{Backspace}{Delete}{Alt>}{ArrowDown}{/Alt}{Control>}x{/Control}");
+    await userEvent.paste();
+    expect(ws.sources.get(ws.active!)!.state.doc.toString()).toBe(text);
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement, "Tab leads out again").toBe(after);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(content);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(last());
+  }, msg("source-mapping"));
 });
 
 test("a_mark_of_the_scroll_bar_leads_to_a_line_beside_the_pill", async () => {

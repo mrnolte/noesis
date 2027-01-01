@@ -276,7 +276,8 @@
   }
 
   function editability(readOnly: boolean): Extension {
-    return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
+    // Tab leads into a locked text too: what floats over it makes way for the caret.
+    return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly), readOnly ? EditorView.contentAttributes.of({ tabindex: "0" }) : []];
   }
 
   /** Follows whether the core takes input for the shown document now, and why not; the text and its drafts stay. */
