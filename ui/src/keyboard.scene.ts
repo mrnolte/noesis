@@ -764,7 +764,9 @@ test("the_views_of_a_markdown_file_are_reached_and_sized_with_the_keyboard", asy
   const lines = Array.from({ length: 80 }, (_, i) => `Line ${i}`);
   mockApp(LOOKS[0], (cmd, args) => {
     if (cmd === "read_file") return { path: args.path, text: lines.join("\n\n"), hash: "saved" };
-    if (cmd === "markdown_file") return lines.map((text) => ({ type: "Paragraph", gap: 1, runs: [{ type: "Text", text, bold: false, italic: false }] }));
+    if (cmd === "markdown_file") return lines.map((text, i) => ({ type: "Paragraph", gap: 1, runs: [i === 0 ? { type: "Link", text, href: "other.md" } : { type: "Text", text, bold: false, italic: false }] }));
+    if (cmd === "markdown_link") return { type: "File", path: "docs/other.md", anchor: null };
+    if (cmd === "file_target") return { type: "Text", path: args.path };
     return coreMock(cmd, args);
   });
   const ws = new Workspace();
@@ -784,6 +786,9 @@ test("the_views_of_a_markdown_file_are_reached_and_sized_with_the_keyboard", asy
     await tabTo(focused(), (element) => element.matches(".page"), "the rendered view");
     await userEvent.keyboard("{PageDown}");
     await until(() => document.querySelector(".page")!.scrollTop > 0, "the keys scroll it");
+    await tabTo(focused(), (element) => element.matches('.page [role="link"]'), "the link");
+    await press("{Enter}");
+    await until(() => ws.tab(ws.active)?.title === "other.md", "the file of the link");
   });
   ws.stop();
 });
