@@ -379,7 +379,7 @@ test("a_locked_text_is_read_with_the_keys_and_stays_as_it_is", async () => {
     await userEvent.keyboard("{End}");
     await settled();
     expect(apart(pill(), caret()), "the end of the line").toBe(true);
-    await userEvent.keyboard("x{Enter}{Backspace}{Delete}{Alt>}{ArrowDown}{/Alt}{Control>}x{/Control}");
+    await userEvent.keyboard("x{Enter}{Backspace}{Delete}{Alt>}{ArrowDown}{/Alt}{ControlOrMeta>}x{/ControlOrMeta}");
     await userEvent.paste();
     expect(ws.sources.get(ws.active!)!.state.doc.toString()).toBe(text);
     await userEvent.keyboard("{Tab}");

@@ -154,7 +154,8 @@ async function longAxiom(scene: (at: { rows: () => HTMLElement[]; find: (text: s
     await until(() => rows().length === 2, "the rows");
     windowKeys(ws);
     rows()[0].closest<HTMLElement>('[role="tree"]')!.focus();
-    await userEvent.keyboard("{Control>}f{/Control}");
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    await until(() => document.querySelector('[role="search"] input') !== null, "the search field");
     const find = async (text: string) => userEvent.fill(document.querySelector<HTMLInputElement>('[role="search"] input')!, text);
     await scene({ rows, find, whole: `${lead ? `${lead} ` : ""}${label} SubClassOf steuert` });
   }).finally(cleanUp);
