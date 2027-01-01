@@ -163,7 +163,7 @@
 {/snippet}
 
 {#if open && field}
-  <AnchoredPopup anchor={field} {label} role="group" width={{ min: field.offsetWidth, max: 520 }} focus={false} onclose={shut}>
+  <AnchoredPopup anchor={field} {label} role="group" width={{ min: field.getBoundingClientRect().width, max: 520 }} focus={false} onclose={shut}>
     <!-- A press keeps the focus on the field. -->
     <div role="listbox" id="{id}-list" aria-label={label} tabindex="-1" bind:this={list} onmousedown={(e) => e.preventDefault()}>
       {#each choices as choice, index (choice.value)}
