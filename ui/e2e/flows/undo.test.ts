@@ -77,7 +77,9 @@ async function press(b: Browser, label: string) {
 }
 
 test("undo_and_redo_of_every_change_give_the_same_files", { timeout: 300_000 }, async () => {
-  await withApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = false\nafter_idle = false\n" }, async (app) => {
+  // Rows move only in the order of the document.
+  const settings = '[save]\non_focus_loss = false\nafter_idle = false\n[editor]\nrow_order = "document"\n';
+  await withApp({ project: "acme-mfg", settings }, async (app) => {
     const b = app.browser;
     const files = () => FILES.map((name) => readFileSync(join(app.project ?? "", "ontologies", name), "utf8"));
     /** Saves until the files hold what `holds` says. */
