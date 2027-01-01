@@ -2,7 +2,7 @@
 // and the source of an entity with read-only lines of another ontology.
 
 import { EditorView } from "@codemirror/view";
-import { expect, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { HighlightDto, LineOrigin, Message, ProblemGroups, ProblemMark, StripeMark } from "../api/bindings";
 import { shownAt } from "../fixtures";
@@ -199,6 +199,19 @@ test("the_text_stays_where_it_is_while_the_problems_are_counted_anew", async () 
   ws.stop();
 });
 
+/** One row that ends beneath the pill, without a place to wrap. The same font is wider on some systems than on others. */
+let wide = "";
+beforeAll(async () => {
+  const some = document.createElement("span");
+  some.style.cssText = "position: absolute; font: var(--size-mono) var(--font-mono)";
+  some.textContent = "x".repeat(100);
+  document.body.append(some);
+  await document.fonts.load(getComputedStyle(some).font);
+  const letters = Math.floor(795 / (some.getBoundingClientRect().width / 100));
+  some.remove();
+  wide = `# ${"x".repeat(letters - 2)}`;
+});
+
 /** The source of ontology 3 with `lines`, one error and the pill over it, in an editor of 860 by 220 px. */
 async function underPill(lines: string[], look: (typeof LOOKS)[number], scene: (at: { ws: Workspace; text: string; pill: () => DOMRect; caret: () => DOMRect }) => Promise<void>, lock: Message | null = null) {
   const text = lines.join("\n");
@@ -220,18 +233,22 @@ async function underPill(lines: string[], look: (typeof LOOKS)[number], scene: (
     await until(() => document.querySelector(".src .pill") !== null, "the pill");
     await settled();
     const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const first = text.indexOf(wide);
+    if (first >= 0) {
+      const [start, end] = [first, first + wide.length].map((at, i) => ws.sources.get(ws.active!)!.coordsAtPos(at, i === 0 ? 1 : -1)!);
+      expect(end.top, "the wide line takes one row").toBe(start.top);
+      expect(end.right > box(".src .over").left && end.right < box(".src .over").right, `the wide line ends beneath the pill, at ${end.right}`).toBe(true);
+    }
     await scene({ ws, text, pill: () => box(".src .over"), caret: () => box(".cm-cursor-primary") });
   });
   ws.stop();
 }
 
-/** As long as the editor is wide, without a place to wrap before its end. */
-const WIDE = `# ${"x".repeat(104)}`;
 const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
 
 for (const look of LOOKS.filter(({ language }) => language === "English")) {
   test(`the_pill_floats_over_the_text_beside_the_scroll_bar_and_takes_only_its_own_clicks_${look.name}`, async () => {
-    await underPill(Array.from({ length: 60 }, () => WIDE), look, async ({ pill }) => {
+    await underPill(Array.from({ length: 60 }, () => wide), look, async ({ pill }) => {
       const at = pill();
       const text = document.querySelector(".cm-scroller")!;
       const area = text.getBoundingClientRect();
@@ -258,7 +275,7 @@ for (const look of LOOKS.filter(({ language }) => language === "English")) {
 }
 
 test("the_pill_makes_way_for_the_caret_and_a_place_found_beneath_it", async () => {
-  await underPill([WIDE, WIDE, "", "# short", ...Array.from({ length: 60 }, () => WIDE)], LOOKS[0], async ({ ws, pill, caret }) => {
+  await underPill([wide, wide, "", "# short", ...Array.from({ length: 60 }, () => wide)], LOOKS[0], async ({ ws, pill, caret }) => {
     const home = pill();
     const top = () => document.querySelector(".cm-content")!.getBoundingClientRect().top;
     const before = top();
@@ -274,7 +291,7 @@ test("the_pill_makes_way_for_the_caret_and_a_place_found_beneath_it", async () =
     await settled();
     expect(pill(), "back again").toEqual(home);
     const editor = ws.sources.get(ws.active!)!;
-    const found = { anchor: WIDE.length - 8, head: WIDE.length - 3 };
+    const found = { anchor: wide.length - 8, head: wide.length - 3 };
     editor.dispatch({ selection: found, scrollIntoView: true });
     await settled();
     const [from, to] = [editor.coordsAtPos(found.anchor)!, editor.coordsAtPos(found.head)!];
@@ -287,7 +304,7 @@ test("the_pill_makes_way_for_the_caret_and_a_place_found_beneath_it", async () =
 });
 
 test("the_pill_covers_neither_end_of_a_selection_over_several_lines", async () => {
-  await underPill(Array.from({ length: 60 }, () => WIDE), LOOKS[0], async ({ ws, pill, caret }) => {
+  await underPill(Array.from({ length: 60 }, () => wide), LOOKS[0], async ({ ws, pill, caret }) => {
     const editor = ws.sources.get(ws.active!)!;
     editor.focus();
     const end = (line: number) => editor.state.doc.line(line).to;
@@ -302,7 +319,7 @@ test("the_pill_covers_neither_end_of_a_selection_over_several_lines", async () =
 });
 
 test("the_pill_only_makes_way_downwards_while_a_selection_is_dragged", async () => {
-  await underPill(Array.from({ length: 60 }, () => WIDE), LOOKS[0], async ({ ws, pill, caret }) => {
+  await underPill(Array.from({ length: 60 }, () => wide), LOOKS[0], async ({ ws, pill, caret }) => {
     const editor = ws.sources.get(ws.active!)!;
     const home = pill();
     const at = (line: number, column: number) => {
@@ -310,10 +327,11 @@ test("the_pill_only_makes_way_downwards_while_a_selection_is_dragged", async () 
       return { clientX: left + 1, clientY: (top + bottom) / 2, bubbles: true, cancelable: true, button: 0, detail: 1 };
     };
     const places: number[] = [];
+    const last = wide.length - 2;
     const press = at(1, 4);
     editor.contentDOM.dispatchEvent(new PointerEvent("pointerdown", { ...press, buttons: 1 }));
     editor.contentDOM.dispatchEvent(new MouseEvent("mousedown", { ...press, buttons: 1 }));
-    for (const [line, column] of [[1, 40], [1, 104], [2, 104], [2, 20], [2, 104], [3, 104], [2, 104], [1, 104], [1, 40]]) {
+    for (const [line, column] of [[1, 40], [1, last], [2, last], [2, 20], [2, last], [3, last], [2, last], [1, last], [1, 40]]) {
       document.dispatchEvent(new MouseEvent("mousemove", { ...at(line, column), buttons: 1 }));
       await settled();
       expect(editor.state.doc.lineAt(editor.state.selection.main.head).number, "the line dragged to").toBe(line);
@@ -332,7 +350,7 @@ test("the_pill_only_makes_way_downwards_while_a_selection_is_dragged", async () 
 });
 
 test("the_pill_is_back_at_its_place_once_the_caret_is_scrolled_out_of_sight", async () => {
-  await underPill(Array.from({ length: 60 }, () => WIDE), LOOKS[0], async ({ pill, caret }) => {
+  await underPill(Array.from({ length: 60 }, () => wide), LOOKS[0], async ({ pill, caret }) => {
     const home = pill();
     document.querySelector<HTMLElement>(".cm-content")!.focus();
     await userEvent.keyboard("{End}");
@@ -347,7 +365,7 @@ test("the_pill_is_back_at_its_place_once_the_caret_is_scrolled_out_of_sight", as
 });
 
 test("a_locked_text_is_read_with_the_keys_and_stays_as_it_is", async () => {
-  await underPill(Array.from({ length: 60 }, () => WIDE), LOOKS[0], async ({ ws, text, pill, caret }) => {
+  await underPill(Array.from({ length: 60 }, () => wide), LOOKS[0], async ({ ws, text, pill, caret }) => {
     const before = document.createElement("button");
     const after = document.createElement("button");
     document.body.prepend(before);
@@ -373,7 +391,7 @@ test("a_locked_text_is_read_with_the_keys_and_stays_as_it_is", async () => {
 });
 
 test("a_mark_of_the_scroll_bar_leads_to_a_line_beside_the_pill", async () => {
-  await underPill(["", ...Array.from({ length: 60 }, () => WIDE)], LOOKS[0], async ({ pill }) => {
+  await underPill(["", ...Array.from({ length: 60 }, () => wide)], LOOKS[0], async ({ pill }) => {
     document.querySelector(".ovs-mark")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
     await settled();
     const line = document.querySelector(".cm-activeLine")!.getBoundingClientRect();
@@ -382,7 +400,7 @@ test("a_mark_of_the_scroll_bar_leads_to_a_line_beside_the_pill", async () => {
 });
 
 test("the_sign_of_checking_leaves_the_numbers_where_they_are_on_the_ground_of_the_pill", async () => {
-  await underPill([WIDE], LOOKS[0], async ({ pill }) => {
+  await underPill([wide], LOOKS[0], async ({ pill }) => {
     const before = [pill(), document.querySelector(".src .pill")!.getBoundingClientRect()];
     document.querySelector<HTMLElement>(".cm-content")!.focus();
     await userEvent.keyboard("x");
