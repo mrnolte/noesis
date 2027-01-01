@@ -258,6 +258,28 @@ fn gca_text_order_on_chebi_within_limits() {
         "ChEBI: {} general class axioms; sorting them by the text {sort_time:?}; view_ontology first {first:?},          repeated {view_time:?}, after a change {edited_time:?} (the change {edit_time:?}; medians of 5)",
         gcas.len()
     );
+    // The entity the most axioms are about, its rows in either order.
+    let most = store
+        .iris()
+        .max_by_key(|iri| store.by_iri(iri).count())
+        .map(|iri| iri.to_string())
+        .unwrap_or_else(|| panic!("no entity"));
+    let [custom, placed] = ["custom", "document"].map(|order| {
+        show(&project, order);
+        let mut times = Vec::new();
+        for _ in 0..6 {
+            let start = Instant::now();
+            let shown = project.core.view_entity(&most);
+            times.push(start.elapsed());
+            shown.unwrap_or_else(|e| panic!("{most}: {e}"));
+        }
+        // The first fills what the others take.
+        median(times.split_off(1))
+    });
+    println!(
+        "{most} in {} axioms: view_entity by the text {custom:?}, by the place {placed:?} (medians of 5)",
+        store.by_iri(&model::iri(&most)).count()
+    );
     assert!(
         gcas.len() > 10_000,
         "only {} general class axioms",
