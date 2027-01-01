@@ -405,34 +405,25 @@ impl Plan {
     }
 
     /// The source texts to map after the writer took the plan, leaving `snapshot`: of the documents read again that
-    /// it made pending (`texts`), and of the added ones (`ids`). The documents read again without a text are returned
-    /// apart; those the writer `kept` as they were are in neither.
+    /// it made pending (`texts`), and of the added ones (`ids`).
     pub(crate) fn take_sources(
         &mut self,
         snapshot: &Snapshot,
         texts: &BTreeSet<DocId>,
-        kept: &BTreeSet<DocId>,
         ids: &[Option<DocId>],
-    ) -> (Vec<Pending>, Vec<DocId>) {
+    ) -> Vec<Pending> {
         let mut pending = Vec::new();
-        let mut without = Vec::new();
         let name = |path: &Utf8PathBuf| crate::names::path_label(path).to_owned();
-        for read in self
-            .read
-            .iter_mut()
-            .filter(|read| !kept.contains(&read.doc))
-        {
-            match read.source.take() {
-                Some(source) if texts.contains(&read.doc) => pending.extend(Pending::of(
+        for read in self.read.iter_mut().filter(|r| texts.contains(&r.doc)) {
+            if let Some(source) = read.source.take() {
+                pending.extend(Pending::of(
                     snapshot,
                     read.doc,
                     name(&read.path),
                     source,
                     read.parsed.components.clone(),
                     read.editable.is_editable(),
-                )),
-                Some(_) => {}
-                None => without.push(read.doc),
+                ));
             }
         }
         for (new, id) in self.added.iter_mut().zip(ids) {
@@ -449,7 +440,7 @@ impl Plan {
                 ));
             }
         }
-        (pending, without)
+        pending
     }
 }
 

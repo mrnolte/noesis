@@ -940,3 +940,168 @@ fn a_language_search_names_each_entity_once() {
     assert_eq!(search(&elsewhere), 0);
     assert_eq!(LABELS_READ.get(), before);
 }
+
+/// A project whose file `a.ttl` was read again with the class `D`, held where the writer has the new version and the
+/// new source text is not on its way yet.
+struct ReadAgain {
+    _dir: tempfile::TempDir,
+    core: Core,
+    hold: tasks::pause::Hold,
+    reloading: thread::JoinHandle<Result<ReloadReport, ApiError>>,
+}
+
+/// Reads `a.ttl` again with the class `D`, up to the hold of [`ReadAgain`].
+fn reload_held(dir: tempfile::TempDir, root: &Utf8Path, core: Core) -> ReadAgain {
+    let hold = tasks::pause::hold("reload.applied");
+    let file = root.join("a.ttl");
+    fs::write(&file, format!("{A_TTL}\n:D a owl:Class .\n")).unwrap_or_else(|e| panic!("{e}"));
+    let reloading = {
+        let core = core.clone();
+        thread::spawn(move || core.reload(&[file], &ReloadOptions::default()))
+    };
+    assert!(hold.reached(GUARD));
+    ReadAgain {
+        _dir: dir,
+        core,
+        hold,
+        reloading,
+    }
+}
+
+/// Waits until the source text of `a.ttl`, held back, is mapped with the priority of something the user waits for.
+fn until_raised(core: &Core) {
+    let until = Instant::now() + GUARD;
+    let raised = |task: &crate::dto::TaskStatusDto| {
+        task.title.english() == "Map a.ttl" && task.priority == crate::dto::PriorityDto::High
+    };
+    while !core.tasks().tasks.iter().any(raised) {
+        assert!(Instant::now() < until, "nobody waits for it");
+        thread::yield_now();
+    }
+}
+
+/// Opens the project with its source text held back, runs `waiting` on a thread, which is to wait for that text, and
+/// reads the file again.
+fn read_again<T: Send + 'static>(
+    waiting: impl FnOnce(Core, DocId) -> T + Send + 'static,
+) -> (ReadAgain, thread::JoinHandle<T>) {
+    let (dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let mapping = core.hold_source_mapping();
+    let info = core
+        .open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let doc = info.documents[0].id;
+    let waiting = {
+        let core = core.clone();
+        thread::spawn(move || waiting(core, doc))
+    };
+    until_raised(&core);
+    let again = reload_held(dir, &root, core);
+    // The mapping of the text read first ends here, whatever becomes of it.
+    drop(mapping);
+    let until = Instant::now() + GUARD;
+    while !again.core.inner.tasks.tasks().is_empty() {
+        assert!(Instant::now() < until, "the first mapping ends");
+        thread::yield_now();
+    }
+    (again, waiting)
+}
+
+#[test]
+fn whoever_waits_for_a_source_read_again_gets_the_new_one() {
+    let (again, waiting) = read_again(|core, doc| {
+        core.inner.mapping.wait(&BTreeSet::from([doc]))?;
+        let (_, sources) = core.inner.snapshots.latest_with_sources();
+        Ok::<_, ApiError>(sources.get(doc).map(|source| source.text().to_string()))
+    });
+    assert!(!waiting.is_finished(), "{:?}", waiting.join());
+    let mapping = again.core.hold_source_mapping();
+    again.hold.release();
+    let report = again.reloading.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(report.is_ok(), "{report:?}");
+    until_raised(&again.core);
+    drop(mapping);
+    let text = waiting.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(
+        matches!(&text, Ok(Some(text)) if text.contains(":D a")),
+        "{text:?}"
+    );
+}
+
+/// Opens the project, waits for its source text, and reads the file again, held as in [`ReadAgain`].
+fn read_again_once_mapped() -> (ReadAgain, DocId) {
+    let (dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = core
+        .open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    (reload_held(dir, &root, core), info.documents[0].id)
+}
+
+#[test]
+fn a_change_waits_for_a_source_read_again_before_its_mapping_is_on_its_way() {
+    let (again, doc) = read_again_once_mapped();
+    let change = {
+        let core = again.core.clone();
+        thread::spawn(move || {
+            core.apply(Transaction {
+                label: msg!("undo-map-source").into(),
+                commands: vec![Command::SetPrefix {
+                    doc,
+                    prefix: "ex".to_owned(),
+                    namespace: "http://example.org/ex#".to_owned(),
+                }],
+                expected: core.inner.snapshots.latest().revision(),
+            })
+        })
+    };
+    thread::sleep(Duration::from_millis(100));
+    assert!(!change.is_finished(), "{:?}", change.join());
+    again.hold.release();
+    let report = again.reloading.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(report.is_ok(), "{report:?}");
+    let applied = change.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(applied.is_ok(), "{applied:?}");
+    let view = again.core.view_source(doc);
+    let text = view.unwrap_or_else(|e| panic!("{e}")).text;
+    assert!(
+        text.contains("@prefix ex:") && text.contains(":D a"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_view_of_a_source_read_again_says_that_it_comes() {
+    let (again, doc) = read_again_once_mapped();
+    // One that does not ask for the text does not wait for it.
+    let entity = again.core.view_entity("http://example.org/a#D");
+    assert!(!entity.unwrap_or_else(|e| panic!("{e}")).partial);
+    let source = again.core.view_source(doc);
+    let source = source.unwrap_or_else(|e| panic!("{e}"));
+    assert!(source.partial && source.text.is_empty(), "{source:?}");
+    // What the view asked for counts for the mapping that comes.
+    let mapping = again.core.hold_source_mapping();
+    again.hold.release();
+    let report = again.reloading.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(report.is_ok(), "{report:?}");
+    until_raised(&again.core);
+    drop(mapping);
+}
+
+#[test]
+fn closing_ends_the_wait_for_a_source_read_again() {
+    let (again, waiting) = read_again(|core, doc| core.inner.mapping.wait(&BTreeSet::from([doc])));
+    again
+        .core
+        .close_project(&CloseOptions {
+            discard_unsaved: true,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ended = within_guard(move || waiting.join().unwrap_or_else(|_| panic!("joins")));
+    assert!(matches!(ended, Some(Err(ApiError::NoProject))), "{ended:?}");
+    again.hold.release();
+    let report = again.reloading.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(matches!(report, Err(ApiError::NoProject)), "{report:?}");
+}

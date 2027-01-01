@@ -318,8 +318,20 @@ pub(super) fn run_writer(
             }
             Request::External { build, reply } => {
                 let change = build(&writer.snapshot(), writer.redo_documents());
+                let read: Vec<DocId> = change.reloaded.iter().map(|r| r.doc).collect();
                 let result = writer.apply_external(change);
                 if let Ok(applied) = &result {
+                    // Before the next request, which may be the text of a version that is gone now, and before anyone
+                    // hears of the new ones.
+                    let revision = writer.revision().raw();
+                    for doc in read {
+                        if !writer.is_pending(doc) {
+                            mapping.supersede(doc, revision);
+                        } else if applied.changed.texts.contains(&doc) {
+                            mapping.expect(doc, revision);
+                        }
+                    }
+                    mapping.forget(&applied.changed.documents_removed);
                     if !applied.changed.is_empty() {
                         logging::info!(
                             "files read again",
