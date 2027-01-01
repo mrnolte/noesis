@@ -232,6 +232,7 @@ async function underPill(lines: string[], look: (typeof LOOKS)[number], scene: (
   await mounted(SourceEditor, { ws, tab }, async () => {
     (document.getElementById("app") as HTMLElement).style.cssText = "width: 860px; height: 220px";
     await until(() => document.querySelector(".src .pill") !== null, "the pill");
+    await until(() => document.querySelector(".ovs-mark") !== null, "the mark along the scroll bar");
     await settled();
     const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
     const first = text.indexOf(wide);
