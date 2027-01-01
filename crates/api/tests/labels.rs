@@ -627,3 +627,54 @@ fn an_undeclared_iri_keeps_its_short_name() {
     assert_eq!(shown, short, "what a message shows");
     assert_eq!(settled_names(&core, &iris), expected);
 }
+
+/// A label without a word names nothing: the next source of the settings does. The label itself stays a row.
+#[test]
+fn a_label_without_text_names_nothing() {
+    let text = r#"@prefix : <http://e/main#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<http://e/main> a owl:Ontology .
+skos:prefLabel a owl:AnnotationProperty .
+
+:Same a owl:Class ; rdfs:label ""@en , "cell"@en .
+:Next a owl:Class ; rdfs:label ""@en , "plain" .
+:Other a owl:Class ; rdfs:label " \t\n"@en , "\u00A0" ; skos:prefLabel "membrane"@en .
+:Alone a owl:Class ; rdfs:label ""@en .
+:Blank a owl:Class ; rdfs:label "" ; rdfs:subClassOf :Alone .
+:Padded a owl:Class ; rdfs:label " nucleus"@en .
+<http://e/x#Undeclared> rdfs:label ""@en .
+"#;
+    let f = folder_with(text, Some("[project]\nlanguages = [\"en\"]\n"));
+    let core = open(&f.path, &[]);
+    let declared = ["Same", "Next", "Other", "Alone", "Blank", "Padded"].map(main);
+    let mut iris: Vec<&str> = declared.iter().map(String::as_str).collect();
+    iris.push("http://e/x#Undeclared");
+    let expected = vec![
+        Some("cell".to_owned()),
+        Some("plain".to_owned()),
+        Some("membrane".to_owned()),
+        Some("Alone".to_owned()),
+        Some("Blank".to_owned()),
+        Some(" nucleus".to_owned()),
+        None,
+    ];
+    let first = names(&core, &iris);
+    assert_eq!(texts(&first), expected, "before the index");
+    assert!(first.names.iter().all(|name| !name.text.trim().is_empty()));
+    assert_eq!(settled_names(&core, &iris), expected, "from the index");
+    assert_eq!(
+        label(&core, "Alone"),
+        name("Alone", "From the IRI Fragment")
+    );
+    let view = core
+        .view_entity(&main("Alone"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let rows = serde_json::to_string(&view.sections).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        rows.contains("\\\"\\\""),
+        "the empty label is a row: {rows}"
+    );
+}

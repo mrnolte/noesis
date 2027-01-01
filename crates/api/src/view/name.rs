@@ -2,9 +2,9 @@
 //! name comes from an ordered list of sources, the first that gives one counts. A source is an annotation with a
 //! property and a language (one tag, none, the content languages of the project, those of the system, any), the IRI's
 //! fragment, the prefixed name, or the whole IRI. Among labels of one source the alphabetically first counts, so the
-//! choice is stable over reloads. Two entities with the same name take, each, the next source of the list that tells
-//! them apart; the name they share may follow in parentheses („SOMA:State (State)“). Only the entity index sees all
-//! names, so only it tells them apart.
+//! choice is stable over reloads; an empty one counts for none. Two entities with the same name take, each, the next
+//! source of the list that tells them apart; the name they share may follow in parentheses („SOMA:State (State)“).
+//! Only the entity index sees all names, so only it tells them apart.
 
 use crate::message::{Message, msg};
 use model::annotation::is_language_tag;
@@ -388,13 +388,17 @@ impl Names {
         self.properties.iter().map(String::as_str).collect()
     }
 
-    /// The label of `label` as names read it; `None` for a property names do not come from.
+    /// The label of `label` as names read it; `None` for a property names do not come from, and for a text without
+    /// anything to read, which names nothing: the next source does.
     pub(crate) fn value(
         &self,
         property: &str,
         text: &str,
         lang: Option<&str>,
     ) -> Option<LabelValue> {
+        if text.trim().is_empty() {
+            return None;
+        }
         Some(LabelValue {
             property: self.properties.iter().position(|p| p == property)?,
             lang: lang.map(str::to_lowercase),
