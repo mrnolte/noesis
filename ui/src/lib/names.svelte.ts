@@ -163,7 +163,7 @@ export class EntityNames {
     return answered;
   }
 
-  /** Takes `name` for `iri`; returns whether what shows it changes. */
+  /** Takes `name` for `iri`; returns whether what shows it changes, or what a search found it by. */
   private take(iri: string, name: Held): boolean {
     const before = this.held.get(iri);
     if (before !== undefined) {
@@ -174,7 +174,7 @@ export class EntityNames {
     }
     this.held.set(iri, name);
     if (before === undefined) return this.missed.delete(iri);
-    return before.text !== name.text || before.own !== name.own;
+    return before.text !== name.text || before.short !== name.short || before.own !== name.own;
   }
 
   private makeRoom() {

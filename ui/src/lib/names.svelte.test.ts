@@ -5,7 +5,7 @@ import { cleanUp } from "../test/helpers";
 import type { EntityName } from "./api/bindings";
 import { Refused } from "./api/core";
 import { msg, withIris, worded } from "./i18n/i18n.svelte";
-import { endNames, EntityNames, HELD, labelsOf, nameOf, nameOr, showNames, withNames } from "./names.svelte";
+import { endNames, EntityNames, HELD, labelsOf, nameOf, nameOr, shortOf, showNames, withNames } from "./names.svelte";
 
 const [CELL, STATE] = ["http://e/#A", "http://e/#State"];
 const named = (text: string, shared: string | null = null): EntityName => ({ text, short: text, shared, own: true });
@@ -62,6 +62,16 @@ it("what_reads_a_name_follows_it_and_many_ask_once", async () => {
   expect(asked[1].iris, "only what is held").toEqual([CELL]);
   await asked[1].answer({ [CELL]: named("Zelle") });
   expect(seen.at(-1)).toBe("Zelle :State");
+  stop();
+});
+
+it("another_short_form_of_the_same_name_is_told", async () => {
+  const { seen, stop } = following(() => shortOf(CELL));
+  await turn();
+  await asked[0].answer({ [CELL]: { ...named("cell"), short: "a:A" } });
+  names.changed([CELL]);
+  await asked[1].answer({ [CELL]: { ...named("cell"), short: "b:A" } });
+  expect(seen).toEqual([null, "a:A", "b:A"]);
   stop();
 });
 
