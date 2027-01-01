@@ -21,7 +21,7 @@ function left(node: Node, at: number): number {
 
 test("a_name_with_marks_of_direction_leaves_the_sentence_alone", async () => {
   mockApp(LOOKS[0], (cmd, args) =>
-    cmd === "entity_names" ? { revision: 4, settled: true, names: (args.iris as string[]).map(() => ({ text: LABEL, shared: null, own: true })) } : null,
+    cmd === "entity_names" ? { revision: 4, settled: true, names: (args.iris as string[]).map((short) => ({ text: LABEL, short, shared: null, own: true })) } : null,
   );
   const names = new EntityNames();
   showNames(names);

@@ -529,6 +529,13 @@ fn names_come_before_the_index_and_settle_after_it() {
         settled_names(&core, &iris),
         some(&["soma:State (State)", "dul:State (State)"])
     );
+    // What a search finds them by besides.
+    let short: Vec<String> = names(&core, &[iris[0], "http://e/x#None"])
+        .names
+        .into_iter()
+        .map(|name| name.short)
+        .collect();
+    assert_eq!(short, ["soma:State", "<http://e/x#None>"]);
     let ready = |event: &api::Event| matches!(event, api::Event::EntityIndexReady(_));
     assert_eq!(events.try_iter().filter(ready).count(), 1);
 }

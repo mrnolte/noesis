@@ -304,6 +304,7 @@ open-something = Open { $name }
 copy-something = Copy { $what }
 hidden-count = { $count } Hidden
 found-count = { $count } found
+found-by = Found by this text, which the row does not show otherwise
 
 ## The status bar
 

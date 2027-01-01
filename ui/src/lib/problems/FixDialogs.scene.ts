@@ -102,7 +102,7 @@ test("simultaneous_dialogs_leave_only_the_top_one_interactive", async () => {
 
 test("long_iris_go_on_in_the_next_line_wherever_they_do_not_fit", async () => {
   mockApp(LOOKS[0], (cmd, args) =>
-    cmd === "entity_names" ? { revision: 4, settled: true, names: (args.iris as string[]).map((text) => ({ text, shared: null, own: true })) } : coreMock(cmd, args),
+    cmd === "entity_names" ? { revision: 4, settled: true, names: (args.iris as string[]).map((text) => ({ text, short: text, shared: null, own: true })) } : coreMock(cmd, args),
   );
   const long = (version: string) => `https://ontologies.example.org/${"manufacturing/machines-and-tools/".repeat(4)}releases/${version}`;
   const [old, next] = [long("2026-11-30"), long("2026-12-31")].map((value) => ({ type: "Entity" as const, value }));

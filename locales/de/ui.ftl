@@ -304,6 +304,7 @@ open-something = { $name } öffnen
 copy-something = { $what } kopieren
 hidden-count = { $count } ausgeblendet
 found-count = { $count } gefunden
+found-by = Über diesen Text gefunden, den die Zeile sonst nicht zeigt
 
 ## Die Statusleiste
 

@@ -631,6 +631,7 @@ export interface Messages {
   "form-text": never;
   "form-text-list": never;
   "form-texts": never;
+  "found-by": never;
   "found-count": "count";
   "group-of-kind": "group" | "kind";
   "heading-all-views": never;

@@ -41,6 +41,8 @@
   import Popup from "../shell/Popup.svelte";
   import { PROBLEM_GROUPINGS, type ProblemGrouping, type Tab, type Workspace } from "../shell/workspace.svelte";
   import type { ToolLayout } from "./layout.svelte";
+  import { problemFoundBy } from "./foundby";
+  import FoundBy from "./FoundBy.svelte";
   import Hit from "./Hit.svelte";
   import ListNote from "./ListNote.svelte";
   import ToolWindow from "./ToolWindow.svelte";
@@ -973,6 +975,11 @@
     );
     return () => (current = false);
   });
+  const titleOf = (group: Group) => (group.key.type === "Project" ? t("problems-of-the-project") : group.title);
+
+  /** What shows of the problem `d` beside its words and places: the group over it, and its rule if the window shows them. */
+  const shownBeside = (d: Diagnostic, group: Group) => [titleOf(group), ...(ws.problemsUi.rules && ruleTitles !== null ? [ruleName(d.rule)] : [])];
+
   function ruleName(id: string): string {
     const title = ruleTitles?.get(id);
     return title ? worded(title) : id;
@@ -1179,7 +1186,7 @@
               }}
             >
               <span class="car" class:rot={r.open}>{@html icons.caretRight}</span>
-              <span class="gt"><Hit text={r.group.key.type === "Project" ? t("problems-of-the-project") : r.group.title} query={search} /></span>
+              <span class="gt"><Hit text={titleOf(r.group)} query={search} /></span>
               <span class="cnts">
                 {#each SEVERITIES as { severity } (severity)}
                   {@const count = r.group.counts[COUNT_OF[severity]]}
@@ -1208,7 +1215,9 @@
                 {#if bulb}<FixBulb error={bulb.error} onopen={(element) => void menuFor(r, below(element), element)} />{/if}
               {/if}
               <span class="sev s-{r.d.severity}" role="img" aria-label={severityName(r.d.severity)}>{@html SEVERITY_ICON[r.d.severity]}</span>
-              <span class="msg"><Message text={r.d.message} query={search} /></span>
+              <span class="msg"
+                ><Message text={r.d.message} query={search} /><FoundBy text={problemFoundBy(search, r.d, shownBeside(r.d, r.group))} query={search} /></span
+              >
               <!-- Where it is in the model, as the views show it; the line only for places without one. -->
               <span class="where"
                 >{#if r.d.locations[0]?.anchor}<Message text={placeOf(r.d.locations[0])} query={search} />{r.line}{:else}{r.d.locations[0]?.line ?? ""}{r.d.locations[0]?.column

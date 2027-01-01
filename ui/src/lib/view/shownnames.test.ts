@@ -41,7 +41,7 @@ beforeEach(() => {
         case "entity_names": {
           const { iris } = args as { iris: string[] };
           asked.push(iris);
-          return { revision: 4, settled: true, names: iris.map((iri) => ({ text: known[iri] ?? `<${iri}>`, shared: null, own: iri in known })) };
+          return { revision: 4, settled: true, names: iris.map((iri) => ({ text: known[iri] ?? `<${iri}>`, short: `<${iri}>`, shared: null, own: iri in known })) };
         }
         case "view_entity":
           return view;
@@ -253,7 +253,7 @@ function namesLater(answers: Record<string, unknown> = {}): () => void {
   mockIPC(async (cmd, args) => {
     if (cmd !== "entity_names") return answers[cmd] ?? null;
     await wait;
-    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((iri) => ({ text: known[iri], shared: null, own: true })) };
+    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((iri) => ({ text: known[iri], short: iri, shared: null, own: true })) };
   }, { shouldMockEvents: true });
   return go;
 }
@@ -316,7 +316,7 @@ it("a_problem_menu_and_its_popup_tell_long_iris_apart_and_a_notice_shows_them_wh
   mockIPC((cmd, args) => {
     if (cmd === "diagnostics_by_id") return [d];
     if (cmd !== "entity_names") return null;
-    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((text) => ({ text, shared: null, own: true })) };
+    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((text) => ({ text, short: text, shared: null, own: true })) };
   }, { shouldMockEvents: true });
   await ws.session.names.load(iris);
   const entries = fixesList.items!({ ws, d }).map((entry) => (entry.kind === "item" ? [entry.label, entry.title] : []));
@@ -341,7 +341,7 @@ it("a_problem_menu_and_its_popup_name_an_entity_without_a_name_alike", async () 
   mockIPC((cmd, args) => {
     if (cmd === "diagnostics_by_id") return [d];
     if (cmd !== "entity_names") return null;
-    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((iri) => ({ text: `<${iri}>`, shared: null, own: false })) };
+    return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((iri) => ({ text: `<${iri}>`, short: `<${iri}>`, shared: null, own: false })) };
   }, { shouldMockEvents: true });
   await ws.session.names.load(iris);
   const entries = fixesList.items!({ ws, d }).map((entry) => (entry.kind === "item" ? [entry.label, entry.title ?? ""] : []));

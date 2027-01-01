@@ -1391,6 +1391,8 @@ export type EntityMatches = {
 export type EntityName = {
 	/**  What shows. */
 	text: string,
+	/**  Its short form, or its IRI in angle brackets where no document has a prefix for it: searches find it by that too. */
+	short: string,
 	/**  The name it shares with other entities, if any: what `text` would be before names are told apart. */
 	shared: string | null,
 	/**

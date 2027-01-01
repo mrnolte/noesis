@@ -50,6 +50,8 @@ pub struct EntityNames {
 pub struct EntityName {
     /// What shows.
     pub text: String,
+    /// Its short form, or its IRI in angle brackets where no document has a prefix for it: searches find it by that too.
+    pub short: String,
     /// The name it shares with other entities, if any: what `text` would be before names are told apart.
     pub shared: Option<String>,
     /// Whether it is a name after the settings. If not, no document declares the entity and no label names it: `text`
@@ -769,14 +771,17 @@ impl Naming {
 
     /// The name of `iri` for a window, which has to show something in any case.
     pub(crate) fn shown(&self, iri: &str) -> EntityName {
+        let short = self.short(iri);
         match self.name(iri) {
             Some(name) => EntityName {
                 text: name.text,
+                short,
                 shared: name.ambiguous,
                 own: true,
             },
             None => EntityName {
-                text: self.short(iri),
+                text: short.clone(),
+                short,
                 shared: None,
                 own: false,
             },

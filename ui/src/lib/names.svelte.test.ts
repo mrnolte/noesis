@@ -8,7 +8,7 @@ import { msg, withIris, worded } from "./i18n/i18n.svelte";
 import { endNames, EntityNames, HELD, labelsOf, nameOf, nameOr, showNames, withNames } from "./names.svelte";
 
 const [CELL, STATE] = ["http://e/#A", "http://e/#State"];
-const named = (text: string, shared: string | null = null): EntityName => ({ text, shared, own: true });
+const named = (text: string, shared: string | null = null): EntityName => ({ text, short: text, shared, own: true });
 
 /** The questions the core got; each waits for its answer. */
 let asked: { iris: string[]; answer: (names: Record<string, EntityName>, settled?: boolean) => Promise<void>; refuse: () => Promise<void> }[];
@@ -25,7 +25,7 @@ beforeEach(() => {
       asked.push({
         iris,
         answer: (known, settled = true) => {
-          resolve({ revision: 1, settled, names: iris.map((iri) => known[iri] ?? { text: `<${iri}>`, shared: null, own: false }) });
+          resolve({ revision: 1, settled, names: iris.map((iri) => known[iri] ?? { text: `<${iri}>`, short: `<${iri}>`, shared: null, own: false }) });
           return turn() as Promise<void>;
         },
         refuse: () => {

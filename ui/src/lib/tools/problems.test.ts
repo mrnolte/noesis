@@ -25,6 +25,7 @@ afterEach(() => cleanUp({ afterUnmount: () => {
   checked = false;
   positioned = true;
   extraGroups = [];
+  names = null;
 } }));
 
 const place = (file: string, line: number) => ({ file, line, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null });
@@ -34,6 +35,9 @@ function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Di
   const fixes = n === 1 ? [{ title: foreign("Fix It"), kind: { type: "Change" as const, components: 1 }, key: "k", name: "k" }] : [];
   return { id: `d${n}`, rule: n === 2 ? "unlisted.rule" : "r", severity, locations: [place("/p/a.ttl", n)], message: foreign(`Problem ${n}`), detail: null, related: [], fixes, suppressible: true };
 }
+
+/** The names the core gives entities, with their short forms; `null`: none. */
+let names: Record<string, [string, string]> | null = null;
 
 /** Groups beyond the one of a.ttl: file, document, warnings. */
 let extraGroups: [string, number | null, number][] = [];
@@ -103,6 +107,10 @@ async function mountTool(partial: boolean, calls: string[] = [], counts: Partial
   mockIPC(
     (cmd, args) => {
       calls.push(cmd);
+      if (cmd === "entity_names" && names !== null) {
+        const known = names;
+        return { revision: 4, settled: true, names: (args as { iris: string[] }).iris.map((iri) => ({ text: known[iri][0], short: known[iri][1], shared: null, own: true })) };
+      }
       if (cmd === "view_problems") {
         // The view of :Machine counts d5 (twice: two tokens) and d6; d7 stands in its Usages, uncounted.
         const p = (id: string, counted: boolean) => ({ id, rule: "r", severity: "Warning", anchor: { type: "Document", doc: 3 }, counted });
@@ -1239,6 +1247,21 @@ describe("pages of the problems as the content changes", () => {
       await until(() => asked.length > now);
       expect(asked.at(-1)?.text).toBe("machine");
     }
+  });
+
+  it("a_row_found_by_the_short_form_of_its_entity_shows_it_while_that_is_searched", async () => {
+    const iri = "https://e.org/mfg#controls";
+    names = { [iri]: ["steuert", "mfg:controls"] };
+    const named = { ...diagnostic(1), message: msg("foreign", { text: { type: "Entity", value: iri } }) };
+    await mountTool(false, [], {}, (n) => (n === 1 ? named : diagnostic(n)));
+    await until(() => shown().includes("steuert"));
+    await searchFor("control");
+    await until(() => shown().includes("steuert mfg:controls"));
+    expect(document.querySelector('[data-tool="problems"] .pr .by mark')?.textContent).toBe("control");
+    await searchFor("steuer");
+    await until(() => document.querySelector('[data-tool="problems"] .pr mark')?.textContent === "steuer");
+    expect(shown()).toContain("steuert");
+    expect(document.querySelector('[data-tool="problems"] .by')).toBeNull();
   });
 
   it("another_language_asks_again_only_while_something_is_searched", async () => {

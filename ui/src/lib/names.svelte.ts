@@ -216,6 +216,11 @@ export function nameOf(iri: string): string {
   return iri.replace(/[#/]+$/, "").split(/[#/]/).pop() || iri;
 }
 
+/** The short form of `iri` without brackets, as the search finds it; `null` while the core does not say. */
+export function shortOf(iri: string): string | null {
+  return current?.of(iri)?.short.replace(/^<(.*)>$/, "$1") ?? null;
+}
+
 const onOneLine = (name: string) => name.replace(/\s+/g, " ").trim();
 
 /** Whether `name` of the entity `iri` is made of it: the IRI itself, also in brackets, or its end, also after a prefix. */

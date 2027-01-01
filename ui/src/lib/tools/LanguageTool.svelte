@@ -29,6 +29,8 @@
   import { TREE_ROW } from "../view/skeleton";
   import { treeKey } from "./treekeys";
   import type { ToolLayout } from "./layout.svelte";
+  import { itemFoundBy } from "./foundby";
+  import FoundBy from "./FoundBy.svelte";
   import Hit from "./Hit.svelte";
   import ToolWindow from "./ToolWindow.svelte";
   import ProgressBar from "../shell/ProgressBar.svelte";
@@ -698,10 +700,10 @@
                 >
                   <!-- As in the Problems window: what it is, where, and its kind small and grey at the end. -->
                   {#if r.item.message}
-                    <span class="msg"><Message text={r.item.message} query={search} /></span>
+                    <span class="msg"><Message text={r.item.message} query={search} /><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span>
                     {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>{/if}
                   {:else if r.item.row}
-                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>
+                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} query={search} /><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span>
                   {/if}
                   {#if r.outdated}<span class="rule" title={t("language-item-outdated-tip")}>{t("language-item-outdated")}</span>{/if}
                   {#if r.item.category}<span class="rule"><Hit text={worded(r.item.category)} query={search} /></span>{/if}
