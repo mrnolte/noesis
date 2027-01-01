@@ -66,8 +66,7 @@
   let stale = false;
   /** The text shows as it was read, its mapping still runs: read-only, loaded anew once it is mapped. */
   let partial = false;
-  /** The file of the text shown was read again and its new text is not there yet: the one shown stays, locked, until the
-   *  next event. */
+  /** The core's last answer was partial: the next problems ask again, as a mapping that fails changes no text. */
   let awaited = false;
   const fromCore = Annotation.define<boolean>();
   const editable = new Compartment();
@@ -574,13 +573,13 @@
       const source = opened.view;
       if (shown === key && view && isOnItsWay(source)) {
         closeEditor(opened.editor);
-        // Loaded anew with the next event.
+        // The text shown stays, locked; loaded anew once the next one is mapped.
         partial = true;
         awaited = true;
         follow(source);
         return;
       }
-      awaited = false;
+      awaited = source.partial;
       adopt(opened.editor);
       reason = source.reason;
       language = source.language;
@@ -653,9 +652,11 @@
       if (!request.current) return;
       const source = opened.view;
       follow(source);
-      awaited = isOnItsWay(source);
+      awaited = source.partial;
+      // Mapped, or it cannot be: nothing to load anew.
+      if (!source.partial) partial = false;
       if (queue?.busy()) stale = true;
-      else if (awaited) stale = false;
+      else if (isOnItsWay(source)) stale = false;
       else {
         stale = false;
         if (source.version >= textBase()) take(source.text, source.version);
@@ -839,11 +840,7 @@
     const stopProblems = ws.onDiagnostics(() => {
       pillRevision++;
       requestDecorations();
-      // Also where the new text failed, which no change of the text tells.
-      if (awaited && target.type === "ontology" && shown === current.key && shownTicket) {
-        if (partial) void loadDocument(target.doc, shownTicket);
-        else void refresh(target.doc);
-      }
+      if (awaited && target.type === "ontology" && shown === current.key) void refresh(target.doc);
     }, id);
     // The text being mapped can be colored now: the request that found it not yet asks again.
     const stopColors = ws.onProvisionalColors((doc) => {

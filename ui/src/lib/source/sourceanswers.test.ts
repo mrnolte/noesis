@@ -119,6 +119,57 @@ describe("changes while a source loads", () => {
     expect(w.sources.get(tab.id)?.state.doc.toString()).toBe("");
   });
 
+  it.each(["loaded first", "read again"])("a_text_shown_as_read_that_cannot_be_mapped_says_so_once_the_problems_change (%s)", async (when) => {
+    const mapping = { partial: true, editable: false, reason: foreign("Mapping") };
+    const first = when === "loaded first";
+    let view: Record<string, unknown> = { ...source(3, "first\nsecond"), ...(first ? mapping : {}) };
+    const { w, tab } = workspace((cmd, a) => (cmd === "open_source" ? { editor: a.editor ?? 1, view } : null));
+    await w.listen();
+    mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    await until(() => w.sources.size === 1);
+    const shown = w.sources.get(tab.id)!;
+    shown.dispatch({ selection: { anchor: 8 } });
+    const bar = (text: string) => document.querySelector(".src-bar")?.textContent?.includes(text) ?? false;
+    if (!first) {
+      view = { ...source(3, "first\nsecond\nthird"), ...mapping, version: 6 };
+      await emitCore("ModelChanged", changed(6, { rerender: true }));
+    }
+    await until(() => bar("Mapping"));
+    const problems = { revision: 6, added: [], removed: [], changed: [], all: true };
+    // Other problems come while it is still being mapped: the editor stays as it is.
+    await emitCore("DiagnosticsChanged", problems);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([bar("Mapping"), w.sources.get(tab.id) === shown, shown.state.selection.main.head]).toEqual([true, true, 8]);
+    view = { ...view, partial: false, reason: foreign("Unparsed") };
+    await emitCore("DiagnosticsChanged", problems);
+    await until(() => bar("Unparsed"));
+    expect([w.sources.get(tab.id)!.state.readOnly, bar("Mapping")]).toEqual([true, false]);
+  });
+
+  it("a_text_found_mapped_when_the_problems_change_is_not_loaded_anew_while_the_user_types", async () => {
+    let taken = false;
+    let view: Record<string, unknown> = { ...source(3), partial: true, editable: false, reason: foreign("Mapping") };
+    const { w, tab } = workspace((cmd, a) => {
+      if (cmd === "open_source") return { editor: a.editor ?? 1, view };
+      if (cmd !== "input_text") return null;
+      taken = true;
+      return { applied: true, version: 6, joined: [], resync: null, message: null, diagnostics: [], drafts: null };
+    });
+    await w.listen();
+    mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    await until(() => w.sources.size === 1);
+    const shown = w.sources.get(tab.id)!;
+    view = source(3);
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await until(() => !shown.state.readOnly);
+    shown.dispatch({ changes: { from: 0, insert: "x" }, selection: { anchor: 1 } });
+    await until(() => taken && !tab.sourceBusy);
+    view = { ...source(3, "xabcdef"), version: 6 };
+    await emitCore("ModelChanged", changed(6, { input: { editor: 1, seq: 1 } }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([w.sources.get(tab.id) === shown, shown.state.selection.main.head]).toEqual([true, 1]);
+  });
+
   it("a_change_of_the_target_before_does_not_load_the_next_one_twice", async () => {
     const second = deferred<unknown>();
     const reads: unknown[] = [];
