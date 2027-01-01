@@ -195,11 +195,11 @@ expression: json(&view)
               "key": "[key]"
             },
             {
-              "doc": 2,
+              "doc": 3,
               "key": "[key]"
             },
             {
-              "doc": 3,
+              "doc": 2,
               "key": "[key]"
             },
             {
@@ -351,6 +351,136 @@ expression: json(&view)
                   "text": "\"machine\"@en",
                   "type": "Literal",
                   "value": "machine"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:definition",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "A ",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": true,
+                            "italic": false,
+                            "text": "physical asset",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": " that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": true
+                  },
+                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [
+                {
+                  "annotations": [],
+                  "cell": {
+                    "property": {
+                      "iri": "http://purl.org/dc/terms/source",
+                      "kind": "AnnotationProperty",
+                      "text": "dcterms:source",
+                      "type": "Entity"
+                    },
+                    "value": {
+                      "display": {
+                        "blocks": [
+                          {
+                            "gap": 0,
+                            "runs": [
+                              {
+                                "href": "https://w3id.org/acme/docs/glossary#machine",
+                                "text": "<https://w3id.org/acme/docs/glossary#machine>",
+                                "type": "Link"
+                              }
+                            ],
+                            "type": "Paragraph"
+                          }
+                        ],
+                        "markdown": false
+                      },
+                      "text": "https://w3id.org/acme/docs/glossary#machine",
+                      "type_label": "IRI",
+                      "value_type": {
+                        "type": "Iri"
+                      }
+                    }
+                  },
+                  "fields": [
+                    {
+                      "kind": "Annotation",
+                      "text": "https://w3id.org/acme/docs/glossary#machine"
+                    }
+                  ],
+                  "mark": "…",
+                  "path": [
+                    0
+                  ]
+                }
+              ],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:definition",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.\"@en",
+                  "type": "Literal",
+                  "value": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
                 }
               ]
             },
@@ -582,136 +712,6 @@ expression: json(&view)
                   "text": "\"equipment\"@en",
                   "type": "Literal",
                   "value": "equipment"
-                }
-              ]
-            },
-            {
-              "annotation": {
-                "property": {
-                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
-                  "kind": "AnnotationProperty",
-                  "text": "skos:definition",
-                  "type": "Entity"
-                },
-                "value": {
-                  "display": {
-                    "blocks": [
-                      {
-                        "gap": 0,
-                        "runs": [
-                          {
-                            "bold": false,
-                            "italic": false,
-                            "text": "A ",
-                            "type": "Text"
-                          },
-                          {
-                            "bold": true,
-                            "italic": false,
-                            "text": "physical asset",
-                            "type": "Text"
-                          },
-                          {
-                            "bold": false,
-                            "italic": false,
-                            "text": " that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
-                            "type": "Text"
-                          }
-                        ],
-                        "type": "Paragraph"
-                      }
-                    ],
-                    "markdown": true
-                  },
-                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
-                  "type_label": "@en",
-                  "value_type": {
-                    "tag": "en",
-                    "type": "Language"
-                  }
-                }
-              },
-              "annotations": [
-                {
-                  "annotations": [],
-                  "cell": {
-                    "property": {
-                      "iri": "http://purl.org/dc/terms/source",
-                      "kind": "AnnotationProperty",
-                      "text": "dcterms:source",
-                      "type": "Entity"
-                    },
-                    "value": {
-                      "display": {
-                        "blocks": [
-                          {
-                            "gap": 0,
-                            "runs": [
-                              {
-                                "href": "https://w3id.org/acme/docs/glossary#machine",
-                                "text": "<https://w3id.org/acme/docs/glossary#machine>",
-                                "type": "Link"
-                              }
-                            ],
-                            "type": "Paragraph"
-                          }
-                        ],
-                        "markdown": false
-                      },
-                      "text": "https://w3id.org/acme/docs/glossary#machine",
-                      "type_label": "IRI",
-                      "value_type": {
-                        "type": "Iri"
-                      }
-                    }
-                  },
-                  "fields": [
-                    {
-                      "kind": "Annotation",
-                      "text": "https://w3id.org/acme/docs/glossary#machine"
-                    }
-                  ],
-                  "mark": "…",
-                  "path": [
-                    0
-                  ]
-                }
-              ],
-              "fields": [
-                {
-                  "kind": "Annotation",
-                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
-                }
-              ],
-              "id": {
-                "doc": 3,
-                "key": "[key]"
-              },
-              "owners": [],
-              "provenance": {
-                "doc": 3,
-                "editable": true,
-                "inferred": false,
-                "outside": false
-              },
-              "stale": null,
-              "tokens": [
-                {
-                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
-                  "kind": "AnnotationProperty",
-                  "text": "skos:definition",
-                  "type": "Entity"
-                },
-                {
-                  "text": " ",
-                  "type": "Space"
-                },
-                {
-                  "datatype": null,
-                  "lang": "en",
-                  "text": "\"A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.\"@en",
-                  "type": "Literal",
-                  "value": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
                 }
               ]
             }

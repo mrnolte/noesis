@@ -200,18 +200,7 @@ impl NameSource {
         let property = match property.trim() {
             "rdfs:label" => RDFS_LABEL.to_owned(),
             "skos:prefLabel" => SKOS_PREF_LABEL.to_owned(),
-            iri => {
-                let inner = iri.strip_prefix('<').and_then(|iri| iri.strip_suffix('>'));
-                // Without brackets, `RDFS:label` is rather a prefix than a scheme.
-                if inner.is_none() && !is_full_iri(iri) {
-                    return None;
-                }
-                let iri = inner.unwrap_or(iri);
-                if !is_absolute_iri(iri) {
-                    return None;
-                }
-                iri.to_owned()
-            }
+            iri => property_iri(iri)?,
         };
         let lang = match lang.map(|l| l.trim().to_lowercase()) {
             None => NameLang::Untagged,
@@ -249,6 +238,17 @@ impl NameSource {
             NameLang::Any => format!("{property}@*"),
         }
     }
+}
+
+/// The full IRI `text` is, with or without `<>`; `None` for any other text.
+pub(super) fn property_iri(text: &str) -> Option<String> {
+    let inner = text.strip_prefix('<').and_then(|iri| iri.strip_suffix('>'));
+    // Without brackets, `RDFS:label` is rather a prefix than a scheme.
+    if inner.is_none() && !is_full_iri(text) {
+        return None;
+    }
+    let iri = inner.unwrap_or(text);
+    is_absolute_iri(iri).then(|| iri.to_owned())
 }
 
 /// Gives each entry of `new` that names the same source as one of `old` the spelling it has there.

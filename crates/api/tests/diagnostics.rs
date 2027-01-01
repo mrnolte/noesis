@@ -3347,7 +3347,10 @@ fn a_moved_prefix_leaves_the_list_of_problems_in_place() {
     let f = fixture();
     let text = format!("{ONTOLOGY}\n:i a :A .\n:i a :A .\n:Lost :unknown :Missing .\n");
     fs::write(f.project.join("main.ttl"), text).unwrap_or_else(|e| panic!("{e}"));
-    let (core, _) = open(&f.project);
+    // Rows move only in the order of the documents.
+    let file = f.project.with_file_name("user.toml");
+    fs::write(&file, "[editor]\nrow_order = \"document\"\n").unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open_as(&f.project, &api::UserSettings::at(file));
     wait_positioned(&core);
     let doc = doc_of(&core);
     let list = || {

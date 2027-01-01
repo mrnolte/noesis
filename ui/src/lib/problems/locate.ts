@@ -45,7 +45,8 @@ export function locateInView(view: Arranged, anchor: Anchor, path?: number[] | n
           let list = entry.row.annotations;
           place.parents = [];
           for (const index of path) {
-            const annotation = list[index];
+            // By its place in the axiom: the list shows it where the settings put it.
+            const annotation = list.find((one) => one.path.at(-1) === index);
             if (!annotation) break;
             place.parents.push(place.key);
             place.key = nestedKey(entry.row, annotation);

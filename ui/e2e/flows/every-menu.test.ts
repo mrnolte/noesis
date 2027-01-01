@@ -12,7 +12,8 @@ type Browser = WebdriverIO.Browser;
 
 let app: App;
 beforeAll(async () => {
-  app = await startApp({ project: "acme-mfg" });
+  // Rows move only in the order of the document: no other order has the entries for it.
+  app = await startApp({ project: "acme-mfg", settings: '[editor]\nrow_order = "document"\n' });
 });
 afterAll(async () => {
   await app?.close();

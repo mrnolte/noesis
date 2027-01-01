@@ -113,7 +113,7 @@ test("every_row_of_a_view_shows_its_menu_with_a_key", async () => {
       last = focused();
       await press("{ArrowDown}");
     }
-    for (const action of ["row.edit", "iri.pin", "import.showPaths", "catalog.open", "prefix.copyName", "section.add", "view.wideTables"]) expect([...seen]).toContain(action);
+    for (const action of ["row.edit", "iri.pin", "import.showPaths", "catalog.open", "prefix.copyName", "section.add", "view.rowOrder", "view.wideTables"]) expect([...seen]).toContain(action);
   });
 });
 

@@ -648,6 +648,7 @@ describe("tab bar", () => {
       "Move to New Window": icons.arrowSquareOut,
       "Copy IRI": icons.copy,
       "Select in Project Window": icons.locate,
+      "Order of Rows": icons.sortAscending,
       "Wide Tables": icons.table,
       "Maximize Editor": icons.cornersOut,
     });

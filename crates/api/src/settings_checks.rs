@@ -9,6 +9,7 @@ use crate::new_entity::{FirstId, NumberRange};
 pub(crate) const CHECKS: Checks = Checks(&[
     ("project.languages", languages),
     ("rendering.names", names),
+    ("editor.annotation_order", properties),
     ("new_entities.namespace", namespaces),
     ("new_entities.namespaces", namespaces),
     ("new_entities.first_id", first_ids),
@@ -92,6 +93,23 @@ fn names(value: &Value) -> Vec<(At, Wrong)> {
         .enumerate()
         .filter(|(_, entry)| crate::view::NameSource::parse(entry).is_none())
         .map(|(at, entry)| (At::Index(at), Wrong::NoNameSource(entry.clone())))
+        .collect()
+}
+
+/// Entries of `editor.annotation_order` that name no property.
+fn properties(value: &Value) -> Vec<(At, Wrong)> {
+    let Value::List(entries) = value else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| crate::view::ordered_property(entry).is_none())
+        .map(|(at, entry)| {
+            let key = settings::options::EDITOR_ANNOTATION_ORDER.key().to_owned();
+            let property = entry.clone();
+            (At::Index(at), Wrong::NoProperty { key, property })
+        })
         .collect()
 }
 

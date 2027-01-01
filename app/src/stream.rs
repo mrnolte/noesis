@@ -8,8 +8,8 @@ use std::sync::{Mutex, PoisonError};
 use api::dto::TaskEventDto;
 use api::{
     DiagnosticsChanged, EntityIndexReady, EntriesFollowed, ExternallyChanged, FilesChanged,
-    ImportsAsked, LanguageChanged, ModelChanged, NamesChanged, ProjectRenamed, ProvisionalColors,
-    SaveReport, SettingsChanged, TaskList,
+    ImportsAsked, LanguageChanged, ModelChanged, NamesChanged, OrderChanged, ProjectRenamed,
+    ProvisionalColors, SaveReport, SettingsChanged, TaskList,
 };
 use serde::Serialize;
 use specta::Type;
@@ -48,6 +48,8 @@ pub enum CoreEventKind {
     DiagnosticsChanged(DiagnosticsChanged),
     /// The settings name entities in another way: trees and views show their names again.
     NamesChanged(NamesChanged),
+    /// The settings order rows in another way: views show theirs again.
+    OrderChanged(OrderChanged),
     /// Views that say how old the copies of web imports are ask again.
     ImportsAsked(ImportsAsked),
     /// The ontology view asks for the expressivity and profiles again.
@@ -73,6 +75,7 @@ impl CoreEventKind {
             CoreEventKind::EntityIndexReady(_) => "EntityIndexReady",
             CoreEventKind::DiagnosticsChanged(_) => "DiagnosticsChanged",
             CoreEventKind::NamesChanged(_) => "NamesChanged",
+            CoreEventKind::OrderChanged(_) => "OrderChanged",
             CoreEventKind::ImportsAsked(_) => "ImportsAsked",
             CoreEventKind::LanguageChanged(_) => "LanguageChanged",
             CoreEventKind::ProvisionalColors(_) => "ProvisionalColors",
@@ -93,6 +96,7 @@ impl CoreEventKind {
                 | CoreEventKind::EntityIndexReady(_)
                 | CoreEventKind::DiagnosticsChanged(_)
                 | CoreEventKind::NamesChanged(_)
+                | CoreEventKind::OrderChanged(_)
                 | CoreEventKind::ImportsAsked(_)
                 | CoreEventKind::LanguageChanged(_)
                 | CoreEventKind::ProvisionalColors(_)
@@ -113,6 +117,7 @@ impl From<api::Event> for CoreEventKind {
             api::Event::EntityIndexReady(e) => CoreEventKind::EntityIndexReady(e),
             api::Event::DiagnosticsChanged(e) => CoreEventKind::DiagnosticsChanged(e),
             api::Event::NamesChanged(e) => CoreEventKind::NamesChanged(e),
+            api::Event::OrderChanged(e) => CoreEventKind::OrderChanged(e),
             api::Event::ImportsAsked(e) => CoreEventKind::ImportsAsked(e),
             api::Event::LanguageChanged(e) => CoreEventKind::LanguageChanged(e),
             api::Event::ProvisionalColors(e) => CoreEventKind::ProvisionalColors(e),

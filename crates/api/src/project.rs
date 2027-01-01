@@ -520,6 +520,11 @@ impl ProjectState {
         self.session.settings()
     }
 
+    /// The order in which the views show rows, as the settings say now.
+    pub(crate) fn order(&self) -> crate::view::Order {
+        crate::view::Order::from_settings(&self.settings())
+    }
+
     /// How new entities are named (IRI and label), as the settings say now.
     pub(crate) fn new_entities(&self) -> crate::refactor::NewEntityRules {
         crate::refactor::NewEntityRules::from_settings(&self.settings())

@@ -104,6 +104,7 @@ export const MAIN_MENU: readonly { label: Message; items: readonly Item[] }[] = 
       view.focusMode,
       view.restoreLayout,
       "-",
+      tab.rowOrder,
       tab.wideTables,
       view.compactEmptySections,
       view.markDeclared,

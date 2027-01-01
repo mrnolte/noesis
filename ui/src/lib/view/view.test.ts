@@ -7,7 +7,7 @@ import { entity, expr, machineView, mfgView, patchOf, row, shownAt, withIds } fr
 import { Workspace } from "../shell/workspace.svelte";
 import { folding as freshFolding, type Item } from "./flatten";
 import ViewTab from "./ViewTab.svelte";
-import { arrangeEntity, arrangeOntology } from "./model";
+import { arrangeEntity, arrangeOntology, rowsOf } from "./model";
 import { ViewKeys } from "./keys.svelte";
 import { RowMoves } from "./rowmove.svelte";
 import { ViewState } from "./state.svelte";
@@ -1319,6 +1319,27 @@ describe("entity tab", () => {
     expect(loads).toBe(1);
   });
 
+  it.each(["in another order", "patched"])("a_view_that_comes_after_its_tab_closed_changes_nothing: %s", async (how) => {
+    let answer: (view: EntityView) => void = () => {};
+    mockIPC((cmd) =>
+      cmd === "view_entity"
+        ? new Promise((resolve) => (answer = resolve))
+        : cmd === "view_entity_patch"
+          ? new Promise((resolve) => (answer = (view) => resolve(patchOf(view, []))))
+          : null,
+    );
+    const state = machineState(machineView(4));
+    const before = state.view;
+    if (how === "patched") void state.renamed();
+    else state.reorder();
+    state.dispose();
+    answer(machineView(4));
+    await sleep(20);
+    expect(state.view).toBe(before);
+    // The next project can have another document with the same id.
+    expect([...ws!.documents.keys()]).toEqual([]);
+  });
+
   it("a_text_put_back_after_a_refusal_is_told_no_more", async () => {
     await mountMachine({ current: machineView(4) }, (cmd) => {
       if (cmd === "edit_field") throw { code: "Rejected", message: foreign("no such class") };
@@ -1996,6 +2017,76 @@ describe("entity tab", () => {
     await emitCore("NamesChanged", { revision: 4 });
     await until(() => ws?.tab(ws.active)?.title === "machine");
     expect(document.querySelector('[data-row="r:3:86"]')?.textContent).toContain("gear");
+  });
+
+  const rowsShown = () => [...document.querySelectorAll<HTMLElement>('[data-row^="r:3:"]')].map((r) => r.dataset.row);
+  /** The machine with a second superclass, before the first one or after it. */
+  const twoSupers = (revision: number, first: boolean): EntityView => {
+    const view = noted(revision, "first", "second");
+    const group = view.sections.flatMap((s) => s.groups).find((g) => g.id === "class.subClassOf")!;
+    const other = expr(row(990, [entity("Tool", "https://w3id.org/acme/mfg#Tool")]));
+    group.rows = first ? [other, ...group.rows] : [...group.rows, other];
+    return withIds(view);
+  };
+
+  it.each([
+    ["switched", "OrderChanged"],
+    ["the_text_arrives", "ModelChanged"],
+  ] as const)("another_order_keeps_the_focus_and_the_open_rows: %s", async (_name, told) => {
+    const views = { current: twoSupers(4, false) };
+    await mountMachine(views);
+    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => noteAt(1) !== undefined);
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')!.focus();
+    const before = rowsShown();
+    expect(before.indexOf("r:3:990")).toBeGreaterThan(before.indexOf("r:3:86"));
+    views.current = twoSupers(told === "ModelChanged" ? 5 : 4, true);
+    if (told === "OrderChanged") await emitCore("OrderChanged", { revision: 4 });
+    else await emitCore("ModelChanged", { ...changed(5, []), rerender: true });
+    await until(() => rowsShown().indexOf("r:3:990") < rowsShown().indexOf("r:3:86"));
+    await sleep(20);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("r:3:86");
+    expect(noteAt(1)).toBeDefined();
+  });
+
+  it("another_order_waits_for_the_end_of_an_edit", async () => {
+    const views = { current: twoSupers(4, false) };
+    await mountMachine(views);
+    const before = rowsShown();
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')?.focus();
+    key(document.activeElement!, "Enter");
+    await until(() => document.activeElement?.getAttribute("contenteditable") === "plaintext-only");
+    editor().textContent = "typed";
+    views.current = twoSupers(4, true);
+    await emitCore("OrderChanged", { revision: 4 });
+    await sleep(20);
+    expect(rowsShown()).toEqual(before);
+    expect(editor().textContent).toBe("typed");
+    key(editor(), "Escape");
+    await until(() => rowsShown().indexOf("r:3:990") < rowsShown().indexOf("r:3:86"));
+    await sleep(20);
+    expect(document.activeElement?.getAttribute("data-focus")).toBe("r:3:86");
+  });
+
+  it.each(["after the view in the new order", "before it"])("a_patch_asked_before_another_order_does_not_bring_the_order_before: %s", async (when) => {
+    let patched: (patch: unknown) => void = () => {};
+    let loaded: (view: EntityView) => void = () => {};
+    mockIPC((cmd) =>
+      cmd === "view_entity_patch" ? new Promise((resolve) => (patched = resolve)) : cmd === "view_entity" ? new Promise((resolve) => (loaded = resolve)) : null,
+    );
+    const state = machineState(twoSupers(4, false));
+    const supers = () => state.view!.sections.flatMap((s) => s.groups).find((g) => g.id === "class.subClassOf")!.entries.flatMap((e) => rowsOf(e).map((r) => r.id.key));
+    const before = supers();
+    const patch = state.patch(changed(5, [{ doc: 3, key: 86 }]), 0);
+    state.reorder();
+    const answers = [() => loaded(twoSupers(5, true)), () => patched(patchOf(twoSupers(5, false), [{ doc: 3, key: 86 }]))];
+    for (const answer of when === "before it" ? answers.reverse() : answers) {
+      answer();
+      await sleep(20);
+    }
+    await patch;
+    expect(state.view?.revision).toBe(5);
+    expect(supers()).toEqual([990, ...before.filter((key) => key !== 990)]);
   });
 
   it("an_older_load_of_the_same_revision_does_not_bring_the_names_before", async () => {

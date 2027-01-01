@@ -14,6 +14,7 @@ use specta::Type;
 use syntax::Sources;
 
 use super::ontology::{FIRST, LONG};
+use super::order::Place as Rank;
 use super::{
     DocRef, EntityKindDto, Field, FieldKind, Group, ImportedFrom, Imports, NameDto, Row, Section,
     ShortNames, annotation_cell, annotation_field, name_of, owner_dtos, row, with_annotations,
@@ -209,6 +210,8 @@ struct Placed {
     slot: Slot,
     row: Row,
     text: Arc<str>,
+    /// Where the settings put it before the text decides.
+    rank: Rank,
 }
 
 /// A cached place: the component it is for, kind, slot and sort text.
@@ -416,10 +419,11 @@ pub(crate) fn view_entity_rows(
     let iri = model::iri(iri_text);
     let (scope, inside) = entity_view_scope(state, snapshot, sources);
     let literals = Literals::new(snapshot, &scope);
+    let order = state.order();
     let mut placed = Vec::new();
     let mut documents = Vec::new();
     let mut outside = Vec::new();
-    for doc in &scope {
+    for (nth, doc) in scope.iter().enumerate() {
         let Some(document) = snapshot.document(*doc) else {
             continue;
         };
@@ -433,6 +437,7 @@ pub(crate) fn view_entity_rows(
         }
         let store = document.store();
         let prefixes = document.prefixes();
+        let source = sources.get(*doc).map(|source| source.as_ref());
         let mut places = views.as_deref_mut().map(|views| {
             let places = views.entry(*doc).or_insert_with(|| DocPlaces {
                 prefixes: prefixes.clone(),
@@ -450,6 +455,7 @@ pub(crate) fn view_entity_rows(
             };
             let comp: &Comp = shared;
             let id = AxiomId { doc: *doc, key };
+            let rank = order.place(nth, source, key, &comp.component);
             if wanted.is_some_and(|wanted| !wanted.contains(&id.into())) {
                 // Only the place and the sort text: from the cache if the component is the same.
                 let hit = places
@@ -478,6 +484,7 @@ pub(crate) fn view_entity_rows(
                     slot,
                     row,
                     text,
+                    rank,
                 });
                 continue;
             }
@@ -497,6 +504,7 @@ pub(crate) fn view_entity_rows(
                 comp,
                 prefixes,
                 &literals,
+                &order,
             );
             row.provenance.outside = !inside.contains(doc);
             let editable = row.provenance.editable;
@@ -526,13 +534,15 @@ pub(crate) fn view_entity_rows(
                 slot: placement.slot,
                 row,
                 text,
+                rank,
             });
         }
     }
     if placed.is_empty() {
         return Err(ApiError::UnknownEntity(iri_text.to_owned()));
     }
-    // Rows in reading order; the id keeps equal texts apart.
+    // By text first: which declaration names the entity does not depend on the order shown. The id keeps equal texts
+    // apart.
     placed.sort_unstable_by(|a, b| (&a.text, a.row.id).cmp(&(&b.text, b.row.id)));
 
     let kinds: BTreeSet<EntityKind> = placed.iter().filter_map(|p| p.kind).collect();
@@ -548,6 +558,8 @@ pub(crate) fn view_entity_rows(
         .and_then(|p| snapshot.document(p.row.id.doc.into()))
         .map(|document| ImportedFrom::of(state, document));
 
+    // Rows of the same place stay in the order of their texts.
+    placed.sort_by_key(|p| p.rank);
     let mut buckets: BTreeMap<(Option<EntityKind>, Slot), Vec<Row>> = BTreeMap::new();
     for p in placed {
         buckets.entry((p.kind, p.slot)).or_default().push(p.row);
@@ -571,12 +583,9 @@ pub(crate) fn view_entity_rows(
     for kind in &kinds {
         declarations.extend(take(Some(*kind), Slot::Declaration));
     }
-    declarations.sort_by(|a, b| {
-        a.provenance
-            .doc
-            .cmp(&b.provenance.doc)
-            .then(a.id.cmp(&b.id))
-    });
+    if !order.follows_document() {
+        declarations.sort_by_key(|row| (row.provenance.doc, row.id));
+    }
     let adding = can_add(snapshot);
     let add = |kind: FieldKind| adding.then_some(kind);
     let mut sections = vec![

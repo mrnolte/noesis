@@ -32,6 +32,7 @@
 | Show Source / Show Editor | `tab.toggleSource` | Ctrl+Alt+E | Main Menu › View | yes |
 | Focus Mode | `view.focusMode` | Ctrl+Shift+F11 | Main Menu › View, Tab Actions, Focus Mode Actions | yes |
 | Restore Default Layout | `view.restoreLayout` | – | Main Menu › View | yes |
+| Order of Rows | `view.rowOrder` | – | Main Menu › View, Tab Actions, Focus Mode Actions, View | yes |
 | Wide Tables | `view.wideTables` | – | Main Menu › View, Tab Actions, Focus Mode Actions, View | yes |
 | Compact Empty Sections | `view.compactEmptySections` | – | Main Menu › View | yes |
 | Mark Declared Entities | `view.markDeclared` | – | Main Menu › View | yes |

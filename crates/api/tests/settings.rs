@@ -1119,15 +1119,19 @@ fn ui_settings_follow_wide_tables_compact_and_marking() {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(UserSettings::at(file.clone()).ui().wide_tables, mode);
     }
+    assert_eq!(defaults.row_order, api::RowOrder::Custom);
+    user.change_ui(api::UiSettingChange::RowOrder(api::RowOrder::Document))
+        .unwrap_or_else(|e| panic!("{e}"));
     user.change_ui(api::UiSettingChange::CompactEmptySections(false))
         .unwrap_or_else(|e| panic!("{e}"));
     user.change_ui(api::UiSettingChange::MarkDeclared(false))
         .unwrap_or_else(|e| panic!("{e}"));
     let again = UserSettings::at(file.clone()).ui();
+    assert_eq!(again.row_order, api::RowOrder::Document);
     assert!(!again.compact_empty_sections);
     assert!(!again.mark_declared);
     assert_eq!(user.ui(), again, "the handle reads its own change");
-    assert_eq!(heard.load(Ordering::SeqCst), 5, "each change is told once");
+    assert_eq!(heard.load(Ordering::SeqCst), 6, "each change is told once");
     user.set_value(
         "appearance.animations",
         Some(api::SettingValueDto::Bool(false)),
@@ -1137,6 +1141,7 @@ fn ui_settings_follow_wide_tables_compact_and_marking() {
     let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
     assert!(
         text.contains("wide_tables = \"scroll\"")
+            && text.contains("row_order = \"document\"")
             && text.contains("compact_empty_sections = false")
             && text.contains("mark_declared = false"),
         "{text}"

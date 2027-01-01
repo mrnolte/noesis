@@ -29,10 +29,11 @@ import { call, type Caught, CoreError, Refused, messageOf, newer } from "../api/
 import { EventStream } from "../api/stream";
 import { WebFetches } from "./webfetches.svelte";
 import { copyFolding, folding, withIdentity, type Folding } from "../view/flatten";
-import type { AxiomIdDto, EntityKindDto, Message, TabTransfer, WideTables } from "../api/bindings";
+import type { AxiomIdDto, EntityKindDto, Message, RowOrder, TabTransfer, WideTables } from "../api/bindings";
 import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
+import { answersReordered } from "../popup/answers";
 import { openLocation } from "../problems/navigate";
 import { heldName, irisInMessage } from "../names.svelte";
 import { type Given, msg, noticeId, sameMessage, t, withIris, worded } from "../i18n/i18n.svelte";
@@ -390,6 +391,11 @@ export class Workspace {
   readonly offBar = new SvelteSet<string>();
   /** Whether the IRI line of a view stays at the top while it is scrolled out of sight. */
   pinIri = $state(true);
+  /** The order in which the views show rows: the setting `editor.row_order`. */
+  get rowOrder(): RowOrder {
+    return uiSettings.current?.rowOrder ?? "Custom";
+  }
+
   /** How tables wider than the view show: the setting `editor.wide_tables`. */
   get wideTables(): WideTables {
     return uiSettings.current?.wideTables ?? "Scroll";
@@ -549,6 +555,7 @@ export class Workspace {
   private readonly fileListeners = this.told<[folders: string[]]>();
   private readonly indexListeners = this.told<[revision: number]>();
   private readonly nameListeners = this.told<[]>();
+  private readonly orderListeners = this.told<[]>();
   private readonly importListeners = this.told<[]>();
   private readonly diagnosticListeners = this.told<[DiagnosticsChanged]>();
   private readonly languageListeners = this.told<[doc: number]>();
@@ -654,6 +661,10 @@ export class Workspace {
         this.session.names.renew();
         this.nameListeners.tell();
         return;
+      case "OrderChanged":
+        answersReordered();
+        this.orderListeners.tell();
+        return;
       case "ImportsAsked":
         this.importListeners.tell();
         return;
@@ -753,6 +764,11 @@ export class Workspace {
   /** Calls `listener` when the settings name entities in another way; returns the unsubscribe function. */
   onNames(listener: () => void, tab?: string): () => void {
     return this.nameListeners.add(listener, tab);
+  }
+
+  /** Calls `listener` when the settings order rows in another way; returns the unsubscribe function. */
+  onOrder(listener: () => void, tab?: string): () => void {
+    return this.orderListeners.add(listener, tab);
   }
 
   /** Calls `listener` when the servers of web imports said how old their copies are, or were not reached; returns the

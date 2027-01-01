@@ -157,6 +157,14 @@ for (const look of LOOKS) {
     });
   });
 
+  // The order of the rows and the properties that come first.
+  test(`scene_settings_order_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "editor-general", "order", undefined, async () => {
+      document.querySelector('[data-key="editor.annotation_order"]')?.scrollIntoView({ block: "end" });
+    });
+  });
+
   // Values of the user and the project, one below the other, a risk and a value of a file that does not fit.
   test(`scene_settings_details_${look.name}`, async () => {
     await screen.viewport(1000, 700);

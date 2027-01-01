@@ -176,6 +176,11 @@ pub(crate) fn wrong_setting(wrong: &Wrong) -> Message {
                 key = same(named(settings::options::RENDERING_NAMES.key()))
             )
         }
+        Wrong::NoProperty { key, property } => msg!(
+            "setting-names-no-property",
+            property = same(named(property)),
+            key = same(named(key))
+        ),
         Wrong::NoLanguage { key, tag } => msg!(
             "setting-no-language",
             tag = same(named(tag)),

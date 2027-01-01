@@ -1,6 +1,6 @@
 // The entries of every menu, as TitleBar, MenuList and the popups show them.
 
-import type { RecentProject, Severity, WideTables } from "../api/bindings";
+import type { RecentProject, RowOrder, Severity, WideTables } from "../api/bindings";
 import { t } from "../i18n/i18n.svelte";
 
 /** A menu entry: an action, a submenu, a heading or a separator. */
@@ -76,23 +76,24 @@ export function recentEntries(
   }));
 }
 
-/** The submenu „Wide Tables“: in the View menu and the ⋮ menu of
- *  a tab bar. */
-export function wideTablesMenu(current: WideTables, set: (mode: WideTables) => void): MenuEntry {
-  const choice = (label: string, mode: WideTables, title: string): MenuEntry => ({
-    kind: "item",
-    label,
-    title,
-    checked: current === mode ? "●" : "",
-    run: () => set(mode),
-  });
-  return {
-    kind: "submenu",
-    label: t("action-wide-tables"),
-    items: [
-      choice(t("wide-tables-scroll"), "Scroll", t("wide-tables-scroll-tip")),
-      choice(t("wide-tables-wrap"), "Wrap", t("wide-tables-wrap-tip")),
-      choice(t("wide-tables-whole"), "Whole", t("wide-tables-whole-tip")),
-    ],
-  };
+/** The entries of a choice, `current` marked. */
+function choices<T>(current: T, set: (value: T) => void, all: [label: string, value: T, title: string][]): MenuEntry[] {
+  return all.map(([label, value, title]) => ({ kind: "item", label, title, checked: current === value ? "●" : "", run: () => set(value) }));
+}
+
+/** The entries of „Wide Tables“: in the View menu and the ⋮ menu of a tab bar. */
+export function wideTablesMenu(current: WideTables, set: (mode: WideTables) => void): MenuEntry[] {
+  return choices(current, set, [
+    [t("wide-tables-scroll"), "Scroll", t("wide-tables-scroll-tip")],
+    [t("wide-tables-wrap"), "Wrap", t("wide-tables-wrap-tip")],
+    [t("wide-tables-whole"), "Whole", t("wide-tables-whole-tip")],
+  ]);
+}
+
+/** The entries of „Order of Rows“, at the same places. */
+export function rowOrderMenu(current: RowOrder, set: (order: RowOrder) => void): MenuEntry[] {
+  return choices(current, set, [
+    [t("row-order-custom"), "Custom", t("row-order-custom-tip")],
+    [t("row-order-document"), "Document", t("row-order-document-tip")],
+  ]);
 }

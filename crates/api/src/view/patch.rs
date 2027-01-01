@@ -8,7 +8,7 @@ use serde::Serialize;
 use specta::Type;
 use syntax::Sources;
 
-use super::ontology::{CachedCopy, Reorder};
+use super::ontology::CachedCopy;
 use super::{
     DocRef, EntityKindDto, FieldKind, ImportRow, ImportSource, IndirectImport, Metric, NameDto,
     PrefixRow, Row, general_class_axiom_rows, view_entity_rows, view_ontology,
@@ -80,8 +80,8 @@ pub struct OntologyPatch {
     pub doc: DocRef,
     /// The format of its file.
     pub format: String,
-    /// Whether its rows move in its text.
-    pub reorder: Reorder,
+    /// Whether its rows move in its text, as [`OntologyView::reorder`](super::OntologyView::reorder) says.
+    pub reorder: bool,
     /// The ontology IRI.
     pub ontology_iri: Option<String>,
     /// The version IRI.

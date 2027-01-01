@@ -39,7 +39,7 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: 
       items.find((it) => it.key === current.focus)?.type === "section"
         ? ({ target: { type: "title", id: current.focus, open: true, add: null }, act: () => {} } as unknown as ViewMenuContext)
         : ({
-            target: { type: "prefix", key: current.focus, name: "x", namespace: "http://x#", editable: true, builtIn: false, order: { up: true, down: true, reason: null } },
+            target: { type: "prefix", key: current.focus, name: "x", namespace: "http://x#", editable: true, builtIn: false, order: { up: true, down: true } },
             act: (action: MenuAction) => done.push(action.type === "move" ? `move ${action.key} ${action.step}` : `act ${action.type}`),
           } as unknown as ViewMenuContext),
     ],
@@ -88,7 +88,7 @@ describe("keys of a view", () => {
 
   it("a_selection_that_cannot_go_keeps_delete_from_the_row_in_focus", () => {
     const info = { canEdit: true, canAnnotate: false, canDelete: true, canCopyTo: false, canMove: true, text: "t", value: null, canChangeType: false };
-    const row: MenuTarget = { type: "row", key: "r", info, order: { up: true, down: true, reason: null }, noun: "axiom" };
+    const row: MenuTarget = { type: "row", key: "r", info, order: { up: true, down: true }, noun: "axiom" };
     const mixed: MenuTarget = { type: "selection", keys: ["r", "s"], count: 2, editable: 1, noun: "axiom" };
     const { done, press } = keysAt((items) => items.find(prefixSelectable)?.key ?? "", [mixed, row]);
     expect(press("Delete")).toBe(true);

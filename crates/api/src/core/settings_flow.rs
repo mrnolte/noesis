@@ -14,13 +14,16 @@ use crate::diagnostic::language::Targets;
 use crate::diagnostic::suppress::SuppressionDto;
 use crate::dto::AppliedDto;
 use crate::error::ApiError;
-use crate::event::{Event, LanguageChanged, NamesChanged, ProjectRenamed, SettingsChanged};
+use crate::event::{
+    Event, LanguageChanged, NamesChanged, OrderChanged, ProjectRenamed, SettingsChanged,
+};
 use crate::message::msg;
 use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
 use crate::settings_dto::{
     SettingChangeDto, SettingValueDto, SettingsStateDto, checked, checked_entry,
 };
+use crate::view::Order;
 
 /// Hands one option to its part with its value in `after`.
 type Push = fn(&Core, &Settings);
@@ -207,6 +210,11 @@ impl Core {
         }
         if changed.contains(&options::LANGUAGE_TARGETS.key()) {
             self.targets_changed(before, after);
+        }
+        if Order::from_settings(before) != Order::from_settings(after) {
+            self.inner.events.send(&Event::OrderChanged(OrderChanged {
+                revision: self.inner.snapshots.latest().revision().into(),
+            }));
         }
     }
 

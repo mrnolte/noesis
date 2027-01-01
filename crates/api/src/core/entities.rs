@@ -590,7 +590,8 @@ impl Core {
     }
 
     /// Moves a row in the source text of `doc`: `item` goes right before
-    /// `before`, or to the end of its group. Only the text changes.
+    /// `before`, or to the end of its group. Only the text changes. Refused while the settings show the rows in
+    /// another order than the text: the user sees no place in it.
     pub fn move_in_text(
         &self,
         doc: DocId,
@@ -599,7 +600,9 @@ impl Core {
         expected: RevisionDto,
     ) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
-        self.project()?;
+        if !self.project()?.order().follows_document() {
+            return Err(ApiError::Invalid(msg!("error-rows-in-own-order")));
+        }
         let docs = BTreeSet::from([doc]);
         if self.inner.mapping.any_pending(docs.iter().copied()) {
             self.inner.mapping.wait(&docs)?;

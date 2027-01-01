@@ -285,6 +285,28 @@ How tables wider than the view show.
 - Default: `"scroll"`
 - Can be set: for you
 
+### Order
+
+<h4 id="editor-row-order">Order of Rows</h4>
+
+The order in which the views show rows. A move of a row changes its document, so rows move only in the order of the document.
+
+- Key: `editor.row_order`
+- Value: one of these
+  - `"custom"` – Custom
+  - `"document"` – As in the Document
+- Default: `"custom"`
+- Can be set: for you
+
+<h4 id="editor-annotation-order">Annotations First</h4>
+
+The properties whose annotations come first in the custom order, in this order; the others follow by name. A full IRI, or a name like `rdfs:label`.
+
+- Key: `editor.annotation_order`
+- Value: a list of texts
+- Default: `"rdfs:label"`, `"rdfs:comment"`, `"skos:definition"`, `"http://purl.obolibrary.org/obo/IAO_0000115"`
+- Can be set: for you, for the project
+
 ### Saving
 
 <h4 id="save-on-focus-loss">Save When the Window Loses the Focus</h4>

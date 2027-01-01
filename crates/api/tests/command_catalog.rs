@@ -14,7 +14,10 @@ use api::refactor::{
 };
 use api::source::{InputDto, TextEditDto};
 use api::view::{EntityKindDto, ValueTypeDto};
-use api::{ApiError, Core, DocId, OpenOptions, ProjectInfo};
+use api::{
+    ApiError, Core, CoreOptions, DocId, Layer, OpenOptions, ProjectInfo, SettingValueDto,
+    UserSettings,
+};
 use model::EntityKind;
 use proptest::prelude::*;
 
@@ -64,8 +67,12 @@ fn open(files: &[(&str, &str)]) -> Open {
 }
 
 fn open_folder(project: Folder) -> Open {
-    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
     let cache = folder();
+    let core = Core::with(CoreOptions {
+        user_settings: UserSettings::at(cache.path.join("settings.toml")),
+        ..CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("core: {e}"));
     let info = core
         .open_project(
             &project.path,
@@ -390,6 +397,13 @@ fn move_in_text_changes_the_text_only() {
     let open = open(&[("o.ttl", O_TTL)]);
     let o = doc(&open, "o.ttl");
     let before = open.core.view_source(o).unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .set_setting(
+            Layer::User,
+            "editor.row_order",
+            Some(SettingValueDto::Text("document".to_owned())),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
     open.core
         .move_in_text(
             o,

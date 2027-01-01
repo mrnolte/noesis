@@ -1106,6 +1106,8 @@ export type CoreEventKind =
 { type: "DiagnosticsChanged"; payload: DiagnosticsChanged } | 
 /**  The settings name entities in another way: trees and views show their names again. */
 { type: "NamesChanged"; payload: NamesChanged } | 
+/**  The settings order rows in another way: views show theirs again. */
+{ type: "OrderChanged"; payload: OrderChanged } | 
 /**  Views that say how old the copies of web imports are ask again. */
 { type: "ImportsAsked"; payload: ImportsAsked } | 
 /**  The ontology view asks for the expressivity and profiles again. */
@@ -1295,7 +1297,7 @@ export type DocumentView = {
 	source: ImportSource | null,
 	/**  For a web import: its copy in the cache. */
 	cached: CachedCopy | null,
-	/**  Its ontology annotations of the properties [`POPUP_ANNOTATIONS`], in that order. */
+	/**  Its ontology annotations of the properties [`POPUP_ANNOTATIONS`]. */
 	annotations: ReferenceAnnotation[],
 };
 
@@ -2747,8 +2749,8 @@ export type NamespaceView = {
 /**  An annotation of an axiom or of another annotation. */
 export type NestedAnnotation = {
 	/**
-	 *  The indexes from the axiom's annotations down to this one: its place, which another annotation takes when one
-	 *  before it comes or goes.
+	 *  The indexes from the axiom's annotations down to this one: its place in the axiom, which another annotation takes
+	 *  when one before it comes or goes. Not its place among those shown, which the settings order.
 	 */
 	path: number[],
 	/**
@@ -2930,8 +2932,8 @@ export type OntologyPatch = {
 	doc: DocRef,
 	/**  The format of its file. */
 	format: string,
-	/**  Whether its rows move in its text. */
-	reorder: Reorder,
+	/**  Whether its rows move in its text, as [`OntologyView::reorder`](super::OntologyView::reorder) says. */
+	reorder: boolean,
 	/**  The ontology IRI. */
 	ontology_iri: string | null,
 	/**  The version IRI. */
@@ -2971,17 +2973,17 @@ export type OntologyView = {
 	doc: DocRef,
 	/**  The format of its file, e.g. „Turtle“. */
 	format: string,
-	/**  Whether its rows move in its text. */
-	reorder: Reorder,
+	/**  Whether its rows move in its text: they show in its order, and its format keeps one. */
+	reorder: boolean,
 	/**  Ontology IRI, version IRI, annotations, figures. */
 	header: OntologyHeader,
 	/**  The direct imports; editable with the document. */
 	imports: ImportRow[],
 	/**  The rest of the import closure, read-only. */
 	indirect_imports: IndirectImport[],
-	/**  The prefix table, ordered by name; in Turtle and RDF/XML in the order of the text. */
+	/**  The prefix table, by name or in the order of the document, as the settings say. */
 	prefixes: PrefixRow[],
-	/**  All general class axioms, in order; in Turtle and RDF/XML in the order of the text. */
+	/**  All general class axioms, by their text or in the order of the document, as the settings say. */
 	general_class_axiom_ids: AxiomIdDto[],
 	/**
 	 *  The rows of the general class axioms: all of them, or of the first [`FIRST`] if there are more than
@@ -3021,6 +3023,12 @@ export type OpenedSource = {
 	editor: EditorId,
 	/**  The text. */
 	view: SourceView,
+};
+
+/**  The order in which the views show rows is another. */
+export type OrderChanged = {
+	/**  The latest revision; the change of the order made none. */
+	revision: RevisionDto,
 };
 
 /**  Where a document comes from. */
@@ -3523,7 +3531,10 @@ export type ReferenceView = {
 	imported_from: ImportedFrom | null,
 	/**  Whether it has `owl:deprecated true`. */
 	deprecated: boolean,
-	/**  Its annotations, by property. */
+	/**
+	 *  Its annotations, in the order the settings give; of a deprecated entity first its replacement and that it is
+	 *  deprecated.
+	 */
 	annotations: ReferenceAnnotation[],
 	/**  The first [`POPUP_AXIOMS`] axioms of its description, in the order of the view. */
 	axioms: PopupAxiom[],
@@ -3582,15 +3593,6 @@ export type Renamed = {
 	after: string,
 };
 
-/**  Whether the rows of an ontology (annotations, imports, prefixes, general class axioms) move in its text. */
-export type Reorder = 
-/**  Its text keeps an order of its own; rows move in it. */
-{ type: "Keeps" } | 
-/**  Its format writes in canonical order; rows do not move. */
-{ type: "Canonical"; 
-/**  The name of the format, e.g. „Functional Syntax“. */
-format: string };
-
 /**  An entity to move in the hierarchy. */
 export type ReparentDto = {
 	/**  Its kind: a class or a property. */
@@ -3635,7 +3637,7 @@ export type Row = {
 	fields: Field[],
 	/**  Property and value, if the row is an annotation (annotation assertion, ontology annotation). */
 	annotation: AnnotationCell | null,
-	/**  The annotations of the axiom, nested up to [`MAX_ANNOTATION_DEPTH`]. */
+	/**  The annotations of the axiom, nested up to [`MAX_ANNOTATION_DEPTH`], in the order they show. */
 	annotations: NestedAnnotation[],
 	/**
 	 *  Where the axiom is edited, if the row is a usage (column „Edit in“): the entities whose
@@ -3643,6 +3645,13 @@ export type Row = {
 	 */
 	owners: OwnerDto[],
 };
+
+/**  The order in which the views show rows. */
+export type RowOrder = 
+/**  The user's own: annotations by property, everything else by its text. */
+"Custom" | 
+/**  As the rows stand in the documents. */
+"Document";
 
 /**  Rows of a view asked for as they come into sight. */
 export type RowsView = {
@@ -4847,25 +4856,27 @@ export type UiFault = "Error" | "TypeError" | "ReferenceError" | "SyntaxError" |
  */
 export type UiSettingChange = 
 /**  The color theme. */
-({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; wideTables?: never } | 
+({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; rowOrder?: never; wideTables?: never } | 
 /**  The language of the user interface. */
-({ language: LanguageChoice }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+({ language: LanguageChoice }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; rowOrder?: never; theme?: never; wideTables?: never } | 
 /**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again. */
-({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; rowOrder?: never; theme?: never; wideTables?: never } | 
 /**  Whether web imports come from the cache only. */
-({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; rowOrder?: never; theme?: never; wideTables?: never } | 
 /**  How tables wider than the view show. */
-({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never } | 
+({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; rowOrder?: never; theme?: never } | 
+/**  The order in which the views show rows. */
+({ rowOrder: RowOrder }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
 /**  Whether empty sections of the editor take less room. */
-({ compactEmptySections: boolean }) & { externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+({ compactEmptySections: boolean }) & { externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; rowOrder?: never; theme?: never; wideTables?: never } | 
 /**  Whether the entity trees mark where an entity is declared. */
-({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; offline?: never; problemExplanation?: never; problemFixes?: never; problemTitle?: never; rowOrder?: never; theme?: never; wideTables?: never } | 
 /**  Whether the popup of a problem says what is wrong. */
-({ problemTitle: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; theme?: never; wideTables?: never } | 
+({ problemTitle: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemFixes?: never; rowOrder?: never; theme?: never; wideTables?: never } | 
 /**  Whether the popup of a problem says why it is one. */
-({ problemExplanation: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemFixes?: never; problemTitle?: never; theme?: never; wideTables?: never } | 
+({ problemExplanation: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemFixes?: never; problemTitle?: never; rowOrder?: never; theme?: never; wideTables?: never } | 
 /**  Whether the popup of a problem offers its quick fixes without being asked for them. */
-({ problemFixes: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemTitle?: never; theme?: never; wideTables?: never };
+({ problemFixes: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; problemExplanation?: never; problemTitle?: never; rowOrder?: never; theme?: never; wideTables?: never };
 
 /**  What the windows follow of the user's settings changed; every window gets it anew. */
 export type UiSettingsChangedEvent = UiSettingsDto;
@@ -4899,6 +4910,8 @@ export type UiSettingsDto = {
 	previewOnSelect: boolean,
 	/**  How tables wider than the view show. */
 	wideTables: WideTables,
+	/**  The order in which the views show rows. */
+	rowOrder: RowOrder,
 	/**  Whether empty sections of the editor take less room. */
 	compactEmptySections: boolean,
 	/**  Whether the entity trees mark where an entity is declared. */

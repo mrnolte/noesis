@@ -183,6 +183,16 @@ choice! {
     }
 }
 
+choice! {
+    /// The order in which the views show rows.
+    pub enum RowOrder {
+        /// The user's own: annotations by property, as `editor.annotation_order` lists them, everything else by its text.
+        Custom = "custom",
+        /// As the rows stand in the documents.
+        Document = "document",
+    }
+}
+
 /// The names of `names` as owned texts.
 fn texts(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
@@ -538,6 +548,27 @@ options! {
         applies: Applies::OnRead,
     };
 
+    /// The order in which the views show rows.
+    pub const EDITOR_ROW_ORDER: RowOrder = RowOrder::Custom => {
+        key: "editor.row_order",
+        kind: Kind::Choice(<RowOrder as crate::value::Choice>::NAMES),
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
+    /// The properties whose annotations come first in the user's own order.
+    pub const EDITOR_ANNOTATION_ORDER: Vec<String> = texts(&[
+        "rdfs:label",
+        "rdfs:comment",
+        "skos:definition",
+        "http://purl.obolibrary.org/obo/IAO_0000115",
+    ]) => {
+        key: "editor.annotation_order",
+        kind: Kind::TextList,
+        levels: USER_AND_PROJECT,
+        applies: Applies::OnRead,
+    };
+
     /// Whether empty sections take less room.
     pub const EDITOR_COMPACT_EMPTY_SECTIONS: bool = true => {
         key: "editor.compact_empty_sections",
@@ -776,6 +807,7 @@ mod tests {
             EDITOR_EXTERNAL_DROP.key(),
             EDITOR_PREVIEW_ON_SELECT.key(),
             EDITOR_WIDE_TABLES.key(),
+            EDITOR_ROW_ORDER.key(),
             EDITOR_COMPACT_EMPTY_SECTIONS.key(),
             EDITOR_MARK_DECLARED.key(),
             SAVE_ON_FOCUS_LOSS.key(),

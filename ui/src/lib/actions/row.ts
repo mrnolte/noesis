@@ -184,11 +184,7 @@ function moveRow(step: -1 | 1) {
     group: msg("menu-editor"),
     keys: [step < 0 ? "Alt+ArrowUp" : "Alt+ArrowDown"],
     shown: (t) => t.order !== null,
-    enabled: (t) => {
-      if (t.order && (step < 0 ? t.order.up : t.order.down)) return true;
-      // An import stops only at the first or last place of the imports, which its reason does not say.
-      return (t.type !== "import" ? t.order?.reason : null) ?? (step < 0 ? msg("why-at-top") : msg("why-at-bottom"));
-    },
+    enabled: (t) => (step < 0 ? t.order?.up || msg("why-at-top") : t.order?.down || msg("why-at-bottom")),
     run: (t, c) => c.act({ type: "move", key: t.key, step }),
   });
 }
@@ -408,7 +404,7 @@ export const VIEW_MENUS: { [K in Kind]: MenuLayout<ViewMenuContext> } = {
   pill: menu(openOntology, makeCurrent),
   selection: menu(valueType, "-", copy, copyToCurrent, editActions.moveAxioms, "-", remove),
   prefixSelection: menu(copy, remove),
-  empty: menu(view.expandAll, view.collapseAll, "-", tab.wideTables),
+  empty: menu(view.expandAll, view.collapseAll, "-", tab.rowOrder, tab.wideTables),
 };
 
 /** The actions on a target of a view whose keys work on its focused row. */

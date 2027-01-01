@@ -179,7 +179,7 @@ export function mfgView(revision = 4): OntologyView {
     partial: false,
     doc: { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false, gone: false },
     format: "Turtle",
-    reorder: { type: "Keeps" },
+    reorder: true,
     source: null,
     cached: null,
     header: {

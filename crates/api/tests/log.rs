@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use api::dto::{CommandDto, ErrorDto, TransactionDto};
-use api::edit::{FieldEditDto, FieldTarget, FieldValueDto, HeaderField, OntologyGroup};
+use api::edit::{
+    FieldEditDto, FieldTarget, FieldValueDto, HeaderField, OntologyGroup, TextItemDto,
+};
 use api::fileops::{NewFileDto, NewFileFormat, NewFileKind};
 use api::logging::{self, Level};
 use api::refactor::{NewEntityDto, ReparentDto};
@@ -784,6 +786,36 @@ fn work_through(core: &Core, folder: &Folder, fixes: bool) {
     answered(core.close_project(&CloseOptions {
         discard_unsaved: true,
     }));
+}
+
+/// The window that asks may not know yet that another one changed the order.
+#[test]
+fn a_move_that_comes_after_the_order_changed_is_refused_in_the_log() {
+    let log = log_at(Level::INFO);
+    let folder = project(&[("a.ttl", A_TTL)]);
+    let core = core();
+    open(&core, &folder);
+    let doc = core
+        .snapshots()
+        .latest()
+        .documents()
+        .next()
+        .map(|document| document.id())
+        .unwrap_or_else(|| panic!("no document"));
+    let item = TextItemDto::Prefix {
+        name: "owl".to_owned(),
+    };
+    let refused = core
+        .move_in_text(doc, &item, None, latest(&core))
+        .map(|_| ())
+        .expect_err("moved in the order of the user");
+    drop(ErrorDto::from(refused));
+    let text = log.text();
+    let told: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("WARN") && line.contains("order of the document"))
+        .collect();
+    assert_eq!(told.len(), 1, "{text}");
 }
 
 /// Labels are what the files say: neither the names a window asks for nor messages about their entities bring them into

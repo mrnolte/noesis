@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use analysis::names::REPLACEMENT_PROPERTIES;
 use model::frame::{Slot, place};
 use model::{AxiomId, Component, ComponentKind, DocId, EntityKind, Snapshot, tokens};
 use serde::Serialize;
@@ -15,6 +16,7 @@ use syntax::Sources;
 use super::ontology::{
     CachedCopy, all_paths, doc_source, import_info, indirect_imports, source, title,
 };
+use super::order::Place;
 use super::{
     AnnotationCell, DocRef, EntityKindDto, ImportInfo, ImportSource, ImportedFrom, Imports,
     NameDto, ShortNames, TokenDto, annotation_cell, document_name, entity_scope_of, name_of,
@@ -53,7 +55,8 @@ pub struct ReferenceView {
     pub imported_from: Option<ImportedFrom>,
     /// Whether it has `owl:deprecated true`.
     pub deprecated: bool,
-    /// Its annotations, by property.
+    /// Its annotations, in the order the settings give; of a deprecated entity first its replacement and that it is
+    /// deprecated.
     pub annotations: Vec<ReferenceAnnotation>,
     /// The first [`POPUP_AXIOMS`] axioms of its description, in the order of the view.
     pub axioms: Vec<PopupAxiom>,
@@ -110,11 +113,12 @@ pub struct DocumentView {
     pub source: Option<ImportSource>,
     /// For a web import: its copy in the cache.
     pub cached: Option<CachedCopy>,
-    /// Its ontology annotations of the properties [`POPUP_ANNOTATIONS`], in that order.
+    /// Its ontology annotations of the properties [`POPUP_ANNOTATIONS`].
     pub annotations: Vec<ReferenceAnnotation>,
 }
 
-/// The annotation properties the popup of an ontology lists, in this order, until the settings choose them.
+/// The annotation properties the popup of an ontology lists: those the settings order come first, the others in this
+/// order.
 pub const POPUP_ANNOTATIONS: [&str; 14] = [
     model::rdfs!("label"),
     "http://purl.org/dc/terms/title",
@@ -177,6 +181,16 @@ pub struct PathStep {
     pub name: String,
 }
 
+/// The place of the annotations of `property` in the popup of a deprecated entity, before the order of the settings:
+/// what replaces it, that it is deprecated, then all others.
+fn deprecation_place(property: &str) -> usize {
+    REPLACEMENT_PROPERTIES
+        .iter()
+        .chain(&[model::vocab::OWL_DEPRECATED])
+        .position(|p| *p == property)
+        .unwrap_or(usize::MAX)
+}
+
 /// The popup of `iri` over [`entity_scope_of`]: the current closure if it mentions the IRI, else all documents.
 pub(crate) fn view_reference(
     state: &ProjectState,
@@ -188,18 +202,20 @@ pub(crate) fn view_reference(
     let iri = model::iri(iri_text);
     let scope = entity_scope_of(state, snapshot, sources, &iri);
     let literals = Literals::new(snapshot, &scope);
+    let order = state.order();
     let mut kinds: BTreeSet<EntityKind> = BTreeSet::new();
     let mut declared_in = None;
     let mut editable = false;
-    let mut annotations = Vec::new();
+    let mut annotations: Vec<((usize, Place), ReferenceAnnotation)> = Vec::new();
     let mut described: Vec<(usize, String, PopupAxiom)> = Vec::new();
     let mut usages = 0;
     let mut deprecated = false;
-    for doc in &scope {
+    for (nth, doc) in scope.iter().enumerate() {
         let Some(document) = snapshot.document(*doc) else {
             continue;
         };
         let store = document.store();
+        let text = sources.get(*doc).map(|source| source.as_ref());
         for (kind, _) in store.declarations(&iri) {
             kinds.insert(kind);
             editable |= document.editable().is_editable();
@@ -220,11 +236,13 @@ pub(crate) fn view_reference(
                 {
                     deprecated |= model::facts::deprecates(&property, &value);
                 }
-                annotations.push(ReferenceAnnotation {
+                let shown = ReferenceAnnotation {
                     id: AxiomId { doc: *doc, key }.into(),
                     editable: document.editable().is_editable(),
                     cell: annotation_cell(annotation, document.prefixes(), &literals),
-                });
+                };
+                let place = order.place(nth, text, key, &comp.component);
+                annotations.push(((deprecation_place(&annotation.ap.0), place), shown));
                 continue;
             }
             let placement = place(comp, &iri, document.prefixes());
@@ -248,8 +266,10 @@ pub(crate) fn view_reference(
         }
     }
     annotations.sort_by(|a, b| {
-        let key = |a: &ReferenceAnnotation| {
+        let key = |((first, place), a): &((usize, Place), ReferenceAnnotation)| {
             (
+                if deprecated { *first } else { 0 },
+                *place,
                 a.cell.property.text().to_owned(),
                 a.cell.value.text.clone(),
                 a.id,
@@ -284,7 +304,7 @@ pub(crate) fn view_reference(
         editable,
         imported_from,
         deprecated,
-        annotations,
+        annotations: annotations.into_iter().map(|(_, shown)| shown).collect(),
         axioms: described
             .into_iter()
             .take(POPUP_AXIOMS)
@@ -372,6 +392,7 @@ fn namespace_of(iri: &str, prefixes: &model::Prefixes) -> String {
 pub(crate) fn view_document(
     state: &ProjectState,
     snapshot: &Snapshot,
+    sources: &Sources,
     doc: DocId,
 ) -> Result<DocumentView, ApiError> {
     let document = snapshot
@@ -391,16 +412,18 @@ pub(crate) fn view_document(
     let (source, cached) = doc_source(state, document);
     let literals = Literals::new(snapshot, &[doc]);
     let store = document.store();
-    let mut annotations: Vec<(usize, String, ReferenceAnnotation)> = store
+    let order = state.order();
+    let text = sources.get(doc).map(|source| source.as_ref());
+    let mut annotations: Vec<((Place, usize), String, ReferenceAnnotation)> = store
         .by_kind(ComponentKind::OntologyAnnotation)
         .filter_map(|key| match &store.get(key)?.component {
-            Component::OntologyAnnotation(annotation) => {
+            component @ Component::OntologyAnnotation(annotation) => {
                 let at = POPUP_ANNOTATIONS
                     .iter()
                     .position(|p| *p == &*annotation.0.ap.0)?;
                 let cell = annotation_cell(&annotation.0, document.prefixes(), &literals);
                 Some((
-                    at,
+                    (order.place(0, text, key, component), at),
                     model::annotation::parts(&annotation.0).value,
                     ReferenceAnnotation {
                         id: AxiomId { doc, key }.into(),

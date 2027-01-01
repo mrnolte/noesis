@@ -368,6 +368,21 @@ export class ViewState {
   /** The jumps to problems: a newer one, or what the user does meanwhile, ends one that still waits. */
   readonly jumps = new Requests();
 
+  /** Whether the view waits for the end of an edit to show its rows in their new order. */
+  reordered = $state(false);
+
+  /** How often the view came again for another order: a patch asked before that has its rows in the old one. */
+  private orders = 0;
+
+  /** The settings order rows in another way: the view comes again, but not under a field being edited, whose row would
+   *  jump away from the user. */
+  readonly reorder = () => {
+    this.reordered = this.editing.row !== null;
+    if (this.reordered) return;
+    this.orders++;
+    void this.load();
+  };
+
   readonly load = async () => {
     if (this.closed || this.held()) return;
     const ticket = this.loads.next();
@@ -382,7 +397,7 @@ export class ViewState {
       );
       // Meanwhile the tab shows something else: that load answers.
       if (next !== null) await this.ready(next.rows.values(), next.revision);
-      if (key !== current.key || this.held()) return;
+      if (this.closed || key !== current.key || this.held()) return;
       if (next === null) {
         this.loadLater();
         return;
@@ -414,7 +429,7 @@ export class ViewState {
         void this.load();
       }
     } catch (err) {
-      if (key !== current.key) return;
+      if (this.closed || key !== current.key) return;
       // The entity it showed is gone: the tab closes.
       if (this.shown === key && this.ws.entityGone(current.id, err)) return;
       // A place of a problem in a file whose view does not know the entity (the analysis saw it where the view's
@@ -499,6 +514,7 @@ export class ViewState {
   private readonly advance = async (key: string): Promise<{ data: number; arranged: number } | null> => {
     const target = this.target;
     if (target.type === "file" || this.held()) return null;
+    const { orders } = this;
     const asked = new Set(this.behind);
     const ids = [...new Map(this.behind.flatMap((change) => change.ids).map((id) => [axiomKey(id), id])).values()];
     const answer =
@@ -508,7 +524,9 @@ export class ViewState {
     const data = performance.now();
     const revision = answer.patch.revision;
     await this.ready(answer.patch.rows, revision);
-    if (!this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision || this.held()) return null;
+    // The load for the other order brings this change too.
+    if (orders !== this.orders) return null;
+    if (this.closed || !this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision || this.held()) return null;
     if (revision > Math.max(this.heard, this.view.revision)) {
       this.catchUp(revision);
       return null;
@@ -567,7 +585,7 @@ export class ViewState {
       this.update();
     } catch (err) {
       // An answer about the target before: the load of the one shown now is under way already.
-      if (this.shown !== key || current.key !== key) return;
+      if (this.closed || this.shown !== key || current.key !== key) return;
       if (!this.ws.entityGone(current.id, err)) await this.load();
     }
   };

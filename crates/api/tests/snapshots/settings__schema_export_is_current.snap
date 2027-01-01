@@ -1548,6 +1548,81 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "editor.row_order",
+    "kind": "choice",
+    "range": null,
+    "unit": null,
+    "named": null,
+    "choices": [
+      {
+        "value": "custom",
+        "label": {
+          "id": "option-editor-row-order-value-custom",
+          "args": {}
+        }
+      },
+      {
+        "value": "document",
+        "label": {
+          "id": "option-editor-row-order-value-document",
+          "args": {}
+        }
+      }
+    ],
+    "names": [],
+    "default": {
+      "type": "Text",
+      "value": "custom"
+    },
+    "title": {
+      "id": "option-editor-row-order-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-editor-row-order",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "editor.annotation_order",
+    "kind": "text-list",
+    "range": null,
+    "unit": null,
+    "named": null,
+    "choices": [],
+    "names": [],
+    "default": {
+      "type": "List",
+      "value": [
+        "rdfs:label",
+        "rdfs:comment",
+        "skos:definition",
+        "http://purl.obolibrary.org/obo/IAO_0000115"
+      ]
+    },
+    "title": {
+      "id": "option-editor-annotation-order-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-editor-annotation-order",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User",
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
     "key": "editor.compact_empty_sections",
     "kind": "bool",
     "range": null,

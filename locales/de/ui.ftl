@@ -214,6 +214,11 @@ wide-tables-wrap = Auf Breite der Ansicht umbrechen
 wide-tables-wrap-tip = Zellen brechen um; Tabellen sind so breit wie die Ansicht
 wide-tables-whole = Ganze Ansicht scrollen
 wide-tables-whole-tip = Die Ansicht ist so breit wie ihre breiteste Tabelle und scrollt als Ganzes
+action-row-order = Reihenfolge der Zeilen
+row-order-custom = Eigene
+row-order-custom-tip = Annotationen nach den Eigenschaften in den Einstellungen, alles andere nach Namen
+row-order-document = Wie im Dokument
+row-order-document-tip = Zeilen stehen wie in ihren Dateien; nur so lassen sie sich verschieben
 
 ## Probleme und Entwürfe
 
@@ -659,7 +664,6 @@ column-referenced = Referenziert
 column-imported-via = Importiert über
 move-cannot-plan = Lässt sich nicht planen
 move-needs-import = Braucht einen Import ({ $imports }): Öffnet „Axiome verschieben“
-reorder-format = Umordnen braucht Turtle oder RDF/XML: { $format } schreibt in kanonischer Reihenfolge
 name-shared =
     { $name }
     Gemeinsamer Name: { $shared }

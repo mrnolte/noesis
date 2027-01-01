@@ -1,7 +1,7 @@
 // The context menus of the views: what was right-clicked, as a target, and what an entry asks the view to do. The
 // entries themselves come from the actions (`actions/row.ts`).
 
-import type { EntityKindDto, Message } from "../api/bindings";
+import type { EntityKindDto } from "../api/bindings";
 import type { HoverTarget } from "../popup/hover.svelte";
 
 /** What a statement row offers (its buttons and fields). */
@@ -21,11 +21,10 @@ export interface RowInfo {
   canChangeType: boolean;
 }
 
-/** Whether a row can move up or down in its group; `reason` says why not. */
+/** Whether a row can move up or down in its group. */
 export interface Order {
   up: boolean;
   down: boolean;
-  reason: Message | null;
 }
 
 /** What rows of statements are: axioms, annotations, general class axioms; it chooses the words. */

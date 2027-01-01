@@ -918,11 +918,11 @@ expression: "json(&Value::Object(views))"
               "key": "[key]"
             },
             {
-              "doc": 2,
+              "doc": 3,
               "key": "[key]"
             },
             {
-              "doc": 3,
+              "doc": 2,
               "key": "[key]"
             },
             {
@@ -1074,6 +1074,136 @@ expression: "json(&Value::Object(views))"
                   "text": "\"machine\"@en",
                   "type": "Literal",
                   "value": "machine"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:definition",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "A ",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": true,
+                            "italic": false,
+                            "text": "physical asset",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": " that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": true
+                  },
+                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [
+                {
+                  "annotations": [],
+                  "cell": {
+                    "property": {
+                      "iri": "http://purl.org/dc/terms/source",
+                      "kind": "AnnotationProperty",
+                      "text": "dcterms:source",
+                      "type": "Entity"
+                    },
+                    "value": {
+                      "display": {
+                        "blocks": [
+                          {
+                            "gap": 0,
+                            "runs": [
+                              {
+                                "href": "https://w3id.org/acme/docs/glossary#machine",
+                                "text": "<https://w3id.org/acme/docs/glossary#machine>",
+                                "type": "Link"
+                              }
+                            ],
+                            "type": "Paragraph"
+                          }
+                        ],
+                        "markdown": false
+                      },
+                      "text": "https://w3id.org/acme/docs/glossary#machine",
+                      "type_label": "IRI",
+                      "value_type": {
+                        "type": "Iri"
+                      }
+                    }
+                  },
+                  "fields": [
+                    {
+                      "kind": "Annotation",
+                      "text": "https://w3id.org/acme/docs/glossary#machine"
+                    }
+                  ],
+                  "mark": "…",
+                  "path": [
+                    0
+                  ]
+                }
+              ],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:definition",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.\"@en",
+                  "type": "Literal",
+                  "value": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
                 }
               ]
             },
@@ -1305,136 +1435,6 @@ expression: "json(&Value::Object(views))"
                   "text": "\"equipment\"@en",
                   "type": "Literal",
                   "value": "equipment"
-                }
-              ]
-            },
-            {
-              "annotation": {
-                "property": {
-                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
-                  "kind": "AnnotationProperty",
-                  "text": "skos:definition",
-                  "type": "Entity"
-                },
-                "value": {
-                  "display": {
-                    "blocks": [
-                      {
-                        "gap": 0,
-                        "runs": [
-                          {
-                            "bold": false,
-                            "italic": false,
-                            "text": "A ",
-                            "type": "Text"
-                          },
-                          {
-                            "bold": true,
-                            "italic": false,
-                            "text": "physical asset",
-                            "type": "Text"
-                          },
-                          {
-                            "bold": false,
-                            "italic": false,
-                            "text": " that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
-                            "type": "Text"
-                          }
-                        ],
-                        "type": "Paragraph"
-                      }
-                    ],
-                    "markdown": true
-                  },
-                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
-                  "type_label": "@en",
-                  "value_type": {
-                    "tag": "en",
-                    "type": "Language"
-                  }
-                }
-              },
-              "annotations": [
-                {
-                  "annotations": [],
-                  "cell": {
-                    "property": {
-                      "iri": "http://purl.org/dc/terms/source",
-                      "kind": "AnnotationProperty",
-                      "text": "dcterms:source",
-                      "type": "Entity"
-                    },
-                    "value": {
-                      "display": {
-                        "blocks": [
-                          {
-                            "gap": 0,
-                            "runs": [
-                              {
-                                "href": "https://w3id.org/acme/docs/glossary#machine",
-                                "text": "<https://w3id.org/acme/docs/glossary#machine>",
-                                "type": "Link"
-                              }
-                            ],
-                            "type": "Paragraph"
-                          }
-                        ],
-                        "markdown": false
-                      },
-                      "text": "https://w3id.org/acme/docs/glossary#machine",
-                      "type_label": "IRI",
-                      "value_type": {
-                        "type": "Iri"
-                      }
-                    }
-                  },
-                  "fields": [
-                    {
-                      "kind": "Annotation",
-                      "text": "https://w3id.org/acme/docs/glossary#machine"
-                    }
-                  ],
-                  "mark": "…",
-                  "path": [
-                    0
-                  ]
-                }
-              ],
-              "fields": [
-                {
-                  "kind": "Annotation",
-                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
-                }
-              ],
-              "id": {
-                "doc": 3,
-                "key": "[key]"
-              },
-              "owners": [],
-              "provenance": {
-                "doc": 3,
-                "editable": true,
-                "inferred": false,
-                "outside": false
-              },
-              "stale": null,
-              "tokens": [
-                {
-                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
-                  "kind": "AnnotationProperty",
-                  "text": "skos:definition",
-                  "type": "Entity"
-                },
-                {
-                  "text": " ",
-                  "type": "Space"
-                },
-                {
-                  "datatype": null,
-                  "lang": "en",
-                  "text": "\"A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.\"@en",
-                  "type": "Literal",
-                  "value": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
                 }
               ]
             }
@@ -4306,11 +4306,11 @@ expression: "json(&Value::Object(views))"
               "key": "[key]"
             },
             {
-              "doc": 3,
+              "doc": 2,
               "key": "[key]"
             },
             {
-              "doc": 2,
+              "doc": 3,
               "key": "[key]"
             },
             {
@@ -4319,138 +4319,6 @@ expression: "json(&Value::Object(views))"
             }
           ],
           "rows": [
-            {
-              "annotation": {
-                "property": {
-                  "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
-                  "kind": "AnnotationProperty",
-                  "text": "rdfs:comment",
-                  "type": "Entity"
-                },
-                "value": {
-                  "display": {
-                    "blocks": [
-                      {
-                        "gap": 0,
-                        "runs": [
-                          {
-                            "bold": false,
-                            "italic": false,
-                            "text": "Hall B, line 2. Commissioned March 2023; main spindle replaced in ",
-                            "type": "Text"
-                          },
-                          {
-                            "bold": true,
-                            "italic": false,
-                            "text": "August 2025",
-                            "type": "Text"
-                          },
-                          {
-                            "bold": false,
-                            "italic": false,
-                            "text": " after bearing failure.",
-                            "type": "Text"
-                          }
-                        ],
-                        "type": "Paragraph"
-                      }
-                    ],
-                    "markdown": true
-                  },
-                  "text": "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure.",
-                  "type_label": "@en",
-                  "value_type": {
-                    "tag": "en",
-                    "type": "Language"
-                  }
-                }
-              },
-              "annotations": [
-                {
-                  "annotations": [],
-                  "cell": {
-                    "property": {
-                      "iri": "http://purl.org/dc/terms/modified",
-                      "kind": "AnnotationProperty",
-                      "text": "dcterms:modified",
-                      "type": "Entity"
-                    },
-                    "value": {
-                      "display": {
-                        "blocks": [
-                          {
-                            "gap": 0,
-                            "runs": [
-                              {
-                                "bold": false,
-                                "italic": false,
-                                "text": "2025-08-14",
-                                "type": "Text"
-                              }
-                            ],
-                            "type": "Paragraph"
-                          }
-                        ],
-                        "markdown": false
-                      },
-                      "text": "2025-08-14",
-                      "type_label": "xsd:date",
-                      "value_type": {
-                        "iri": "http://www.w3.org/2001/XMLSchema#date",
-                        "type": "Datatype"
-                      }
-                    }
-                  },
-                  "fields": [
-                    {
-                      "kind": "Annotation",
-                      "text": "2025-08-14"
-                    }
-                  ],
-                  "mark": "…",
-                  "path": [
-                    0
-                  ]
-                }
-              ],
-              "fields": [
-                {
-                  "kind": "Annotation",
-                  "text": "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure."
-                }
-              ],
-              "id": {
-                "doc": 3,
-                "key": "[key]"
-              },
-              "owners": [],
-              "provenance": {
-                "doc": 3,
-                "editable": true,
-                "inferred": false,
-                "outside": false
-              },
-              "stale": null,
-              "tokens": [
-                {
-                  "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
-                  "kind": "AnnotationProperty",
-                  "text": "rdfs:comment",
-                  "type": "Entity"
-                },
-                {
-                  "text": " ",
-                  "type": "Space"
-                },
-                {
-                  "datatype": null,
-                  "lang": "en",
-                  "text": "\"Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure.\"@en",
-                  "type": "Literal",
-                  "value": "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure."
-                }
-              ]
-            },
             {
               "annotation": {
                 "property": {
@@ -4594,6 +4462,138 @@ expression: "json(&Value::Object(views))"
                   "text": "\"CNC-Fräse 03\"@de",
                   "type": "Literal",
                   "value": "CNC-Fräse 03"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:comment",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Hall B, line 2. Commissioned March 2023; main spindle replaced in ",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": true,
+                            "italic": false,
+                            "text": "August 2025",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": " after bearing failure.",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": true
+                  },
+                  "text": "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure.",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [
+                {
+                  "annotations": [],
+                  "cell": {
+                    "property": {
+                      "iri": "http://purl.org/dc/terms/modified",
+                      "kind": "AnnotationProperty",
+                      "text": "dcterms:modified",
+                      "type": "Entity"
+                    },
+                    "value": {
+                      "display": {
+                        "blocks": [
+                          {
+                            "gap": 0,
+                            "runs": [
+                              {
+                                "bold": false,
+                                "italic": false,
+                                "text": "2025-08-14",
+                                "type": "Text"
+                              }
+                            ],
+                            "type": "Paragraph"
+                          }
+                        ],
+                        "markdown": false
+                      },
+                      "text": "2025-08-14",
+                      "type_label": "xsd:date",
+                      "value_type": {
+                        "iri": "http://www.w3.org/2001/XMLSchema#date",
+                        "type": "Datatype"
+                      }
+                    }
+                  },
+                  "fields": [
+                    {
+                      "kind": "Annotation",
+                      "text": "2025-08-14"
+                    }
+                  ],
+                  "mark": "…",
+                  "path": [
+                    0
+                  ]
+                }
+              ],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure."
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:comment",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure.\"@en",
+                  "type": "Literal",
+                  "value": "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure."
                 }
               ]
             },
@@ -5106,11 +5106,11 @@ expression: "json(&Value::Object(views))"
               "key": "[key]"
             },
             {
-              "doc": 3,
+              "doc": 2,
               "key": "[key]"
             },
             {
-              "doc": 2,
+              "doc": 3,
               "key": "[key]"
             },
             {
@@ -5119,89 +5119,6 @@ expression: "json(&Value::Object(views))"
             }
           ],
           "rows": [
-            {
-              "annotation": {
-                "property": {
-                  "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
-                  "kind": "AnnotationProperty",
-                  "text": "rdfs:comment",
-                  "type": "Entity"
-                },
-                "value": {
-                  "display": {
-                    "blocks": [
-                      {
-                        "gap": 0,
-                        "runs": [
-                          {
-                            "bold": false,
-                            "italic": false,
-                            "text": "Use ",
-                            "type": "Text"
-                          },
-                          {
-                            "text": "hasPart",
-                            "type": "Code"
-                          },
-                          {
-                            "bold": false,
-                            "italic": false,
-                            "text": " for parts that cannot be replaced individually.",
-                            "type": "Text"
-                          }
-                        ],
-                        "type": "Paragraph"
-                      }
-                    ],
-                    "markdown": true
-                  },
-                  "text": "Use `hasPart` for parts that cannot be replaced individually.",
-                  "type_label": "@en",
-                  "value_type": {
-                    "tag": "en",
-                    "type": "Language"
-                  }
-                }
-              },
-              "annotations": [],
-              "fields": [
-                {
-                  "kind": "Annotation",
-                  "text": "Use `hasPart` for parts that cannot be replaced individually."
-                }
-              ],
-              "id": {
-                "doc": 3,
-                "key": "[key]"
-              },
-              "owners": [],
-              "provenance": {
-                "doc": 3,
-                "editable": true,
-                "inferred": false,
-                "outside": false
-              },
-              "stale": null,
-              "tokens": [
-                {
-                  "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
-                  "kind": "AnnotationProperty",
-                  "text": "rdfs:comment",
-                  "type": "Entity"
-                },
-                {
-                  "text": " ",
-                  "type": "Space"
-                },
-                {
-                  "datatype": null,
-                  "lang": "en",
-                  "text": "\"Use `hasPart` for parts that cannot be replaced individually.\"@en",
-                  "type": "Literal",
-                  "value": "Use `hasPart` for parts that cannot be replaced individually."
-                }
-              ]
-            },
             {
               "annotation": {
                 "property": {
@@ -5345,6 +5262,89 @@ expression: "json(&Value::Object(views))"
                   "text": "\"hat Komponente\"@de",
                   "type": "Literal",
                   "value": "hat Komponente"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:comment",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Use ",
+                            "type": "Text"
+                          },
+                          {
+                            "text": "hasPart",
+                            "type": "Code"
+                          },
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": " for parts that cannot be replaced individually.",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": true
+                  },
+                  "text": "Use `hasPart` for parts that cannot be replaced individually.",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Use `hasPart` for parts that cannot be replaced individually."
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:comment",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"Use `hasPart` for parts that cannot be replaced individually.\"@en",
+                  "type": "Literal",
+                  "value": "Use `hasPart` for parts that cannot be replaced individually."
                 }
               ]
             },
@@ -19197,6 +19197,232 @@ expression: "json(&Value::Object(views))"
     "general_class_axioms": [
       {
         "annotation": null,
+        "annotations": [],
+        "fields": [],
+        "id": {
+          "doc": 3,
+          "key": "[key]"
+        },
+        "owners": [],
+        "provenance": {
+          "doc": 3,
+          "editable": true,
+          "inferred": false,
+          "outside": false
+        },
+        "stale": null,
+        "tokens": [
+          {
+            "iri": "https://w3id.org/acme/mfg#Asset",
+            "kind": "Class",
+            "text": "Asset",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "and",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "(",
+            "type": "Punct"
+          },
+          {
+            "iri": "http://purl.obolibrary.org/obo/BFO_0000178",
+            "kind": "ObjectProperty",
+            "text": "bfo:BFO_0000178",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "some",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "(",
+            "type": "Punct"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#Sensor",
+            "kind": "Class",
+            "text": "Sensor",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "and",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "(",
+            "type": "Punct"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#measures",
+            "kind": "ObjectProperty",
+            "text": "measures",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "some",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#Temperature",
+            "kind": "Class",
+            "text": "Temperature",
+            "type": "Entity"
+          },
+          {
+            "text": ")",
+            "type": "Punct"
+          },
+          {
+            "text": ")",
+            "type": "Punct"
+          },
+          {
+            "text": ")",
+            "type": "Punct"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "SubClassOf",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#MonitoredAsset",
+            "kind": "Class",
+            "text": "MonitoredAsset",
+            "type": "Entity"
+          }
+        ]
+      },
+      {
+        "annotation": null,
+        "annotations": [],
+        "fields": [],
+        "id": {
+          "doc": 3,
+          "key": "[key]"
+        },
+        "owners": [],
+        "provenance": {
+          "doc": 3,
+          "editable": true,
+          "inferred": false,
+          "outside": false
+        },
+        "stale": null,
+        "tokens": [
+          {
+            "iri": "https://w3id.org/acme/mfg#LegacyController",
+            "kind": "Class",
+            "text": "LegacyController",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "and",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "(",
+            "type": "Punct"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#controls",
+            "kind": "ObjectProperty",
+            "text": "controls",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "some",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#Machine",
+            "kind": "Class",
+            "text": "Machine",
+            "type": "Entity"
+          },
+          {
+            "text": ")",
+            "type": "Punct"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "SubClassOf",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#ObsoleteAsset",
+            "kind": "Class",
+            "text": "ObsoleteAsset",
+            "type": "Entity"
+          }
+        ]
+      },
+      {
+        "annotation": null,
         "annotations": [
           {
             "annotations": [],
@@ -19369,9 +19595,9 @@ expression: "json(&Value::Object(views))"
         "stale": null,
         "tokens": [
           {
-            "iri": "https://w3id.org/acme/mfg#Asset",
+            "iri": "https://w3id.org/acme/mfg#Machine",
             "kind": "Class",
-            "text": "Asset",
+            "text": "Machine",
             "type": "Entity"
           },
           {
@@ -19391,9 +19617,9 @@ expression: "json(&Value::Object(views))"
             "type": "Punct"
           },
           {
-            "iri": "http://purl.obolibrary.org/obo/BFO_0000178",
+            "iri": "https://w3id.org/acme/mfg#hasCondition",
             "kind": "ObjectProperty",
-            "text": "bfo:BFO_0000178",
+            "text": "hasCondition",
             "type": "Entity"
           },
           {
@@ -19409,343 +19635,9 @@ expression: "json(&Value::Object(views))"
             "type": "Space"
           },
           {
-            "text": "(",
-            "type": "Punct"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#Sensor",
+            "iri": "https://w3id.org/acme/mfg#ToolWear",
             "kind": "Class",
-            "text": "Sensor",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "and",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "(",
-            "type": "Punct"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#measures",
-            "kind": "ObjectProperty",
-            "text": "measures",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "some",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#Temperature",
-            "kind": "Class",
-            "text": "Temperature",
-            "type": "Entity"
-          },
-          {
-            "text": ")",
-            "type": "Punct"
-          },
-          {
-            "text": ")",
-            "type": "Punct"
-          },
-          {
-            "text": ")",
-            "type": "Punct"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "SubClassOf",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#MonitoredAsset",
-            "kind": "Class",
-            "text": "MonitoredAsset",
-            "type": "Entity"
-          }
-        ]
-      },
-      {
-        "annotation": null,
-        "annotations": [
-          {
-            "annotations": [],
-            "cell": {
-              "property": {
-                "iri": "http://purl.org/dc/terms/created",
-                "kind": "AnnotationProperty",
-                "text": "dcterms:created",
-                "type": "Entity"
-              },
-              "value": {
-                "display": {
-                  "blocks": [
-                    {
-                      "gap": 0,
-                      "runs": [
-                        {
-                          "bold": false,
-                          "italic": false,
-                          "text": "2025-11-04",
-                          "type": "Text"
-                        }
-                      ],
-                      "type": "Paragraph"
-                    }
-                  ],
-                  "markdown": false
-                },
-                "text": "2025-11-04",
-                "type_label": "xsd:date",
-                "value_type": {
-                  "iri": "http://www.w3.org/2001/XMLSchema#date",
-                  "type": "Datatype"
-                }
-              }
-            },
-            "fields": [
-              {
-                "kind": "Annotation",
-                "text": "2025-11-04"
-              }
-            ],
-            "mark": "…",
-            "path": [
-              0
-            ]
-          },
-          {
-            "annotations": [],
-            "cell": {
-              "property": {
-                "iri": "http://purl.org/dc/terms/source",
-                "kind": "AnnotationProperty",
-                "text": "dcterms:source",
-                "type": "Entity"
-              },
-              "value": {
-                "display": {
-                  "blocks": [
-                    {
-                      "gap": 0,
-                      "runs": [
-                        {
-                          "href": "https://w3id.org/acme/docs/safety-rules#SR-14",
-                          "text": "<https://w3id.org/acme/docs/safety-rules#SR-14>",
-                          "type": "Link"
-                        }
-                      ],
-                      "type": "Paragraph"
-                    }
-                  ],
-                  "markdown": false
-                },
-                "text": "https://w3id.org/acme/docs/safety-rules#SR-14",
-                "type_label": "IRI",
-                "value_type": {
-                  "type": "Iri"
-                }
-              }
-            },
-            "fields": [
-              {
-                "kind": "Annotation",
-                "text": "https://w3id.org/acme/docs/safety-rules#SR-14"
-              }
-            ],
-            "mark": "…",
-            "path": [
-              1
-            ]
-          },
-          {
-            "annotations": [
-              {
-                "annotations": [],
-                "cell": {
-                  "property": {
-                    "iri": "http://purl.org/dc/terms/creator",
-                    "kind": "AnnotationProperty",
-                    "text": "dcterms:creator",
-                    "type": "Entity"
-                  },
-                  "value": {
-                    "display": {
-                      "blocks": [
-                        {
-                          "gap": 0,
-                          "runs": [
-                            {
-                              "href": "https://w3id.org/acme/people/j-brandt",
-                              "text": "<https://w3id.org/acme/people/j-brandt>",
-                              "type": "Link"
-                            }
-                          ],
-                          "type": "Paragraph"
-                        }
-                      ],
-                      "markdown": false
-                    },
-                    "text": "https://w3id.org/acme/people/j-brandt",
-                    "type_label": "IRI",
-                    "value_type": {
-                      "type": "Iri"
-                    }
-                  }
-                },
-                "fields": [
-                  {
-                    "kind": "Annotation",
-                    "text": "https://w3id.org/acme/people/j-brandt"
-                  }
-                ],
-                "mark": "…",
-                "path": [
-                  2,
-                  0
-                ]
-              }
-            ],
-            "cell": {
-              "property": {
-                "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
-                "kind": "AnnotationProperty",
-                "text": "rdfs:comment",
-                "type": "Entity"
-              },
-              "value": {
-                "display": {
-                  "blocks": [
-                    {
-                      "gap": 0,
-                      "runs": [
-                        {
-                          "bold": false,
-                          "italic": false,
-                          "text": "Derived from ACME safety rule ",
-                          "type": "Text"
-                        },
-                        {
-                          "bold": false,
-                          "italic": true,
-                          "text": "SR-14",
-                          "type": "Text"
-                        },
-                        {
-                          "bold": false,
-                          "italic": false,
-                          "text": " (handling of hazardous materials). Applies to all shifts and subcontracted processes.",
-                          "type": "Text"
-                        }
-                      ],
-                      "type": "Paragraph"
-                    }
-                  ],
-                  "markdown": true
-                },
-                "text": "Derived from ACME safety rule *SR-14* (handling of hazardous materials). Applies to all shifts and subcontracted processes.",
-                "type_label": "@en",
-                "value_type": {
-                  "tag": "en",
-                  "type": "Language"
-                }
-              }
-            },
-            "fields": [
-              {
-                "kind": "Annotation",
-                "text": "Derived from ACME safety rule *SR-14* (handling of hazardous materials). Applies to all shifts and subcontracted processes."
-              }
-            ],
-            "mark": "…",
-            "path": [
-              2
-            ]
-          }
-        ],
-        "fields": [],
-        "id": {
-          "doc": 3,
-          "key": "[key]"
-        },
-        "owners": [],
-        "provenance": {
-          "doc": 3,
-          "editable": true,
-          "inferred": false,
-          "outside": false
-        },
-        "stale": null,
-        "tokens": [
-          {
-            "iri": "http://purl.obolibrary.org/obo/BFO_0000015",
-            "kind": "Class",
-            "text": "bfo:BFO_0000015",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "and",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "(",
-            "type": "Punct"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#hasParticipant",
-            "kind": "ObjectProperty",
-            "text": "hasParticipant",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "some",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#HazardousMaterial",
-            "kind": "Class",
-            "text": "HazardousMaterial",
+            "text": "ToolWear",
             "type": "Entity"
           },
           {
@@ -19765,27 +19657,9 @@ expression: "json(&Value::Object(views))"
             "type": "Space"
           },
           {
-            "iri": "https://w3id.org/acme/mfg#requiresPermit",
-            "kind": "ObjectProperty",
-            "text": "requiresPermit",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "some",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#SafetyPermit",
+            "iri": "https://w3id.org/acme/mfg#MaintenanceCandidate",
             "kind": "Class",
-            "text": "SafetyPermit",
+            "text": "MaintenanceCandidate",
             "type": "Entity"
           }
         ]
@@ -19896,180 +19770,6 @@ expression: "json(&Value::Object(views))"
             "iri": "https://w3id.org/acme/mfg#HighTemperatureMachine",
             "kind": "Class",
             "text": "HighTemperatureMachine",
-            "type": "Entity"
-          }
-        ]
-      },
-      {
-        "annotation": null,
-        "annotations": [],
-        "fields": [],
-        "id": {
-          "doc": 3,
-          "key": "[key]"
-        },
-        "owners": [],
-        "provenance": {
-          "doc": 3,
-          "editable": true,
-          "inferred": false,
-          "outside": false
-        },
-        "stale": null,
-        "tokens": [
-          {
-            "iri": "https://w3id.org/acme/mfg#Machine",
-            "kind": "Class",
-            "text": "Machine",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "and",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "(",
-            "type": "Punct"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#hasCondition",
-            "kind": "ObjectProperty",
-            "text": "hasCondition",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "some",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#ToolWear",
-            "kind": "Class",
-            "text": "ToolWear",
-            "type": "Entity"
-          },
-          {
-            "text": ")",
-            "type": "Punct"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "SubClassOf",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#MaintenanceCandidate",
-            "kind": "Class",
-            "text": "MaintenanceCandidate",
-            "type": "Entity"
-          }
-        ]
-      },
-      {
-        "annotation": null,
-        "annotations": [],
-        "fields": [],
-        "id": {
-          "doc": 3,
-          "key": "[key]"
-        },
-        "owners": [],
-        "provenance": {
-          "doc": 3,
-          "editable": true,
-          "inferred": false,
-          "outside": false
-        },
-        "stale": null,
-        "tokens": [
-          {
-            "iri": "https://w3id.org/acme/mfg#LegacyController",
-            "kind": "Class",
-            "text": "LegacyController",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "and",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "(",
-            "type": "Punct"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#controls",
-            "kind": "ObjectProperty",
-            "text": "controls",
-            "type": "Entity"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "some",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#Machine",
-            "kind": "Class",
-            "text": "Machine",
-            "type": "Entity"
-          },
-          {
-            "text": ")",
-            "type": "Punct"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "text": "SubClassOf",
-            "type": "Keyword"
-          },
-          {
-            "text": " ",
-            "type": "Space"
-          },
-          {
-            "iri": "https://w3id.org/acme/mfg#ObsoleteAsset",
-            "kind": "Class",
-            "text": "ObsoleteAsset",
             "type": "Entity"
           }
         ]
@@ -20207,83 +19907,310 @@ expression: "json(&Value::Object(views))"
             "type": "Entity"
           }
         ]
+      },
+      {
+        "annotation": null,
+        "annotations": [
+          {
+            "annotations": [
+              {
+                "annotations": [],
+                "cell": {
+                  "property": {
+                    "iri": "http://purl.org/dc/terms/creator",
+                    "kind": "AnnotationProperty",
+                    "text": "dcterms:creator",
+                    "type": "Entity"
+                  },
+                  "value": {
+                    "display": {
+                      "blocks": [
+                        {
+                          "gap": 0,
+                          "runs": [
+                            {
+                              "href": "https://w3id.org/acme/people/j-brandt",
+                              "text": "<https://w3id.org/acme/people/j-brandt>",
+                              "type": "Link"
+                            }
+                          ],
+                          "type": "Paragraph"
+                        }
+                      ],
+                      "markdown": false
+                    },
+                    "text": "https://w3id.org/acme/people/j-brandt",
+                    "type_label": "IRI",
+                    "value_type": {
+                      "type": "Iri"
+                    }
+                  }
+                },
+                "fields": [
+                  {
+                    "kind": "Annotation",
+                    "text": "https://w3id.org/acme/people/j-brandt"
+                  }
+                ],
+                "mark": "…",
+                "path": [
+                  2,
+                  0
+                ]
+              }
+            ],
+            "cell": {
+              "property": {
+                "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
+                "kind": "AnnotationProperty",
+                "text": "rdfs:comment",
+                "type": "Entity"
+              },
+              "value": {
+                "display": {
+                  "blocks": [
+                    {
+                      "gap": 0,
+                      "runs": [
+                        {
+                          "bold": false,
+                          "italic": false,
+                          "text": "Derived from ACME safety rule ",
+                          "type": "Text"
+                        },
+                        {
+                          "bold": false,
+                          "italic": true,
+                          "text": "SR-14",
+                          "type": "Text"
+                        },
+                        {
+                          "bold": false,
+                          "italic": false,
+                          "text": " (handling of hazardous materials). Applies to all shifts and subcontracted processes.",
+                          "type": "Text"
+                        }
+                      ],
+                      "type": "Paragraph"
+                    }
+                  ],
+                  "markdown": true
+                },
+                "text": "Derived from ACME safety rule *SR-14* (handling of hazardous materials). Applies to all shifts and subcontracted processes.",
+                "type_label": "@en",
+                "value_type": {
+                  "tag": "en",
+                  "type": "Language"
+                }
+              }
+            },
+            "fields": [
+              {
+                "kind": "Annotation",
+                "text": "Derived from ACME safety rule *SR-14* (handling of hazardous materials). Applies to all shifts and subcontracted processes."
+              }
+            ],
+            "mark": "…",
+            "path": [
+              2
+            ]
+          },
+          {
+            "annotations": [],
+            "cell": {
+              "property": {
+                "iri": "http://purl.org/dc/terms/created",
+                "kind": "AnnotationProperty",
+                "text": "dcterms:created",
+                "type": "Entity"
+              },
+              "value": {
+                "display": {
+                  "blocks": [
+                    {
+                      "gap": 0,
+                      "runs": [
+                        {
+                          "bold": false,
+                          "italic": false,
+                          "text": "2025-11-04",
+                          "type": "Text"
+                        }
+                      ],
+                      "type": "Paragraph"
+                    }
+                  ],
+                  "markdown": false
+                },
+                "text": "2025-11-04",
+                "type_label": "xsd:date",
+                "value_type": {
+                  "iri": "http://www.w3.org/2001/XMLSchema#date",
+                  "type": "Datatype"
+                }
+              }
+            },
+            "fields": [
+              {
+                "kind": "Annotation",
+                "text": "2025-11-04"
+              }
+            ],
+            "mark": "…",
+            "path": [
+              0
+            ]
+          },
+          {
+            "annotations": [],
+            "cell": {
+              "property": {
+                "iri": "http://purl.org/dc/terms/source",
+                "kind": "AnnotationProperty",
+                "text": "dcterms:source",
+                "type": "Entity"
+              },
+              "value": {
+                "display": {
+                  "blocks": [
+                    {
+                      "gap": 0,
+                      "runs": [
+                        {
+                          "href": "https://w3id.org/acme/docs/safety-rules#SR-14",
+                          "text": "<https://w3id.org/acme/docs/safety-rules#SR-14>",
+                          "type": "Link"
+                        }
+                      ],
+                      "type": "Paragraph"
+                    }
+                  ],
+                  "markdown": false
+                },
+                "text": "https://w3id.org/acme/docs/safety-rules#SR-14",
+                "type_label": "IRI",
+                "value_type": {
+                  "type": "Iri"
+                }
+              }
+            },
+            "fields": [
+              {
+                "kind": "Annotation",
+                "text": "https://w3id.org/acme/docs/safety-rules#SR-14"
+              }
+            ],
+            "mark": "…",
+            "path": [
+              1
+            ]
+          }
+        ],
+        "fields": [],
+        "id": {
+          "doc": 3,
+          "key": "[key]"
+        },
+        "owners": [],
+        "provenance": {
+          "doc": 3,
+          "editable": true,
+          "inferred": false,
+          "outside": false
+        },
+        "stale": null,
+        "tokens": [
+          {
+            "iri": "http://purl.obolibrary.org/obo/BFO_0000015",
+            "kind": "Class",
+            "text": "bfo:BFO_0000015",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "and",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "(",
+            "type": "Punct"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#hasParticipant",
+            "kind": "ObjectProperty",
+            "text": "hasParticipant",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "some",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#HazardousMaterial",
+            "kind": "Class",
+            "text": "HazardousMaterial",
+            "type": "Entity"
+          },
+          {
+            "text": ")",
+            "type": "Punct"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "SubClassOf",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#requiresPermit",
+            "kind": "ObjectProperty",
+            "text": "requiresPermit",
+            "type": "Entity"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "text": "some",
+            "type": "Keyword"
+          },
+          {
+            "text": " ",
+            "type": "Space"
+          },
+          {
+            "iri": "https://w3id.org/acme/mfg#SafetyPermit",
+            "kind": "Class",
+            "text": "SafetyPermit",
+            "type": "Entity"
+          }
+        ]
       }
     ],
     "header": {
       "annotations": [
-        {
-          "annotation": {
-            "property": {
-              "iri": "http://www.w3.org/2000/01/rdf-schema#label",
-              "kind": "AnnotationProperty",
-              "text": "rdfs:label",
-              "type": "Entity"
-            },
-            "value": {
-              "display": {
-                "blocks": [
-                  {
-                    "gap": 0,
-                    "runs": [
-                      {
-                        "bold": false,
-                        "italic": false,
-                        "text": "ACME Manufacturing Ontology",
-                        "type": "Text"
-                      }
-                    ],
-                    "type": "Paragraph"
-                  }
-                ],
-                "markdown": false
-              },
-              "text": "ACME Manufacturing Ontology",
-              "type_label": "@en",
-              "value_type": {
-                "tag": "en",
-                "type": "Language"
-              }
-            }
-          },
-          "annotations": [],
-          "fields": [
-            {
-              "kind": "Annotation",
-              "text": "ACME Manufacturing Ontology"
-            }
-          ],
-          "id": {
-            "doc": 3,
-            "key": "[key]"
-          },
-          "owners": [],
-          "provenance": {
-            "doc": 3,
-            "editable": true,
-            "inferred": false,
-            "outside": false
-          },
-          "stale": null,
-          "tokens": [
-            {
-              "iri": "http://www.w3.org/2000/01/rdf-schema#label",
-              "kind": "AnnotationProperty",
-              "text": "rdfs:label",
-              "type": "Entity"
-            },
-            {
-              "text": " ",
-              "type": "Space"
-            },
-            {
-              "datatype": null,
-              "lang": "en",
-              "text": "\"ACME Manufacturing Ontology\"@en",
-              "type": "Literal",
-              "value": "ACME Manufacturing Ontology"
-            }
-          ]
-        },
         {
           "annotation": {
             "property": {
@@ -20360,9 +20287,9 @@ expression: "json(&Value::Object(views))"
         {
           "annotation": {
             "property": {
-              "iri": "http://purl.org/dc/terms/title",
+              "iri": "http://www.w3.org/2000/01/rdf-schema#label",
               "kind": "AnnotationProperty",
-              "text": "dcterms:title",
+              "text": "rdfs:label",
               "type": "Entity"
             },
             "value": {
@@ -20412,9 +20339,9 @@ expression: "json(&Value::Object(views))"
           "stale": null,
           "tokens": [
             {
-              "iri": "http://purl.org/dc/terms/title",
+              "iri": "http://www.w3.org/2000/01/rdf-schema#label",
               "kind": "AnnotationProperty",
-              "text": "dcterms:title",
+              "text": "rdfs:label",
               "type": "Entity"
             },
             {
@@ -20427,163 +20354,6 @@ expression: "json(&Value::Object(views))"
               "text": "\"ACME Manufacturing Ontology\"@en",
               "type": "Literal",
               "value": "ACME Manufacturing Ontology"
-            }
-          ]
-        },
-        {
-          "annotation": {
-            "property": {
-              "iri": "http://purl.org/dc/terms/description",
-              "kind": "AnnotationProperty",
-              "text": "dcterms:description",
-              "type": "Entity"
-            },
-            "value": {
-              "display": {
-                "blocks": [
-                  {
-                    "gap": 0,
-                    "runs": [
-                      {
-                        "bold": false,
-                        "italic": false,
-                        "text": "Core vocabulary for ",
-                        "type": "Text"
-                      },
-                      {
-                        "bold": true,
-                        "italic": false,
-                        "text": "machines",
-                        "type": "Text"
-                      },
-                      {
-                        "bold": false,
-                        "italic": false,
-                        "text": ", ",
-                        "type": "Text"
-                      },
-                      {
-                        "bold": true,
-                        "italic": false,
-                        "text": "processes",
-                        "type": "Text"
-                      },
-                      {
-                        "bold": false,
-                        "italic": false,
-                        "text": " and ",
-                        "type": "Text"
-                      },
-                      {
-                        "bold": true,
-                        "italic": false,
-                        "text": "quality assurance",
-                        "type": "Text"
-                      },
-                      {
-                        "bold": false,
-                        "italic": false,
-                        "text": " on ACME shop floors. Covers:",
-                        "type": "Text"
-                      }
-                    ],
-                    "type": "Paragraph"
-                  },
-                  {
-                    "items": [
-                      [
-                        {
-                          "gap": 0,
-                          "runs": [
-                            {
-                              "bold": false,
-                              "italic": false,
-                              "text": "asset hierarchies and sensor-based condition monitoring",
-                              "type": "Text"
-                            }
-                          ],
-                          "type": "Paragraph"
-                        }
-                      ],
-                      [
-                        {
-                          "gap": 0,
-                          "runs": [
-                            {
-                              "bold": false,
-                              "italic": false,
-                              "text": "process safety permits",
-                              "type": "Text"
-                            }
-                          ],
-                          "type": "Paragraph"
-                        }
-                      ],
-                      [
-                        {
-                          "gap": 0,
-                          "runs": [
-                            {
-                              "bold": false,
-                              "italic": false,
-                              "text": "certification against quality standards",
-                              "type": "Text"
-                            }
-                          ],
-                          "type": "Paragraph"
-                        }
-                      ]
-                    ],
-                    "start": null,
-                    "type": "List"
-                  }
-                ],
-                "markdown": true
-              },
-              "text": "Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards",
-              "type_label": "@en",
-              "value_type": {
-                "tag": "en",
-                "type": "Language"
-              }
-            }
-          },
-          "annotations": [],
-          "fields": [
-            {
-              "kind": "Annotation",
-              "text": "Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards"
-            }
-          ],
-          "id": {
-            "doc": 3,
-            "key": "[key]"
-          },
-          "owners": [],
-          "provenance": {
-            "doc": 3,
-            "editable": true,
-            "inferred": false,
-            "outside": false
-          },
-          "stale": null,
-          "tokens": [
-            {
-              "iri": "http://purl.org/dc/terms/description",
-              "kind": "AnnotationProperty",
-              "text": "dcterms:description",
-              "type": "Entity"
-            },
-            {
-              "text": " ",
-              "type": "Space"
-            },
-            {
-              "datatype": null,
-              "lang": "en",
-              "text": "\"Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards\"@en",
-              "type": "Literal",
-              "value": "Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards"
             }
           ]
         },
@@ -20786,6 +20556,79 @@ expression: "json(&Value::Object(views))"
         {
           "annotation": {
             "property": {
+              "iri": "http://purl.org/dc/terms/created",
+              "kind": "AnnotationProperty",
+              "text": "dcterms:created",
+              "type": "Entity"
+            },
+            "value": {
+              "display": {
+                "blocks": [
+                  {
+                    "gap": 0,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "italic": false,
+                        "text": "2024-03-11",
+                        "type": "Text"
+                      }
+                    ],
+                    "type": "Paragraph"
+                  }
+                ],
+                "markdown": false
+              },
+              "text": "2024-03-11",
+              "type_label": "xsd:date",
+              "value_type": {
+                "iri": "http://www.w3.org/2001/XMLSchema#date",
+                "type": "Datatype"
+              }
+            }
+          },
+          "annotations": [],
+          "fields": [
+            {
+              "kind": "Annotation",
+              "text": "2024-03-11"
+            }
+          ],
+          "id": {
+            "doc": 3,
+            "key": "[key]"
+          },
+          "owners": [],
+          "provenance": {
+            "doc": 3,
+            "editable": true,
+            "inferred": false,
+            "outside": false
+          },
+          "stale": null,
+          "tokens": [
+            {
+              "iri": "http://purl.org/dc/terms/created",
+              "kind": "AnnotationProperty",
+              "text": "dcterms:created",
+              "type": "Entity"
+            },
+            {
+              "text": " ",
+              "type": "Space"
+            },
+            {
+              "datatype": "http://www.w3.org/2001/XMLSchema#date",
+              "lang": null,
+              "text": "\"2024-03-11\"^^xsd:date",
+              "type": "Literal",
+              "value": "2024-03-11"
+            }
+          ]
+        },
+        {
+          "annotation": {
+            "property": {
               "iri": "http://purl.org/dc/terms/creator",
               "kind": "AnnotationProperty",
               "text": "dcterms:creator",
@@ -20849,6 +20692,163 @@ expression: "json(&Value::Object(views))"
               "iri": "https://w3id.org/acme/people/m-keller",
               "text": "<https://w3id.org/acme/people/m-keller>",
               "type": "Iri"
+            }
+          ]
+        },
+        {
+          "annotation": {
+            "property": {
+              "iri": "http://purl.org/dc/terms/description",
+              "kind": "AnnotationProperty",
+              "text": "dcterms:description",
+              "type": "Entity"
+            },
+            "value": {
+              "display": {
+                "blocks": [
+                  {
+                    "gap": 0,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "italic": false,
+                        "text": "Core vocabulary for ",
+                        "type": "Text"
+                      },
+                      {
+                        "bold": true,
+                        "italic": false,
+                        "text": "machines",
+                        "type": "Text"
+                      },
+                      {
+                        "bold": false,
+                        "italic": false,
+                        "text": ", ",
+                        "type": "Text"
+                      },
+                      {
+                        "bold": true,
+                        "italic": false,
+                        "text": "processes",
+                        "type": "Text"
+                      },
+                      {
+                        "bold": false,
+                        "italic": false,
+                        "text": " and ",
+                        "type": "Text"
+                      },
+                      {
+                        "bold": true,
+                        "italic": false,
+                        "text": "quality assurance",
+                        "type": "Text"
+                      },
+                      {
+                        "bold": false,
+                        "italic": false,
+                        "text": " on ACME shop floors. Covers:",
+                        "type": "Text"
+                      }
+                    ],
+                    "type": "Paragraph"
+                  },
+                  {
+                    "items": [
+                      [
+                        {
+                          "gap": 0,
+                          "runs": [
+                            {
+                              "bold": false,
+                              "italic": false,
+                              "text": "asset hierarchies and sensor-based condition monitoring",
+                              "type": "Text"
+                            }
+                          ],
+                          "type": "Paragraph"
+                        }
+                      ],
+                      [
+                        {
+                          "gap": 0,
+                          "runs": [
+                            {
+                              "bold": false,
+                              "italic": false,
+                              "text": "process safety permits",
+                              "type": "Text"
+                            }
+                          ],
+                          "type": "Paragraph"
+                        }
+                      ],
+                      [
+                        {
+                          "gap": 0,
+                          "runs": [
+                            {
+                              "bold": false,
+                              "italic": false,
+                              "text": "certification against quality standards",
+                              "type": "Text"
+                            }
+                          ],
+                          "type": "Paragraph"
+                        }
+                      ]
+                    ],
+                    "start": null,
+                    "type": "List"
+                  }
+                ],
+                "markdown": true
+              },
+              "text": "Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards",
+              "type_label": "@en",
+              "value_type": {
+                "tag": "en",
+                "type": "Language"
+              }
+            }
+          },
+          "annotations": [],
+          "fields": [
+            {
+              "kind": "Annotation",
+              "text": "Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards"
+            }
+          ],
+          "id": {
+            "doc": 3,
+            "key": "[key]"
+          },
+          "owners": [],
+          "provenance": {
+            "doc": 3,
+            "editable": true,
+            "inferred": false,
+            "outside": false
+          },
+          "stale": null,
+          "tokens": [
+            {
+              "iri": "http://purl.org/dc/terms/description",
+              "kind": "AnnotationProperty",
+              "text": "dcterms:description",
+              "type": "Entity"
+            },
+            {
+              "text": " ",
+              "type": "Space"
+            },
+            {
+              "datatype": null,
+              "lang": "en",
+              "text": "\"Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards\"@en",
+              "type": "Literal",
+              "value": "Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards"
             }
           ]
         },
@@ -20971,79 +20971,6 @@ expression: "json(&Value::Object(views))"
         {
           "annotation": {
             "property": {
-              "iri": "http://purl.org/dc/terms/created",
-              "kind": "AnnotationProperty",
-              "text": "dcterms:created",
-              "type": "Entity"
-            },
-            "value": {
-              "display": {
-                "blocks": [
-                  {
-                    "gap": 0,
-                    "runs": [
-                      {
-                        "bold": false,
-                        "italic": false,
-                        "text": "2024-03-11",
-                        "type": "Text"
-                      }
-                    ],
-                    "type": "Paragraph"
-                  }
-                ],
-                "markdown": false
-              },
-              "text": "2024-03-11",
-              "type_label": "xsd:date",
-              "value_type": {
-                "iri": "http://www.w3.org/2001/XMLSchema#date",
-                "type": "Datatype"
-              }
-            }
-          },
-          "annotations": [],
-          "fields": [
-            {
-              "kind": "Annotation",
-              "text": "2024-03-11"
-            }
-          ],
-          "id": {
-            "doc": 3,
-            "key": "[key]"
-          },
-          "owners": [],
-          "provenance": {
-            "doc": 3,
-            "editable": true,
-            "inferred": false,
-            "outside": false
-          },
-          "stale": null,
-          "tokens": [
-            {
-              "iri": "http://purl.org/dc/terms/created",
-              "kind": "AnnotationProperty",
-              "text": "dcterms:created",
-              "type": "Entity"
-            },
-            {
-              "text": " ",
-              "type": "Space"
-            },
-            {
-              "datatype": "http://www.w3.org/2001/XMLSchema#date",
-              "lang": null,
-              "text": "\"2024-03-11\"^^xsd:date",
-              "type": "Literal",
-              "value": "2024-03-11"
-            }
-          ]
-        },
-        {
-          "annotation": {
-            "property": {
               "iri": "http://purl.org/dc/terms/modified",
               "kind": "AnnotationProperty",
               "text": "dcterms:modified",
@@ -21117,9 +21044,9 @@ expression: "json(&Value::Object(views))"
         {
           "annotation": {
             "property": {
-              "iri": "http://www.w3.org/2002/07/owl#versionInfo",
+              "iri": "http://purl.org/dc/terms/title",
               "kind": "AnnotationProperty",
-              "text": "owl:versionInfo",
+              "text": "dcterms:title",
               "type": "Entity"
             },
             "value": {
@@ -21131,7 +21058,7 @@ expression: "json(&Value::Object(views))"
                       {
                         "bold": false,
                         "italic": false,
-                        "text": "2.2.1",
+                        "text": "ACME Manufacturing Ontology",
                         "type": "Text"
                       }
                     ],
@@ -21140,10 +21067,11 @@ expression: "json(&Value::Object(views))"
                 ],
                 "markdown": false
               },
-              "text": "2.2.1",
-              "type_label": "",
+              "text": "ACME Manufacturing Ontology",
+              "type_label": "@en",
               "value_type": {
-                "type": "Plain"
+                "tag": "en",
+                "type": "Language"
               }
             }
           },
@@ -21151,7 +21079,7 @@ expression: "json(&Value::Object(views))"
           "fields": [
             {
               "kind": "Annotation",
-              "text": "2.2.1"
+              "text": "ACME Manufacturing Ontology"
             }
           ],
           "id": {
@@ -21168,9 +21096,9 @@ expression: "json(&Value::Object(views))"
           "stale": null,
           "tokens": [
             {
-              "iri": "http://www.w3.org/2002/07/owl#versionInfo",
+              "iri": "http://purl.org/dc/terms/title",
               "kind": "AnnotationProperty",
-              "text": "owl:versionInfo",
+              "text": "dcterms:title",
               "type": "Entity"
             },
             {
@@ -21179,10 +21107,10 @@ expression: "json(&Value::Object(views))"
             },
             {
               "datatype": null,
-              "lang": null,
-              "text": "\"2.2.1\"",
+              "lang": "en",
+              "text": "\"ACME Manufacturing Ontology\"@en",
               "type": "Literal",
-              "value": "2.2.1"
+              "value": "ACME Manufacturing Ontology"
             }
           ]
         },
@@ -21252,6 +21180,78 @@ expression: "json(&Value::Object(views))"
               "iri": "https://w3id.org/acme/mfg/2.2.1",
               "text": "<https://w3id.org/acme/mfg/2.2.1>",
               "type": "Iri"
+            }
+          ]
+        },
+        {
+          "annotation": {
+            "property": {
+              "iri": "http://www.w3.org/2002/07/owl#versionInfo",
+              "kind": "AnnotationProperty",
+              "text": "owl:versionInfo",
+              "type": "Entity"
+            },
+            "value": {
+              "display": {
+                "blocks": [
+                  {
+                    "gap": 0,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "italic": false,
+                        "text": "2.2.1",
+                        "type": "Text"
+                      }
+                    ],
+                    "type": "Paragraph"
+                  }
+                ],
+                "markdown": false
+              },
+              "text": "2.2.1",
+              "type_label": "",
+              "value_type": {
+                "type": "Plain"
+              }
+            }
+          },
+          "annotations": [],
+          "fields": [
+            {
+              "kind": "Annotation",
+              "text": "2.2.1"
+            }
+          ],
+          "id": {
+            "doc": 3,
+            "key": "[key]"
+          },
+          "owners": [],
+          "provenance": {
+            "doc": 3,
+            "editable": true,
+            "inferred": false,
+            "outside": false
+          },
+          "stale": null,
+          "tokens": [
+            {
+              "iri": "http://www.w3.org/2002/07/owl#versionInfo",
+              "kind": "AnnotationProperty",
+              "text": "owl:versionInfo",
+              "type": "Entity"
+            },
+            {
+              "text": " ",
+              "type": "Space"
+            },
+            {
+              "datatype": null,
+              "lang": null,
+              "text": "\"2.2.1\"",
+              "type": "Literal",
+              "value": "2.2.1"
             }
           ]
         },
@@ -21565,9 +21565,33 @@ expression: "json(&Value::Object(views))"
       },
       {
         "built_in": false,
+        "name": "bfo",
+        "namespace": "http://purl.obolibrary.org/obo/",
+        "usages": 4
+      },
+      {
+        "built_in": false,
+        "name": "dcterms",
+        "namespace": "http://purl.org/dc/terms/",
+        "usages": 9
+      },
+      {
+        "built_in": false,
         "name": "owl",
         "namespace": "http://www.w3.org/2002/07/owl#",
         "usages": 3
+      },
+      {
+        "built_in": false,
+        "name": "prov",
+        "namespace": "http://www.w3.org/ns/prov#",
+        "usages": 0
+      },
+      {
+        "built_in": false,
+        "name": "qa",
+        "namespace": "https://w3id.org/acme/qa#",
+        "usages": 1
       },
       {
         "built_in": false,
@@ -21583,48 +21607,6 @@ expression: "json(&Value::Object(views))"
       },
       {
         "built_in": false,
-        "name": "xsd",
-        "namespace": "http://www.w3.org/2001/XMLSchema#",
-        "usages": 4
-      },
-      {
-        "built_in": false,
-        "name": "dcterms",
-        "namespace": "http://purl.org/dc/terms/",
-        "usages": 9
-      },
-      {
-        "built_in": false,
-        "name": "skos",
-        "namespace": "http://www.w3.org/2004/02/skos/core#",
-        "usages": 3
-      },
-      {
-        "built_in": false,
-        "name": "vann",
-        "namespace": "http://purl.org/vocab/vann/",
-        "usages": 1
-      },
-      {
-        "built_in": false,
-        "name": "bfo",
-        "namespace": "http://purl.obolibrary.org/obo/",
-        "usages": 4
-      },
-      {
-        "built_in": false,
-        "name": "time",
-        "namespace": "http://www.w3.org/2006/time#",
-        "usages": 1
-      },
-      {
-        "built_in": false,
-        "name": "prov",
-        "namespace": "http://www.w3.org/ns/prov#",
-        "usages": 0
-      },
-      {
-        "built_in": false,
         "name": "schema",
         "namespace": "https://schema.org/",
         "usages": 1
@@ -21637,14 +21619,30 @@ expression: "json(&Value::Object(views))"
       },
       {
         "built_in": false,
-        "name": "qa",
-        "namespace": "https://w3id.org/acme/qa#",
+        "name": "skos",
+        "namespace": "http://www.w3.org/2004/02/skos/core#",
+        "usages": 3
+      },
+      {
+        "built_in": false,
+        "name": "time",
+        "namespace": "http://www.w3.org/2006/time#",
         "usages": 1
+      },
+      {
+        "built_in": false,
+        "name": "vann",
+        "namespace": "http://purl.org/vocab/vann/",
+        "usages": 1
+      },
+      {
+        "built_in": false,
+        "name": "xsd",
+        "namespace": "http://www.w3.org/2001/XMLSchema#",
+        "usages": 4
       }
     ],
-    "reorder": {
-      "type": "Keeps"
-    },
+    "reorder": false,
     "revision": 9,
     "source": {
       "catalog": {
@@ -21690,6 +21688,78 @@ expression: "json(&Value::Object(views))"
     "general_class_axioms": [],
     "header": {
       "annotations": [
+        {
+          "annotation": {
+            "property": {
+              "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+              "kind": "AnnotationProperty",
+              "text": "rdfs:label",
+              "type": "Entity"
+            },
+            "value": {
+              "display": {
+                "blocks": [
+                  {
+                    "gap": 0,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "italic": false,
+                        "text": "pizza",
+                        "type": "Text"
+                      }
+                    ],
+                    "type": "Paragraph"
+                  }
+                ],
+                "markdown": false
+              },
+              "text": "pizza",
+              "type_label": "",
+              "value_type": {
+                "type": "Plain"
+              }
+            }
+          },
+          "annotations": [],
+          "fields": [
+            {
+              "kind": "Annotation",
+              "text": "pizza"
+            }
+          ],
+          "id": {
+            "doc": 0,
+            "key": "[key]"
+          },
+          "owners": [],
+          "provenance": {
+            "doc": 0,
+            "editable": true,
+            "inferred": false,
+            "outside": false
+          },
+          "stale": null,
+          "tokens": [
+            {
+              "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+              "kind": "AnnotationProperty",
+              "text": "rdfs:label",
+              "type": "Entity"
+            },
+            {
+              "text": " ",
+              "type": "Space"
+            },
+            {
+              "datatype": null,
+              "lang": null,
+              "text": "\"pizza\"",
+              "type": "Literal",
+              "value": "pizza"
+            }
+          ]
+        },
         {
           "annotation": {
             "property": {
@@ -21833,6 +21903,78 @@ expression: "json(&Value::Object(views))"
               "text": "\"pizza\"@en",
               "type": "Literal",
               "value": "pizza"
+            }
+          ]
+        },
+        {
+          "annotation": {
+            "property": {
+              "iri": "http://www.w3.org/2002/07/owl#versionInfo",
+              "kind": "AnnotationProperty",
+              "text": "owl:versionInfo",
+              "type": "Entity"
+            },
+            "value": {
+              "display": {
+                "blocks": [
+                  {
+                    "gap": 0,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "italic": false,
+                        "text": "2.0",
+                        "type": "Text"
+                      }
+                    ],
+                    "type": "Paragraph"
+                  }
+                ],
+                "markdown": false
+              },
+              "text": "2.0",
+              "type_label": "",
+              "value_type": {
+                "type": "Plain"
+              }
+            }
+          },
+          "annotations": [],
+          "fields": [
+            {
+              "kind": "Annotation",
+              "text": "2.0"
+            }
+          ],
+          "id": {
+            "doc": 0,
+            "key": "[key]"
+          },
+          "owners": [],
+          "provenance": {
+            "doc": 0,
+            "editable": true,
+            "inferred": false,
+            "outside": false
+          },
+          "stale": null,
+          "tokens": [
+            {
+              "iri": "http://www.w3.org/2002/07/owl#versionInfo",
+              "kind": "AnnotationProperty",
+              "text": "owl:versionInfo",
+              "type": "Entity"
+            },
+            {
+              "text": " ",
+              "type": "Space"
+            },
+            {
+              "datatype": null,
+              "lang": null,
+              "text": "\"2.0\"",
+              "type": "Literal",
+              "value": "2.0"
             }
           ]
         },
@@ -22340,150 +22482,6 @@ expression: "json(&Value::Object(views))"
               "value": "v2.0 Added new annotations to the ontology using standard/well-know annotation properties\n\nv1.5. Removed protege.owl import and references. Made ontology URI date-independent\n\nv1.4. Added Food class (used in domain/range of hasIngredient), Added several hasCountryOfOrigin restrictions on pizzas, Made hasTopping invers functional"
             }
           ]
-        },
-        {
-          "annotation": {
-            "property": {
-              "iri": "http://www.w3.org/2000/01/rdf-schema#label",
-              "kind": "AnnotationProperty",
-              "text": "rdfs:label",
-              "type": "Entity"
-            },
-            "value": {
-              "display": {
-                "blocks": [
-                  {
-                    "gap": 0,
-                    "runs": [
-                      {
-                        "bold": false,
-                        "italic": false,
-                        "text": "pizza",
-                        "type": "Text"
-                      }
-                    ],
-                    "type": "Paragraph"
-                  }
-                ],
-                "markdown": false
-              },
-              "text": "pizza",
-              "type_label": "",
-              "value_type": {
-                "type": "Plain"
-              }
-            }
-          },
-          "annotations": [],
-          "fields": [
-            {
-              "kind": "Annotation",
-              "text": "pizza"
-            }
-          ],
-          "id": {
-            "doc": 0,
-            "key": "[key]"
-          },
-          "owners": [],
-          "provenance": {
-            "doc": 0,
-            "editable": true,
-            "inferred": false,
-            "outside": false
-          },
-          "stale": null,
-          "tokens": [
-            {
-              "iri": "http://www.w3.org/2000/01/rdf-schema#label",
-              "kind": "AnnotationProperty",
-              "text": "rdfs:label",
-              "type": "Entity"
-            },
-            {
-              "text": " ",
-              "type": "Space"
-            },
-            {
-              "datatype": null,
-              "lang": null,
-              "text": "\"pizza\"",
-              "type": "Literal",
-              "value": "pizza"
-            }
-          ]
-        },
-        {
-          "annotation": {
-            "property": {
-              "iri": "http://www.w3.org/2002/07/owl#versionInfo",
-              "kind": "AnnotationProperty",
-              "text": "owl:versionInfo",
-              "type": "Entity"
-            },
-            "value": {
-              "display": {
-                "blocks": [
-                  {
-                    "gap": 0,
-                    "runs": [
-                      {
-                        "bold": false,
-                        "italic": false,
-                        "text": "2.0",
-                        "type": "Text"
-                      }
-                    ],
-                    "type": "Paragraph"
-                  }
-                ],
-                "markdown": false
-              },
-              "text": "2.0",
-              "type_label": "",
-              "value_type": {
-                "type": "Plain"
-              }
-            }
-          },
-          "annotations": [],
-          "fields": [
-            {
-              "kind": "Annotation",
-              "text": "2.0"
-            }
-          ],
-          "id": {
-            "doc": 0,
-            "key": "[key]"
-          },
-          "owners": [],
-          "provenance": {
-            "doc": 0,
-            "editable": true,
-            "inferred": false,
-            "outside": false
-          },
-          "stale": null,
-          "tokens": [
-            {
-              "iri": "http://www.w3.org/2002/07/owl#versionInfo",
-              "kind": "AnnotationProperty",
-              "text": "owl:versionInfo",
-              "type": "Entity"
-            },
-            {
-              "text": " ",
-              "type": "Space"
-            },
-            {
-              "datatype": null,
-              "lang": null,
-              "text": "\"2.0\"",
-              "type": "Literal",
-              "value": "2.0"
-            }
-          ]
         }
       ],
       "metrics": [],
@@ -22514,20 +22512,14 @@ expression: "json(&Value::Object(views))"
       },
       {
         "built_in": false,
+        "name": "pizza",
+        "namespace": "http://www.co-ode.org/ontologies/pizza/pizza.owl#",
+        "usages": 112
+      },
+      {
+        "built_in": false,
         "name": "rdf",
         "namespace": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
-        "usages": 0
-      },
-      {
-        "built_in": false,
-        "name": "xml",
-        "namespace": "http://www.w3.org/XML/1998/namespace",
-        "usages": 0
-      },
-      {
-        "built_in": false,
-        "name": "xsd",
-        "namespace": "http://www.w3.org/2001/XMLSchema#",
         "usages": 0
       },
       {
@@ -22544,20 +22536,24 @@ expression: "json(&Value::Object(views))"
       },
       {
         "built_in": false,
-        "name": "pizza",
-        "namespace": "http://www.co-ode.org/ontologies/pizza/pizza.owl#",
-        "usages": 112
-      },
-      {
-        "built_in": false,
         "name": "terms",
         "namespace": "http://purl.org/dc/terms/",
         "usages": 3
+      },
+      {
+        "built_in": false,
+        "name": "xml",
+        "namespace": "http://www.w3.org/XML/1998/namespace",
+        "usages": 0
+      },
+      {
+        "built_in": false,
+        "name": "xsd",
+        "namespace": "http://www.w3.org/2001/XMLSchema#",
+        "usages": 0
       }
     ],
-    "reorder": {
-      "type": "Keeps"
-    },
+    "reorder": false,
     "revision": 3,
     "source": null
   },

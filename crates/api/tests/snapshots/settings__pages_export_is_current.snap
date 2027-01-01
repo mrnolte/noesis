@@ -116,6 +116,16 @@ expression: pages
       },
       {
         "title": {
+          "id": "settings-section-order",
+          "args": {}
+        },
+        "options": [
+          "editor.row_order",
+          "editor.annotation_order"
+        ]
+      },
+      {
+        "title": {
           "id": "settings-section-saving",
           "args": {}
         },

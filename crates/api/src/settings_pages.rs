@@ -116,6 +116,13 @@ const PAGES: &[Page] = &[
                 ],
             ),
             section(
+                "order",
+                &[
+                    options::EDITOR_ROW_ORDER.key(),
+                    options::EDITOR_ANNOTATION_ORDER.key(),
+                ],
+            ),
+            section(
                 "saving",
                 &[
                     options::SAVE_ON_FOCUS_LOSS.key(),

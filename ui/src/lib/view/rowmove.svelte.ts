@@ -38,7 +38,7 @@ export class RowMoves {
     private readonly runMenu: (action: MenuAction) => void,
   ) {}
 
-  /** Whether the row of `item` moves in the text: only rows of the ordered groups of an editable ontology. */
+  /** Where the row of `item` can move in the text; `null` if it does not. */
   readonly orderFor = (item: Item): Order | null => {
     const { view, target, ws } = this.s;
     if (item.type !== "entry" || !ORDERED_GROUPS.has(item.group.id) || !this.s.live || !view?.reorder || target.type !== "ontology") return null;
@@ -58,10 +58,7 @@ export class RowMoves {
     const item = this.s.items.find((it) => it.key === key);
     if (item?.type !== "entry") return;
     const order = this.orderFor(item);
-    if (!order || !(step === -1 ? order.up : order.down)) {
-      if (order?.reason) this.s.ws.notify({ kind: "info", text: order.reason });
-      return;
-    }
+    if (!order || !(step === -1 ? order.up : order.down)) return;
     this.send(moveStep(item.group, item.group.entries.indexOf(item.entry), step));
   };
 
@@ -70,6 +67,9 @@ export class RowMoves {
     const order = this.orderFor(item);
     return !!order && (order.up || order.down);
   };
+
+  /** Ends the drag of a row, which moves nothing. */
+  stopDrag: () => void = () => {};
 
   /** Drags the row of `item` within its group: a line shows the gap; dropped, the move goes to the core. */
   readonly dragRow = (event: PointerEvent, item: Item) => {
@@ -84,7 +84,7 @@ export class RowMoves {
       .filter((it): it is Extract<Item, { type: "entry" }> => it.type === "entry" && it.group.id === group.id && textItem(it.entry) !== null)
       .map((it) => it.key);
     const title = (event.currentTarget as HTMLElement).closest(".cell")?.textContent?.trim().slice(0, 60) ?? "";
-    startDrag(
+    this.stopDrag = startDrag(
       event,
       { title, icon: icons.grip },
       (point) => {

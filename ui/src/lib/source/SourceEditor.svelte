@@ -220,6 +220,8 @@
     if (!view || !due.value || due.value.from < from || due.value.from > to) return;
     const wanted = due.value;
     due.value = null;
+    // The editor scrolls with its next frame, which these marks can come before: asked for a place, it does so now.
+    view.coordsAtPos(wanted.from);
     const marked = [...view.dom.querySelectorAll<HTMLElement>("[data-problems]")];
     if ("stroke" in wanted) {
       const editor = view;
