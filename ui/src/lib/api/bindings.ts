@@ -4331,7 +4331,7 @@ export type TabPart = {
 	id: string,
 	/**  What it shows. */
 	target: SavedTarget,
-	/**  `editor` or `source`. */
+	/**  `editor` or `source`; of a file `editor` (its text), `both` or `rendered`. */
 	mode?: string,
 	/**  The preview tab. */
 	preview?: boolean,
