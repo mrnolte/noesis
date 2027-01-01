@@ -2,7 +2,7 @@
 // missing.
 
 import { expect, test } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { MARKDOWN, markdownMock } from "../../test/markdown";
 import { LOOKS, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
 import EditorArea from "../shell/EditorArea.svelte";
@@ -53,5 +53,7 @@ test("a_wide_table_is_scrolled_on_its_own_with_the_keyboard", async () => {
     document.getElementById("app")!.style.width = "170px";
     await until(() => wide().tabIndex === 0, "the table is a stop of its own");
     expect(document.querySelector(".page")!.scrollWidth, "the page itself does not scroll sideways").toBeLessThanOrEqual(document.querySelector(".page")!.clientWidth);
+    await userEvent.wheel(wide(), { delta: { y: 60 } });
+    await until(() => document.querySelector(".page")!.scrollTop > 0, "the wheel over the table scrolls the page");
   });
 });

@@ -188,6 +188,8 @@
   }
   .wide {
     overflow-x: auto;
+    /* Up and down the wheel scrolls the page, also over the table. */
+    overscroll-behavior: none auto;
   }
   table {
     border-collapse: collapse;

@@ -11,8 +11,8 @@ const p = (...runs: TextRun[]): TextBlock => ({ type: "Paragraph", gap: 1, runs 
 const heading = (level: number, title: string): TextBlock => ({ type: "Heading", gap: 1, level, anchor: title.toLowerCase().replaceAll(" ", "-"), runs: [text(title)] });
 
 const DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="90" font-family="sans-serif" font-size="14">
-<rect width="320" height="90" fill="#dfe6f2"/><g fill="#33517e"><rect x="20" y="25" width="70" height="40"/><rect x="125" y="25" width="70" height="40"/><rect x="230" y="25" width="70" height="40"/><path d="M95 43h20v-5l8 7-8 7v-5H95zM200 43h20v-5l8 7-8 7v-5h-20z"/></g>
-<g fill="#fff" text-anchor="middle"><text x="55" y="50">M1</text><text x="160" y="50">M2</text><text x="265" y="50">M3</text></g></svg>`;
+<rect width="320" height="90" fill="lavender"/><g fill="steelblue"><rect x="20" y="25" width="70" height="40"/><rect x="125" y="25" width="70" height="40"/><rect x="230" y="25" width="70" height="40"/><path d="M95 43h20v-5l8 7-8 7v-5H95zM200 43h20v-5l8 7-8 7v-5h-20z"/></g>
+<g fill="black" text-anchor="middle"><text x="55" y="50">M1</text><text x="160" y="50">M2</text><text x="265" y="50">M3</text></g></svg>`;
 
 const CODE = "ex:Mill a owl:Class .";
 
