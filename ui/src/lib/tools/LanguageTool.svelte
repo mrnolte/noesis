@@ -703,7 +703,9 @@
                     <span class="msg"><Message text={r.item.message} query={search} /><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span>
                     {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} query={search} /></span>{/if}
                   {:else if r.item.row}
-                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} query={search} /><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span>
+                    <span class="found"
+                      ><span class="msg ax"><Tokens tokens={r.item.row.tokens} query={search} /></span><FoundBy text={itemFoundBy(search, r.item)} query={search} /></span
+                    >
                   {/if}
                   {#if r.outdated}<span class="rule" title={t("language-item-outdated-tip")}>{t("language-item-outdated")}</span>{/if}
                   {#if r.item.category}<span class="rule"><Hit text={worded(r.item.category)} query={search} /></span>{/if}
@@ -913,6 +915,21 @@
   .msg.ax {
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The axiom gives way to what the search found it by, which breaks where that alone is too long. */
+  .found {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .found .msg {
+    flex: 0 1 auto;
+  }
+  .found > :global(.by) {
+    flex: none;
+    max-width: 60%;
   }
   .msg:not(.ax) :global(:is(.ref, code)) {
     display: inline-block;

@@ -9,6 +9,7 @@ import { entity, row } from "../fixtures";
 import { msg, oneOf } from "../i18n/i18n.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
 import { Workspace } from "../shell/workspace.svelte";
+import { cleanUp, windowKeys } from "../../test/helpers";
 import EntitiesTool from "./EntitiesTool.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
@@ -105,6 +106,51 @@ for (const look of LOOKS) {
     });
   }
 }
+
+test("what_an_axiom_was_found_by_shows_however_long_the_axiom_is", async () => {
+  const [CONTROLS, LONG] = [`${MFG}controls`, `${MFG}Long`];
+  const label = "eine Maschine mit einer sehr langen Bezeichnung ".repeat(4).trim();
+  const names: Record<string, string> = { [CONTROLS]: "steuert", [LONG]: label };
+  const tokens = (subject: string) => [entity(subject.slice(MFG.length), subject), { type: "Space" as const, text: " " }, { type: "Keyword" as const, text: "SubClassOf" }, { type: "Space" as const, text: " " }, entity("controls", CONTROLS)];
+  mockApp(LOOKS[0], (cmd, args) => {
+    if (cmd === "entity_names") return { revision: 4, settled: true, names: (args.iris as string[]).map((iri) => ({ text: names[iri] ?? "B", short: iri.slice(MFG.length), shared: null, own: true })) };
+    if (cmd === "language_page") return { ...items(false), items: [LONG, `${MFG}B`].map((subject, i) => ({ ...items(false).items[i], row: row(86 + i, tokens(subject)) })) };
+    return core(cmd, args);
+  });
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.languageUi = { ...ws.languageUi, doc: 3, tab: "name", focus: "I" };
+  await mounted(LanguageTool, { ws, layout: new ToolLayout() }, async () => {
+    (document.getElementById("app") as HTMLElement).style.cssText = "width: 760px; height: 260px";
+    const rows = () => [...document.querySelectorAll<HTMLElement>('.it[role="treeitem"]:not([aria-busy])')];
+    await until(() => rows().length === 2, "the rows");
+    windowKeys(ws);
+    rows()[0].closest<HTMLElement>('[role="tree"]')!.focus();
+    await userEvent.keyboard("{Control>}f{/Control}");
+    const find = async (text: string) => userEvent.fill(document.querySelector<HTMLInputElement>('[role="search"] input')!, text);
+    for (const text of ["controls", "long subclassof controls"]) {
+      await find(text);
+      await until(() => document.querySelector(".it .by mark")?.textContent?.toLowerCase() === text, `what was found by ${text}`);
+      await settled();
+      const edge = rows()[0].getBoundingClientRect();
+      const mark = document.querySelector(".it .by mark")!;
+      for (const box of mark.getClientRects()) {
+        expect(box.right, text).toBeLessThanOrEqual(edge.right);
+        expect(box.bottom, text).toBeLessThanOrEqual(edge.bottom);
+        expect(mark.contains(document.elementFromPoint(box.right - 2, (box.top + box.bottom) / 2)), `${text} is not cut off`).toBe(true);
+      }
+    }
+    // Close behind a short axiom.
+    await find("controls");
+    await until(() => rows()[1]?.querySelector(".by mark") != null, "the short axiom");
+    await settled();
+    const [axiom, by] = [".ax", ".by"].map((selector) => rows()[1].querySelector(selector)!);
+    const words = [...axiom.querySelectorAll("*")].filter((element) => !by.contains(element) && !element.contains(by)).map((element) => element.getBoundingClientRect().right);
+    expect(by.getBoundingClientRect().left - Math.max(...words)).toBeLessThan(16);
+  }).finally(cleanUp);
+  ws.stop();
+});
 
 for (const { name, tool, tab, rows, above } of [
   { ...TOOLS[0], above: ".cnts" },
