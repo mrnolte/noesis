@@ -616,6 +616,11 @@ impl Task for MapSource {
         TaskKind::Load
     }
 
+    /// Whoever waits for the text waits until the mapping ends: one cancelled in the queue never would.
+    fn cancellable(&self) -> bool {
+        false
+    }
+
     fn run(self: Box<Self>, ctx: &TaskCtx<()>) -> Result<(), TaskError> {
         let MapSource {
             doc,

@@ -1010,6 +1010,25 @@ fn read_only_import_is_mapped_in_the_background_if_the_setting_says_so() {
 }
 
 #[test]
+fn a_mapping_put_off_cannot_be_cancelled_once_someone_waits() {
+    let (_folder, project) = project_with_read_only_import();
+    let core = core();
+    let info = open(&core, &project);
+    let b = doc(&info, "b.ttl");
+    until_idle(&core);
+    let hold = core.hold_source_mapping();
+    core.view_source(b).unwrap_or_else(|e| panic!("{e}"));
+    let map = mapping_task(&core, &hold, "Map b.ttl", |_| true);
+    assert!(!map.cancellable);
+    assert!(
+        core.cancel_task(map.id.into()).is_err(),
+        "whoever waits for the text would wait forever"
+    );
+    drop(hold);
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
 fn closing_drops_a_mapping_put_off() {
     let (_folder, project) = project_with_read_only_import();
     let core = core();
