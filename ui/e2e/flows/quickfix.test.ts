@@ -17,7 +17,7 @@ afterEach(async () => {
 
 const PROBLEM = '[role="tree"][aria-label="Problems"] [role="treeitem"]';
 const NO_LANGUAGE = "Text without language tag in comment";
-const NO_INVERSE = "controls has no inverse";
+const NO_INVERSE = "steuert has no inverse";
 
 // The list is long and draws only the rows in sight: the tool window's filter (Ctrl+F) narrows it to `text` first.
 const problemRow = (b: WebdriverIO.Browser, filter: string, text: string) => treeRow(b, "Problems", filter, text);
@@ -110,7 +110,7 @@ test("alt_enter_after_f2_shows_the_fix_and_runs_none", async () => {
 test("the_menu_and_the_bulb_of_a_problem_lead_to_its_source_its_rule_and_its_fixes", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  const NO_DOMAIN = "controls has no domain";
+  const NO_DOMAIN = "steuert has no domain";
   // The place in the text, though a row of a view stands for it too.
   await contextMenu(b, await problemRow(b, "controls", NO_DOMAIN));
   await choose(b, "problem.goToSource");

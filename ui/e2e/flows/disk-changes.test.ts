@@ -10,7 +10,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { withApp } from "../support/app";
-import { openEntity, openFromProject, showTool, toolButton, treeRow } from "../support/project";
+import { annotation, annotationRow, openEntity, openFromProject, showTool, toolButton, treeRow } from "../support/project";
 import { actionItem, byLabel, byText, choose, chooseBelow, chooseIn, contextMenu, dialogButton, fileHolds, Key, mainMenu, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
 
 type Browser = WebdriverIO.Browser;
@@ -42,12 +42,12 @@ test("a_question_about_a_file_changed_on_disk_goes_with_the_change_and_asks_agai
     await switchTo(b, "main");
     await openFromProject(b, "mfg-de.ttl");
     // Unsaved input in the document.
-    const value = await b.$('[role="group"][aria-label="owl:versionInfo 2.3.0"] [aria-label="Edit Annotation Value"]');
+    const value = await b.$(`${annotation("versionInfo", "2.3.0")} [aria-label="Edit Annotation Value"]`);
     await value.click();
     await shortcut(b, [Key.Ctrl, "a"]);
     await type(b, "2.3.1");
     await shortcut(b, [Key.Enter]);
-    await byLabel(b, "owl:versionInfo 2.3.1", "group");
+    await annotationRow(b, "versionInfo", "2.3.1");
 
     const shown = () => b.$(CHANGED).isExisting();
     const keepMine = async () => {
@@ -85,7 +85,7 @@ test("merging_keeps_the_comments_of_the_file_and_asks_before_it_loses_an_own_one
     const base = readFileSync(file, "utf8");
     await switchTo(b, "main");
     await openFromProject(b, "mfg-de.ttl");
-    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    await annotationRow(b, "versionInfo", "2.3.0");
     const source = b.$(".cm-content");
     const openSource = async () => {
       await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
@@ -161,11 +161,11 @@ test("a_merge_names_the_label_both_replaced", async () => {
     const base = readFileSync(file, "utf8");
     await switchTo(b, "main");
     await openEntity(b, "Classes", "Machine", "Maschine");
-    await (await b.$('[role="group"][aria-label="skos:altLabel equipment"] [aria-label="Edit Annotation Value"]')).click();
+    await (await b.$(`${annotation("altLabel", "equipment")} [aria-label="Edit Annotation Value"]`)).click();
     await shortcut(b, [Key.Ctrl, "a"]);
     await type(b, "own gear");
     await shortcut(b, [Key.Enter]);
-    await byLabel(b, "skos:altLabel own gear", "group");
+    await annotationRow(b, "altLabel", "own gear");
     const theirs = base.replace('"equipment"@en', '"their gear"@en');
     expect(theirs).not.toBe(base);
     writeOver(file, theirs);
@@ -175,10 +175,10 @@ test("a_merge_names_the_label_both_replaced", async () => {
 
     const merged = '[role="dialog"][aria-label="mfg.ttl Merged"]';
     await until(b, () => b.$(merged).isExisting(), "said what both replaced");
-    expect(await textOf(await b.$(merged).getElement())).toMatch(/skos:altLabel\s+"own gear"@en \(yours\), "their gear"@en \(file\)/);
+    expect(await textOf(await b.$(merged).getElement())).toMatch(/(?:^|\s)altLabel\s+"own gear"@en \(yours\), "their gear"@en \(file\)/);
     await (await dialogButton(b, "OK")).click();
-    await byLabel(b, "skos:altLabel own gear", "group");
-    await byLabel(b, "skos:altLabel their gear", "group");
+    await annotationRow(b, "altLabel", "own gear");
+    await annotationRow(b, "altLabel", "their gear");
   });
 });
 
@@ -189,7 +189,7 @@ test("a_field_keeps_its_text_when_its_row_and_a_name_change_on_disk", async () =
     const base = readFileSync(file, "utf8");
     await switchTo(b, "main");
     await openEntity(b, "Classes", "Machine", "Maschine");
-    await (await b.$('[role="group"][aria-label="skos:altLabel equipment"] [aria-label="Edit Annotation Value"]')).click();
+    await (await b.$(`${annotation("altLabel", "equipment")} [aria-label="Edit Annotation Value"]`)).click();
     await shortcut(b, [Key.Ctrl, "a"]);
     await type(b, "typed here");
     const field = b.$('[aria-label="Annotation Value"][contenteditable]');
@@ -204,8 +204,8 @@ test("a_field_keeps_its_text_when_its_row_and_a_name_change_on_disk", async () =
 
     // Escape takes the file, and the keys go on in the view.
     await shortcut(b, [Key.Escape]);
-    await byLabel(b, "skos:altLabel gear", "group");
-    await byLabel(b, "rdfs:label machinery", "group");
+    await annotationRow(b, "altLabel", "gear");
+    await annotationRow(b, "label", "machinery");
     await until(b, () => b.execute(() => document.activeElement?.hasAttribute("data-focus") ?? false), "a row has the focus");
   });
 });
@@ -217,7 +217,9 @@ test("a_text_refused_after_its_field_was_left_is_told_and_one_scrolled_away_stay
     const base = readFileSync(file, "utf8");
     await switchTo(b, "main");
     await openFromProject(b, "mfg-de.ttl");
-    const version = '[role="group"][aria-label^="owl:versionInfo"] [aria-label="Edit Annotation Value"]';
+    const version = `${annotation("versionInfo")} [aria-label="Edit Annotation Value"]`;
+    const title = annotation("title");
+    await b.$(title).waitForDisplayed({ timeout: 10_000, timeoutMsg: "the row before it does not show" });
     await (await b.$(version)).click();
     await shortcut(b, [Key.Ctrl, "a"]);
     await type(b, "typed far away");
@@ -232,7 +234,7 @@ test("a_text_refused_after_its_field_was_left_is_told_and_one_scrolled_away_stay
     // Down to the end of the view, and typed on there: the field is where it was, with the focus.
     expect(await scroll(-1)).toBeGreaterThan(300);
     await b.pause(500);
-    expect(await b.$('[role="group"][aria-label^="dcterms:title"]').isExisting(), "the row before it is not in the page").toBe(false);
+    expect(await b.$(title).isExisting(), "the row before it is not in the page").toBe(false);
     expect(await holds(), "scrolled away").toBe(true);
     expect(await b.execute(() => document.activeElement?.hasAttribute("contenteditable"))).toBe(true);
     await scroll(0);
@@ -244,7 +246,7 @@ test("a_text_refused_after_its_field_was_left_is_told_and_one_scrolled_away_stay
     writeOver(file, theirs);
     await until(b, async () => (await textOf(await b.$(".edhint").getElement())).includes("Changed on Disk"), "the field says so");
     await (await b.$('[aria-label="Edit Version IRI"]')).click();
-    await byLabel(b, "owl:versionInfo 9.9.9", "group");
+    await annotationRow(b, "versionInfo", "9.9.9");
     await until(b, () => b.execute(() => document.body.innerText.includes("typed far away")), "the refused text is told");
     expect(await b.execute(() => document.querySelector(".edhint")?.textContent?.includes("Changed on Disk") ?? false), "the next field inherits the hint").toBe(false);
   });
@@ -257,7 +259,7 @@ test("a_prefix_being_edited_keeps_its_text_when_it_goes_on_disk", async () => {
     const base = readFileSync(file, "utf8");
     await switchTo(b, "main");
     await openFromProject(b, "mfg-de.ttl");
-    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    await annotationRow(b, "versionInfo", "2.3.0");
     const edit = '[data-table="prefixes"][aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]';
     await until(b, () => b.execute((of) => {
       document.querySelector(".editor .viewport")!.scrollTop += 150;
@@ -287,19 +289,19 @@ test("the_views_beside_the_source_of_a_deleted_ontology_follow_the_change", asyn
     await switchTo(b, "main");
     // The source text first, so that the entity hears of the change after it.
     await openFromProject(b, "mfg-de.ttl");
-    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    await annotationRow(b, "versionInfo", "2.3.0");
     await shortcut(b, [Key.Ctrl, Key.Alt, "e"]);
     await b.$(".cm-content").waitForDisplayed({ timeout: 10_000 });
     await openEntity(b, "Classes", "Machine", "Maschine");
-    await byLabel(b, "rdfs:label Maschine", "group");
+    await annotationRow(b, "label", "Maschine");
 
     // Moved out of the project with the app: the tab of the source closes with its document.
     await contextMenu(b, await treeRow(b, "Project", "mfg-de.ttl"));
     await choose(b, "tree.delete");
     await (await dialogButton(b, "Delete")).click();
     await until(b, async () => !existsSync(file), "the file is gone");
-    await until(b, async () => !(await b.$('[role="group"][aria-label="rdfs:label Maschine"]').isExisting()), "its axioms went");
-    await byLabel(b, "rdfs:label machine", "group");
+    await until(b, async () => !(await b.$(annotation("label", "Maschine")).isExisting()), "its axioms went");
+    await annotationRow(b, "label", "machine");
   });
 });
 
@@ -307,7 +309,7 @@ test("a_quick_fix_gone_before_it_is_applied_changes_nothing", async () => {
   await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;
     const file = join(app.project as string, "ontologies", "mfg.ttl");
-    const problem = "controls has no inverse";
+    const problem = "steuert has no inverse";
     await switchTo(b, "main");
     await openFromProject(b, "mfg.ttl");
     await contextMenu(b, await treeRow(b, "Problems", "controls", problem));

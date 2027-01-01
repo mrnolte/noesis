@@ -127,7 +127,7 @@ for (const look of LOOKS) {
       const b = app.browser;
       await (await byText(b, `${VIEW} *`, MACHINE.iri)).click();
       await shortcut(b, [Key.F2]);
-      await byText(b, "button.fix", say("fix-replace-with", { entity: "PLC" }), 5_000);
+      await byText(b, "button.fix", say("fix-replace-with", { entity: "speicherprogrammierbare Steuerung" }), 5_000);
       await shoot(b, `popup-${look.name}`);
       await closeAll(b);
     });
@@ -161,7 +161,7 @@ for (const look of LOOKS) {
     // The Problems tool window narrowed by its filter (all problems of the project).
     test(`scene_problems_${look.name}`, async () => {
       const b = app.browser;
-      await treeRow(b, problems(), "controls", "controls");
+      await treeRow(b, problems(), "controls", "steuert");
       await shoot(b, `problems-${look.name}`);
     });
 

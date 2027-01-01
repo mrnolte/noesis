@@ -4,28 +4,31 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "vitest";
 import { withApp } from "../support/app";
-import { openEntity, openFromProject, treeRow } from "../support/project";
+import { annotation, openEntity, openFromProject, treeRow } from "../support/project";
 import { byLabel, checked, choose, contextMenu, dialogButton, dialogClosed, idle, Key, mainMenu, shortcut, switchTo, type, until } from "../support/ui";
 
 type Browser = WebdriverIO.Browser;
 const FILES = ["mfg.ttl", "mfg-de.ttl"];
 
-/** The row `label` of the open view in the middle of it, wherever the list has it: it renders what is in sight. */
-async function rowInSight(b: Browser, label: string): Promise<WebdriverIO.Element> {
+/** The selector of the row that shows `label`. */
+const named = (label: string) => `[role="group"][aria-label=${JSON.stringify(label)}]`;
+
+/** The row `selector` of the open view in the middle of it, wherever the list has it: it renders what is in sight. */
+async function rowInSight(b: Browser, selector: string): Promise<WebdriverIO.Element> {
   // Away from the view: a popup of what the pointer rests on would cover rows.
   await b.action("pointer").move({ origin: "viewport", x: 500, y: 2 }).perform();
   const inSight = (top: number | null) =>
     b.execute(
-      (label: string, top: number | null) => {
+      (selector: string, top: number | null) => {
         const view = [...document.querySelectorAll<HTMLElement>(".editor .viewport")].find((one) => one.getClientRects().length > 0)!;
         if (top !== null) view.scrollTop = top;
-        const row = [...view.querySelectorAll<HTMLElement>('[role="group"]')].find((one) => one.getAttribute("aria-label") === label);
+        const row = view.querySelector<HTMLElement>(selector);
         document.querySelector("[data-row-in-sight]")?.removeAttribute("data-row-in-sight");
         row?.setAttribute("data-row-in-sight", "");
         row?.scrollIntoView({ block: "center" });
-        return { found: row !== undefined, height: view.scrollHeight };
+        return { found: row !== null, height: view.scrollHeight };
       },
-      label,
+      selector,
       top,
     );
   let { found, height } = await inSight(null);
@@ -33,7 +36,7 @@ async function rowInSight(b: Browser, label: string): Promise<WebdriverIO.Elemen
     ({ found, height } = await inSight(top));
     if (!found) await b.pause(100);
   }
-  if (!found) throw new Error(`no row ${label}`);
+  if (!found) throw new Error(`no row ${selector}`);
   // The view may still move after a change; what a click would hit is the row.
   const hit = async () => {
     await inSight(null);
@@ -44,12 +47,12 @@ async function rowInSight(b: Browser, label: string): Promise<WebdriverIO.Elemen
       return box !== undefined && row!.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     });
   };
-  await until(b, hit, `the row ${label} is not covered`, 10_000);
+  await until(b, hit, `the row ${selector} is not covered`, 10_000);
   return b.$("[data-row-in-sight]").getElement();
 }
 
-async function rowMenu(b: Browser, label: string, action: string) {
-  await contextMenu(b, await rowInSight(b, label));
+async function rowMenu(b: Browser, selector: string, action: string) {
+  await contextMenu(b, await rowInSight(b, selector));
   await choose(b, action);
 }
 
@@ -103,25 +106,25 @@ test("undo_and_redo_of_every_change_give_the_same_files", { timeout: 300_000 }, 
 
     await openEntity(b, "Classes", "Machine", "Maschine");
     await checked(b);
-    await change("deleting an annotation", () => rowMenu(b, "rdfs:label machine", "row.delete"));
+    await change("deleting an annotation", () => rowMenu(b, annotation("label", "machine"), "row.delete"));
     await change("editing a value", async () => {
-      await rowMenu(b, "rdfs:label machine", "row.edit");
+      await rowMenu(b, annotation("label", "machine"), "row.edit");
       await fill(b, 'mächine 𝔐 "q" \\ x');
     });
     await change("editing an expression", async () => {
-      await rowMenu(b, "operatingTemperature some xsd:decimal", "row.edit");
+      await rowMenu(b, named("Betriebstemperatur some xsd:decimal"), "row.edit");
       await fill(b, "operatingTemperature some xsd:integer");
     });
     await change("annotating an axiom", async () => {
-      await rowMenu(b, "Asset", "row.annotate");
+      await rowMenu(b, named("Anlagegut"), "row.annotate");
       await fill(b, "rdfs:comment");
       await b.pause(300);
       await fill(b, "why");
     });
-    await change("deleting a general class axiom", () => rowMenu(b, "Machine and (hasComponent some Spindle) SubClassOf CNCMachine", "row.delete"));
-    await change("deleting a key", () => rowMenu(b, "serialNumber", "row.delete"));
+    await change("deleting a general class axiom", () => rowMenu(b, named("Maschine and (hat Komponente some Spindel) SubClassOf CNC-Maschine"), "row.delete"));
+    await change("deleting a key", () => rowMenu(b, named("Seriennummer"), "row.delete"));
     await change("moving an axiom", async () => {
-      await rowMenu(b, "Asset", "axioms.move");
+      await rowMenu(b, named("Anlagegut"), "axioms.move");
       await until(b, () => b.execute(() => document.querySelector('[role="dialog"]') !== null), "the dialog");
       await b.execute(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((one) => one.textContent?.trim().startsWith("mfg-de"))?.click());
       await (await dialogButton(b, "Move")).click();
@@ -136,12 +139,12 @@ test("undo_and_redo_of_every_change_give_the_same_files", { timeout: 300_000 }, 
     await openFromProject(b, "mfg-de.ttl");
     await checked(b);
     await change("editing an annotation of the ontology", async () => {
-      await rowMenu(b, "owl:versionInfo 2.3.0", "row.edit");
+      await rowMenu(b, annotation("versionInfo", "2.3.0"), "row.edit");
       await fill(b, "2.4.0");
     });
-    await change("deleting an import", () => rowMenu(b, "Import https://w3id.org/acme/mfg", "row.delete"));
-    await change("deleting a prefix", () => rowMenu(b, "Prefix rdf:", "row.delete"));
-    await change("moving a prefix", () => rowMenu(b, "Prefix owl:", "row.moveDown"));
+    await change("deleting an import", () => rowMenu(b, named("Import https://w3id.org/acme/mfg"), "row.delete"));
+    await change("deleting a prefix", () => rowMenu(b, named("Prefix rdf:"), "row.delete"));
+    await change("moving a prefix", () => rowMenu(b, named("Prefix owl:"), "row.moveDown"));
 
     await change("a new entity", async () => {
       await mainMenu(b, "File", "file.new", "file.newEntity");

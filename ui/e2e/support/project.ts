@@ -61,9 +61,27 @@ export async function openFromProject(browser: Browser, name: string) {
   await row.doubleClick();
 }
 
-/** The row `label` of the open view (a group named after its text). */
-export async function viewRow(browser: Browser, label: string) {
-  return byLabel(browser, label, "group");
+/** The annotation properties the flows look for, each by the name its rows show. */
+const ANNOTATIONS = {
+  altLabel: "http://www.w3.org/2004/02/skos/core#altLabel",
+  comment: "http://www.w3.org/2000/01/rdf-schema#comment",
+  label: "http://www.w3.org/2000/01/rdf-schema#label",
+  title: "http://purl.org/dc/terms/title",
+  versionInfo: "http://www.w3.org/2002/07/owl#versionInfo",
+};
+
+/** The selector of the row of an annotation: named after the property, as it shows, and the value (any without one), and
+ *  of that very property. */
+export function annotation(property: keyof typeof ANNOTATIONS, value?: string): string {
+  const named = value === undefined ? `[aria-label^="${property} "]` : `[aria-label=${JSON.stringify(`${property} ${value}`)}]`;
+  return `[role="group"]${named}:has([data-ref="${ANNOTATIONS[property]}"])`;
+}
+
+/** The row of the annotation `property` with `value` of the open view. */
+export async function annotationRow(browser: Browser, property: keyof typeof ANNOTATIONS, value: string) {
+  const row = browser.$(annotation(property, value));
+  await row.waitForDisplayed({ timeout: 30_000, timeoutMsg: `no row of the annotation "${property} ${value}"` });
+  return row;
 }
 
 /** Leaves the focus mode of a single tab, so that the tab bar with its ⋮ menu shows. */
