@@ -1230,3 +1230,16 @@ it("only_tab_alone_or_with_shift_takes_the_marked_severity", async () => {
     expect(list()).toBeNull();
   }
 });
+
+it("a_severity_looked_at_or_chosen_again_changes_nothing", async () => {
+  await opened();
+  click(select(UNUSED));
+  key("ArrowUp");
+  key("Escape");
+  expect([list(), button("Apply").disabled]).toEqual([null, true]);
+  choose(UNUSED, select(UNUSED).value);
+  expect([list(), button("Apply").disabled]).toEqual([null, true]);
+  key("Enter");
+  key("Enter");
+  expect([list(), button("Apply").disabled]).toEqual([null, true]);
+});
