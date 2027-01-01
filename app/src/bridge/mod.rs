@@ -243,6 +243,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             files::inspect_paths,
             files::read_file,
             files::markdown_file,
+            files::cancel_markdown,
             files::write_file,
             files::add_conflicts,
             files::add_files,

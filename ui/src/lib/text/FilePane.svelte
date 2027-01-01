@@ -5,21 +5,26 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { commands, type Message, type TextBlock } from "../api/bindings";
-  import { call, messageOf } from "../api/core";
+  import { call, CoreError, messageOf } from "../api/core";
   import { Requests } from "../async/requests";
   import Splitter from "../drag/Splitter.svelte";
-  import { t, worded } from "../i18n/i18n.svelte";
-  import RichText from "../row/RichText.svelte";
+  import { msg, t, worded } from "../i18n/i18n.svelte";
   import { overlayScroll } from "../scroll/overlay";
   import { MIN_SHARE } from "../shell/groups.svelte";
   import { showsMarkdown, type Tab, type Workspace } from "../shell/workspace.svelte";
+  import ListNote from "../tools/ListNote.svelte";
   import Skeleton from "../view/Skeleton.svelte";
+  import MarkdownView from "./MarkdownView.svelte";
   import TextEditor from "./TextEditor.svelte";
+
+  /** How long the text must rest before it is rendered anew, in ms. */
+  const REST = 200;
 
   let { ws, tab }: { ws: Workspace; tab: Tab } = $props();
 
   let editor: TextEditor | undefined = $state();
   let host: HTMLElement | undefined = $state();
+  let side: HTMLElement | undefined = $state();
   let page: HTMLElement | undefined = $state();
 
   const path = $derived(tab.target.type === "file" ? tab.target.path : "");
@@ -29,25 +34,50 @@
 
   /** What was rendered last, and of which file. */
   let rendered = $state.raw<{ path: string; blocks: TextBlock[] } | null>(null);
-  let error = $state<Message | null>(null);
+  let failed = $state<Message | null>(null);
   const requests = new Requests();
-  $effect(() => () => requests.end());
+  /** The file being rendered and kept up with its text; `null` while nothing waits for it. */
+  let followed: string | null = null;
 
-  $effect(() => {
-    if (view === "source" || text === undefined) return requests.drop();
+  function render(file: string, text: string) {
     const ticket = requests.next();
-    const file = path;
-    call(commands.markdownFile(file, text)).then(
+    call(commands.markdownFile(tab.id, file, text)).then(
       (blocks) => {
         if (!ticket.current) return;
         rendered = { path: file, blocks };
-        error = null;
+        failed = null;
       },
       (err) => {
-        if (ticket.current) error = messageOf(err);
+        if (!ticket.current) return;
+        failed = err instanceof CoreError && err.error.code === "Cancelled" ? msg("markdown-cancelled") : messageOf(err);
       },
     );
+  }
+
+  /** Nothing waits for the rendered text any more: a long reading under way ends. */
+  function rest() {
+    requests.drop();
+    if (followed !== null) void call(commands.cancelMarkdown(tab.id)).catch(() => {});
+    followed = null;
+  }
+
+  $effect(() => {
+    const file = path;
+    const now = text;
+    if (view === "source" || now === undefined) return untrack(rest);
+    const timer = setTimeout(() => render(file, now), followed === file ? REST : 0);
+    followed = file;
+    return () => clearTimeout(timer);
   });
+  $effect(() => () => {
+    rest();
+    requests.end();
+  });
+
+  function retry() {
+    page?.focus();
+    if (text !== undefined) render(path, text);
+  }
 
   // The focus goes along when the view it is in hides.
   $effect.pre(() => {
@@ -55,7 +85,7 @@
     untrack(() => {
       const at = document.activeElement;
       if (now === "rendered" && host?.contains(at)) void tick().then(() => page?.focus());
-      if (now === "source" && page?.contains(at)) void tick().then(() => editor?.focus());
+      if (now === "source" && side?.contains(at)) void tick().then(() => editor?.focus());
     });
   });
 
@@ -84,14 +114,20 @@
     />
   {/if}
   {#if view !== "source"}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex (the keys scroll it) -->
-    <div class="part page" role="region" aria-label={t("view-rendered")} tabindex="0" use:overlayScroll style:flex="{view === "both" ? 1 - share : 1} 1 0" bind:this={page}>
-      {#if error}<p class="error" role="alert">{worded(error)}</p>{/if}
-      {#if rendered?.path === path}
-        <RichText text={{ markdown: true, blocks: rendered.blocks }} />
-      {:else if !error}
-        <Skeleton shape="text" />
-      {/if}
+    <div class="part side" style:flex="{view === "both" ? 1 - share : 1} 1 0" bind:this={side}>
+      {#if failed}<ListNote text={worded(failed)} button={t("button-retry")} onclick={retry} />{/if}
+      <div class="room">
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (the keys scroll it) -->
+        <div class="page" role="region" aria-label={t("view-rendered")} tabindex="0" use:overlayScroll bind:this={page}>
+          {#if rendered?.path !== path}
+            {#if !failed}<Skeleton shape="text" />{/if}
+          {:else if rendered.blocks.length === 0}
+            <p class="none">{t("markdown-nothing")}</p>
+          {:else}
+            <MarkdownView blocks={rendered.blocks} onlink={() => {}} />
+          {/if}
+        </div>
+      </div>
     </div>
   {/if}
 </div>
@@ -106,15 +142,26 @@
     min-width: 0;
     min-height: 0;
   }
+  .side {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-editor);
+  }
+  .room {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
   .page {
+    height: 100%;
+    box-sizing: border-box;
     overflow: auto;
     overscroll-behavior: none;
     padding: 12px 18px;
-    background: var(--bg-editor);
   }
-  .error {
-    color: var(--error-text);
-    margin: 0 0 8px;
+  .none {
+    margin: 0;
+    color: var(--text-muted);
   }
   [hidden] {
     display: none !important;

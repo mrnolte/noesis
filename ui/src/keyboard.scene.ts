@@ -775,7 +775,7 @@ test("the_views_of_a_markdown_file_are_reached_and_sized_with_the_keyboard", asy
     await until(() => document.querySelector(".cm-content") !== null, "the text");
     await tabTo(document.querySelector<HTMLElement>('[role="tab"]')!, (element) => element.getAttribute("aria-label") === t("view-both"), "the switch");
     await press("{Enter}");
-    await until(() => document.querySelector(".page .rt") !== null, "the rendered view");
+    await until(() => document.querySelector(".page .doc") !== null, "the rendered view");
     await tabTo(focused(), (element) => element.matches('.file [role="separator"]'), "the divider");
     const text = () => document.querySelector(".cm-editor")!.getBoundingClientRect().width;
     const before = text();

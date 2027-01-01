@@ -631,8 +631,13 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	inspectPaths: (paths: string[]) => typedError<InspectedPaths, ErrorDto>(__TAURI_INVOKE("inspect_paths", { paths })),
 	/**  The text of a file for the text tab: relative to the project folder or absolute. */
 	readFile: (path: string) => typedError<FileText, ErrorDto>(__TAURI_INVOKE("read_file", { path })),
-	/**  The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not. */
-	markdownFile: (path: string, text: string) => typedError<TextBlock[], ErrorDto>(__TAURI_INVOKE("markdown_file", { path, text })),
+	/**
+	 *  The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not. What `view` of the
+	 *  window asked before is cancelled.
+	 */
+	markdownFile: (view: string, path: string, text: string) => typedError<TextBlock[], ErrorDto>(__TAURI_INVOKE("markdown_file", { view, path, text })),
+	/**  `view` of the window no longer waits for the Markdown it asked for. */
+	cancelMarkdown: (view: string) => typedError<null, ErrorDto>(__TAURI_INVOKE("cancel_markdown", { view })),
 	/**  Writes the text tab's text to its file, only if the file is in the version `expected`. */
 	writeFile: (path: string, text: string, expected: FileVersionDto) => typedError<string, ErrorDto>(__TAURI_INVOKE("write_file", { path, text, expected })),
 	/**  The sources whose names `folder` of the project has already, each by its index, with what is there. */

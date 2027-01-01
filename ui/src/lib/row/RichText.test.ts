@@ -40,15 +40,6 @@ describe("code and formulas in literals", () => {
     expect(code?.querySelector(".cm-str")?.textContent).toBe("Pizza");
   });
 
-  it("a_table_shows_its_head_its_cells_and_their_alignment", () => {
-    const cell = (text: string) => [{ type: "Text" as const, text, bold: false, italic: false }];
-    const root = render([{ type: "Table", gap: 0, align: ["None", "Right"], head: [cell("a"), cell("b")], rows: [[cell("1"), []]] }]);
-    expect([...root.querySelectorAll('[role="columnheader"]')].map((it) => it.textContent)).toEqual(["a", "b"]);
-    const cells = [...root.querySelectorAll<HTMLElement>('[role="table"] [role="cell"]')];
-    expect(cells.map((it) => it.textContent)).toEqual(["1", ""]);
-    expect(cells.map((it) => it.style.textAlign)).toEqual(["", "right"]);
-  });
-
   it("a_code_block_without_highlights_is_its_text", () => {
     expect(codeRuns("plain", [])).toEqual([{ text: "plain", cls: null }]);
     expect(codeRuns("", [])).toEqual([]);

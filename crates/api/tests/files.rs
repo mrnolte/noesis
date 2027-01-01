@@ -1012,7 +1012,7 @@ fn a_markdown_file_gives_the_blocks_of_the_text_given() {
     let (core, _folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", "# Saved\n")]);
     let text = "# Not saved\n\n| a |\n|---|\n\n[b](../a.ttl) <b>\n";
     let blocks = core
-        .markdown_file("docs/notes.md", text.to_owned())
+        .markdown_file("v", "docs/notes.md", text.to_owned())
         .unwrap_or_else(|e| panic!("{e}"));
     let [
         TextBlock::Heading {
@@ -1032,7 +1032,7 @@ fn a_markdown_file_gives_the_blocks_of_the_text_given() {
         "{runs:?}"
     );
     assert!(matches!(
-        core.markdown_file("../outside.md", String::new()),
+        core.markdown_file("v", "../outside.md", String::new()),
         Err(ApiError::OutsideProject(_))
     ));
 }
@@ -1042,12 +1042,12 @@ fn reading_a_long_markdown_file_can_be_cancelled() {
     let (core, _folder) = open(&[("a.ttl", A_TTL)]);
     let long = "Some *words*.\n\n".repeat(40_000);
     let whole = core
-        .markdown_file("long.md", long.clone())
+        .markdown_file("v", "long.md", long.clone())
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(whole.len(), 40_000);
     let hold = tasks::pause::hold("markdown.reading");
     let result = thread::scope(|scope| {
-        let reading = scope.spawn(|| core.markdown_file("long.md", long));
+        let reading = scope.spawn(|| core.markdown_file("v", "long.md", long));
         assert!(hold.reached(GUARD));
         let task = core.tasks().tasks.pop().expect("the reading is a task");
         assert!(task.cancellable);
@@ -1059,4 +1059,31 @@ fn reading_a_long_markdown_file_can_be_cancelled() {
             .unwrap_or_else(|_| panic!("reading panicked"))
     });
     assert!(matches!(result, Err(ApiError::Cancelled)), "{result:?}");
+}
+
+#[test]
+fn a_view_waits_only_for_the_markdown_it_asked_for_last() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL)]);
+    let long = "Some *words*.\n\n".repeat(40_000);
+    let ask = |next: &dyn Fn()| {
+        let hold = tasks::pause::hold("markdown.reading");
+        thread::scope(|scope| {
+            let reading = scope.spawn(|| core.markdown_file("one", "long.md", long.clone()));
+            assert!(hold.reached(GUARD));
+            next();
+            hold.release();
+            reading
+                .join()
+                .unwrap_or_else(|_| panic!("reading panicked"))
+        })
+    };
+    let newer = ask(&|| {
+        let blocks = core.markdown_file("one", "long.md", "short".to_owned());
+        assert_eq!(blocks.map(|blocks| blocks.len()).ok(), Some(1));
+    });
+    assert!(matches!(newer, Err(ApiError::Cancelled)), "a newer text");
+    let given_up = ask(&|| core.cancel_markdown("one"));
+    assert!(matches!(given_up, Err(ApiError::Cancelled)), "given up");
+    let other = ask(&|| core.cancel_markdown("two"));
+    assert_eq!(other.map(|blocks| blocks.len()).ok(), Some(40_000));
 }

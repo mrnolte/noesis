@@ -792,6 +792,8 @@ export interface Messages {
   "malformed-annotated": "construct";
   "malformed-operands": "construct" | "found" | "min";
   "malformed-version": never;
+  "markdown-cancelled": never;
+  "markdown-nothing": never;
   "menu-appearance": never;
   "menu-context": never;
   "menu-edit": never;

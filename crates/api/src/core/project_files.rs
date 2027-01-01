@@ -121,17 +121,50 @@ impl Core {
     }
 
     /// The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not. HTML shows as
-    /// text, links stay as written. A long text is read on a task, which can be cancelled.
-    pub fn markdown_file(&self, path: &str, text: String) -> Result<Vec<TextBlock>, ApiError> {
+    /// text, links stay as written. A long text is read on a task, which can be cancelled. `view` names who asks: what
+    /// it asked before is cancelled.
+    pub fn markdown_file(
+        &self,
+        view: &str,
+        path: &str,
+        text: String,
+    ) -> Result<Vec<TextBlock>, ApiError> {
         let state = self.project()?;
         let file = files::resolve(&state.root, path)?;
+        self.cancel_markdown(view);
         let reading = MarkdownReading { file, text };
         if reading.text.len() < MARKDOWN_TASK {
             let Ok(blocks) =
                 markdown::read(&reading.text, &FileReading, || Ok::<_, Infallible>(()));
             return Ok(blocks);
         }
-        crate::task::done(self.inner.tasks.submit(reading).wait()).map(Arc::unwrap_or_clone)
+        let handle = self.inner.tasks.submit(reading);
+        let before = self.markdown_tasks().insert(view.to_owned(), handle.id());
+        if let Some(before) = before {
+            self.inner.tasks.cancel(before);
+        }
+        let outcome = handle.wait();
+        let mut tasks = self.markdown_tasks();
+        if tasks.get(view) == Some(&handle.id()) {
+            tasks.remove(view);
+        }
+        drop(tasks);
+        crate::task::done(outcome).map(Arc::unwrap_or_clone)
+    }
+
+    /// `view` no longer waits for the Markdown it asked for with [`markdown_file`](Core::markdown_file).
+    pub fn cancel_markdown(&self, view: &str) {
+        let task = self.markdown_tasks().remove(view);
+        if let Some(task) = task {
+            self.inner.tasks.cancel(task);
+        }
+    }
+
+    fn markdown_tasks(&self) -> std::sync::MutexGuard<'_, HashMap<String, TaskId>> {
+        self.inner
+            .markdown_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Writes the text tab's `text` to the file `path` atomically and returns its new hash. The file must be in the

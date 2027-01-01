@@ -193,19 +193,43 @@ pub async fn read_file(
     .await
 }
 
-/// The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not.
+/// The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not. What `view` of the
+/// window asked before is cancelled.
 #[tauri::command]
 #[specta::specta]
 pub async fn markdown_file(
     window: WebviewWindow,
     windows: State<'_, Windows>,
+    view: String,
     path: String,
     text: String,
 ) -> Result<Vec<api::literal::TextBlock>, ErrorDto> {
+    let view = in_window(&window, &view);
     blocking("markdown_file", &windows, &window, move |core| {
-        core.markdown_file(&path, text)
+        core.markdown_file(&view, &path, text)
     })
     .await
+}
+
+/// `view` of the window no longer waits for the Markdown it asked for.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_markdown(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    view: String,
+) -> Result<(), ErrorDto> {
+    let view = in_window(&window, &view);
+    blocking("cancel_markdown", &windows, &window, move |core| {
+        core.cancel_markdown(&view);
+        Ok(())
+    })
+    .await
+}
+
+/// The name of `view` among those of all windows.
+fn in_window(window: &WebviewWindow, view: &str) -> String {
+    format!("{}/{view}", window.label())
 }
 
 /// Writes the text tab's text to its file, only if the file is in the version `expected`.

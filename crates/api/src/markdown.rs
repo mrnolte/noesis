@@ -220,7 +220,12 @@ pub(crate) fn read<R: Reading, E>(
             Event::End(TagEnd::Table) => tree.close_table(),
             Event::SoftBreak | Event::HardBreak => match &mut link {
                 Some((_, text)) => text.push(' '),
-                None => push_text(&mut tree.runs, "\n", bold > 0, italic > 0),
+                None => {
+                    // A document is set to the width of its view; a literal keeps the lines it is written in.
+                    let space = R::DOCUMENT && event == Event::SoftBreak;
+                    let text = if space { " " } else { "\n" };
+                    push_text(&mut tree.runs, text, bold > 0, italic > 0);
+                }
             },
             _ => {}
         }
@@ -616,6 +621,15 @@ mod tests {
                 "<!-- note -->"
             ]
         );
+    }
+
+    #[test]
+    fn a_line_break_within_a_paragraph_of_a_file_is_a_space() {
+        let tree = blocks("one\r\ntwo  \nthree\\\nfour\n");
+        let [TextBlock::Paragraph { runs, .. }] = tree.as_slice() else {
+            panic!("{tree:?}");
+        };
+        assert_eq!(plain(runs), "one two\nthree\nfour");
     }
 
     #[test]
