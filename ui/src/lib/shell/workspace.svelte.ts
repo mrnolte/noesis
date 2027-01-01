@@ -375,11 +375,19 @@ export class Workspace {
   set pendingLine(line: Pending<{ path: string; line: number }> | null) {
     this.session.pendingLine.value = line;
   }
+  /** A heading to show in a text tab, see the session. */
+  get pendingAnchor(): Pending<{ path: string; anchor: string }> | null {
+    return this.session.pendingAnchor.value;
+  }
+  set pendingAnchor(anchor: Pending<{ path: string; anchor: string }> | null) {
+    this.session.pendingAnchor.value = anchor;
+  }
   /** A new destination cancels lookups and places waiting for their editor. */
   dropPlaces() {
     this.session.places.drop();
     this.pendingReveal = null;
     this.pendingLine = null;
+    this.pendingAnchor = null;
   }
   /** The kind of the entity the user chose last by hand, in a tree or by its tab: what „+“ of the Entities tool
    *  window makes. */
@@ -1844,7 +1852,7 @@ export class Workspace {
       this.closed = [...this.closed, closed].slice(-CLOSED_MAX);
     }
     if (tab.target.type === "file" && !this.showsFile(tab.target.path, id)) this.texts.release(tab.target.path);
-    if (this.pendingReveal?.tab === id || this.pendingLine?.tab === id) this.dropPlaces();
+    if (this.pendingReveal?.tab === id || this.pendingLine?.tab === id || this.pendingAnchor?.tab === id) this.dropPlaces();
     delete this.tabScopes[id];
     this.tabs = this.tabs.filter((t) => t.id !== id);
     this.editors.remove(id, collapse);
@@ -2385,7 +2393,7 @@ export class Workspace {
   }
 
   /** Opens the file `path` as a text tab; not if it does not open as text, which the status bar says. */
-  async openFile(path: string, line: number | null = null) {
+  async openFile(path: string, line: number | null = null, anchor: string | null = null) {
     this.dropPlaces();
     if (this.redirect) {
       this.redirect({ type: "Tab", target: { type: "File", path }, line });
@@ -2394,6 +2402,10 @@ export class Workspace {
     const ticket = this.session.places.next();
     const session = this.session;
     const then = (tab: Tab) => {
+      if (anchor !== null && showsMarkdown(tab.target)) {
+        if (tab.fileView === "source") tab.fileView = "rendered";
+        this.pendingAnchor = { tab: tab.id, path, anchor };
+      }
       if (line === null) return;
       // The line is in the text.
       if (tab.fileView === "rendered") tab.fileView = "source";

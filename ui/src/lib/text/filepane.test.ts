@@ -4,12 +4,12 @@ import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TextBlock } from "../api/bindings";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, worded } from "../i18n/i18n.svelte";
 import EditorArea from "../shell/EditorArea.svelte";
 import { restoreTabs, windowPart } from "../shell/persist.svelte";
 import { transferOf } from "../shell/transfer";
 import { Workspace } from "../shell/workspace.svelte";
-import { cleanUp, mountTest, pressAt, stubRangeLayout, until, windowKeys } from "../../test/helpers";
+import { cleanUp, mountTest, noticeText, pressAt, stubRangeLayout, until, windowKeys } from "../../test/helpers";
 
 // jsdom has no Web Animations; Svelte asks an element for its running ones when it goes.
 if (typeof Element.prototype.getAnimations !== "function") Element.prototype.getAnimations = () => [];
@@ -17,6 +17,7 @@ if (typeof Element.prototype.getAnimations !== "function") Element.prototype.get
 afterEach(() => cleanUp());
 beforeEach(() => {
   disk = undefined;
+  answers = {};
   calls = [];
 });
 
@@ -24,6 +25,8 @@ const FILES: Record<string, string> = { "notes.md": "# Notes\none\ntwo\n", "othe
 
 /** What is on disk in place of `notes.md`; `null`: it is gone. */
 let disk: { text: string; hash: string } | null | undefined;
+/** Answers of a test to further commands. */
+let answers: Record<string, (args: Record<string, string>) => unknown> = {};
 /** The commands about rendering, in order. */
 let calls: { cmd: string; view: string }[] = [];
 
@@ -33,6 +36,7 @@ function project(answer: (text: string) => unknown = (text) => [{ type: "Paragra
     (cmd, args) => {
       const { path, text } = args as { path: string; text: string };
       if (cmd.endsWith("markdown") || cmd === "markdown_file") calls.push({ cmd, view: (args as { view: string }).view });
+      if (cmd in answers) return answers[cmd](args as Record<string, string>);
       if (cmd === "read_file") {
         if (path === "notes.md" && disk) return { path, ...disk };
         if (path === "notes.md" && disk === null) throw { code: "NotFound", message: foreign("gone"), rejection: null, field: null, unsaved: null };
@@ -59,7 +63,7 @@ const views = () => ({ text: shown(".cm-editor"), rendered: shown(".page"), divi
 const choice = (label: string) => document.querySelector<HTMLButtonElement>(`[role="group"][aria-label="View"] button[aria-label="${label}"]`);
 const editor = () => EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement)!;
 
-async function opened(ws: Workspace, path: string) {
+async function openedFile(ws: Workspace, path: string) {
   await ws.openFile(path);
   flushSync();
   await until(() => document.querySelector(".cm-editor") !== null);
@@ -72,7 +76,7 @@ describe("the file of a tab", () => {
     const ws = project();
     windowKeys(ws);
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     expect(views()).toEqual({ text: true, rendered: false, divider: false });
     choice("Rendered")!.click();
     await until(() => document.querySelector(".page .doc") !== null);
@@ -105,7 +109,7 @@ describe("the file of a tab", () => {
     stubRangeLayout();
     const ws = project();
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     const view = editor();
     view.dispatch({ changes: { from: 0, insert: "typed " }, selection: { anchor: 2, head: 5 }, userEvent: "input.type" });
     for (const next of ["rendered", "both", "rendered", "source"] as const) {
@@ -126,7 +130,7 @@ describe("the file of a tab", () => {
     stubRangeLayout();
     const ws = project();
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     editor().focus();
     ws.setFileView(tab, "rendered");
     flushSync();
@@ -148,11 +152,11 @@ describe("the file of a tab", () => {
     stubRangeLayout();
     const ws = project();
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const plain = await opened(ws, "plain.txt");
+    const plain = await openedFile(ws, "plain.txt");
     expect(choice("Rendered")).toBeNull();
     ws.toggleMode();
     expect(plain).toMatchObject({ mode: "editor", fileView: "source" });
-    ws.active = (await opened(ws, "other.MD")).id;
+    ws.active = (await openedFile(ws, "other.MD")).id;
     flushSync();
     expect(choice("Rendered")).not.toBeNull();
   });
@@ -193,18 +197,18 @@ describe("the file of a tab", () => {
 
   it("a_late_answer_does_not_show_an_older_text", async () => {
     stubRangeLayout();
-    const answers: ((blocks: TextBlock[]) => void)[] = [];
-    const ws = project(() => new Promise((resolve) => answers.push(resolve)));
+    const waiting: ((blocks: TextBlock[]) => void)[] = [];
+    const ws = project(() => new Promise((resolve) => waiting.push(resolve)));
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     ws.setFileView(tab, "both");
-    await until(() => answers.length === 1);
+    await until(() => waiting.length === 1);
     ws.texts.edit("notes.md", "newer");
-    await until(() => answers.length === 2);
+    await until(() => waiting.length === 2);
     const block = (text: string): TextBlock[] => [{ type: "Paragraph", gap: 0, runs: [{ type: "Text", text, bold: false, italic: false }] }];
-    answers[1](block("newer"));
+    waiting[1](block("newer"));
     await until(() => document.querySelector(".page .doc")?.textContent === "newer");
-    answers[0](block("older"));
+    waiting[0](block("older"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(document.querySelector(".page .doc")?.textContent).toBe("newer");
   });
@@ -218,7 +222,7 @@ describe("the file of a tab", () => {
     let answer: (text: string) => unknown = says;
     const ws = project((text) => (asked.push(text), answer(text)));
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     ws.setFileView(tab, "both");
     await until(() => document.querySelector(".page .doc") !== null);
     const page = document.querySelector<HTMLElement>(".page")!;
@@ -241,7 +245,7 @@ describe("the file of a tab", () => {
     stubRangeLayout();
     const ws = project(() => []);
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    ws.setFileView(await opened(ws, "notes.md"), "rendered");
+    ws.setFileView(await openedFile(ws, "notes.md"), "rendered");
     await until(() => document.querySelector(".page")?.textContent === "No Text to Show");
   });
 
@@ -253,7 +257,7 @@ describe("the file of a tab", () => {
       return says(text);
     });
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    ws.setFileView(await opened(ws, "notes.md"), "both");
+    ws.setFileView(await openedFile(ws, "notes.md"), "both");
     await until(() => document.querySelector('.file .note') !== null);
     const note = document.querySelector<HTMLElement>('.file .note')!;
     expect(note.textContent).toContain("Rendering Cancelled");
@@ -273,7 +277,7 @@ describe("the file of a tab", () => {
     stubRangeLayout();
     const ws = project(() => new Promise(() => {}));
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     ws.setFileView(tab, "rendered");
     await until(() => calls.some((it) => it.cmd === "markdown_file"));
     expect(calls.some((it) => it.cmd === "cancel_markdown")).toBe(false);
@@ -287,7 +291,7 @@ describe("the file of a tab", () => {
     stubRangeLayout();
     const ws = project(says);
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     ws.setFileView(tab, "rendered");
     ws.texts.edit("notes.md", "mine");
     await until(() => document.querySelector(".page")?.textContent === "mine");
@@ -304,7 +308,7 @@ describe("the file of a tab", () => {
     stubRangeLayout();
     const ws = project(says);
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     ws.setFileView(tab, "rendered");
     ws.texts.edit("notes.md", "mine");
     await until(() => document.querySelector(".page")?.textContent === "mine");
@@ -318,17 +322,75 @@ describe("the file of a tab", () => {
 
   it("a_closed_project_takes_no_late_answer", async () => {
     stubRangeLayout();
-    const answers: ((blocks: TextBlock[]) => void)[] = [];
-    const ws = project(() => new Promise((resolve) => answers.push(resolve)));
+    const waiting: ((blocks: TextBlock[]) => void)[] = [];
+    const ws = project(() => new Promise((resolve) => waiting.push(resolve)));
     mountTest(EditorArea, { target: document.body, props: { ws } });
-    const tab = await opened(ws, "notes.md");
+    const tab = await openedFile(ws, "notes.md");
     ws.setFileView(tab, "rendered");
-    await until(() => answers.length === 1);
+    await until(() => waiting.length === 1);
     ws.closeTab(tab.id);
     flushSync();
     expect(calls.some((it) => it.cmd === "cancel_markdown")).toBe(true);
-    answers[0](says("late"));
+    waiting[0](says("late"));
     await pause(20);
     expect(document.body.textContent).not.toContain("late");
+  });
+
+  /** `notes.md` rendered with one link to `href`, which the core says leads to `target`. */
+  async function linked(href: string, target: unknown) {
+    stubRangeLayout();
+    const opened: unknown[] = [];
+    const ws = project((text) => [
+      { type: "Heading", gap: 0, level: 1, anchor: "part", runs: [{ type: "Text", text, bold: false, italic: false }] },
+      { type: "Paragraph", gap: 0, runs: [{ type: "Link", text: "go", href }] },
+    ]);
+    answers = {
+      markdown_link: (args) => {
+        expect(args).toEqual({ path: "notes.md", href });
+        if (target instanceof Error) throw { code: "NotFound", message: foreign(target.message), rejection: null, field: null, unsaved: null };
+        return target;
+      },
+      file_target: ({ path }) => ({ type: "Text", path }),
+      open_link: (args) => (opened.push(args.href), null),
+    };
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    const tab = await openedFile(ws, "notes.md");
+    ws.setFileView(tab, "rendered");
+    await until(() => document.querySelector('.page [role="link"]') !== null);
+    const seen: (string | undefined)[] = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      seen.push(this.dataset.anchor);
+    };
+    document.querySelector<HTMLElement>('.page [role="link"]')!.click();
+    return { ws, tab, opened, seen };
+  }
+
+  it("a_link_opens_a_file_a_heading_or_the_browser", async () => {
+    const file = await linked("other.MD", { type: "File", path: "other.MD", anchor: null });
+    await until(() => file.ws.tab(file.ws.active)?.target.type === "file" && file.ws.tab(file.ws.active)?.id !== file.tab.id);
+    expect(file.ws.tab(file.ws.active)).toMatchObject({ target: { path: "other.MD" }, fileView: "source" });
+    await cleanUp();
+    const place = await linked("other.MD#part", { type: "File", path: "other.MD", anchor: "part" });
+    await until(() => place.seen.length === 1);
+    expect(place.ws.tab(place.ws.active)).toMatchObject({ target: { path: "other.MD" }, fileView: "rendered" });
+    await cleanUp();
+    const section = await linked("#part", { type: "Section", anchor: "part" });
+    await until(() => section.seen.length === 1);
+    expect(section.ws.active).toBe(section.tab.id);
+    await cleanUp();
+    const web = await linked("https://e.org", { type: "Web", href: "https://e.org" });
+    await until(() => web.opened.length === 1);
+    expect(web.opened).toEqual(["https://e.org"]);
+  });
+
+  it("a_link_that_leads_nowhere_says_why", async () => {
+    const file = await linked("gone.md", new Error("gone.md does not exist"));
+    await until(() => file.ws.notifications.list.length === 1);
+    expect(worded(file.ws.notifications.list[0].text)).toBe("gone.md does not exist");
+    expect(file.ws.tabs.length).toBe(1);
+    await cleanUp();
+    const section = await linked("#no", { type: "Section", anchor: "no" });
+    await until(() => section.ws.notice !== null);
+    expect(noticeText(section.ws)).toContain("No Heading “no” in notes.md");
   });
 });

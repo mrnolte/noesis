@@ -143,6 +143,15 @@ pub enum TextRun {
         /// The target.
         href: String,
     },
+    /// An image of the project; in files only, a literal shows its text. One from the web is a [`TextRun::Link`].
+    Image {
+        /// What stands for it while it does not show.
+        alt: String,
+        /// Where it is, as written.
+        src: String,
+        /// The target of the link around it, as written.
+        href: Option<String>,
+    },
     /// A formula, `$…$` or (`display`) `$$…$$`; the view typesets it, or shows `tex` as written if it cannot.
     Math {
         /// A formula of its own line (`$$…$$`).
@@ -415,6 +424,7 @@ mod tests {
                         tex,
                     } => format!("⟦math {tex}⟧"),
                     TextRun::Link { text, href } => format!("[{text}]({href})"),
+                    TextRun::Image { .. } => panic!("a literal has no images"),
                     TextRun::Entity { text, .. } => format!("<{text}>"),
                 })
                 .collect::<String>()

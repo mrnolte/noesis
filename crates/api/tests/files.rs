@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use api::dto::{ErrorDto, TaskEventDto, TaskIdDto};
 use api::files::{AddSource, CopyPolicy, FileEntryKind, SkipReason, TEXT_LIMIT};
 use api::literal::{TextBlock, TextRun};
+use api::reference::{FileLink, IMAGE_LIMIT};
 use api::{ApiError, Core, Event, FileVersionDto, OpenOptions};
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -1086,4 +1087,125 @@ fn a_view_waits_only_for_the_markdown_it_asked_for_last() {
     assert!(matches!(given_up, Err(ApiError::Cancelled)), "given up");
     let other = ask(&|| core.cancel_markdown("two"));
     assert_eq!(other.map(|blocks| blocks.len()).ok(), Some(40_000));
+}
+
+#[test]
+fn a_relative_link_opens_the_file_of_the_project() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", ""), ("docs/b.md", "")]);
+    let leads = |href: &str| core.markdown_link("docs/notes.md", href);
+    let file = |path: &str, anchor: Option<&str>| FileLink::File {
+        path: path.to_owned(),
+        anchor: anchor.map(str::to_owned),
+    };
+    let section = |anchor: &str| FileLink::Section {
+        anchor: anchor.to_owned(),
+    };
+    for (href, expected) in [
+        ("../a.ttl", file("a.ttl", None)),
+        ("b.md#%C3%BCber-uns", file("docs/b.md", Some("über-uns"))),
+        ("b.md#", file("docs/b.md", None)),
+        ("#part", section("part")),
+        ("#", section("")),
+        (
+            "https://e.org/#x",
+            FileLink::Web {
+                href: "https://e.org/#x".to_owned(),
+            },
+        ),
+    ] {
+        let found = leads(href);
+        assert_eq!(found.as_ref().ok(), Some(&expected), "{href}: {found:?}");
+    }
+    assert!(matches!(leads("gone.md"), Err(ApiError::NotFound(_))));
+    assert!(matches!(
+        leads("../../x.md"),
+        Err(ApiError::OutsideProject(_))
+    ));
+    for href in [
+        "javascript:alert(1)",
+        "file:///C:/Windows/notepad.exe",
+        "ftp://e.org/a",
+        "vscode://x",
+        "https://",
+        "data:text/html,x",
+    ] {
+        let found = leads(href);
+        assert!(
+            matches!(found, Err(ApiError::Invalid(_))),
+            "{href}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_image_outside_the_project_is_not_read() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", "")]);
+    let outside = common::folder();
+    let secret = outside.write("secret.png", b"\x89PNG\r\n\x1a\nsecret");
+    folder_link(&outside.path, &folder.path.join("docs/out"));
+    let read = |src: &str| core.markdown_image("docs/notes.md", src);
+    for src in [
+        secret.as_str(),
+        "out/secret.png",
+        "//server/share/secret.png",
+        &format!(
+            "../../{}/secret.png",
+            outside.path.file_name().unwrap_or_default()
+        ),
+    ] {
+        let found = read(src);
+        assert!(
+            matches!(
+                found,
+                Err(ApiError::Invalid(_) | ApiError::OutsideProject(_))
+            ),
+            "{src}: {found:?}"
+        );
+    }
+    // A file outside the project opens as text, but shows nothing from beside it.
+    let other = outside.write("other.md", "");
+    assert!(matches!(
+        core.markdown_image(other.as_str(), "secret.png"),
+        Err(ApiError::OutsideProject(_))
+    ));
+}
+
+#[test]
+fn an_image_is_told_by_its_content_and_its_size_is_limited() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("notes.md", "")]);
+    let kinds: [(&str, &[u8], Option<&str>); 9] = [
+        ("a.png", b"\x89PNG\r\n\x1a\n", Some("png")),
+        ("wrong-name.txt", b"\xff\xd8\xff\xe0", Some("jpeg")),
+        ("a.gif", b"GIF89a", Some("gif")),
+        ("a.webp", b"RIFF\0\0\0\0WEBP", Some("webp")),
+        ("a.SVG", b"<svg xmlns='x'/>", Some("svg+xml")),
+        ("svg.txt", b"<svg xmlns='x'/>", None),
+        ("page.png", b"<html><script>", None),
+        ("empty.png", b"", None),
+        ("bytes.svg", b"<svg\xff", None),
+    ];
+    for (name, bytes, kind) in kinds {
+        folder.write(name, bytes);
+        let found = core.markdown_image("notes.md", name);
+        match kind {
+            Some(kind) => assert!(
+                matches!(&found, Ok(url) if url.starts_with(&format!("data:image/{kind};base64,"))),
+                "{name}: {found:?}"
+            ),
+            None => assert!(
+                matches!(found, Err(ApiError::Invalid(_))),
+                "{name}: {found:?}"
+            ),
+        }
+    }
+    let mut large = b"GIF89a".to_vec();
+    large.resize(usize::try_from(IMAGE_LIMIT).unwrap_or_default(), 0);
+    folder.write("large.gif", &large);
+    assert!(core.markdown_image("notes.md", "large.gif").is_ok());
+    large.push(0);
+    folder.write("large.gif", &large);
+    assert!(matches!(
+        core.markdown_image("notes.md", "large.gif"),
+        Err(ApiError::Invalid(_))
+    ));
 }

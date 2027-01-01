@@ -1,7 +1,9 @@
 import { flushSync } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TextBlock, TextRun } from "../api/bindings";
-import { cleanUp, mountTest } from "../../test/helpers";
+import { CoreError } from "../api/core";
+import { foreign } from "../i18n/i18n.svelte";
+import { cleanUp, mountTest, until } from "../../test/helpers";
 import MarkdownView from "./MarkdownView.svelte";
 
 afterEach(() => cleanUp());
@@ -10,9 +12,22 @@ const text = (text: string): TextRun => ({ type: "Text", text, bold: false, ital
 const link = (text: string, href: string): TextRun => ({ type: "Link", text, href });
 const p = (...runs: TextRun[]): TextBlock => ({ type: "Paragraph", gap: 0, runs });
 
-function shown(blocks: TextBlock[]) {
+/** What came into view so far, for each image that waits for it. */
+let sight: ((seen: boolean) => void)[] = [];
+beforeEach(() => {
+  sight = [];
+  globalThis.IntersectionObserver = class {
+    constructor(seen: (entries: { isIntersecting: boolean }[]) => void) {
+      sight.push((isIntersecting) => seen([{ isIntersecting }]));
+    }
+    observe() {}
+    disconnect() {}
+  } as never;
+});
+
+function shown(blocks: TextBlock[], image: (src: string) => Promise<string> = () => Promise.reject(new Error("none"))) {
   const opened: string[] = [];
-  const view = mountTest(MarkdownView, { target: document.body, props: { blocks, onlink: (href: string) => opened.push(href) } });
+  const view = mountTest(MarkdownView, { target: document.body, props: { blocks, image, onlink: (href: string) => opened.push(href) } });
   flushSync();
   return { view, opened, root: document.querySelector<HTMLElement>(".doc")! };
 }
@@ -69,5 +84,33 @@ describe("rendered Markdown", () => {
     expect(root.querySelector("hr")).not.toBeNull();
     expect([...root.querySelectorAll("p code")].map((it) => it.textContent)).toEqual(["c", "$\\frac{1}{$"]);
     expect(root.querySelector("strong")?.textContent).toBe("both");
+  });
+
+  const picture = (alt: string, src: string, href: string | null = null): TextRun => ({ type: "Image", alt, src, href });
+
+  it("an_image_is_loaded_once_it_comes_into_view", async () => {
+    const asked: string[] = [];
+    const { root, opened } = shown([p(picture("first", "a.png")), p(picture("second", "b.png", "b.md"))], (src) => (asked.push(src), Promise.resolve(`data:image/png;base64,${src}`)));
+    expect(root.textContent).toContain("first");
+    sight[0](false);
+    expect(asked).toEqual([]);
+    sight[1](true);
+    await until(() => root.querySelector("img") !== null);
+    expect(asked).toEqual(["b.png"]);
+    const img = root.querySelector("img")!;
+    expect([img.getAttribute("src"), img.alt]).toEqual(["data:image/png;base64,b.png", "second"]);
+    img.click();
+    expect(opened).toEqual(["b.md"]);
+  });
+
+  it("an_image_that_cannot_show_says_why", async () => {
+    const gone = new CoreError({ code: "NotFound", message: foreign("gone.png does not exist") } as never);
+    const { root } = shown([p(picture("the plan", "gone.png")), p(picture("", "broken.png"))], (src) => (src === "gone.png" ? Promise.reject(gone) : Promise.resolve("data:image/png;base64,x")));
+    for (const see of sight) see(true);
+    await until(() => root.querySelector("img") !== null);
+    root.querySelector("img")!.dispatchEvent(new Event("error"));
+    flushSync();
+    expect([...root.querySelectorAll("p")].map((it) => it.textContent)).toEqual(["the plan (gone.png does not exist)", "broken.png (The Image Is Damaged)"]);
+    expect(root.querySelector("img")).toBeNull();
   });
 });

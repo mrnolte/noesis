@@ -227,6 +227,36 @@ pub async fn cancel_markdown(
     .await
 }
 
+/// Where the link `href` in the Markdown of the file `path` leads.
+#[tauri::command]
+#[specta::specta]
+pub async fn markdown_link(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    path: String,
+    href: String,
+) -> Result<api::reference::FileLink, ErrorDto> {
+    blocking("markdown_link", &windows, &window, move |core| {
+        core.markdown_link(&path, &href)
+    })
+    .await
+}
+
+/// The image `src` in the Markdown of the file `path` as a `data:` address.
+#[tauri::command]
+#[specta::specta]
+pub async fn markdown_image(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    path: String,
+    src: String,
+) -> Result<String, ErrorDto> {
+    blocking("markdown_image", &windows, &window, move |core| {
+        core.markdown_image(&path, &src)
+    })
+    .await
+}
+
 /// The name of `view` among those of all windows.
 fn in_window(window: &WebviewWindow, view: &str) -> String {
     format!("{}/{view}", window.label())

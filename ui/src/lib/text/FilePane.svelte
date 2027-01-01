@@ -7,6 +7,8 @@
   import { commands, type Message, type TextBlock } from "../api/bindings";
   import { call, CoreError, messageOf } from "../api/core";
   import { Requests } from "../async/requests";
+  import { fileName } from "../paths";
+  import { openFile } from "../popup/links";
   import Splitter from "../drag/Splitter.svelte";
   import { msg, t, worded } from "../i18n/i18n.svelte";
   import { overlayScroll } from "../scroll/overlay";
@@ -26,6 +28,7 @@
   let host: HTMLElement | undefined = $state();
   let side: HTMLElement | undefined = $state();
   let page: HTMLElement | undefined = $state();
+  let doc: MarkdownView | undefined = $state();
 
   const path = $derived(tab.target.type === "file" ? tab.target.path : "");
   const text = $derived(ws.texts.get(path)?.text);
@@ -44,6 +47,7 @@
     call(commands.markdownFile(tab.id, file, text)).then(
       (blocks) => {
         if (!ticket.current) return;
+        if (rendered?.path !== file) page?.scrollTo?.(0, 0);
         rendered = { path: file, blocks };
         failed = null;
       },
@@ -78,6 +82,36 @@
     page?.focus();
     if (text !== undefined) render(path, text);
   }
+
+  /** Opens where the link `href` leads, in the project it was followed in. */
+  async function follow(href: string) {
+    ws.dropPlaces();
+    const ticket = ws.session.places.next();
+    try {
+      const link = await call(commands.markdownLink(path, href));
+      if (!ticket.current) return;
+      if (link.type === "Section") reveal(link.anchor);
+      else if (link.type === "File") await openFile(ws, link.path, null, link.anchor);
+      else await call(commands.openLink(link.href));
+    } catch (err) {
+      if (ticket.current) ws.report(err);
+    }
+  }
+
+  function reveal(anchor: string) {
+    if (anchor === "") page?.scrollTo(0, 0);
+    else if (!doc?.reveal(anchor)) ws.notify({ kind: "warning", text: msg("markdown-no-heading", { anchor, file: fileName(path) }) });
+  }
+
+  // A heading asked for from another file, once the text with it is rendered.
+  $effect(() => {
+    const wanted = ws.pendingAnchor;
+    if (!wanted || wanted.tab !== tab.id || wanted.path !== path || rendered?.path !== path || !doc) return;
+    untrack(() => {
+      ws.pendingAnchor = null;
+      reveal(wanted.anchor);
+    });
+  });
 
   // The focus goes along when the view it is in hides.
   $effect.pre(() => {
@@ -124,7 +158,9 @@
           {:else if rendered.blocks.length === 0}
             <p class="none">{t("markdown-nothing")}</p>
           {:else}
-            <MarkdownView blocks={rendered.blocks} onlink={() => {}} />
+            {#key rendered.path}
+              <MarkdownView blocks={rendered.blocks} onlink={follow} image={(src) => call(commands.markdownImage(path, src))} bind:this={doc} />
+            {/key}
           {/if}
         </div>
       </div>

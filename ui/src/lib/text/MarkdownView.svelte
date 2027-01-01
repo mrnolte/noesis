@@ -4,14 +4,19 @@
   the webview itself could go to.
 -->
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { TextBlock, TextRun } from "../api/bindings";
   import { codeRuns, formula } from "../row/literal";
   import { overlayScroll } from "../scroll/overlay";
+  import { plainEnter } from "../shell/keys";
+  import MarkdownImage from "./MarkdownImage.svelte";
 
-  let { blocks, onlink }: {
+  let { blocks, onlink, image }: {
     blocks: TextBlock[];
     /** A link was clicked or entered; `href` as the blocks give it. */
     onlink: (href: string) => void;
+    /** The address an image shows from, by its source as the blocks give it. */
+    image: (src: string) => Promise<string>;
   } = $props();
 
   let doc: HTMLElement | undefined = $state();
@@ -25,7 +30,7 @@
   }
 
   function enter(event: KeyboardEvent, href: string) {
-    if (event.key !== "Enter") return;
+    if (!plainEnter(event)) return;
     event.preventDefault();
     onlink(href);
   }
@@ -48,14 +53,20 @@
       >{:else if run.type === "Math"}{@const own = run.display && list.length === 1}{@const set = formula(run.tex, own)}{#if set !== null}<span
           class:own
           title={run.tex}>{@html set}</span
-        >{:else}<code>{run.display ? `$$${run.tex}$$` : `$${run.tex}$`}</code>{/if}{:else if run.type === "Link"}{@const { href, text } = run}<span
-          class="link"
-          role="link"
-          tabindex="0"
-          title={href}
-          onclick={() => onlink(href)}
-          onkeydown={(event) => enter(event, href)}>{text || href}</span
-      >{:else}{run.text}{/if}{/each}{/snippet}
+        >{:else}<code>{run.display ? `$$${run.tex}$$` : `$${run.tex}$`}</code>{/if}{:else if run.type === "Link"}{@render link(run.href, words, run.text || run.href)}{:else if run.type === "Image"}{#if run.href === null}{@render picture(run)}{:else}{@render link(run.href, picture, run)}{/if}{:else}{run.text}{/if}{/each}{/snippet}
+
+{#snippet words(text: string)}{text}{/snippet}
+
+{#snippet picture({ alt, src }: { alt: string; src: string })}<MarkdownImage {alt} {src} load={image} />{/snippet}
+
+{#snippet link<T>(href: string, content: Snippet<[T]>, of: T)}<span
+    class="link"
+    role="link"
+    tabindex="0"
+    title={href}
+    onclick={() => onlink(href)}
+    onkeydown={(event) => enter(event, href)}>{@render content(of)}</span
+  >{/snippet}
 
 {#snippet show(list: TextBlock[])}
   {#each list as block, b (b)}

@@ -638,6 +638,10 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	markdownFile: (view: string, path: string, text: string) => typedError<TextBlock[], ErrorDto>(__TAURI_INVOKE("markdown_file", { view, path, text })),
 	/**  `view` of the window no longer waits for the Markdown it asked for. */
 	cancelMarkdown: (view: string) => typedError<null, ErrorDto>(__TAURI_INVOKE("cancel_markdown", { view })),
+	/**  Where the link `href` in the Markdown of the file `path` leads. */
+	markdownLink: (path: string, href: string) => typedError<FileLink, ErrorDto>(__TAURI_INVOKE("markdown_link", { path, href })),
+	/**  The image `src` in the Markdown of the file `path` as a `data:` address. */
+	markdownImage: (path: string, src: string) => typedError<string, ErrorDto>(__TAURI_INVOKE("markdown_image", { path, src })),
 	/**  Writes the text tab's text to its file, only if the file is in the version `expected`. */
 	writeFile: (path: string, text: string, expected: FileVersionDto) => typedError<string, ErrorDto>(__TAURI_INVOKE("write_file", { path, text, expected })),
 	/**  The sources whose names `folder` of the project has already, each by its index, with what is there. */
@@ -1917,6 +1921,23 @@ export type FileEntryKind =
 "Catalog" | 
 /**  Any other file. */
 "Other";
+
+/**  Where a link of a Markdown file leads. */
+export type FileLink = 
+/**  A heading of the file itself. */
+{ type: "Section"; 
+/**  Its anchor; empty for the beginning of the file. */
+anchor: string } | 
+/**  A file of the project. */
+{ type: "File"; 
+/**  Its path relative to the project folder, with `/`, behind links within the project. */
+path: string; 
+/**  The anchor of a heading in it. */
+anchor: string | null } | 
+/**  A web link (`http`, `https`, `mailto`): the browser or mail program. */
+{ type: "Web"; 
+/**  The link. */
+href: string };
 
 /**  One level of the file tree. */
 export type FileList = {
@@ -4644,6 +4665,14 @@ text: string } |
 text: string; 
 /**  The target. */
 href: string } | 
+/**  An image of the project; in files only, a literal shows its text. One from the web is a [`TextRun::Link`]. */
+{ type: "Image"; 
+/**  What stands for it while it does not show. */
+alt: string; 
+/**  Where it is, as written. */
+src: string; 
+/**  The target of the link around it, as written. */
+href: string | null } | 
 /**  A formula, `$…$` or (`display`) `$$…$$`; the view typesets it, or shows `tex` as written if it cannot. */
 { type: "Math"; 
 /**  A formula of its own line (`$$…$$`). */

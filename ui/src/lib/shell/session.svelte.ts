@@ -83,6 +83,8 @@ export class ProjectSession {
   readonly pendingReveal = new OnItsWay<Pending<Reveal>>();
   /** A line (from 1) to show in the text tab of `path` once its text is there; dropped as `pendingReveal`. */
   readonly pendingLine = new OnItsWay<Pending<{ path: string; line: number }>>();
+  /** A heading to show in the text tab of `path` once its Markdown is rendered; dropped as `pendingReveal`. */
+  readonly pendingAnchor = new OnItsWay<Pending<{ path: string; anchor: string }>>();
   readonly filters = new ScopeFilters();
   /** The problems counted by the pill the user clicked, which the Problems window lists alone until the user removes
    *  this filter; `title` names what the editor shows. */
@@ -155,6 +157,7 @@ export class ProjectSession {
     this.places.end();
     this.pendingReveal.value = null;
     this.pendingLine.value = null;
+    this.pendingAnchor.value = null;
     this.sourceNavigation.end();
     for (const input of this.inputs) input.end();
     this.inputs.clear();

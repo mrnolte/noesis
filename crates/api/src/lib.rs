@@ -32,6 +32,7 @@ mod new_entity;
 pub mod paths;
 mod project;
 pub mod refactor;
+pub mod reference;
 mod refusal;
 mod reload;
 mod save;

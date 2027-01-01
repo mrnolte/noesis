@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use crate::literal::{ColumnAlign, TextBlock, TextRun};
 use crate::source::HighlightDto;
@@ -54,6 +54,8 @@ pub(crate) fn read<R: Reading, E>(
     };
     let (mut bold, mut italic) = (0u32, 0u32);
     let mut link: Option<(String, String)> = None;
+    // The image open, with the address and text it has so far, and how many images are open in its text.
+    let mut image: Option<(String, String, u32)> = None;
     for (event, range) in Parser::new_ext(value, options).into_offset_iter() {
         checkpoint()?;
         if matches!(
@@ -64,7 +66,7 @@ pub(crate) fn read<R: Reading, E>(
                 | Event::DisplayMath(_)
                 | Event::Html(_)
                 | Event::InlineHtml(_)
-                | Event::Start(Tag::Link { .. })
+                | Event::Start(Tag::Link { .. } | Tag::Image { .. })
         ) {
             if tree.start.is_none() {
                 tree.start = Some(range.start);
@@ -78,7 +80,29 @@ pub(crate) fn read<R: Reading, E>(
             };
             tree.end = tree.end.max(end);
         }
+        if let Some((_, alt, within)) = &mut image {
+            match event {
+                Event::Start(Tag::Image { .. }) => *within += 1,
+                Event::End(TagEnd::Image) if *within > 0 => *within -= 1,
+                Event::End(TagEnd::Image) => {
+                    if let Some((src, alt, _)) = image.take() {
+                        push_image(&mut tree.runs, reading, alt, src, &mut link);
+                    }
+                }
+                Event::Text(text)
+                | Event::Code(text)
+                | Event::InlineMath(text)
+                | Event::DisplayMath(text)
+                | Event::InlineHtml(text) => alt.push_str(&text),
+                Event::SoftBreak | Event::HardBreak => alt.push(' '),
+                _ => {}
+            }
+            continue;
+        }
         match event {
+            Event::Start(Tag::Image { dest_url, .. }) if R::DOCUMENT => {
+                image = Some((dest_url.to_string(), String::new(), 0));
+            }
             Event::Start(Tag::Paragraph | Tag::HtmlBlock) => tree.flush(),
             Event::End(TagEnd::Paragraph) => tree.flush(),
             Event::End(TagEnd::HtmlBlock) => {
@@ -139,11 +163,21 @@ pub(crate) fn read<R: Reading, E>(
             Event::End(TagEnd::Strong) => bold = bold.saturating_sub(1),
             Event::Start(Tag::Emphasis) => italic += 1,
             Event::End(TagEnd::Emphasis) => italic = italic.saturating_sub(1),
-            Event::Start(Tag::Link { dest_url, .. }) => {
-                link = Some((dest_url.to_string(), String::new()));
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) => {
+                let scheme = match link_type {
+                    LinkType::Email => "mailto:",
+                    _ => "",
+                };
+                link = Some((format!("{scheme}{dest_url}"), String::new()));
             }
             Event::End(TagEnd::Link) => {
-                if let Some((href, text)) = link.take() {
+                if let Some((href, text)) = link.take()
+                    && !(text.is_empty() && ends_with_image_of(&tree.runs, &href))
+                {
                     tree.runs.push(reading.link(text, href));
                 }
             }
@@ -235,6 +269,39 @@ pub(crate) fn read<R: Reading, E>(
         tree.close();
     }
     Ok(tree.root)
+}
+
+/// Appends the image `src` to `runs`, with the link around it. One from the web is a link to it: nothing is loaded
+/// from there.
+fn push_image<R: Reading>(
+    runs: &mut Vec<TextRun>,
+    reading: &R,
+    alt: String,
+    src: String,
+    link: &mut Option<(String, String)>,
+) {
+    let web = crate::view::is_web_link(&src);
+    match link {
+        Some((_, text)) if web => text.push_str(&alt),
+        None if web => runs.push(reading.link(alt, src)),
+        Some((href, text)) => {
+            if !text.is_empty() {
+                runs.push(reading.link(std::mem::take(text), href.clone()));
+            }
+            let href = Some(href.clone());
+            runs.push(TextRun::Image { alt, src, href });
+        }
+        None => runs.push(TextRun::Image {
+            alt,
+            src,
+            href: None,
+        }),
+    }
+}
+
+/// Whether `runs` end with an image in the link to `to`.
+fn ends_with_image_of(runs: &[TextRun], to: &str) -> bool {
+    matches!(runs.last(), Some(TextRun::Image { href: Some(href), .. }) if href == to)
 }
 
 /// A container of blocks under construction.
@@ -563,6 +630,7 @@ mod tests {
                 | TextRun::Code { text }
                 | TextRun::Link { text, .. } => text.as_str(),
                 TextRun::Math { tex, .. } => tex,
+                TextRun::Image { alt, .. } => alt,
                 TextRun::Entity { .. } => panic!("a file names no entities"),
             })
             .collect()
@@ -587,6 +655,7 @@ mod tests {
             ("`code` and [link](https://e.org)", "code-and-link"),
             ("**Bold** *it*", "bold-it"),
             ("<a name=\"x\"></a>After HTML", "after-html"),
+            ("![logo](logo.png) With an image", "-with-an-image"),
             ("???", ""),
             ("!!!", "-1"),
         ];
@@ -630,6 +699,62 @@ mod tests {
             panic!("{tree:?}");
         };
         assert_eq!(plain(runs), "one two\nthree\nfour");
+    }
+
+    #[test]
+    fn a_markdown_file_loads_nothing_from_the_web() {
+        let image = |alt: &str, src: &str, href: Option<&str>| TextRun::Image {
+            alt: alt.to_owned(),
+            src: src.to_owned(),
+            href: href.map(str::to_owned),
+        };
+        let link = |text: &str, href: &str| TextRun::Link {
+            text: text.to_owned(),
+            href: href.to_owned(),
+        };
+        for (value, expected) in [
+            ("![a *b* `c`](x.png)", vec![image("a b c", "x.png", None)]),
+            (
+                "[see ![c](y.png)](z.md)",
+                vec![link("see ", "z.md"), image("c", "y.png", Some("z.md"))],
+            ),
+            (
+                "![web](HTTPS://e.org/i.png)",
+                vec![link("web", "HTTPS://e.org/i.png")],
+            ),
+            (
+                "[![badge](http://e.org/i.svg)](https://e.org)",
+                vec![link("badge", "https://e.org")],
+            ),
+        ] {
+            let tree = blocks(value);
+            let [TextBlock::Paragraph { runs, .. }] = tree.as_slice() else {
+                panic!("{value}: {tree:?}");
+            };
+            assert_eq!(runs, &expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_mail_address_in_brackets_leads_to_the_mail_program() {
+        let tree = blocks("<a@e.org> <https://e.org>");
+        let [TextBlock::Paragraph { runs, .. }] = tree.as_slice() else {
+            panic!("{tree:?}");
+        };
+        let links: Vec<_> = runs
+            .iter()
+            .filter_map(|run| match run {
+                TextRun::Link { text, href } => Some((text.as_str(), href.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            links,
+            [
+                ("a@e.org", "mailto:a@e.org"),
+                ("https://e.org", "https://e.org")
+            ]
+        );
     }
 
     #[test]

@@ -421,6 +421,7 @@ export interface Messages {
   "error-fix-needs-value": never;
   "error-fix-only-jumps": never;
   "error-gone-from-trash": "file";
+  "error-image-too-large": "file";
   "error-in-trash": "file";
   "error-io": "file" | "why";
   "error-link-not-kept": "file";
@@ -438,9 +439,11 @@ export interface Messages {
   "error-no-findings": never;
   "error-no-hash": "hash";
   "error-no-hierarchy": "kind";
+  "error-no-image": "file";
   "error-no-iri-nor-name": "value";
   "error-no-problem": "id";
   "error-no-project": never;
+  "error-no-project-path": "link";
   "error-no-project-settings": never;
   "error-no-rule": "rule";
   "error-no-setting": "key";
@@ -793,6 +796,8 @@ export interface Messages {
   "malformed-operands": "construct" | "found" | "min";
   "malformed-version": never;
   "markdown-cancelled": never;
+  "markdown-image-damaged": never;
+  "markdown-no-heading": "anchor" | "file";
   "markdown-nothing": never;
   "menu-appearance": never;
   "menu-context": never;

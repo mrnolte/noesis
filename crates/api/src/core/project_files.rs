@@ -5,6 +5,7 @@ use std::convert::Infallible;
 use super::*;
 use crate::literal::TextBlock;
 use crate::markdown::{self, FileReading};
+use crate::reference::{self, FileLink};
 
 impl Core {
     /// The entries of `folder` of the project (relative with `/`, `""` for the project folder).
@@ -138,8 +139,11 @@ impl Core {
                 markdown::read(&reading.text, &FileReading, || Ok::<_, Infallible>(()));
             return Ok(blocks);
         }
+        // Together: whoever cancels finds the task as soon as it runs.
+        let mut tasks = self.markdown_tasks();
         let handle = self.inner.tasks.submit(reading);
-        let before = self.markdown_tasks().insert(view.to_owned(), handle.id());
+        let before = tasks.insert(view.to_owned(), handle.id());
+        drop(tasks);
         if let Some(before) = before {
             self.inner.tasks.cancel(before);
         }
@@ -150,6 +154,20 @@ impl Core {
         }
         drop(tasks);
         crate::task::done(outcome).map(Arc::unwrap_or_clone)
+    }
+
+    /// Where the link `href` in the Markdown of the file `path` leads. Refused if it names no file within the project
+    /// folder.
+    pub fn markdown_link(&self, path: &str, href: &str) -> Result<FileLink, ApiError> {
+        let state = self.project()?;
+        reference::link(&state.root, &files::resolve(&state.root, path)?, href)
+    }
+
+    /// The image `src` in the Markdown of the file `path` as a `data:` address. Refused if it names no file within the
+    /// project folder, no image, or one larger than [`reference::IMAGE_LIMIT`].
+    pub fn markdown_image(&self, path: &str, src: &str) -> Result<String, ApiError> {
+        let state = self.project()?;
+        reference::image(&state.root, &files::resolve(&state.root, path)?, src)
     }
 
     /// `view` no longer waits for the Markdown it asked for with [`markdown_file`](Core::markdown_file).
