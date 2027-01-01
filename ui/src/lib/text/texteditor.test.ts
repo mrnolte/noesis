@@ -143,7 +143,7 @@ describe("text editor", () => {
     expect(document.querySelector(".pp")).toBeNull();
   });
 
-  it("the_room_of_the_pill_stays_while_its_file_is_changed", async () => {
+  it("the_pill_comes_and_goes_over_the_text_and_keeps_no_room", async () => {
     stubRangeLayout();
     const file = reactive({ text: "Wrong", hash: "saved" });
     const tab = reactive({ id: "t", target: { type: "file", path: "catalog.xml" } }) as unknown as Tab;
@@ -154,12 +154,15 @@ describe("text editor", () => {
     });
     mountTest(TextEditor, { target: document.body, props: { ws, tab } });
     await until(() => document.querySelector(".pp .e") !== null);
-    const room = document.querySelector(".pp")!.parentElement!;
+    const parts = () => [...document.querySelector(".text")!.children].map((part) => part.classList[0]);
+    expect(parts()).toEqual(["body"]);
+    expect(document.querySelector(".text > .body > .over .pp")).not.toBeNull();
     file.text = "Wrong again";
     file.hash = "typed";
     flushSync();
     expect(document.querySelector(".pp")).toBeNull();
-    expect(room.isConnected).toBe(true);
+    expect(parts()).toEqual(["body"]);
+    expect(document.querySelector(".over")).toBeNull();
   });
 
   it("an_empty_catalog_pins_its_problem_to_the_empty_line", async () => {

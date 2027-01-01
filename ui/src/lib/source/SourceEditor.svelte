@@ -34,6 +34,8 @@
   import { DRAFT_MENU } from "../actions/draft";
   import { entries } from "../actions/menus";
   import { editorTheme, setStripe } from "./theme";
+  import OverText from "./OverText.svelte";
+  import { BENEATH, overText } from "./overText";
   import { setUntaken, untaken, untakenRanges } from "./untaken";
   import "./highlight.css";
   import { popupContext } from "../popup/side.svelte";
@@ -91,6 +93,7 @@
 
   const target = $derived(current.target);
   const popups = popupContext();
+  const over = overText();
 
   type Counted = { id: string; severity: Severity };
   /** What the core counts last for the target `key`; `viewed` are the problems of an entity in the order of its view. */
@@ -181,7 +184,7 @@
           onmark: (key, stroke) => {
             if (!view) return;
             const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, Number(key))));
-            view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start" }) });
+            view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: BENEATH }) });
             view.focus();
             due.value = { from: line.from, stroke };
             requestDecorations();
@@ -311,6 +314,7 @@
       ]),
       editable.of(editability(readOnly)),
       editorTheme,
+      over.extension,
       EditorView.lineWrapping,
       EditorView.contentAttributes.of(() => ({ "aria-label": current.title })),
       EditorView.updateListener.of((update) => {
@@ -848,14 +852,13 @@
   {#if error}
     <p class="error" role="alert">{worded(error)}</p>
   {/if}
-  <!-- Its room is there without a problem too: the first one found while the user types must not move the text. -->
-  <div class="problems">
-    {#if pills}
-      <ProblemPills problems={pills} leads={ws.openTool !== null} onjump={jumpFromPill} onstep={step}
-        onopen={(ids) => ws.openTool ? ws.showCountedProblems(ids, current.title) : void jumpFromPill(ids[0])} />
-    {/if}
-  </div>
   <div class="body">
+    {#if pills}
+      <OverText place={over}>
+        <ProblemPills problems={pills} leads={ws.openTool !== null} onjump={jumpFromPill} onstep={step}
+          onopen={(ids) => ws.openTool ? ws.showCountedProblems(ids, current.title) : void jumpFromPill(ids[0])} />
+      </OverText>
+    {/if}
     <div class="host lang-{language ?? 'none'}" class:uncolored={!colored} role="presentation" bind:this={host} onkeydowncapture={leaveNumbers}></div>
     {#if !error && (!mounted || !colored)}<div class="wait"><Skeleton shape="text" /></div>{/if}
   </div>
@@ -869,22 +872,6 @@
     height: 100%;
     min-height: 0;
     background: var(--bg-editor);
-  }
-  .problems {
-    flex: none;
-    display: flex;
-    justify-content: flex-end;
-    /* The buttons beside the pill and 2px above and below them. */
-    height: 26px;
-    padding: 2px 12px;
-  }
-  /* Beside the pill, which must not move as the sign comes and goes with each key. */
-  .problems :global(.pp) {
-    position: relative;
-  }
-  .problems :global(.busy) {
-    position: absolute;
-    right: 100%;
   }
   .src-bar {
     display: flex;

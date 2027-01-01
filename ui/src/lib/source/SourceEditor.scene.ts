@@ -1,6 +1,7 @@
 // The source text of an ontology with every color of the highlighting, each on the active line too, and marks of problems;
 // and the source of an entity with read-only lines of another ontology.
 
+import { EditorView } from "@codemirror/view";
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { HighlightDto, LineOrigin, ProblemGroups, ProblemMark, StripeMark } from "../api/bindings";
@@ -169,11 +170,16 @@ test("the_text_stays_where_it_is_while_the_problems_are_counted_anew", async () 
     const app = document.getElementById("app") as HTMLElement;
     app.style.cssText = "width: 860px; height: 220px";
     const pill = () => document.querySelector(".src .pill");
+    const top = () => document.querySelector(".cm-content")!.getBoundingClientRect().top;
+    await until(() => document.querySelector(".cm-content") !== null, "the text");
+    const first = top();
+    expect(first, "the text begins at the top").toBe(app.getBoundingClientRect().top);
     const checking = () => document.querySelector(".src .busy") !== null;
     await until(() => pill() !== null, "the pill");
     await settled();
-    const places = () => [document.querySelector(".cm-content")!.getBoundingClientRect().top, pill()?.getBoundingClientRect().left];
+    const places = () => [top(), pill()?.getBoundingClientRect().left];
     const before = places();
+    expect(before[0], "with the pill").toBe(first);
     document.querySelector<HTMLElement>(".cm-content")!.focus();
     await userEvent.keyboard("x");
     await until(() => answer !== undefined && checking(), "the input on its way");
@@ -187,7 +193,115 @@ test("the_text_stays_where_it_is_while_the_problems_are_counted_anew", async () 
     await until(() => answer !== undefined, "the next input");
     answer!({ applied: true, version: 5, joined: [], resync: null, message: null, diagnostics: [], drafts: null });
     await until(() => pill() === null, "a text without problems");
-    expect(places()[0], "without problems").toBe(before[0]);
+    expect(top(), "without problems").toBe(first);
   });
   ws.stop();
+});
+
+/** The source of ontology 3 with `lines`, one error and the pill over it, in an editor of 860 by 220 px. */
+async function underPill(lines: string[], look: (typeof LOOKS)[number], scene: (at: { ws: Workspace; text: string; pill: () => DOMRect; caret: () => DOMRect }) => Promise<void>) {
+  const text = lines.join("\n");
+  mockApp(look, (cmd, args) => {
+    if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text, editable: true, reason: null } };
+    if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: [], folds: [], broken: [], problems: [], provisional: false };
+    if (cmd === "source_problem_marks") return [{ at: 0.5, severity: "Error", line: 2 }];
+    if (cmd === "problem_groups") return { revision: 4, stand: 1, partial: false, groups: [{ key: { type: "Severity", severity: "Error" }, ids: ["d1"] }] };
+    return coreMock(cmd, args);
+  });
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  ws.current = 3;
+  ws.openTab({ type: "ontology", doc: 3 });
+  const tab = ws.tab(ws.active)!;
+  tab.mode = "source";
+  await mounted(SourceEditor, { ws, tab }, async () => {
+    (document.getElementById("app") as HTMLElement).style.cssText = "width: 860px; height: 220px";
+    await until(() => document.querySelector(".src .pill") !== null, "the pill");
+    await settled();
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    await scene({ ws, text, pill: () => box(".src .over"), caret: () => box(".cm-cursor-primary") });
+  });
+  ws.stop();
+}
+
+/** As long as the editor is wide, without a place to wrap before its end. */
+const WIDE = `# ${"x".repeat(104)}`;
+const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+
+for (const look of LOOKS.filter(({ language }) => language === "English")) {
+  test(`the_pill_floats_over_the_text_beside_the_scroll_bar_and_takes_only_its_own_clicks_${look.name}`, async () => {
+    await underPill(Array.from({ length: 60 }, () => WIDE), look, async ({ pill }) => {
+      const at = pill();
+      const text = document.querySelector(".cm-scroller")!;
+      const area = text.getBoundingClientRect();
+      const inside = [at.top >= area.top, at.right <= document.querySelector(".ovs-y")!.getBoundingClientRect().left, at.bottom < area.top + 40];
+      expect(inside).toEqual([true, true, true]);
+      const hit = (x: number, y: number) => document.elementFromPoint(x, y)!;
+      const middle = (at.top + at.bottom) / 2;
+      expect(hit(at.left + 3, middle).closest(".over"), "the pill covers the text").not.toBeNull();
+      const around = [hit(at.left - 2, middle), hit(at.left + 20, at.bottom + 2)];
+      expect(around.map((element) => element.closest(".cm-content") !== null), "the text around it").toEqual([true, true]);
+      expect(hit(at.right + 6, area.top + 110).className, "the marks").toContain("ovs-mark");
+      const ground = getComputedStyle(document.querySelector(".src .over")!);
+      expect(ground.backgroundColor, "covers what is beneath").toMatch(/^rgb\(/);
+      expect(ground.borderTopWidth).toBe("1px");
+      const targets = [...document.querySelectorAll(".src .over button")].map((button) => button.getBoundingClientRect());
+      expect(targets.every((target) => target.width >= 24 && target.height >= 24), "room for a finger").toBe(true);
+      text.scrollTop = 300;
+      await settled();
+      expect(pill(), "once scrolled").toEqual(at);
+      document.getElementById("app")!.style.setProperty("--float-right", "110px");
+      expect(area.right - pill().right, "beside the tools of the focus mode").toBe(110);
+    });
+  });
+}
+
+test("the_pill_makes_way_for_the_caret_and_a_place_found_beneath_it", async () => {
+  await underPill([WIDE, WIDE, "", "# short", ...Array.from({ length: 60 }, () => WIDE)], LOOKS[0], async ({ ws, pill, caret }) => {
+    const home = pill();
+    const top = () => document.querySelector(".cm-content")!.getBoundingClientRect().top;
+    const before = top();
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await settled();
+    expect(pill(), "the caret at the start").toEqual(home);
+    await userEvent.keyboard("{End}");
+    await settled();
+    expect(apart(pill(), caret()), "the caret at the end").toBe(true);
+    expect(pill().top).toBeGreaterThan(home.top);
+    expect([pill().left, top()], "nothing else moves").toEqual([home.left, before]);
+    await userEvent.keyboard("{Home}");
+    await settled();
+    expect(pill(), "back again").toEqual(home);
+    const editor = ws.sources.get(ws.active!)!;
+    const found = { anchor: WIDE.length - 8, head: WIDE.length - 3 };
+    editor.dispatch({ selection: found, scrollIntoView: true });
+    await settled();
+    const [from, to] = [editor.coordsAtPos(found.anchor)!, editor.coordsAtPos(found.head)!];
+    expect(apart(pill(), new DOMRect(from.left, from.top, to.right - from.left, from.bottom - from.top)), "a place found").toBe(true);
+    // Further down the text, where it scrolled beneath the pill.
+    editor.dispatch({ selection: { anchor: editor.state.doc.line(30).to }, effects: EditorView.scrollIntoView(editor.state.doc.line(30).from, { y: "start", yMargin: 0 }) });
+    await settled();
+    expect(apart(pill(), caret()), "scrolled beneath it").toBe(true);
+  });
+});
+
+test("a_mark_of_the_scroll_bar_leads_to_a_line_beside_the_pill", async () => {
+  await underPill(["", ...Array.from({ length: 60 }, () => WIDE)], LOOKS[0], async ({ pill }) => {
+    document.querySelector(".ovs-mark")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    await settled();
+    const line = document.querySelector(".cm-activeLine")!.getBoundingClientRect();
+    expect(apart(pill(), line)).toBe(true);
+  });
+});
+
+test("the_sign_of_checking_leaves_the_numbers_where_they_are_on_the_ground_of_the_pill", async () => {
+  await underPill([WIDE], LOOKS[0], async ({ pill }) => {
+    const before = [pill(), document.querySelector(".src .pill")!.getBoundingClientRect()];
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("x");
+    await until(() => document.querySelector(".src .busy") !== null, "the sign");
+    const sign = document.querySelector(".src .busy")!.getBoundingClientRect();
+    expect([pill(), document.querySelector(".src .pill")!.getBoundingClientRect()]).toEqual(before);
+    expect(apart(sign, before[1]) && sign.left > before[0].left && sign.right < before[0].right).toBe(true);
+  });
 });

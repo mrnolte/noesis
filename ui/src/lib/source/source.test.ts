@@ -101,7 +101,11 @@ describe("source editor", () => {
     mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
     await until(() => ws?.sources.size === 1);
     return {
-      line: () => document.querySelector(".src > .problems"),
+      /** The pill's place, over the text: nothing stands above the text. */
+      over: () => {
+        expect([...document.querySelector(".src")!.children].map((part) => part.classList[0])).toEqual(["body"]);
+        return document.querySelector(".src > .body > .over");
+      },
       pill: () => document.querySelector(".src .pill")?.textContent ?? null,
       checking: () => document.querySelector(".src .busy") !== null,
       type: () => ws!.sources.get(tab.id)!.dispatch({ changes: { from: 0, insert: "x" } }),
@@ -112,19 +116,19 @@ describe("source editor", () => {
     let answer!: (value: unknown) => void;
     let found = [{ id: "one", severity: "Error" }, { id: "two", severity: "Error" }];
     const shown = await countedSource(() => new Promise((resolve) => (answer = resolve)), () => found);
-    const line = shown.line();
-    expect(line).not.toBeNull();
     await until(() => shown.pill() === "2");
+    const over = shown.over();
+    expect(over).not.toBeNull();
     expect(shown.checking()).toBe(false);
     shown.type();
     await tick();
-    expect([shown.line(), shown.pill(), shown.checking()]).toEqual([line, "2", true]);
+    expect([shown.over(), shown.pill(), shown.checking()]).toEqual([over, "2", true]);
     await until(() => answer !== undefined);
-    expect([shown.line(), shown.pill(), shown.checking()]).toEqual([line, "2", true]);
+    expect([shown.over(), shown.pill(), shown.checking()]).toEqual([over, "2", true]);
     found = found.slice(1);
     answer({ applied: true, version: 6, joined: [], resync: null, message: null, diagnostics: [], drafts: null });
     await until(() => shown.pill() === "1" && !shown.checking());
-    expect(shown.line()).toBe(line);
+    expect(shown.over()).toBe(over);
   });
 
   it("the_pill_stays_after_input_that_was_refused", async () => {
@@ -138,10 +142,10 @@ describe("source editor", () => {
     expect(shown.pill()).toBe("1");
   });
 
-  it("a_text_without_problems_keeps_the_room_for_the_first", async () => {
+  it("a_text_without_problems_shows_nothing_of_the_pill_and_keeps_no_room", async () => {
     const shown = await countedSource(() => null, () => []);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(shown.line()).not.toBeNull();
+    expect(shown.over()).toBeNull();
     expect(shown.pill()).toBeNull();
   });
 
