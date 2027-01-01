@@ -1402,3 +1402,36 @@ fn a_language_tag_with_capitals_goes_into_every_rdf_document() {
         assert_eq!(components(&again, doc(&again, file)), there, "{file}");
     }
 }
+
+/// Neither the language of a new label nor its words depend on the language of the interface.
+#[test]
+fn a_new_label_does_not_follow_the_language_of_the_interface() {
+    let text = O_TTL.replace(
+        ":hasPart a owl:ObjectProperty",
+        ":BFO_0000051 a owl:ObjectProperty ; \
+         <http://www.w3.org/2000/01/rdf-schema#label> \"hat Teil\"@de , \"contient\"@es",
+    );
+    for language in ["en", "de"] {
+        let settings = "[project]\nlanguages = [\"fr\"]\n";
+        let open = open_as(
+            &[("o.ttl", &text), (".noesis/settings.toml", settings)],
+            &format!("[appearance]\nlanguage = \"{language}\"\n"),
+        );
+        let o = doc(&open, "o.ttl");
+        let before = components(&open, o);
+        let (problem, fix) = create_inverse(&open);
+        let shown = open
+            .core
+            .preview_quick_fix(&problem, &fix, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        open.core
+            .apply_quick_fix(&problem, &fix, None, &shown.key)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let after = components(&open, o);
+        let new: Vec<&String> = after.difference(&before).collect();
+        assert!(
+            new.iter().any(|c| c.contains("\"inverse of contient\"")),
+            "{language}: {new:#?}"
+        );
+    }
+}

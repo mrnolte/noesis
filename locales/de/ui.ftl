@@ -1233,6 +1233,7 @@ names-prefixed = Name mit Präfix
 names-iri = Ganze IRI
 names-language = { $row }: Sprache
 names-project = Inhaltssprachen
+names-interface = Sprache der Oberfläche
 names-system = Sprachen des Systems
 names-untagged = Ohne Sprache
 names-any = Jede Sprache

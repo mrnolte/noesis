@@ -1201,6 +1201,7 @@ names-prefixed = Prefixed Name
 names-iri = Whole IRI
 names-language = { $row }: Language
 names-project = Content Languages
+names-interface = Language of the Interface
 names-system = System Languages
 names-untagged = Without a Language
 names-any = Any Language

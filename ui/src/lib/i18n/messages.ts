@@ -868,6 +868,7 @@ export interface Messages {
   "name-twice": never;
   "names-any": never;
   "names-fragment": never;
+  "names-interface": never;
   "names-iri": never;
   "names-language": "row";
   "names-more": "count";

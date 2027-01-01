@@ -40,7 +40,7 @@ export function noticeId(message: Message): string {
 }
 
 /** The language `choice` means on a system that prefers `system` (language tags, the first most): its first language
- *  the app speaks, else English. */
+ *  the app speaks, else English. The core names entities by the same rule (`LanguageChoice::shown`). */
 export function languageOf(choice: LanguageChoice, system: readonly string[]): Language {
   if (choice === "English") return "en";
   if (choice === "German") return "de";

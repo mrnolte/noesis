@@ -134,6 +134,8 @@ pub enum NameLangDto {
     Untagged,
     /// Those in the content languages.
     Project,
+    /// Those in the language of the interface.
+    Interface,
     /// Those in the languages of the system.
     System,
     /// All.
@@ -155,6 +157,7 @@ impl NameSourceDto {
         let lang = match lang {
             NameLang::Untagged => NameLangDto::Untagged,
             NameLang::Project => NameLangDto::Project,
+            NameLang::Interface => NameLangDto::Interface,
             NameLang::System => NameLangDto::System,
             NameLang::Any => NameLangDto::Any,
             NameLang::Tag(tag) => NameLangDto::Tag(tag),
@@ -208,6 +211,7 @@ impl NameSourceDto {
         let lang = match lang {
             NameLangDto::Untagged => NameLang::Untagged,
             NameLangDto::Project => NameLang::Project,
+            NameLangDto::Interface => NameLang::Interface,
             NameLangDto::System => NameLang::System,
             NameLangDto::Any => NameLang::Any,
             NameLangDto::Tag(tag) => match tag.trim() {
@@ -968,6 +972,7 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
             Applies::OnRead => "on-read",
             Applies::Push => "push",
             Applies::Recheck => "recheck",
+            Applies::Names => "names",
             Applies::LoadMissing => "load-missing",
             Applies::Reload => "reload",
             Applies::Restart => "restart",

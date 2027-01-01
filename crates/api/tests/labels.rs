@@ -12,7 +12,7 @@ use api::dto::{CommandDto, TransactionDto};
 use api::view::{
     EntityKindDto, EntityNames, EntityNode, EntityScope, NameDto, OWL_THING, ScopeMode,
 };
-use api::{Core, OpenOptions, SettingValueDto};
+use api::{Core, CoreOptions, OpenOptions, SettingValueDto, UserSettings};
 use camino::Utf8Path;
 
 const MAIN_TTL: &str = r#"@prefix : <http://e/main#> .
@@ -51,7 +51,16 @@ fn folder_with(text: &str, settings: Option<&str>) -> Folder {
 }
 
 fn open(folder: &Utf8Path, system: &[&str]) -> Core {
-    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    open_as(folder, system, &UserSettings::none())
+}
+
+/// As [`open`], for the user with the settings `user`.
+fn open_as(folder: &Utf8Path, system: &[&str], user: &UserSettings) -> Core {
+    let core = Core::with(CoreOptions {
+        user_settings: user.clone(),
+        ..CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("core: {e}"));
     let options = OpenOptions {
         offline: true,
         cache: Some(folder.join(".cache")),
@@ -124,9 +133,10 @@ fn label_prefers_project_languages_then_untagged() {
 fn system_languages_without_setting() {
     let f = folder(None);
     let core = open(&f.path, &["fr-FR", "de-DE"]);
-    // The label without a tag first, then the system's languages; `fr-FR` stands for `fr` too.
+    // The label without a tag first, then the language of the interface, which is German here as Noesis speaks no
+    // French, then the system's languages; `fr-FR` stands for `fr` too.
     assert_eq!(text(&core, "B"), "plain membrane");
-    assert_eq!(text(&core, "A"), "cellule");
+    assert_eq!(text(&core, "A"), "Zelle");
     assert_eq!(text(&core, "E"), "alpha");
 }
 
@@ -849,4 +859,180 @@ fn a_list_of_ones_own_names_annotation_properties_too() {
     change_setting(&core, "rendering.names", default);
     settled_names(&core, &[]);
     assert_eq!(everywhere(&core, &definition), "skos:definition");
+}
+
+/// A user whose interface speaks `language`, a value of the setting.
+fn user(folder: &Folder, language: &str) -> UserSettings {
+    let file = folder.path.join("user.toml");
+    let text = format!("[appearance]\nlanguage = \"{language}\"\n");
+    fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+    UserSettings::at(file)
+}
+
+fn speak(core: &Core, language: &str) {
+    let value = SettingValueDto::Text(language.to_owned());
+    core.set_setting(api::Layer::User, "appearance.language", Some(value))
+        .unwrap_or_else(|e| panic!("{language}: {e}"));
+}
+
+/// The content languages, no language, the interface's, the system's, English: each counts once those before it have
+/// no label, and a `skos:prefLabel` after all of them.
+#[test]
+fn each_language_names_an_entity_in_its_turn() {
+    let labels = [
+        ("@fr", "contenu"),
+        ("", "plain"),
+        ("@de", "Oberfläche"),
+        ("@es", "sistema"),
+        ("@en", "english"),
+        // Counts for nothing.
+        ("@pt", "outra"),
+    ];
+    for property in ["rdfs:label", "skos:prefLabel"] {
+        let mut text = format!("{PROPERTIES_TTL}skos:prefLabel a owl:AnnotationProperty .\n");
+        for from in 0..labels.len() {
+            // Written from the last to the first: the order in the file does not count.
+            let has: Vec<String> = labels[from..]
+                .iter()
+                .rev()
+                .map(|(lang, name)| format!("\"{name} {from}\"{lang}"))
+                .collect();
+            text += &format!(":N{from} a owl:Class ; {property} {} .\n", has.join(" , "));
+        }
+        text += ":Both a owl:Class ; rdfs:label \"english\"@en ; skos:prefLabel \"contenu\"@fr .\n";
+        let f = folder_with(&text, Some("[project]\nlanguages = [\"fr\"]\n"));
+        let core = open_as(&f.path, &["es-ES"], &user(&f, "de"));
+        for round in ["before the index", "from the index"] {
+            for (from, (_, name)) in labels.iter().enumerate() {
+                let fragment = format!("N{from}");
+                let expected = match *name {
+                    "outra" => fragment.clone(),
+                    name => format!("{name} {from}"),
+                };
+                assert_eq!(
+                    everywhere(&core, &main(&fragment)),
+                    expected,
+                    "{property}, {round}"
+                );
+            }
+            settled_names(&core, &[]);
+        }
+        assert_eq!(text_of(&core, "Both"), "english", "{property}");
+    }
+}
+
+fn text_of(core: &Core, name: &str) -> String {
+    everywhere(core, &main(name))
+}
+
+const TWO_LANGUAGES_TTL: &str = r#"@prefix : <http://e/main#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://e/main> a owl:Ontology .
+:One a owl:Class ; rdfs:label "Apfel"@de , "ring"@en , "zèbre"@fr .
+:Two a owl:Class ; rdfs:label "Zange"@de , "anvil"@en , "abeille"@fr .
+"#;
+
+/// Another language of the interface names all anew in every open project: names, their order, the search, the groups
+/// of the problems. No file is read again for it.
+#[test]
+fn names_follow_the_language_of_the_interface() {
+    let f = folder_with(TWO_LANGUAGES_TTL, None);
+    let settings = user(&f, "en");
+    let first = open_as(&f.path, &["de-DE"], &settings);
+    let second = open_as(&f.path, &["de-DE"], &settings);
+    let listed = |core: &Core| {
+        let scope = EntityScope::default();
+        let page = core
+            .entity_children_in(&scope, EntityKindDto::Class, Some(OWL_THING), 0, 50)
+            .unwrap_or_else(|e| panic!("{e}"));
+        shown(&page.nodes).join(", ")
+    };
+    let found = |core: &Core, text: &str| {
+        core.entity_filter_in(&EntityScope::default(), text, 10, None)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .total
+    };
+    let groups = |core: &Core| {
+        let filter = api::ProblemFilter::default();
+        let all = [api::ProblemSource::All];
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let groups = core
+                .problem_groups(&filter, &all, api::ProblemOrder::Entity, None)
+                .unwrap_or_else(|e| panic!("{e}"));
+            if !groups.partial {
+                let groups = groups.groups.unwrap_or_else(|| panic!("no groups"));
+                let names = groups.into_iter().filter_map(|group| group.entity);
+                return names.collect::<Vec<_>>().join(", ");
+            }
+            assert!(Instant::now() < end, "no whole check");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    for core in [&first, &second] {
+        assert_eq!(listed(core), "anvil, ring");
+        assert_eq!(groups(core), "anvil, ring");
+    }
+    // Seen only if the files were read again.
+    fs::write(f.path.join("main.ttl"), MAIN_TTL).unwrap_or_else(|e| panic!("{e}"));
+    let events = [first.subscribe(), second.subscribe()];
+    for (language, names, german) in [
+        ("de", "Apfel, Zange", 1),
+        ("en", "anvil, ring", 0),
+        // As the system: German, which Noesis speaks.
+        ("system", "Apfel, Zange", 1),
+    ] {
+        speak(&first, language);
+        for (core, events) in [&first, &second].into_iter().zip(&events) {
+            let told = events
+                .try_iter()
+                .filter(|event| matches!(event, api::Event::NamesChanged(_)))
+                .count();
+            assert_eq!(told, 1, "{language}");
+            assert_eq!(listed(core), names, "{language}");
+            assert_eq!(found(core, "zang"), german, "{language}");
+            assert_eq!(found(core, "anvil"), 1 - german, "{language}");
+            assert_eq!(
+                text_of(core, "One"),
+                names
+                    .split(", ")
+                    .find(|n| ["Apfel", "ring"].contains(n))
+                    .unwrap_or_default()
+            );
+            assert_eq!(groups(core), names, "{language}");
+        }
+    }
+    // From one setting to another that means the same language.
+    speak(&first, "de");
+    assert!(
+        !events[1]
+            .try_iter()
+            .any(|event| matches!(event, api::Event::NamesChanged(_)))
+    );
+}
+
+/// Where Noesis does not speak the language of the system, the interface is English, and so are the names, before those
+/// in the language of the system; a list of one's own stays as it is stored, and the interface has no say in it.
+#[test]
+fn a_list_of_ones_own_keeps_its_languages() {
+    let f = folder_with(TWO_LANGUAGES_TTL, None);
+    let core = open_as(&f.path, &["fr-FR"], &user(&f, "system"));
+    assert_eq!(text_of(&core, "One"), "ring");
+    let own =
+        "[rendering]\nnames = [\"rdfs:label@project\", \"rdfs:label@system\", \"fragment\"]\n";
+    let f = folder_with(TWO_LANGUAGES_TTL, Some(own));
+    let core = open_as(&f.path, &["fr-FR"], &user(&f, "system"));
+    assert_eq!(text_of(&core, "One"), "zèbre");
+    let events = core.subscribe();
+    speak(&core, "de");
+    assert_eq!(text_of(&core, "One"), "zèbre");
+    assert!(
+        !events
+            .try_iter()
+            .any(|event| matches!(event, api::Event::NamesChanged(_)))
+    );
+    let stored = fs::read_to_string(f.path.join(".noesis/settings.toml"));
+    assert_eq!(stored.unwrap_or_default(), own);
 }

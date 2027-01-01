@@ -904,7 +904,7 @@ fn inverse_label(label: &str) -> String {
 
 /// The label of `iri` that one in `language` is made from: one in that language, else in another variant of it, else
 /// without a language. One in another language only if the name of `iri` has no words the new label could be made from
-/// instead (`BFO_0000051`): the one its name comes from. Without a `language` none is another language: one without a
+/// instead (`BFO_0000051`): the one its name comes from, whatever the interface speaks. Without a `language` none is another language: one without a
 /// language, else in English, as the words added to it are, else the one its name comes from. `None` without any.
 fn label_for(
     state: &crate::project::ProjectState,
@@ -934,12 +934,16 @@ fn label_for(
         .iter()
         .filter_map(|(text, lang)| Some((distance(lang.as_deref())?, text.as_str())))
         .min()
-        .map(|(_, text)| text)
+        .map(|(_, text)| text.to_owned())
         .or_else(|| {
             let any = language.is_none() || !has_words(&names::readable_name(iri));
-            any.then(|| state.names.pick(&labels)).flatten()
+            any.then(|| {
+                crate::project::names_for_content(state)
+                    .pick(&labels)
+                    .map(str::to_owned)
+            })
+            .flatten()
         })
-        .map(str::to_owned)
 }
 
 /// Whether `name` says something, unlike the ones numbers make (`BFO_0000051`, `P31`).

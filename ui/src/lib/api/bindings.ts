@@ -2683,6 +2683,8 @@ export type NameLangDto =
 { type: "Untagged" } | 
 /**  Those in the content languages. */
 { type: "Project" } | 
+/**  Those in the language of the interface. */
+{ type: "Interface" } | 
 /**  Those in the languages of the system. */
 { type: "System" } | 
 /**  All. */

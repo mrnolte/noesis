@@ -10,6 +10,8 @@ export function langText(lang: NameLangDto): string {
       return t("names-untagged");
     case "Project":
       return t("names-project");
+    case "Interface":
+      return t("names-interface");
     case "System":
       return t("names-system");
     case "Any":

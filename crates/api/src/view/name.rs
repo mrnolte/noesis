@@ -1,13 +1,14 @@
 //! The names of entities (setting „Ontologies › Rendering“): a
 //! name comes from an ordered list of sources, the first that gives one counts. A source is an annotation with a
-//! property and a language (one tag, none, the content languages of the project, those of the system, any), the IRI's
+//! property and a language (one tag, none, the content languages of the project, the language of the interface, those
+//! of the system, any), the IRI's
 //! fragment, the prefixed name, or the whole IRI. With the default list an annotation property has its prefixed name
 //! before the fragment. Among labels of one source the alphabetically first counts, so the
 //! choice is stable over reloads; an empty one counts for none. Two entities with the same name take, each, the next
 //! source of the list that tells them apart; the name they share may follow in parentheses („SOMA:State (State)“).
 //! Only the entity index sees all names, so only it tells them apart.
 
-use crate::message::{Message, msg};
+use crate::message::{Language, Message, msg};
 use model::annotation::is_language_tag;
 use model::label::{SKOS_PREF_LABEL, labels_of};
 use model::vocab::RDFS_LABEL;
@@ -56,11 +57,12 @@ pub struct EntityName {
     pub own: bool,
 }
 
-/// The content languages of the project, as they are spelt there, and the languages of the system, lower case, in
-/// their order.
+/// The content languages of the project, as they are spelt there, the language of the interface, and the languages of
+/// the system, lower case, in their order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Languages {
     project: Vec<String>,
+    interface: Option<Language>,
     system: Vec<String>,
 }
 
@@ -81,7 +83,19 @@ impl Languages {
             let primary = tag.split('-').next().unwrap_or_default().to_owned();
             [tag, primary]
         }));
-        Languages { project, system }
+        Languages {
+            project,
+            interface: None,
+            system,
+        }
+    }
+
+    /// These with `language` as that of the interface: it chooses among labels and is no content language.
+    pub(crate) fn with_interface(self, language: Language) -> Languages {
+        Languages {
+            interface: Some(language),
+            ..self
+        }
     }
 
     /// The content languages the project's settings give, without the system's.
@@ -124,6 +138,8 @@ pub enum NameLang {
     Tag(String),
     /// The content languages of the project, in their order.
     Project,
+    /// The language the interface shows.
+    Interface,
     /// The languages of the system, in their order.
     System,
     /// Any language, and none.
@@ -150,9 +166,9 @@ pub enum NameSource {
 
 impl NameSource {
     /// The source an entry of the settings names: `fragment`, `prefixed`, `iri`, or a property (`rdfs:label`,
-    /// `skos:prefLabel` or a full IRI, with or without `<>`) with `@` and a tag, `project`, `system` or `*`; without
-    /// `@` the literals without a tag. `None` for an entry that does not read, also for a tag that is none: no literal
-    /// has it.
+    /// `skos:prefLabel` or a full IRI, with or without `<>`) with `@` and a tag, `project`, `interface`, `system` or `*`;
+    /// without `@` the literals without a tag. `None` for an entry that does not read, also for a tag that is none: no
+    /// literal has it.
     pub fn parse(entry: &str) -> Option<NameSource> {
         let entry = entry.trim();
         match entry.to_lowercase().as_str() {
@@ -185,6 +201,7 @@ impl NameSource {
         let lang = match lang.map(|l| l.trim().to_lowercase()) {
             None => NameLang::Untagged,
             Some(lang) if lang == "project" => NameLang::Project,
+            Some(lang) if lang == "interface" => NameLang::Interface,
             Some(lang) if lang == "system" => NameLang::System,
             Some(lang) if lang == "*" => NameLang::Any,
             Some(lang) if is_language_tag(&lang) => NameLang::Tag(lang),
@@ -212,6 +229,7 @@ impl NameSource {
             NameLang::Untagged => property,
             NameLang::Tag(tag) => format!("{property}@{tag}"),
             NameLang::Project => format!("{property}@project"),
+            NameLang::Interface => format!("{property}@interface"),
             NameLang::System => format!("{property}@system"),
             NameLang::Any => format!("{property}@*"),
         }
@@ -379,7 +397,7 @@ fn is_annotation_property(snapshot: &Snapshot, iri: &Iri) -> bool {
     })
 }
 
-/// The rendering with the languages of the project and the system: what names an entity.
+/// The rendering with the languages of the project, the interface and the system: what names an entity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Names {
     steps: Vec<Step>,
@@ -396,7 +414,7 @@ impl Default for Names {
 }
 
 impl Names {
-    /// `rendering` with the project's and the system's languages put in.
+    /// `rendering` with `languages` put in.
     pub(crate) fn new(rendering: &Rendering, languages: &Languages) -> Names {
         let mut properties: Vec<String> = Vec::new();
         let mut steps: Vec<Step> = Vec::new();
@@ -424,6 +442,11 @@ impl Names {
                         NameLang::Untagged => vec![Some(None)],
                         NameLang::Tag(tag) => vec![Some(Some(tag.to_lowercase()))],
                         NameLang::Project => tags(&languages.project),
+                        NameLang::Interface => languages
+                            .interface
+                            .map(|language| Some(Some(language.tag().to_owned())))
+                            .into_iter()
+                            .collect(),
                         NameLang::System => tags(&languages.system),
                         NameLang::Any => vec![None],
                     };
@@ -893,6 +916,7 @@ mod tests {
             for lang in [
                 NameLang::Project,
                 NameLang::Untagged,
+                NameLang::Interface,
                 NameLang::System,
                 NameLang::Tag("en".to_owned()),
             ] {
@@ -924,6 +948,7 @@ mod tests {
                 NameLang::Untagged,
                 NameLang::Tag("de-ch".to_owned()),
                 NameLang::Project,
+                NameLang::Interface,
                 NameLang::System,
                 NameLang::Any,
             ] {
