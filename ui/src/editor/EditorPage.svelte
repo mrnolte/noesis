@@ -14,7 +14,7 @@
   import { tabOf } from "../lib/shell/transfer";
   import SideWindow from "../lib/shell/SideWindow.svelte";
   import ViewHost from "../lib/shell/ViewHost.svelte";
-  import { Workspace } from "../lib/shell/workspace.svelte";
+  import { modeFields, Workspace } from "../lib/shell/workspace.svelte";
 
   const ws = new Workspace();
   /** Files from the Explorer; an editor window opens a project in a new window. */
@@ -76,7 +76,7 @@
           ws.openTab(target, opened.title, opened.kind);
           const tab = ws.tab(ws.active);
           if (!tab) return;
-          tab.mode = opened.mode;
+          Object.assign(tab, modeFields(target, opened.mode));
           ws.receivedView(tab.id, opened.view);
         }
         await tick();

@@ -1,6 +1,9 @@
 //! The files of the project and the undoable steps on files.
 
 use super::*;
+use crate::literal::TextBlock;
+use crate::markdown::{self, FileReading};
+use crate::reference::{self, FileLink};
 
 impl Core {
     /// The entries of `folder` of the project (relative with `/`, `""` for the project folder).
@@ -114,6 +117,72 @@ impl Core {
     pub fn read_file(&self, path: &str) -> Result<FileText, ApiError> {
         let state = self.project()?;
         files::read(&files::resolve(&state.root, path)?, path)
+    }
+
+    /// The blocks of `text`, the Markdown of the file `path` as its text tab holds it, saved or not. HTML shows as
+    /// text, links stay as written. A long text is read on a task, which can be cancelled. `view` names who asks: what
+    /// it asked before is cancelled.
+    pub fn markdown_file(
+        &self,
+        view: &str,
+        path: &str,
+        text: String,
+    ) -> Result<Vec<TextBlock>, ApiError> {
+        let state = self.project()?;
+        let file = files::resolve(&state.root, path)?;
+        self.cancel_markdown(view);
+        if text.len() > 512 * 1024 {
+            return Err(ApiError::TaskFailed(msg!("error-markdown-too-large")));
+        }
+        let reading = MarkdownReading { file, text };
+        if reading.text.len() < MARKDOWN_TASK {
+            return markdown::read(&reading.text, &FileReading, preview_size)
+                .map_err(ApiError::TaskFailed);
+        }
+        // Together: whoever cancels finds the task as soon as it runs.
+        let mut tasks = self.markdown_tasks();
+        let handle = self.inner.tasks.submit(reading);
+        let before = tasks.insert(view.to_owned(), handle.id());
+        drop(tasks);
+        if let Some(before) = before {
+            self.inner.tasks.cancel(before);
+        }
+        let outcome = handle.wait();
+        let mut tasks = self.markdown_tasks();
+        if tasks.get(view) == Some(&handle.id()) {
+            tasks.remove(view);
+        }
+        drop(tasks);
+        crate::task::done(outcome).map(Arc::unwrap_or_clone)
+    }
+
+    /// Where the link `href` in the Markdown of the file `path` leads. Refused if it names no file within the project
+    /// folder.
+    pub fn markdown_link(&self, path: &str, href: &str) -> Result<FileLink, ApiError> {
+        let state = self.project()?;
+        reference::link(&state.root, &files::resolve(&state.root, path)?, href)
+    }
+
+    /// The image `src` in the Markdown of the file `path` as a `data:` address. Refused if it names no file within the
+    /// project folder, no image, or one larger than [`reference::IMAGE_LIMIT`].
+    pub fn markdown_image(&self, path: &str, src: &str) -> Result<String, ApiError> {
+        let state = self.project()?;
+        reference::image(&state.root, &files::resolve(&state.root, path)?, src)
+    }
+
+    /// `view` no longer waits for the Markdown it asked for with [`markdown_file`](Core::markdown_file).
+    pub fn cancel_markdown(&self, view: &str) {
+        let task = self.markdown_tasks().remove(view);
+        if let Some(task) = task {
+            self.inner.tasks.cancel(task);
+        }
+    }
+
+    fn markdown_tasks(&self) -> std::sync::MutexGuard<'_, HashMap<String, TaskId>> {
+        self.inner
+            .markdown_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Writes the text tab's `text` to the file `path` atomically and returns its new hash. The file must be in the
@@ -614,6 +683,49 @@ impl Task for Refreshing {
                 resolver::Attempt::Offline => msg!("error-offline-cached").into(),
                 other => crate::view::attempt(&other).into(),
             })
+        })
+    }
+}
+
+/// From how many bytes on a Markdown text is read on a task: shorter ones take a few milliseconds.
+const MARKDOWN_TASK: usize = 256 * 1024;
+
+/// A short source can still build a large view, for example a table with many empty cells.
+fn preview_size(parts: usize) -> Result<(), Message> {
+    if parts > 4000 {
+        return Err(msg!("error-markdown-too-large"));
+    }
+    Ok(())
+}
+
+/// Reading the long Markdown text of a file.
+struct MarkdownReading {
+    file: Utf8PathBuf,
+    text: String,
+}
+
+impl Task for MarkdownReading {
+    type Output = Vec<TextBlock>;
+
+    fn title(&self) -> tasks::Words {
+        let name = self.file.file_name().unwrap_or(self.file.as_str());
+        msg!("task-read", file = text(name.to_owned())).into()
+    }
+
+    fn kind(&self) -> TaskKind {
+        TaskKind::Index
+    }
+
+    fn cancellable(&self) -> bool {
+        true
+    }
+
+    fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
+        ctx.indeterminate();
+        tasks::pause::point("markdown.reading");
+        markdown::read(&self.text, &FileReading, |parts| {
+            ctx.checkpoint()?;
+            preview_size(parts).map_err(|message| TaskError::Failed(message.into()))
         })
     }
 }

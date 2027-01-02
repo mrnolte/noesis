@@ -9,13 +9,14 @@
 //! `<SOMA:Plate>`), Markdown links to IRIs, and bare IRIs that are entities of the closure.
 
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::ops::Range;
 
 use model::{Document, EntityKind, Prefixes, Snapshot, tokens};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::Serialize;
 use specta::Type;
 
+use crate::markdown::{self, Reading, push_text};
 use crate::source::HighlightDto;
 use crate::view::EntityKindDto;
 
@@ -37,7 +38,7 @@ pub struct LiteralText {
     pub blocks: Vec<TextBlock>,
 }
 
-/// A block of a literal. Leaf blocks carry `gap`: the lines of the source text between the leaf before and this one
+/// A block of a literal or of a Markdown file. Leaf blocks carry `gap`: the lines of the source text between the leaf before and this one
 /// (blank lines, code fences, list markers on lines of their own). The view keeps their room, so that the raw text in
 /// the editor is as high as the rendered one. Containers (lists, items, quotes) nest and have no gap of their own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -56,6 +57,8 @@ pub enum TextBlock {
         gap: u32,
         /// Its level, 1 to 6.
         level: u8,
+        /// What a link within the document names it by, as on GitHub; `None` in a literal.
+        anchor: Option<String>,
         /// The runs of the heading.
         runs: Vec<TextRun>,
     },
@@ -77,6 +80,17 @@ pub enum TextBlock {
         /// Lines before it, see [`TextBlock`].
         gap: u32,
     },
+    /// A table; in files only, a literal shows its text.
+    Table {
+        /// Lines before it, see [`TextBlock`].
+        gap: u32,
+        /// How each column is aligned.
+        align: Vec<ColumnAlign>,
+        /// The cells of the head, one per column.
+        head: Vec<Vec<TextRun>>,
+        /// The rows below it, each with one cell per column.
+        rows: Vec<Vec<Vec<TextRun>>>,
+    },
     /// A list.
     List {
         /// The number of the first item of an ordered list; `None` for bullets.
@@ -89,6 +103,19 @@ pub enum TextBlock {
         /// Its blocks.
         blocks: Vec<TextBlock>,
     },
+}
+
+/// How a column of a table is aligned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub enum ColumnAlign {
+    /// Not said.
+    None,
+    /// To the left.
+    Left,
+    /// Centered.
+    Center,
+    /// To the right.
+    Right,
 }
 
 /// A run of text with one look.
@@ -115,6 +142,15 @@ pub enum TextRun {
         text: String,
         /// The target.
         href: String,
+    },
+    /// An image of the project; in files only, a literal shows its text. One from the web is a [`TextRun::Link`].
+    Image {
+        /// What stands for it while it does not show.
+        alt: String,
+        /// Where it is, as written.
+        src: String,
+        /// The target of the link around it, as written.
+        href: Option<String>,
     },
     /// A formula, `$…$` or (`display`) `$$…$$`; the view typesets it, or shows `tex` as written if it cannot.
     Math {
@@ -205,178 +241,12 @@ impl<'a> Literals<'a> {
     }
 
     fn markdown(&self, value: &str, prefixes: &Prefixes) -> Vec<TextBlock> {
-        let mut tree = Tree {
-            value,
-            root: Vec::new(),
-            open: Vec::new(),
-            runs: Vec::new(),
-            heading: None,
-            code: None,
-            start: None,
-            end: 0,
-            before: None,
+        let reading = LiteralReading {
+            literals: self,
+            prefixes,
         };
-        let (mut bold, mut italic) = (0u32, 0u32);
-        let mut link: Option<(String, String)> = None;
-        for (event, range) in Parser::new_ext(value, Options::ENABLE_MATH).into_offset_iter() {
-            if matches!(
-                event,
-                Event::Text(_)
-                    | Event::Code(_)
-                    | Event::InlineMath(_)
-                    | Event::DisplayMath(_)
-                    | Event::Html(_)
-                    | Event::InlineHtml(_)
-                    | Event::Start(Tag::Link { .. })
-            ) {
-                if tree.start.is_none() {
-                    tree.start = Some(range.start);
-                }
-                // Block HTML and code text run to their line end; a block ends at its last character, so that the
-                // lines to the next block count as in the raw text.
-                let text = &value[range.clone()];
-                let end = match event {
-                    Event::Html(_) => range.start + text.trim_end_matches(['\r', '\n']).len(),
-                    _ => range.end,
-                };
-                tree.end = tree.end.max(end);
-            }
-            match event {
-                Event::Start(Tag::Paragraph | Tag::HtmlBlock) => tree.flush(),
-                Event::End(TagEnd::Paragraph) => tree.flush(),
-                Event::End(TagEnd::HtmlBlock) => {
-                    // Its text ends with the line end of its last line, which is no line of the block.
-                    if let Some(TextRun::Text { text, .. }) = tree.runs.last_mut() {
-                        let kept = text.trim_end_matches(['\r', '\n']).len();
-                        text.truncate(kept);
-                    }
-                    tree.flush();
-                }
-                Event::Start(Tag::Heading { level, .. }) => {
-                    tree.flush();
-                    tree.heading = Some(level as u8);
-                }
-                Event::End(TagEnd::Heading(_)) => {
-                    tree.flush();
-                    tree.heading = None;
-                }
-                Event::Start(Tag::CodeBlock(kind)) => {
-                    tree.flush();
-                    let lang = match kind {
-                        CodeBlockKind::Fenced(info) => info
-                            .split_whitespace()
-                            .next()
-                            .map(str::to_owned)
-                            .filter(|lang| !lang.is_empty()),
-                        CodeBlockKind::Indented => None,
-                    };
-                    tree.code = Some((lang, String::new()));
-                }
-                Event::End(TagEnd::CodeBlock) => tree.close_code(),
-                Event::Rule => {
-                    tree.flush();
-                    // The rule's line, without its line end: the next block counts its lines from there.
-                    tree.start = Some(range.start);
-                    tree.end = range.start + value[range.clone()].trim_end().len();
-                    let gap = tree.gap();
-                    tree.target().push(TextBlock::Rule { gap });
-                }
-                Event::Start(Tag::BlockQuote(_)) => {
-                    tree.flush();
-                    tree.open.push(Open::Quote(Vec::new()));
-                }
-                Event::Start(Tag::List(start)) => {
-                    tree.flush();
-                    tree.open.push(Open::List {
-                        start,
-                        items: Vec::new(),
-                    });
-                }
-                Event::Start(Tag::Item) => {
-                    tree.flush();
-                    tree.open.push(Open::Item(Vec::new()));
-                }
-                Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => tree.close(),
-                Event::Start(Tag::Strong) => bold += 1,
-                Event::End(TagEnd::Strong) => bold = bold.saturating_sub(1),
-                Event::Start(Tag::Emphasis) => italic += 1,
-                Event::End(TagEnd::Emphasis) => italic = italic.saturating_sub(1),
-                Event::Start(Tag::Link { dest_url, .. }) => {
-                    link = Some((dest_url.to_string(), String::new()));
-                }
-                Event::End(TagEnd::Link) => {
-                    if let Some((href, text)) = link.take() {
-                        let target = self.resolve(&href, prefixes);
-                        tree.runs.push(match target {
-                            Some((kind, iri)) => TextRun::Entity {
-                                kind: kind.into(),
-                                iri,
-                                text,
-                                own_text: true,
-                            },
-                            None => TextRun::Link { text, href },
-                        });
-                    }
-                }
-                Event::Code(code) => match &mut link {
-                    Some((_, text)) => text.push_str(&code),
-                    None => tree.runs.push(TextRun::Code {
-                        text: code.to_string(),
-                    }),
-                },
-                // A closing `$` right before a digit is a price, not a formula (`US$5 and US$6`): text as written.
-                Event::InlineMath(_)
-                    if value[range.end..].starts_with(|c: char| c.is_ascii_digit()) =>
-                {
-                    let written = &value[range.clone()];
-                    match &mut link {
-                        Some((_, text)) => text.push_str(written),
-                        None => {
-                            self.references(
-                                written,
-                                bold > 0,
-                                italic > 0,
-                                prefixes,
-                                &mut tree.runs,
-                            );
-                        }
-                    }
-                }
-                Event::InlineMath(ref tex) | Event::DisplayMath(ref tex) => {
-                    let display = matches!(event, Event::DisplayMath(_));
-                    match &mut link {
-                        // In a link text the formula is its text, as written.
-                        Some((_, text)) => text.push_str(&value[range.clone()]),
-                        None => tree.runs.push(TextRun::Math {
-                            display,
-                            tex: tex.to_string(),
-                        }),
-                    }
-                }
-                Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                    if let Some((_, code)) = &mut tree.code {
-                        code.push_str(&text.replace("\r\n", "\n"));
-                        continue;
-                    }
-                    match &mut link {
-                        Some((_, link_text)) => link_text.push_str(&text),
-                        None => {
-                            self.references(&text, bold > 0, italic > 0, prefixes, &mut tree.runs);
-                        }
-                    }
-                }
-                Event::SoftBreak | Event::HardBreak => match &mut link {
-                    Some((_, text)) => text.push(' '),
-                    None => push_text(&mut tree.runs, "\n", bold > 0, italic > 0),
-                },
-                _ => {}
-            }
-        }
-        tree.flush();
-        while !tree.open.is_empty() {
-            tree.close();
-        }
-        tree.root
+        let Ok(blocks) = markdown::read(value, &reading, |_| Ok::<_, Infallible>(()));
+        blocks
     }
 
     /// The entity `target` names: an IRI or a CURIE with a known prefix, with or without angle brackets.
@@ -467,146 +337,31 @@ impl<'a> Literals<'a> {
     }
 }
 
-/// A container of blocks under construction.
-enum Open {
-    Quote(Vec<TextBlock>),
-    List {
-        start: Option<u64>,
-        items: Vec<Vec<TextBlock>>,
-    },
-    Item(Vec<TextBlock>),
+/// The Markdown of a literal: its words and links can name entities.
+struct LiteralReading<'a, 'd> {
+    literals: &'a Literals<'d>,
+    prefixes: &'a Prefixes,
 }
 
-/// The blocks of a Markdown literal as they are built from the parser's events: the containers open around the text
-/// that comes, and the text of the leaf block being read with where it lies in the literal.
-struct Tree<'v> {
-    value: &'v str,
-    root: Vec<TextBlock>,
-    open: Vec<Open>,
-    /// The runs of the open paragraph or heading.
-    runs: Vec<TextRun>,
-    /// The level of the open heading.
-    heading: Option<u8>,
-    /// The language and text of the open code block.
-    code: Option<(Option<String>, String)>,
-    /// Where the text of the open leaf starts, where the last text ended, and where the leaf before ended.
-    start: Option<usize>,
-    end: usize,
-    before: Option<usize>,
-}
+impl Reading for LiteralReading<'_, '_> {
+    const DOCUMENT: bool = false;
 
-impl Tree<'_> {
-    /// Where a finished leaf goes: the innermost open container, else the top.
-    fn target(&mut self) -> &mut Vec<TextBlock> {
-        match self.open.last_mut() {
-            Some(Open::Quote(blocks) | Open::Item(blocks)) => blocks,
-            // Text directly in a list (none in CommonMark) goes into an item of its own.
-            Some(Open::List { items, .. }) => {
-                if items.is_empty() {
-                    items.push(Vec::new());
-                }
-                let last = items.len() - 1;
-                &mut items[last]
-            }
-            None => &mut self.root,
+    fn text(&self, text: &str, bold: bool, italic: bool, runs: &mut Vec<TextRun>) {
+        self.literals
+            .references(text, bold, italic, self.prefixes, runs);
+    }
+
+    fn link(&self, text: String, href: String) -> TextRun {
+        match self.literals.resolve(&href, self.prefixes) {
+            Some((kind, iri)) => TextRun::Entity {
+                kind: kind.into(),
+                iri,
+                text,
+                own_text: true,
+            },
+            None => TextRun::Link { text, href },
         }
     }
-
-    /// The lines between the leaf before and the one ending now; the next leaf counts from here.
-    fn gap(&mut self) -> u32 {
-        let from = self.start.take();
-        let gap = match (self.before, from) {
-            (Some(before), Some(from)) => lines_between(self.value, before, from),
-            _ => 0,
-        };
-        self.before = Some(self.end);
-        gap
-    }
-
-    /// Ends the open paragraph or heading, if it has text.
-    fn flush(&mut self) {
-        if self.runs.is_empty() {
-            self.start = None;
-            return;
-        }
-        let gap = self.gap();
-        let runs = std::mem::take(&mut self.runs);
-        let block = match self.heading {
-            Some(level) => TextBlock::Heading { gap, level, runs },
-            None => TextBlock::Paragraph { gap, runs },
-        };
-        self.target().push(block);
-    }
-
-    /// Ends the open code block.
-    fn close_code(&mut self) {
-        let Some((lang, mut text)) = self.code.take() else {
-            return;
-        };
-        // The text ends with the line end before the closing fence; without it the fence counts as a line before
-        // the next block, as it takes one in the raw text.
-        if text.ends_with('\n') {
-            text.pop();
-            self.end = self.end.saturating_sub(1);
-        }
-        let gap = self.gap();
-        let highlights = code_highlights(&text, lang.as_deref());
-        self.target().push(TextBlock::Code {
-            gap,
-            lang,
-            text,
-            highlights,
-        });
-    }
-
-    /// Ends the innermost open container, with the text still open in it.
-    fn close(&mut self) {
-        self.flush();
-        let Some(open) = self.open.pop() else {
-            return;
-        };
-        match open {
-            Open::Quote(blocks) => self.target().push(TextBlock::Quote { blocks }),
-            Open::List { start, items } => self.target().push(TextBlock::List { start, items }),
-            Open::Item(blocks) => {
-                if let Some(Open::List { items, .. }) = self.open.last_mut() {
-                    items.push(blocks);
-                } else {
-                    // An item outside a list (none in CommonMark) keeps its blocks.
-                    self.target().extend(blocks);
-                }
-            }
-        }
-    }
-}
-
-/// The highlighting of code block `text` with fence language `lang`, in UTF-16 units of `text`.
-fn code_highlights(text: &str, lang: Option<&str>) -> Vec<HighlightDto> {
-    let Some(snippet) = lang
-        .and_then(syntax::SnippetHint::of_fence)
-        .and_then(|hint| syntax::highlight_snippet(text, hint))
-    else {
-        return Vec::new();
-    };
-    // The UTF-16 position of each byte that starts a character, and of the end, in one pass over the text.
-    let mut units = vec![0usize; text.len() + 1];
-    let mut at = 0;
-    for (byte, c) in text.char_indices() {
-        units[byte] = at;
-        at += c.len_utf16();
-    }
-    units[text.len()] = at;
-    snippet
-        .highlights
-        .iter()
-        // Ranges of the syntax layer start and end at characters; the guard keeps any other out.
-        .filter(|h| text.is_char_boundary(h.range.start) && text.is_char_boundary(h.range.end))
-        .map(|h| HighlightDto {
-            from: units[h.range.start],
-            to: units[h.range.end],
-            capture: h.capture.to_owned(),
-        })
-        .collect()
 }
 
 /// Whether `b` ends a word for references: white space, brackets, quotes and separators.
@@ -616,36 +371,6 @@ fn is_delimiter(b: u8) -> bool {
             b,
             b'<' | b'>' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'"' | b'\'' | b',' | b';'
         )
-}
-
-/// How many lines of `value` lie wholly between byte offsets `end` (the end of a block) and `start` (where the
-/// text of the next block starts): the lines after the one `end` is in and before the one `start` is in.
-fn lines_between(value: &str, end: usize, start: usize) -> u32 {
-    let between = value.get(end..start).unwrap_or("");
-    u32::try_from(between.matches('\n').count().saturating_sub(1)).unwrap_or(u32::MAX)
-}
-
-/// Appends `text` as a text run, merged into the run before if it looks the same.
-fn push_text(runs: &mut Vec<TextRun>, text: &str, bold: bool, italic: bool) {
-    if text.is_empty() {
-        return;
-    }
-    if let Some(TextRun::Text {
-        text: last,
-        bold: b,
-        italic: i,
-    }) = runs.last_mut()
-        && *b == bold
-        && *i == italic
-    {
-        last.push_str(text);
-        return;
-    }
-    runs.push(TextRun::Text {
-        text: text.to_owned(),
-        bold,
-        italic,
-    });
 }
 
 #[cfg(test)]
@@ -668,6 +393,7 @@ mod tests {
                     TextBlock::Paragraph { gap, .. }
                     | TextBlock::Heading { gap, .. }
                     | TextBlock::Code { gap, .. }
+                    | TextBlock::Table { gap, .. }
                     | TextBlock::Rule { gap } => out.push(*gap),
                     TextBlock::List { items, .. } => {
                         items.iter().for_each(|item| walk(item, out));
@@ -698,6 +424,7 @@ mod tests {
                         tex,
                     } => format!("⟦math {tex}⟧"),
                     TextRun::Link { text, href } => format!("[{text}]({href})"),
+                    TextRun::Image { .. } => panic!("a literal has no images"),
                     TextRun::Entity { text, .. } => format!("<{text}>"),
                 })
                 .collect::<String>()
@@ -708,7 +435,9 @@ mod tests {
             for block in blocks {
                 let line = match block {
                     TextBlock::Paragraph { gap, runs } => format!("p +{gap} {}", text(runs)),
-                    TextBlock::Heading { gap, level, runs } => {
+                    TextBlock::Heading {
+                        gap, level, runs, ..
+                    } => {
                         format!("h{level} +{gap} {}", text(runs))
                     }
                     TextBlock::Code {
@@ -719,6 +448,7 @@ mod tests {
                         text.replace('\n', "⏎")
                     ),
                     TextBlock::Rule { gap } => format!("rule +{gap}"),
+                    TextBlock::Table { .. } => panic!("a literal has no tables"),
                     TextBlock::List { start, items } => {
                         out.push_str(&format!(
                             "{pad}list {}\n",
@@ -745,6 +475,22 @@ mod tests {
     }
 
     #[test]
+    fn tables_show_in_files_and_not_in_literals() {
+        let value = "| a | b |\n|---|---|\n| 1 | 2 |\n\n# Title";
+        let literal = blocks(value);
+        assert!(
+            matches!(literal.as_slice(), [TextBlock::Paragraph { runs, .. }, TextBlock::Heading { anchor: None, .. }]
+                if matches!(runs.as_slice(), [TextRun::Text { text, .. }] if text == "| a | b |\n|---|---|\n| 1 | 2 |")),
+            "{literal:?}"
+        );
+        let Ok(file) = markdown::read(value, &markdown::FileReading, |_| Ok::<_, Infallible>(()));
+        assert!(
+            matches!(file.as_slice(), [TextBlock::Table { .. }, TextBlock::Heading { anchor: Some(anchor), .. }] if anchor == "title"),
+            "{file:?}"
+        );
+    }
+
+    #[test]
     fn outer_item_continues_after_nested_list() {
         let tree = blocks("- outer\n  - inner\n\n  outer continued\n- next");
         let [TextBlock::List { items, .. }] = tree.as_slice() else {
@@ -760,9 +506,33 @@ mod tests {
     }
 
     #[test]
+    fn deep_markdown_keeps_the_literal_as_text() {
+        let value = format!("{}text", ">".repeat(64));
+        let result = blocks(&value);
+        assert!(matches!(result.as_slice(), [TextBlock::Paragraph { .. }]));
+        assert!(serde_json::to_string(&result).unwrap().contains(&value));
+    }
+
+    #[test]
     fn markdown_blocks_nest() {
         let value = "# Title\n\nSome **bold** and *it*.\n\n1. one\n   - a\n   - b\n\n   more of one\n2. two\n\n> quoted\n> - in a quote\n\n```ttl\n:A a owl:Class .\n```\n\n---\n\n## Sub";
         insta::assert_snapshot!(outline(&blocks(value)));
+    }
+
+    #[test]
+    fn a_mail_address_in_a_literal_links_to_the_mail_program() {
+        let value = blocks("<a@b.de>");
+        assert!(
+            matches!(value.as_slice(), [TextBlock::Paragraph { runs, .. }]
+            if matches!(runs.as_slice(), [TextRun::Link { text, href }]
+                if text == "a@b.de" && href == "mailto:a@b.de"))
+        );
+    }
+
+    #[test]
+    fn a_literal_counts_lines_from_the_image_text() {
+        assert_eq!(gaps("![alt](\nimg.png)\n\nEnd"), [0, 2]);
+        assert_eq!(gaps("![two\nlines](img.png)\n\nEnd"), [0, 1]);
     }
 
     #[test]

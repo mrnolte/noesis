@@ -18,7 +18,7 @@ import type { ToolLayout } from "../tools/layout.svelte";
 import { folding, withIdentity, type Folding } from "../view/flatten";
 import type { EditorNode } from "./groups.svelte";
 import { everything, scopeFrom, scopeTo } from "./scope";
-import { FOCUS, PROBLEM_GROUPINGS, type ClosedTab, type SavedState, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
+import { FOCUS, modeFields, PROBLEM_GROUPINGS, shownMode, type ClosedTab, type SavedState, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
 
 /** What `target` shows, by names that hold across sessions; `null` for a document the project does not know. */
 function savedTarget(ws: Workspace, target: TabTarget): SavedTarget | null {
@@ -121,7 +121,7 @@ async function tabPart(ws: Workspace, tab: Tab, keys: AxiomKeys): Promise<TabPar
   return {
     id: tab.id,
     target,
-    mode: tab.mode,
+    mode: shownMode(tab),
     preview: tab.preview,
     title: tab.title,
     kind: tab.kind,
@@ -275,7 +275,7 @@ function tabOfPart(ws: Workspace, saved: TabPart, keys: AxiomKeys, id: string, l
   if (!target) return null;
   const tab = ws.newTab(target, saved.title || undefined, kindOf(saved.kind ?? ""));
   tab.id = id;
-  tab.mode = saved.mode === "source" ? "source" : "editor";
+  Object.assign(tab, modeFields(target, saved.mode));
   tab.preview = saved.preview ?? false;
   const kept: Folding = folding();
   kept.collapsed = new Set(saved.collapsed ?? [...kept.collapsed]);
@@ -357,8 +357,7 @@ export async function restoreTabs(ws: Workspace, part: WindowPart): Promise<bool
   ws.closed = (part.closed ?? []).flatMap((c) => {
     const target = tabTarget(ws, c.target);
     const kind = kindOf(c.kind ?? "");
-    const mode = c.mode === "source" ? ("source" as const) : ("editor" as const);
-    return target && kind ? [{ target, title: c.title ?? "", kind, mode, group: c.group ?? "", index: c.index ?? 0, pinned: c.pinned ?? false }] : [];
+    return target && kind ? [{ target, title: c.title ?? "", kind, mode: c.mode ?? "editor", group: c.group ?? "", index: c.index ?? 0, pinned: c.pinned ?? false }] : [];
   });
   ws.focusMode = part.focus_mode ?? false;
   ws.focusTab = ws.focusMode && part.focus ? tabOfPart(ws, part.focus, keys, FOCUS, later) : null;

@@ -124,6 +124,7 @@ export interface Messages {
   "action-shortcuts": never;
   "action-show-editor": never;
   "action-show-log": "manager";
+  "action-show-rendered": never;
   "action-show-source": never;
   "action-split-down": never;
   "action-split-left": never;
@@ -420,10 +421,13 @@ export interface Messages {
   "error-fix-needs-value": never;
   "error-fix-only-jumps": never;
   "error-gone-from-trash": "file";
+  "error-image-too-large": "file";
   "error-in-trash": "file";
   "error-io": "file" | "why";
   "error-link-not-kept": "file";
+  "error-link-to-folder": "link";
   "error-mapping-panicked": never;
+  "error-markdown-too-large": never;
   "error-merge-malformed": "component" | "file" | "why";
   "error-merge-no-base": "file";
   "error-merge-other-format": "file";
@@ -437,9 +441,11 @@ export interface Messages {
   "error-no-findings": never;
   "error-no-hash": "hash";
   "error-no-hierarchy": "kind";
+  "error-no-image": "file";
   "error-no-iri-nor-name": "value";
   "error-no-problem": "id";
   "error-no-project": never;
+  "error-no-project-path": "link";
   "error-no-project-settings": never;
   "error-no-rule": "rule";
   "error-no-setting": "key";
@@ -791,6 +797,11 @@ export interface Messages {
   "malformed-annotated": "construct";
   "malformed-operands": "construct" | "found" | "min";
   "malformed-version": never;
+  "markdown-cancelled": never;
+  "markdown-image-damaged": never;
+  "markdown-images-limit": never;
+  "markdown-no-heading": "anchor" | "file";
+  "markdown-nothing": never;
   "menu-appearance": never;
   "menu-context": never;
   "menu-edit": never;
@@ -2013,6 +2024,7 @@ export interface Messages {
   "value-type-without": never;
   "version-iri": never;
   "view-annotation-columns": never;
+  "view-both": never;
   "view-choose-held": never;
   "view-columns": "name";
   "view-declare": never;
@@ -2024,6 +2036,7 @@ export interface Messages {
   "view-mapping": never;
   "view-only-held": "name";
   "view-only-held-hidden": "count" | "name";
+  "view-rendered": never;
   "view-reorder-tip": never;
   "view-resize": "name";
   "view-resize-tip": never;
@@ -2095,6 +2108,7 @@ export interface Messages {
   "why-nothing-to-filter": never;
   "why-nothing-to-redo": never;
   "why-nothing-to-undo": never;
+  "why-one-view": never;
   "why-only-in-file": never;
   "why-read-only-or-built-in": never;
   "why-some-editable": never;

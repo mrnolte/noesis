@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use api::dto::{ErrorDto, TaskEventDto, TaskIdDto};
 use api::files::{AddSource, CopyPolicy, FileEntryKind, SkipReason, TEXT_LIMIT};
+use api::literal::{TextBlock, TextRun};
+use api::reference::{FileLink, IMAGE_LIMIT};
 use api::{ApiError, Core, Event, FileVersionDto, OpenOptions};
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -1004,4 +1006,264 @@ fn the_file_search_finds_links_to_files() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(found.total, 1);
     assert_eq!(found.entries[0].kind, FileEntryKind::Other);
+}
+
+#[test]
+fn a_markdown_file_gives_the_blocks_of_the_text_given() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", "# Saved\n")]);
+    let text = "# Not saved\n\n| a |\n|---|\n\n[b](../a.ttl) <b>\n";
+    let blocks = core
+        .markdown_file("v", "docs/notes.md", text.to_owned())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let [
+        TextBlock::Heading {
+            anchor: Some(anchor),
+            ..
+        },
+        TextBlock::Table { .. },
+        TextBlock::Paragraph { runs, .. },
+    ] = blocks.as_slice()
+    else {
+        panic!("{blocks:?}");
+    };
+    assert_eq!(anchor, "not-saved");
+    assert!(
+        matches!(runs.as_slice(), [TextRun::Link { href, .. }, TextRun::Text { text, .. }]
+            if href == "../a.ttl" && text == " <b>"),
+        "{runs:?}"
+    );
+    assert!(matches!(
+        core.markdown_file("v", "../outside.md", String::new()),
+        Err(ApiError::OutsideProject(_))
+    ));
+}
+
+#[test]
+fn markdown_previews_limit_bytes_without_changing_the_file() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("notes.md", "# Saved\n")]);
+    let mut text = "é".repeat(256 * 1024);
+    assert!(core.markdown_file("v", "notes.md", text.clone()).is_ok());
+    text.push('x');
+    assert!(matches!(
+        core.markdown_file("v", "notes.md", text),
+        Err(ApiError::TaskFailed(m)) if m.id.as_ref() == "error-markdown-too-large"
+    ));
+    assert_eq!(core.read_file("notes.md").unwrap().text, "# Saved\n");
+}
+
+#[test]
+fn markdown_previews_count_blocks_runs_and_empty_cells() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL)]);
+    let show = |text| core.markdown_file("v", "notes.md", text);
+    assert!(show("one\n\n".repeat(2000)).is_ok());
+    for text in [
+        "one\n\n".repeat(2001),
+        "a *b* ".repeat(2100),
+        format!("| a | b |\n|---|---|\n{}", "| | |\n".repeat(2000)),
+        format!("{}\n\n{}", "x".repeat(256 * 1024), "one\n\n".repeat(2000)),
+    ] {
+        assert!(matches!(
+            show(text),
+            Err(ApiError::TaskFailed(m)) if m.id.as_ref() == "error-markdown-too-large"
+        ));
+    }
+}
+
+#[test]
+fn markdown_previews_count_the_pieces_of_highlighted_code() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL)]);
+    let preview = |lang: &str| {
+        let code = ":Pizza a owl:Class .\n".repeat(200);
+        core.markdown_file("v", "notes.md", format!("```{lang}\n{code}```\n").repeat(6))
+    };
+    assert!(preview("").is_ok());
+    assert!(matches!(
+        preview("ttl"),
+        Err(ApiError::TaskFailed(m)) if m.id.as_ref() == "error-markdown-too-large"
+    ));
+}
+
+#[test]
+fn reading_a_long_markdown_file_can_be_cancelled() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL)]);
+    let long = format!("{}\n\n", "Some words. ".repeat(25)).repeat(1000);
+    let whole = core
+        .markdown_file("v", "long.md", long.clone())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(whole.len(), 1000);
+    let hold = tasks::pause::hold("markdown.reading");
+    let result = thread::scope(|scope| {
+        let reading = scope.spawn(|| core.markdown_file("v", "long.md", long));
+        assert!(hold.reached(GUARD));
+        let task = core.tasks().tasks.pop().expect("the reading is a task");
+        assert!(task.cancellable);
+        core.cancel_task(task.id.into())
+            .unwrap_or_else(|e| panic!("{e}"));
+        hold.release();
+        reading
+            .join()
+            .unwrap_or_else(|_| panic!("reading panicked"))
+    });
+    assert!(matches!(result, Err(ApiError::Cancelled)), "{result:?}");
+}
+
+#[test]
+fn a_view_waits_only_for_the_markdown_it_asked_for_last() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL)]);
+    let long = format!("{}\n\n", "Some words. ".repeat(25)).repeat(1000);
+    let ask = |next: &dyn Fn()| {
+        let hold = tasks::pause::hold("markdown.reading");
+        thread::scope(|scope| {
+            let reading = scope.spawn(|| core.markdown_file("one", "long.md", long.clone()));
+            assert!(hold.reached(GUARD));
+            next();
+            hold.release();
+            reading
+                .join()
+                .unwrap_or_else(|_| panic!("reading panicked"))
+        })
+    };
+    let newer = ask(&|| {
+        let blocks = core.markdown_file("one", "long.md", "short".to_owned());
+        assert_eq!(blocks.map(|blocks| blocks.len()).ok(), Some(1));
+    });
+    assert!(matches!(newer, Err(ApiError::Cancelled)), "a newer text");
+    let given_up = ask(&|| core.cancel_markdown("one"));
+    assert!(matches!(given_up, Err(ApiError::Cancelled)), "given up");
+    let other = ask(&|| core.cancel_markdown("two"));
+    assert_eq!(other.map(|blocks| blocks.len()).ok(), Some(1000));
+}
+
+#[test]
+fn a_markdown_link_to_a_folder_says_where_it_leads() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", "")]);
+    let leads = |href: &str| core.markdown_link("docs/notes.md", href);
+    for folder in [".", "../docs/", ".."] {
+        assert!(matches!(
+            leads(folder),
+            Err(ApiError::Invalid(m)) if m.id.as_ref() == "error-link-to-folder"
+        ));
+    }
+    assert!(matches!(leads("../../"), Err(ApiError::OutsideProject(_))));
+}
+
+#[test]
+fn a_relative_link_opens_the_file_of_the_project() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", ""), ("docs/b.md", "")]);
+    let leads = |href: &str| core.markdown_link("docs/notes.md", href);
+    let file = |path: &str, anchor: Option<&str>| FileLink::File {
+        path: path.to_owned(),
+        anchor: anchor.map(str::to_owned),
+    };
+    let section = |anchor: &str| FileLink::Section {
+        anchor: anchor.to_owned(),
+    };
+    for (href, expected) in [
+        ("../a.ttl", file("a.ttl", None)),
+        ("b.md#%C3%BCber-uns", file("docs/b.md", Some("über-uns"))),
+        ("b.md#", file("docs/b.md", None)),
+        ("#part", section("part")),
+        ("#", section("")),
+        (
+            "https://e.org/#x",
+            FileLink::Web {
+                href: "https://e.org/#x".to_owned(),
+            },
+        ),
+    ] {
+        let found = leads(href);
+        assert_eq!(found.as_ref().ok(), Some(&expected), "{href}: {found:?}");
+    }
+    assert!(matches!(leads("gone.md"), Err(ApiError::NotFound(_))));
+    assert!(matches!(
+        leads("../../x.md"),
+        Err(ApiError::OutsideProject(_))
+    ));
+    for href in [
+        "javascript:alert(1)",
+        "file:///C:/Windows/notepad.exe",
+        "ftp://e.org/a",
+        "vscode://x",
+        "https://",
+        "data:text/html,x",
+    ] {
+        let found = leads(href);
+        assert!(
+            matches!(found, Err(ApiError::Invalid(_))),
+            "{href}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_image_outside_the_project_is_not_read() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("docs/notes.md", "")]);
+    let outside = common::folder();
+    let secret = outside.write("secret.png", b"\x89PNG\r\n\x1a\nsecret");
+    folder_link(&outside.path, &folder.path.join("docs/out"));
+    let read = |src: &str| core.markdown_image("docs/notes.md", src);
+    for src in [
+        secret.as_str(),
+        "out/secret.png",
+        "//server/share/secret.png",
+        &format!(
+            "../../{}/secret.png",
+            outside.path.file_name().unwrap_or_default()
+        ),
+    ] {
+        let found = read(src);
+        assert!(
+            matches!(
+                found,
+                Err(ApiError::Invalid(_) | ApiError::OutsideProject(_))
+            ),
+            "{src}: {found:?}"
+        );
+    }
+    // A file outside the project opens as text, but shows nothing from beside it.
+    let other = outside.write("other.md", "");
+    assert!(matches!(
+        core.markdown_image(other.as_str(), "secret.png"),
+        Err(ApiError::OutsideProject(_))
+    ));
+}
+
+#[test]
+fn an_image_is_told_by_its_content_and_its_size_is_limited() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("notes.md", "")]);
+    let kinds: [(&str, &[u8], Option<&str>); 9] = [
+        ("a.png", b"\x89PNG\r\n\x1a\n", Some("png")),
+        ("wrong-name.txt", b"\xff\xd8\xff\xe0", Some("jpeg")),
+        ("a.gif", b"GIF89a", Some("gif")),
+        ("a.webp", b"RIFF\0\0\0\0WEBP", Some("webp")),
+        ("a.SVG", b"<svg xmlns='x'/>", Some("svg+xml")),
+        ("svg.txt", b"<svg xmlns='x'/>", None),
+        ("page.png", b"<html><script>", None),
+        ("empty.png", b"", None),
+        ("bytes.svg", b"<svg\xff", None),
+    ];
+    for (name, bytes, kind) in kinds {
+        folder.write(name, bytes);
+        let found = core.markdown_image("notes.md", name);
+        match kind {
+            Some(kind) => assert!(
+                matches!(&found, Ok(url) if url.starts_with(&format!("data:image/{kind};base64,"))),
+                "{name}: {found:?}"
+            ),
+            None => assert!(
+                matches!(found, Err(ApiError::Invalid(_))),
+                "{name}: {found:?}"
+            ),
+        }
+    }
+    let mut large = b"GIF89a".to_vec();
+    large.resize(usize::try_from(IMAGE_LIMIT).unwrap_or_default(), 0);
+    folder.write("large.gif", &large);
+    assert!(core.markdown_image("notes.md", "large.gif").is_ok());
+    large.push(0);
+    folder.write("large.gif", &large);
+    assert!(matches!(
+        core.markdown_image("notes.md", "large.gif"),
+        Err(ApiError::Invalid(_))
+    ));
 }

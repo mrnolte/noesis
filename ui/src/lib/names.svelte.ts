@@ -14,6 +14,7 @@ import {
   type ReferenceView,
   type Row,
   type TextBlock,
+  type TextRun,
   type TokenDto,
 } from "./api/bindings";
 import { call } from "./api/core";
@@ -311,10 +312,15 @@ export function writtenText(tokens: TokenDto[]): string {
   return tokens.map((token) => token.text).join("");
 }
 
+function* irisInRuns(runs: TextRun[]): Generator<string> {
+  for (const run of runs) if (run.type === "Entity" && !run.own_text) yield run.iri;
+}
+
 function* irisInBlocks(blocks: TextBlock[]): Generator<string> {
   for (const block of blocks) {
-    if (block.type === "Paragraph" || block.type === "Heading") {
-      for (const run of block.runs) if (run.type === "Entity" && !run.own_text) yield run.iri;
+    if (block.type === "Paragraph" || block.type === "Heading") yield* irisInRuns(block.runs);
+    else if (block.type === "Table") {
+      for (const row of [block.head, ...block.rows]) for (const cell of row) yield* irisInRuns(cell);
     } else if (block.type === "List") {
       for (const item of block.items) yield* irisInBlocks(item);
     } else if (block.type === "Quote") yield* irisInBlocks(block.blocks);

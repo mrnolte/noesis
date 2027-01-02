@@ -43,7 +43,7 @@ import type { ToolId } from "../tools/layout.svelte";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
 import { uiSettings } from "../settings.svelte";
-import { fileName, isAbsolute, shownText, stemOf, toldApart } from "../paths";
+import { fileName, isAbsolute, isMarkdown, shownText, stemOf, toldApart } from "../paths";
 import type { TextBuffers } from "../text/textbuffers.svelte";
 import { ProjectSession, type SourceInput } from "./session.svelte";
 
@@ -93,6 +93,32 @@ export type TabTarget = { type: "ontology"; doc: number } | { type: "entity"; ir
 /** The kind of a tab, for its badge. */
 export type TabKind = EntityKindDto | "Ontology" | "File";
 
+/** How a tab shows a Markdown file. */
+export type FileView = "source" | "both" | "rendered";
+
+/** What a tab shows of its target, in one word for the saved state, a closed tab and another window: `editor` or
+ *  `source`; of a file `editor` (its text), `both` or `rendered`. */
+export function shownMode(tab: Tab): string {
+  if (tab.target.type !== "file") return tab.mode;
+  return tab.fileView === "source" ? "editor" : tab.fileView;
+}
+
+/** The fields of a tab of `target` that shows `mode`; a word the target does not know gives its usual view. */
+export function modeFields(target: TabTarget, mode: string | null | undefined): Pick<Tab, "mode" | "fileView"> {
+  if (target.type === "file") return { mode: "editor", fileView: mode === "both" || mode === "rendered" ? mode : "source" };
+  return { mode: mode === "source" ? "source" : "editor", fileView: "source" };
+}
+
+/** Whether `target` shows a Markdown file, which has several views. */
+export function showsMarkdown(target: TabTarget): boolean {
+  return target.type === "file" && isMarkdown(target.path);
+}
+
+/** Whether a tab of `target` has more than one view: a file that is no Markdown shows its text only. */
+export function hasViews(target: TabTarget): boolean {
+  return target.type !== "file" || showsMarkdown(target);
+}
+
 export interface Tab {
   /** Its own id: the same target can show in several groups. */
   id: string;
@@ -105,6 +131,8 @@ export interface Tab {
   mode: "editor" | "source";
   /** The mode before a jump to a problem changed it: what the tab shows next has it again. */
   modeBefore?: "editor" | "source";
+  /** The view of a Markdown file; any other file shows its text whatever this says. */
+  fileView: FileView;
   title: string;
   kind: TabKind;
   readOnly: boolean;
@@ -136,7 +164,7 @@ export interface ClosedTab {
   target: TabTarget;
   title: string;
   kind: TabKind;
-  mode: "editor" | "source";
+  mode: string;
   group: string;
   index: number;
   pinned: boolean;
@@ -347,11 +375,19 @@ export class Workspace {
   set pendingLine(line: Pending<{ path: string; line: number }> | null) {
     this.session.pendingLine.value = line;
   }
+  /** A heading to show in a text tab, see the session. */
+  get pendingAnchor(): Pending<{ path: string; anchor: string }> | null {
+    return this.session.pendingAnchor.value;
+  }
+  set pendingAnchor(anchor: Pending<{ path: string; anchor: string }> | null) {
+    this.session.pendingAnchor.value = anchor;
+  }
   /** A new destination cancels lookups and places waiting for their editor. */
   dropPlaces() {
     this.session.places.drop();
     this.pendingReveal = null;
     this.pendingLine = null;
+    this.pendingAnchor = null;
   }
   /** The kind of the entity the user chose last by hand, in a tree or by its tab: what „+“ of the Entities tool
    *  window makes. */
@@ -1074,6 +1110,9 @@ export class Workspace {
     this.openTool?.("problems");
   }
 
+  /** File tabs keep their own history even while their editor is hidden. */
+  fileHistories = new SvelteMap<string, { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean }>();
+
   /** Walks to the next (or previous) problem of the active editor tab, a view or a source text. */
   steppers = new Map<string, (forward: boolean) => void>();
   // Both editors can stay mounted when a source has input the core has not taken.
@@ -1520,6 +1559,7 @@ export class Workspace {
       target,
       preview: false,
       mode: "editor",
+      fileView: "source",
       title:
         title ??
         doc?.name ??
@@ -1807,7 +1847,7 @@ export class Workspace {
         target: tab.target,
         title: tab.title,
         kind: tab.kind,
-        mode: tab.mode,
+        mode: shownMode(tab),
         group: at.group,
         index: at.index,
         pinned: this.editors.isPinned(id),
@@ -1815,7 +1855,7 @@ export class Workspace {
       this.closed = [...this.closed, closed].slice(-CLOSED_MAX);
     }
     if (tab.target.type === "file" && !this.showsFile(tab.target.path, id)) this.texts.release(tab.target.path);
-    if (this.pendingReveal?.tab === id || this.pendingLine?.tab === id) this.dropPlaces();
+    if (this.pendingReveal?.tab === id || this.pendingLine?.tab === id || this.pendingAnchor?.tab === id) this.dropPlaces();
     delete this.tabScopes[id];
     this.tabs = this.tabs.filter((t) => t.id !== id);
     this.editors.remove(id, collapse);
@@ -1877,7 +1917,7 @@ export class Workspace {
     if (!found) return null;
     this.dropPlaces();
     const tab = this.newTab(found.target, found.title, found.kind);
-    tab.mode = found.mode;
+    Object.assign(tab, modeFields(found.target, found.mode));
     this.tabs = [...this.tabs, tab];
     this.editors.insert(tab.id, found.group, found.index, found.pinned);
     const target = found.target;
@@ -1920,6 +1960,7 @@ export class Workspace {
       const copy: Tab = {
         ...this.newTab(tab.target, tab.title, tab.kind),
         mode: tab.mode,
+        fileView: tab.fileView,
         readOnly: tab.readOnly,
         dirty: tab.dirty,
         gone: tab.gone,
@@ -2004,7 +2045,7 @@ export class Workspace {
     place: { group: string; index: number } | { group: string; side: Side },
     title?: string,
     kind?: TabKind,
-    mode: "editor" | "source" = "editor",
+    mode: string = "editor",
   ): string | null {
     this.dropPlaces();
     const key = targetKey(target);
@@ -2015,7 +2056,7 @@ export class Workspace {
         return there;
       }
     }
-    const tab = { ...this.newTab(target, title, kind), mode };
+    const tab = { ...this.newTab(target, title, kind), ...modeFields(target, mode) };
     this.tabs = [...this.tabs, tab];
     if ("index" in place) this.editors.insert(tab.id, place.group, place.index);
     else if (this.editors.split(tab.id, place.group, place.side) === null) this.editors.add(tab.id);
@@ -2186,6 +2227,7 @@ export class Workspace {
         ...this.newTab(active.target, active.title, active.kind),
         id: FOCUS,
         mode: active.mode,
+        fileView: active.fileView,
         modeBefore: active.modeBefore,
         folding: copyFolding(active.folding),
         scrollTop: active.scrollTop,
@@ -2219,7 +2261,7 @@ export class Workspace {
     if (!shown) return;
     const group = this.editors.group(this.editors.focused) ?? this.editors.groups[0];
     const at = group.active === null ? group.tabs.length : group.tabs.indexOf(group.active) + 1;
-    this.openAt(shown.target, { group: group.id, index: at }, shown.title, shown.kind, shown.mode);
+    this.openAt(shown.target, { group: group.id, index: at }, shown.title, shown.kind, shownMode(shown));
   }
 
   /** Enter or Exit Focus Mode (View ▸ Focus Mode). */
@@ -2354,7 +2396,7 @@ export class Workspace {
   }
 
   /** Opens the file `path` as a text tab; not if it does not open as text, which the status bar says. */
-  async openFile(path: string, line: number | null = null) {
+  async openFile(path: string, line: number | null = null, anchor: string | null = null) {
     this.dropPlaces();
     if (this.redirect) {
       this.redirect({ type: "Tab", target: { type: "File", path }, line });
@@ -2363,7 +2405,14 @@ export class Workspace {
     const ticket = this.session.places.next();
     const session = this.session;
     const then = (tab: Tab) => {
-      if (line !== null) this.pendingLine = { tab: tab.id, path, line };
+      if (anchor !== null && showsMarkdown(tab.target)) {
+        if (tab.fileView === "source") tab.fileView = "rendered";
+        this.pendingAnchor = { tab: tab.id, path, anchor };
+      }
+      if (line === null) return;
+      // The line is in the text.
+      if (tab.fileView === "rendered") tab.fileView = "source";
+      this.pendingLine = { tab: tab.id, path, line };
     };
     if (!(await session.texts.open(path, false, ticket)) || !ticket.current) return;
     this.openTab({ type: "file", path }, undefined, undefined, then);
@@ -2491,13 +2540,20 @@ export class Workspace {
     return this.tabs.find((t) => t.id === id);
   }
 
-  /** Switches editor and source view of the active tab (Ctrl+Alt+E). */
+  /** Switches editor and source view of the active tab, source and rendered of a Markdown file (Ctrl+Alt+E). */
   toggleMode() {
     const tab = this.tab(this.active);
-    if (tab) this.setMode(tab, tab.mode === "editor" ? "source" : "editor");
+    if (tab && showsMarkdown(tab.target)) this.setFileView(tab, tab.fileView === "rendered" ? "source" : "rendered");
+    else if (tab) this.setMode(tab, tab.mode === "editor" ? "source" : "editor");
   }
 
-  /** The user chooses the view of `tab`; a text tab has one only. */
+  /** The user chooses how `tab` shows its Markdown file. */
+  setFileView(tab: Tab, view: FileView) {
+    this.dropPlaces();
+    tab.fileView = view;
+  }
+
+  /** The user chooses the view of `tab`, which shows no file. */
   setMode(tab: Tab, mode: "editor" | "source") {
     if (tab.target.type === "file") return;
     this.dropPlaces();

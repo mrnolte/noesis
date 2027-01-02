@@ -14,6 +14,7 @@ import { ToolLayout } from "./lib/tools/layout.svelte";
 import ProblemsTool from "./lib/tools/ProblemsTool.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
 import { Workspace } from "./lib/shell/workspace.svelte";
+import EditorArea from "./lib/shell/EditorArea.svelte";
 import SourceEditor from "./lib/source/SourceEditor.svelte";
 import { addDrafts } from "./lib/source/drafts";
 
@@ -758,3 +759,36 @@ for (const count of [2, 50]) {
     });
   });
 }
+
+test("the_views_of_a_markdown_file_are_reached_and_sized_with_the_keyboard", async () => {
+  const lines = Array.from({ length: 80 }, (_, i) => `Line ${i}`);
+  mockApp(LOOKS[0], (cmd, args) => {
+    if (cmd === "read_file") return { path: args.path, text: lines.join("\n\n"), hash: "saved" };
+    if (cmd === "markdown_file") return lines.map((text, i) => ({ type: "Paragraph", gap: 1, runs: [i === 0 ? { type: "Link", text, href: "other.md" } : { type: "Text", text, bold: false, italic: false }] }));
+    if (cmd === "markdown_link") return { type: "File", path: "docs/other.md", anchor: null };
+    if (cmd === "file_target") return { type: "Text", path: args.path };
+    return coreMock(cmd, args);
+  });
+  const ws = new Workspace();
+  ws.project = projectInfo();
+  await ws.openFile("docs/notes.md");
+  await mounted(EditorArea, { ws }, async () => {
+    document.getElementById("app")!.style.cssText = "display: flex; width: 860px; height: 300px";
+    await until(() => document.querySelector(".cm-content") !== null, "the text");
+    await tabTo(document.querySelector<HTMLElement>('[role="tab"]')!, (element) => element.getAttribute("aria-label") === t("view-both"), "the switch");
+    await press("{Enter}");
+    await until(() => document.querySelector(".page .doc") !== null, "the rendered view");
+    await tabTo(focused(), (element) => element.matches('.file [role="separator"]'), "the divider");
+    const text = () => document.querySelector(".cm-editor")!.getBoundingClientRect().width;
+    const before = text();
+    await press("{ArrowRight}");
+    expect(text()).toBeGreaterThan(before);
+    await tabTo(focused(), (element) => element.matches(".page"), "the rendered view");
+    await userEvent.keyboard("{PageDown}");
+    await until(() => document.querySelector(".page")!.scrollTop > 0, "the keys scroll it");
+    await tabTo(focused(), (element) => element.matches('.page [role="link"]'), "the link");
+    await press("{Enter}");
+    await until(() => ws.tab(ws.active)?.title === "other.md", "the file of the link");
+  });
+  ws.stop();
+});

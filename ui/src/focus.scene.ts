@@ -8,7 +8,9 @@ import App from "./App.svelte";
 import EditorPage from "./editor/EditorPage.svelte";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "./lib/scene";
 import SettingsDialog from "./lib/settings/SettingsDialog.svelte";
+import EditorArea from "./lib/shell/EditorArea.svelte";
 import { Workspace } from "./lib/shell/workspace.svelte";
+import { MARKDOWN, markdownMock } from "./test/markdown";
 import { CATALOG, PAGES, SCHEMA } from "./test/settings";
 import Welcome from "./welcome/Welcome.svelte";
 
@@ -139,12 +141,29 @@ const welcome = (look: (typeof LOOKS)[number]) => {
     });
 };
 
+const markdown = (look: (typeof LOOKS)[number]) => {
+  mockApp(look, markdownMock);
+  return async (run: () => Promise<void>) => {
+    const ws = new Workspace();
+    ws.project = projectInfo();
+    await ws.openFile(MARKDOWN);
+    ws.setFileView(ws.tab(ws.active)!, "rendered");
+    await mounted(EditorArea, { ws }, async () => {
+      document.getElementById("app")!.style.cssText = "display: flex; width: 860px; height: 600px";
+      await until(() => document.querySelector(".page .doc") !== null, "the rendered view");
+      await run();
+    });
+    ws.stop();
+  };
+};
+
 /** The areas, each with what does not show its focus for now and what is covered while it has it: exactly these, so that one
  *  that is repaired must go. */
 const AREAS = [
   { name: "project_window", area: projectWindow, unseen: [], covered: [] },
   { name: "editor_window", area: editorWindow, unseen: [], covered: [] },
   { name: "welcome", area: welcome, unseen: [], covered: [] },
+  { name: "markdown_file", area: markdown, unseen: [], covered: [] },
   // The pages with the most kinds of controls.
   ...["editor-general", "rendering", "inspections"].map((id) => ({ name: `settings_${id}`, area: settings(id), unseen: [], covered: [] })),
 ];

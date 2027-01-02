@@ -89,7 +89,7 @@ describe("code and formulas in literals", () => {
 describe("rich text", () => {
   it("rich_text_shows_headings_and_code_blocks", () => {
     const root = render([
-      { type: "Heading", gap: 0, level: 1, runs: [{ type: "Text", text: "Title", bold: false, italic: false }] },
+      { type: "Heading", gap: 0, level: 1, anchor: null, runs: [{ type: "Text", text: "Title", bold: false, italic: false }] },
       { type: "Code", gap: 1, lang: "ttl", text: ":A a owl:Class .", highlights: [] },
       { type: "Rule", gap: 2 },
       { type: "Quote", blocks: [p("quoted", 1)] },

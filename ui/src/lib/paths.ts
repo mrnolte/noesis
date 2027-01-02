@@ -94,6 +94,11 @@ export function toldApart(paths: string[], whole = false): string[] {
   return paths.map((path) => names[different.indexOf(path)]);
 }
 
+/** Whether `path` names a Markdown file, by its extension. */
+export function isMarkdown(path: string): boolean {
+  return /\.(md|markdown)$/i.test(path);
+}
+
 /** The file name of `path` without its last extension: `bfo-core` for `imports/bfo-core.owl`. A name that only
  *  starts with a dot keeps it. */
 export function stemOf(path: string): string {

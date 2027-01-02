@@ -16,7 +16,7 @@
   import { toolAction } from "../actions/view";
   import { icons } from "../icons";
   import SourceEditor from "../source/SourceEditor.svelte";
-  import TextEditor from "../text/TextEditor.svelte";
+  import FilePane from "../text/FilePane.svelte";
   import { badgeLetter } from "../kinds";
   import ViewTab from "../view/ViewTab.svelte";
   import FocusBar from "./FocusBar.svelte";
@@ -25,7 +25,7 @@
   import TabBar from "./TabBar.svelte";
   import { tabTarget, type GroupGeometry, type TabDrop } from "./tabdrop";
   import { fromScreen, tabOf } from "./transfer";
-  import type { Tab, Workspace } from "./workspace.svelte";
+  import { modeFields, type Tab, type Workspace } from "./workspace.svelte";
   import { msg, t } from "../i18n/i18n.svelte";
 
   let { ws }: { ws: Workspace } = $props();
@@ -312,7 +312,7 @@
           ws.openTab(opened.target, opened.title, opened.kind);
           id = ws.active;
           const tab = ws.tab(id);
-          if (tab) tab.mode = opened.mode;
+          if (tab) Object.assign(tab, modeFields(target, opened.mode));
         }
         if (id === null) return;
         // The text comes only with a tab that shows it; checked above in this same synchronous step.
@@ -393,8 +393,7 @@
 
 {#snippet body(tab: Tab)}
   {#if tab.target.type === "file"}
-    <!-- A text tab: one view only. -->
-    <div class="mode"><TextEditor {ws} {tab} /></div>
+    <div class="mode"><FilePane {ws} {tab} /></div>
   {:else}
     <div class="mode" hidden={tab.mode !== "editor"}><ViewTab {ws} {tab} /></div>
     <!-- Holding text the core did not take, the source stays while the editor shows: switching keeps it. -->

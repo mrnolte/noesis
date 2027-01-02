@@ -7,7 +7,7 @@ import { isAbsolute } from "../paths";
 import { changeUiSetting } from "../settings.svelte";
 import { rowOrderMenu, wideTablesMenu } from "../shell/menu";
 import { type BarTab, type CloseWhich, tabsToClose } from "../shell/tabbar";
-import type { Tab, Workspace } from "../shell/workspace.svelte";
+import { hasViews, showsMarkdown, type Tab, type Workspace } from "../shell/workspace.svelte";
 import { focusMode } from "./view";
 import { defineAction } from "./action";
 import { hasProject, type TabContext } from "./context";
@@ -199,11 +199,14 @@ export const keepTabOpen = defineAction<TabContext>({
 export const toggleSource = defineAction<TabContext>({
   id: "tab.toggleSource",
   name: msg("action-toggle-source"),
-  title: (c) => (c.on?.mode === "source" ? msg("action-show-editor") : msg("action-show-source")),
+  title: (c) => {
+    if (c.on && showsMarkdown(c.on.target)) return c.on.fileView === "rendered" ? msg("action-show-source") : msg("action-show-rendered");
+    return c.on?.mode === "source" ? msg("action-show-editor") : msg("action-show-source");
+  },
   group: msg("menu-view"),
   keys: ["Mod+Alt+E"],
   scope: "app",
-  enabled: (c) => (c.on && c.on.target.type !== "file" ? true : msg("why-no-view")),
+  enabled: (c) => (!c.on ? msg("why-no-view") : hasViews(c.on.target) ? true : msg("why-one-view")),
   run: (c) => c.ws.toggleMode(),
 });
 

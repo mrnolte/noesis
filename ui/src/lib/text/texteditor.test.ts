@@ -218,6 +218,61 @@ describe("text editor", () => {
     expect(document.querySelector("[data-problems]")?.getAttribute("data-problems")).toBe("two.xml");
   });
 
+  it("markdown_files_are_highlighted_and_other_texts_stay_plain", async () => {
+    const text = "# Title\n\nSee **bold** and `code` at [home](https://example.org).\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<b>raw</b>\n";
+    const colored = async (path: string) => {
+      const { ws, arrive } = workspace();
+      const tab = reactive({ id: "t", target: { type: "file", path }, preview: false }) as unknown as Tab;
+      const target = document.createElement("div");
+      document.body.append(target);
+      mountTest(TextEditor, { target, props: { ws, tab } });
+      flushSync();
+      arrive(path, text);
+      await until(() => target.querySelector(".cm-editor") !== null);
+      const of = (cls: string) => [...target.querySelectorAll(`.cm-line .${cls}`)].map((it) => it.textContent);
+      return { head: of("cm-heading"), strong: of("cm-strong"), code: of("cm-str"), iri: of("cm-iri"), marks: of("cm-punct") };
+    };
+    for (const path of ["notes.md", "docs/README.MD", "a.Markdown"]) {
+      const found = await colored(path);
+      expect(found.head.join(""), path).toBe("# Title| a | b |");
+      expect(found.strong.join(""), path).toContain("bold");
+      expect(found.code.join(""), path).toBe("`code`");
+      expect(found.iri, path).toEqual(["https://example.org"]);
+      expect(found.marks.join(""), path).toContain("|---|---|");
+    }
+    for (const path of ["notes.txt", "md", "notes.md.bak"]) {
+      const found = await colored(path);
+      expect(Object.values(found).flat(), path).toEqual([]);
+    }
+  });
+
+  it("deep_or_large_markdown_stays_editable_without_parsing_and_undo_restores_color", async () => {
+    stubRangeLayout();
+    const { ws, arrive } = workspace();
+    const tab = reactive({ id: "t", target: { type: "file", path: "a.md" }, preview: false }) as unknown as Tab;
+    mountTest(TextEditor, { target: document.body, props: { ws, tab } });
+    flushSync();
+    arrive("a.md", "# Title\n\n" + ">".repeat(1500));
+    await until(() => document.querySelector(".cm-editor") !== null);
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    const colored = () => view.contentDOM.dataset.language === "markdown";
+    expect(colored()).toBe(false);
+    view.dispatch({ changes: { from: 7, to: view.state.doc.length } });
+    expect(colored()).toBe(true);
+    for (const paste of [
+      "- ".repeat(20_000), "![ ".repeat(20_000) + "](a)".repeat(20_000),
+      "*a\n".repeat(20_000) + "b*\n".repeat(20_000), "x".repeat(512 * 1024),
+    ]) {
+      view.dispatch({ changes: { from: 7, insert: "\n\n" + paste }, userEvent: "input.paste" });
+      expect(colored()).toBe(false);
+      expect(undo(view)).toBe(true);
+      expect(view.state.doc.toString()).toBe("# Title");
+      expect(colored()).toBe(true);
+    }
+    view.dispatch({ changes: { from: 7, insert: "\n\n**bold** and *italic*".repeat(300) } });
+    expect(view.dom.querySelector(".cm-strong")?.textContent).toContain("bold");
+  });
+
   it("crlf_text_file_keeps_its_line_breaks", async () => {
     const { ws, arrive } = workspace();
     const edited: string[] = [];

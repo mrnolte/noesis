@@ -98,7 +98,7 @@ pub struct TabPart {
     pub id: String,
     /// What it shows.
     pub target: SavedTarget,
-    /// `editor` or `source`.
+    /// `editor` or `source`; of a file `editor` (its text), `both` or `rendered`.
     #[serde(default)]
     pub mode: String,
     /// The preview tab.

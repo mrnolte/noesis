@@ -34,7 +34,7 @@
           class="md-a ref"
           data-href={run.href}
           title={run.href}>{run.text}</span
-      >{:else}<span class="ref k-{run.kind} ent" data-ref={run.iri} data-kind={run.kind}>{run.own_text ? run.text : nameOr(run.iri, run.text)}</span
+      >{:else if run.type === "Entity"}<span class="ref k-{run.kind} ent" data-ref={run.iri} data-kind={run.kind}>{run.own_text ? run.text : nameOr(run.iri, run.text)}</span
       >{/if}{/each}{/snippet}
 
 <!-- `carried`: the container around carries the gap of the first block. -->
@@ -58,7 +58,7 @@
             ><span class="bullet" aria-hidden="true">{block.start === null ? "•" : `${block.start + i}.`}</span
             >{@render blocks(item, true)}</span
           >{/each}</span
-      >{:else}<span class="blk md-quote" role="blockquote" style:margin-top={room(firstGap(block.blocks), own)}
+      >{:else if block.type === "Quote"}<span class="blk md-quote" role="blockquote" style:margin-top={room(firstGap(block.blocks), own)}
         >{@render blocks(block.blocks, true)}</span
       >{/if}{/each}{/snippet}
 

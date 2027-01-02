@@ -224,6 +224,8 @@ struct Inner {
     save_hold: Arc<Hold>,
     /// Holds on copying files into the project after its first file, for tests.
     copy_hold: Arc<Hold>,
+    /// The long Markdown texts being read, by the view that waits for each.
+    markdown_tasks: Mutex<HashMap<String, TaskId>>,
     /// The views of the open tabs, which the check looks at first.
     open_views: Mutex<Vec<ViewRef>>,
     /// Changes of `open_views`, so a running check can update its priorities.
@@ -707,6 +709,7 @@ impl Core {
                 auto_save_rounds: AtomicU64::new(0),
                 save_hold: Arc::default(),
                 copy_hold: Arc::default(),
+                markdown_tasks: Mutex::default(),
                 diagnostic_generation: AtomicU64::new(0),
                 open_views: Mutex::new(Vec::new()),
                 open_views_generation: AtomicU64::new(0),

@@ -393,6 +393,8 @@ test("flow_numbered_entities_with_a_range", async () => {
   await treeRow(b, "Classes", "Numbered Second", "Numbered Second");
   await mainMenu(b, "Edit", "edit.undo");
   await numbered("0002001", null);
+  // Undo can close the new entity's tab and leave a text file with its own history active.
+  await openEntity(b, "Classes", "Numbered First");
   await mainMenu(b, "Edit", "edit.redo");
   await numbered("0002002", null);
   await treeRow(b, "Classes", "Numbered Second", "Numbered Second");
